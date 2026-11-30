@@ -72,11 +72,18 @@ const BIG_ACTIONS: Record<string, MonoAction> = {
   return: 'task_return', renew: 'task_create', deadline: 'task_reschedule',
 };
 
-/** POST /api/big-deals-kanban/action. */
-export async function logBigAction(s: S, body: { type: string; taskId?: unknown; column?: unknown; toColumn?: unknown }, dealId?: number | null): Promise<void> {
+/** POST /api/big-deals-kanban/action. payload.text — текст комментария / возврата / приёмки (первые 500 знаков,
+ *  «День РОПа» склеивает «комментарий + возврат» в одну строку с текстом, собрание 30.11); payload.to — кому назначил. */
+export async function logBigAction(s: S, body: {
+  type: string; taskId?: unknown; column?: unknown; toColumn?: unknown; comment?: unknown; text?: unknown; responsibleId?: unknown;
+}, dealId?: number | null): Promise<void> {
+  const raw = typeof body.text === 'string' ? body.text : typeof body.comment === 'string' ? body.comment : '';
+  const text = raw.trim().slice(0, 500);
+  const to = body.type === 'reassign' && /^\d{1,10}$/.test(String(body.responsibleId ?? '')) ? String(body.responsibleId) : null;
   await logActivity(s, {
     kind: 'mono_action', section: 'big_deals', action: BIG_ACTIONS[body.type] ?? 'other',
-    entityType: 'bitrix_task', entityId: Number(body.taskId) || null, dealId: dealId ?? null, payload: { op: body.type },
+    entityType: 'bitrix_task', entityId: Number(body.taskId) || null, dealId: dealId ?? null,
+    payload: { op: body.type, ...(text ? { text } : {}), ...(to ? { to } : {}) },
   });
 }
 

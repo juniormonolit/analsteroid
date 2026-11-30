@@ -227,6 +227,19 @@ export interface RopDayItem {
   who: string | null;
   /** Ссылки на объект: задача Битрикса, сделка, лента человека. Пусто — объекта нет (см. notes). */
   links: RopDayLink[];
+  /** Сделка события — для вида «по сделкам» (собрание 30.11). null — событие не про сделку (звонки, разборы…). */
+  dealId: string | null;
+  /** Задача Битрикса события. */
+  taskId: string | null;
+}
+
+/** Сделка в виде «по сделкам». */
+export interface RopDayDeal {
+  id: string;
+  title: string | null;
+  amount: number | null;
+  stage: string | null;
+  url: string;
 }
 
 export interface RopDaySummary {
@@ -237,7 +250,11 @@ export interface RopDaySummary {
   returned: number;
   meetings: number;
   meetingMin: number;
+  /** Прочие действия в канбанах — без уже посчитанных «поставил / проверил / вернул» и без комментариев,
+   *  склеенных с действием (собрание 30.11: «в канбанах 47» оказалось непонятным). */
   kanban: number;
+  /** Из чего состоят прочие действия: подпись → сколько (для подсказки). */
+  kanbanParts: { label: string; n: number }[];
   calls: number;
   callsReached: number;
   callMin: number;
@@ -261,7 +278,7 @@ export interface RopDayResponse {
   /** Все руководители за дату — для списка и выбора. */
   rops: RopDayPerson[];
   /** Выбранный руководитель (?id=) — с лентой событий. */
-  detail: { person: RopDayPerson; items: RopDayItem[] } | null;
+  detail: { person: RopDayPerson; items: RopDayItem[]; deals: RopDayDeal[] } | null;
   /** Источники, которые не прочитались. */
   failed: string[];
   notes: string[];
