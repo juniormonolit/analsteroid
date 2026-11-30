@@ -33,6 +33,7 @@ import { bx } from '@/lib/bitrix/notify';
 import { crmReadWebhook } from './rest';
 import { DealCreateError, postToTaskChat, read, ropOfManager, taskWebhook, writeOnce } from '@/features/repeat-kanban/engine/createDeal';
 import { callAsUser, UserCallUnsure } from '@/lib/bitrix/userTokens';
+import { uploadLink } from './files';
 
 export class BigActionError extends Error {
   constructor(message: string, public status = 400) { super(message); }
@@ -71,7 +72,8 @@ export interface BxBigTask {
 }
 
 export interface PlannedCall { as: 'user→webhook' | 'webhook' | 'chat-comment'; method: string; params: Record<string, unknown>; note?: string }
-export interface RunOpts { dryRun?: boolean }
+/** fileNames — имена загруженных файлов (diskId → имя): подпись в чате и ссылки, если Битрикс не принял файл в чат. */
+export interface RunOpts { dryRun?: boolean; fileNames?: Map<number, string> }
 export interface RunResult { card: BigTaskCard | null; calls: PlannedCall[]; warnings: string[]; viaWebhook: boolean }
 
 const TASK_SELECT = ['ID', 'TITLE', 'STATUS', 'GROUP_ID', 'STAGE_ID', 'RESPONSIBLE_ID', 'CREATED_BY', 'AUDITORS', 'ACCOMPLICES', 'TASK_CONTROL', 'UF_CRM_TASK'];
@@ -116,7 +118,7 @@ class Runner {
   warnings: string[] = [];
   /** Хоть одно изменение задачи ушло вебхуком (не от имени нажавшего). */
   viaWebhook = false;
-  constructor(private actor: BigActor, private dry: boolean) {}
+  constructor(private actor: BigActor, private dry: boolean, private fileNames: Map<number, string> = new Map()) {}
 
   /** Изменение задачи: токен нажавшего, отказ — вебхук. */
   async task(method: string, params: Record<string, unknown>, note?: string): Promise<void> {
@@ -160,14 +162,26 @@ class Runner {
       }
     }
     if (chatFiles.length) {
-      const caption = `Файл от ${author ? `[USER=${author}]${actorLabel(this.actor)}[/USER]` : actorLabel(this.actor)} (из Монолитики)`;
+      // Имена — в подписи (30.11: «вложения подписывать настоящим именем, а не „Файл 1“»; лента читает их из подписи,
+      // engine/files.ts namesFromCaption, — вебхуку Битрикс имена файлов чата не отдаёт).
+      const names = chatFiles.map(id => (this.fileNames.get(id) ?? 'файл').replace(/[«»\n]/g, ''));
+      const from = author ? `[USER=${author}]${actorLabel(this.actor)}[/USER]` : actorLabel(this.actor);
+      const caption = `${names.length > 1 ? 'Файлы' : 'Файл'} ${names.map(n => `«${n}»`).join(', ')} от ${from} (из Монолитики)`;
       this.calls.push({ as: 'webhook', method: 'im.disk.file.commit', params: { CHAT_ID: chatId, DISK_ID: chatFiles, MESSAGE: caption } });
       this.viaWebhook = true;
       const ok = await writeOnce<unknown>(taskWebhook(), 'im.disk.file.commit', { CHAT_ID: chatId, DISK_ID: chatFiles, MESSAGE: caption })
-        .then(r => !!r).catch(e => { console.warn('[big-deals] im.disk.file.commit', humanBx(e)); return false; });
+        .then(r => !!r).catch(e => { console.warn(`[big-deals] im.disk.file.commit task=${taskId} chat=${chatId}:`, humanBx(e)); return false; });
       if (!ok) {
-        if (must && !text.trim()) throw new BigActionError(CHAT_FILES_ERROR, 502);
-        this.warnings.push(CHAT_FILES_WARNING);
+        // Собрание 30.11: «файл, вставленный в поле внизу, не загрузился — выдал ошибку». Файл на Диске уже есть, но в чат
+        // задачи Битрикс его не взял (вебхук — не участник чата). Не теряем: ссылка на файл через Монолитику — сообщением
+        // от имени нажавшего (task.commentitem.add, им можно).
+        const links = chatFiles.map((id, i) => `[URL=${uploadLink(id)}]${names[i]}[/URL]`).join('\n');
+        const body = `${names.length > 1 ? 'Файлы' : 'Файл'} (открыть через Монолитику):\n${links}`;
+        this.calls.push({ as: 'chat-comment', method: 'task.commentitem.add', params: { TASKID: taskId, FIELDS: { AUTHOR_ID: author ?? '(вебхук)', POST_MESSAGE: body } } });
+        const sent = await (author ? postToTaskChat(taskId, author, body) : postAsWebhook(taskId, body, [])).catch(e => { console.warn('[big-deals] ссылка на файл', humanBx(e)); return false; });
+        if (sent) this.warnings.push(CHAT_FILES_LINK_WARNING);
+        else if (must && !text.trim()) throw new BigActionError(CHAT_FILES_ERROR, 502);
+        else this.warnings.push(CHAT_FILES_WARNING);
       }
     }
   }
@@ -187,6 +201,7 @@ class Runner {
 }
 
 const CHAT_FILES_ERROR = 'Битрикс не принял картинку в чат задачи — попробуйте ещё раз или отправьте её в чате задачи в Битриксе.';
+const CHAT_FILES_LINK_WARNING = 'Битрикс не принял файл в чат задачи напрямую — в чат ушла ссылка на него (откроется через Монолитику).';
 const CHAT_FILES_WARNING = 'Текст ушёл, а картинку Битрикс в чат задачи не принял — отправьте её в чате задачи в Битриксе.';
 
 /** Чат задачи (задачи нового вида): комментарии — сообщения IM-чата, файлы через commentitem не доходят. 0 — чата нет. */
@@ -223,7 +238,7 @@ export async function runBigAction(action: BigAction, actor: BigActor, opts: Run
   const manageOnly = action.type !== 'comment' && action.type !== 'related_comment';
   if (manageOnly && !canManageTask(people, actor)) throw new BigActionError('Двигать, переназначать, принимать задачи и менять участников может только РОП', 403);
 
-  const run = new Runner(actor, !!opts.dryRun);
+  const run = new Runner(actor, !!opts.dryRun, opts.fileNames);
   const status = String(t.status ?? '');
   const control = String(t.taskControl ?? '').toUpperCase() === 'Y';
   const who = ` · ${actorLabel(actor)}`;
@@ -290,6 +305,16 @@ export async function runBigAction(action: BigAction, actor: BigActor, opts: Run
     case 'comment': {
       const text = String(action.text ?? '').trim();
       if (!text && !uploadedFiles.length) throw new BigActionError('Пустой комментарий');
+      // «@» не-участника (собрание 30.11): сначала наблюдателем — Битрикс уведомляет об упоминании только участников
+      // чата задачи. Только те, кто реально упомянут в тексте; добавляет РОП задачи, остальным — предупреждение.
+      const cur = new Set([t.responsibleId, t.createdBy, ...(t.auditors ?? []), ...(t.accomplices ?? [])].filter(Boolean).map(String));
+      const add = [...new Set((Array.isArray(action.addAuditors) ? action.addAuditors : []).map(String))]
+        .filter(id => /^\d{1,10}$/.test(id) && !cur.has(id) && text.includes(`[USER=${id}]`)).slice(0, 10);
+      if (add.length) {
+        if (canManageTask(people, actor)) {
+          await run.task('tasks.task.update', { taskId, fields: { AUDITORS: [...(t.auditors ?? []).map(String), ...add] } }, 'отмеченные @ — наблюдателями, чтобы Битрикс их уведомил');
+        } else run.warnings.push('Отмеченный не участник задачи — Битрикс может не прислать ему уведомление. Добавить наблюдателем может РОП задачи.');
+      }
       await run.comment(taskId, text.slice(0, 6000), uploadedFiles, true);
       break;
     }

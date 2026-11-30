@@ -3,7 +3,7 @@ import { getSession } from '@/lib/auth/session';
 import { hasPerm } from '@/lib/auth/perms';
 import { bigActor } from '@/features/big-deals-kanban/engine/actor';
 import { BigActionError, runBigAction } from '@/features/big-deals-kanban/engine/actions';
-import { takeAttachments } from '@/features/repeat-kanban/engine/attachments';
+import { takeAttachmentsNamed } from '@/features/repeat-kanban/engine/attachments';
 import type { BigAction } from '@/features/big-deals-kanban/engine/types';
 import { withNote } from '@/features/big-deals-kanban/engine/taskNotes';
 import { markSeen } from '@/features/big-deals-kanban/engine/fresh';
@@ -27,8 +27,12 @@ export async function POST(req: NextRequest) {
     const actor = { ...(await bigActor(session)), login: session.login };
     const dryRun = req.nextUrl.searchParams.get('dry') === '1';
     if (dryRun && actor.zone !== 'all') return NextResponse.json({ error: 'Сухой прогон — только админу' }, { status: 403 });
-    const files = body.type === 'comment' || body.type === 'related_comment' || body.type === 'reassign' || body.type === 'return' || body.type === 'accept' ? takeAttachments(session.login, body.attachments) : [];
-    const r = await runBigAction(body, actor, { dryRun }, files);
+    const named = body.type === 'comment' || body.type === 'related_comment' || body.type === 'reassign' || body.type === 'return' || body.type === 'accept' ? takeAttachmentsNamed(session.login, body.attachments) : [];
+    // Токены есть, а файлов нет — истекли (30 мин) или сервер перезапускался: сказать прямо, а не отправить сообщение без файла.
+    if (Array.isArray(body.attachments) && body.attachments.length && !named.length) {
+      return NextResponse.json({ error: 'Загруженные файлы устарели — прикрепите их ещё раз' }, { status: 409 });
+    }
+    const r = await runBigAction(body, actor, { dryRun, fileNames: new Map(named.map(f => [f.diskId, f.name])) }, named.map(f => f.diskId));
     // Своё действие — не «новое» для себя: отметить карточку просмотренной (engine/fresh.ts).
     if (!dryRun) await markSeen(String(session.id), Number(body.taskId)).catch(() => null);
     if (!dryRun) void logBigAction(session, body, r.card?.deal?.id ?? null);

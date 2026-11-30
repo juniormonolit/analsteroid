@@ -33,6 +33,13 @@ export function mockTaskDetails(card: BigTaskCard): BigTaskDetails {
       { name: 'Доставка манипулятором', qty: 1, price: 18000, sum: 18000, unit: 'рейс' },
     ] : null,
     productsChanged: card.id % 2 === 0,
+    dealCard: card.deal ? {
+      amount, stageId: card.deal.stageId, contactName: card.client ?? 'Пётр Иванов', company: card.id % 2 ? null : 'ООО «СтройДом»',
+      phone: '+7 (916) 123-45-67', address: 'МО, Истринский р-н, д. Падиково, участок 14', pickup: false,
+      deliveryAt: new Date(Date.now() + 86_400_000).toISOString(), purpose: 'строительство дома',
+      createdAt: card.deal.createdAt ?? iso(10), stageAt: card.deal.stageAt ?? iso(2), lastActivityAt: iso(1),
+      comment: 'Товары:\nКатегория: Газобетон\n  Объём: 60 м3\n\nКлиент\n  Имя: Пётр\n  Адрес: Падиково\nПросит доставку в субботу, разгрузка манипулятором.',
+    } : null,
     brief: {
       fields: [
         { label: 'Клиент', value: card.client ?? 'Иванов Пётр' },
@@ -55,6 +62,7 @@ export function mockTaskDetails(card: BigTaskCard): BigTaskDetails {
       { id: 1, author: null, authorId: '0', at: iso(3), text: 'Задача создана', system: true },
       { id: 2, author: card.creator.name, authorId: card.creator.id, at: iso(3), text: 'Когда нужен материал? Под какие цели?', system: false },
       { id: 3, author: card.responsible.name, authorId: card.responsible.id, at: iso(2), text: 'Клиенту нужно к 1 декабря, строит дом 10×12. Цену у конкурента нашёл ниже на 5%, просит скидку.', system: false },
+      { id: 4, author: card.responsible.name, authorId: card.responsible.id, at: iso(1), text: 'Файл «КП Бонолит.pdf» от менеджера (из Монолитики)', system: false, files: [{ id: '3130004', name: 'КП Бонолит.pdf', url: null }] },
     ],
     auditors: card.auditors,
     accomplices: [],

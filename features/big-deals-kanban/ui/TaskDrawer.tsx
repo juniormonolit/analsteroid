@@ -38,6 +38,7 @@ import { TaskThread, ThreadComposer } from './TaskThread';
 import { BxLink, Section, postBigAction } from './TaskDrawerShared';
 import { CardNoteField } from './CardNote';
 import { TaskBriefSection } from './TaskBrief';
+import { DealSection } from './DealSection';
 import { TaskActions } from './TaskDrawerActions';
 import { ParticipantsField } from './ParticipantsField';
 import { mockClientRef, mockTaskDetails, seedMockClient } from './mockClient';
@@ -155,7 +156,16 @@ export function TaskDrawer(props: { card: BigTaskCard; canManage: boolean; manag
               {/* Действия задачи БЧ при открытой связанной — скрыты, но смонтированы: черновик формы не теряется (ТЗ 26.11). */}
               <div className={rel ? 'hidden' : 'contents'}>
                 {canManage && <TaskActions card={card} managers={managers} onChanged={changed} questions={d?.questions} mock={mock} />}
+                {d?.dealCard && deal && (
+                  <DealSection deal={d.dealCard} info={deal} clientUrl={clientUrl} phoneSlot={d.dealCard.phone ? <PhoneLink phone={d.dealCard.phone} /> : null} />
+                )}
                 <TaskBriefSection brief={d?.brief} dealProducts={d?.dealProducts} dealAmount={deal?.amount ?? null}
+                  omit={d?.dealCard ? [
+                    ...(d.dealCard.address || d.dealCard.pickup ? ['Адрес'] : []),
+                    ...(d.dealCard.deliveryAt ? ['Дата поставки'] : []),
+                    ...(d.dealCard.purpose ? ['Для каких целей'] : []),
+                  ] : []}
+                  hideCallCenter={!!d?.dealCard?.comment}
                   loading={details.isLoading} error={details.error ? (details.error as Error).message : null}
                   taskUrl={card.url} taskId={card.id} dealUrl={deal?.url ?? null} dealId={deal?.id ?? null} clientUrl={clientUrl} />
               </div>
@@ -172,6 +182,8 @@ export function TaskDrawer(props: { card: BigTaskCard; canManage: boolean; manag
               <div className={rel ? 'hidden' : 'contents'}>
                 <TaskChat card={card} messages={d?.chat ?? null} loading={details.isLoading} onSent={changed} questions={d?.questions}
                   rop={d?.rop ?? null} inject={inject} me={me} lastSeenAt={lastSeenAt} mock={mock} title={null}
+                  participants={d ? [d.responsibleId, d.creatorId, ...(d.auditors ?? []), ...(d.accomplices ?? [])].filter((x): x is string => !!x) : undefined}
+                  canManage={canManage && card.state !== 'done'}
                   className="h-[70dvh] lg:h-auto lg:min-h-0 lg:flex-1" />
               </div>
             </div>
@@ -359,6 +371,7 @@ function RelatedChat({ taskId, rel, me, lastSeenAt, mock, inject, className = ''
     <section className={`flex min-h-0 min-w-0 flex-col rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] ${className}`}>
       {q.error && <p className="px-3 pt-2 text-[var(--color-negative)]">{(q.error as Error).message}</p>}
       <TaskThread messages={chat} viewerId={me} roles={rel.responsible ? { [rel.responsible.id]: 'исполнитель' } : {}} lastSeenAt={lastSeenAt}
+        fileHref={mock ? undefined : f => (f.id ? `/api/big-deals-kanban/task/${taskId}/file/${f.id}?rel=${rel.id}` : null)}
         loading={q.isLoading} emptyText="Сообщений пока нет" className="min-h-40 flex-1 px-3 py-2" />
       <div className="border-t border-[var(--color-border)] p-2">
         <ThreadComposer compact mock={mock} inject={inject} placeholder={`Сообщение в задачу${rel.responsible ? ` (${rel.responsible.name})` : ''} — от вашего имени`}

@@ -13,7 +13,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, AtSign, CheckCircle2, ChevronDown, CornerUpLeft, Paperclip, Send, Settings, UserRoundCog, Zap } from 'lucide-react';
 import { Popover } from '@/components/ui/Popover';
 import { AttachmentsRow, useAttachments } from '@/features/repeat-kanban/ui/Attachments';
-import type { BigChatMessage } from '../engine/taskDetails';
+import type { BigChatFile, BigChatMessage } from '../engine/taskDetails';
 import { suggestTemplate } from '../engine/templateDefaults';
 import { BbText } from './BbText';
 import { QuestionsBlock, templateText, useBigTemplates } from './QuestionsBlock';
@@ -102,8 +102,10 @@ export function buildItems(messages: BigChatMessage[], viewerId: string | null, 
 const ICON = { done: CheckCircle2, back: CornerUpLeft, late: AlertTriangle, user: UserRoundCog, auto: Zap, other: Settings } as const;
 const ICON_CLS = { done: 'text-[var(--color-positive)]', back: 'text-[var(--color-warning)]', late: 'text-[var(--color-negative)]', user: 'text-[var(--color-accent)]', auto: 'text-[var(--color-accent)]', other: 'text-[var(--color-text-muted)]' } as const;
 
-export function TaskThread({ messages, viewerId, roles = {}, lastSeenAt = null, loading = false, emptyText = 'Сообщений пока нет', className = '' }: {
+export function TaskThread({ messages, viewerId, roles = {}, lastSeenAt = null, loading = false, emptyText = 'Сообщений пока нет', className = '', fileHref }: {
   messages: BigChatMessage[] | null; viewerId: string | null;
+  /** Ссылка на файл через сервер приложения (роут task/{id}/file/{fileId}); нет — ссылка в Битрикс. */
+  fileHref?: (f: BigChatFile) => string | null;
   /** Bitrix id → роль у имени: «исполнитель», «логист», «РОП». */
   roles?: Record<string, string>;
   lastSeenAt?: string | null; loading?: boolean; emptyText?: string; className?: string;
@@ -168,7 +170,7 @@ export function TaskThread({ messages, viewerId, roles = {}, lastSeenAt = null, 
               {it.bb && <BbText text={it.bb} />}
               {m.files && m.files.length > 0 && (
                 <div className="mt-1 flex flex-wrap gap-1.5">
-                  {m.files.map((f, i) => <FileChip key={i} name={f.name} url={f.url} n={i + 1} />)}
+                  {m.files.map((f, i) => <FileChip key={i} name={f.name} url={fileHref?.(f) ?? f.url} viaApp={!!fileHref?.(f)} n={i + 1} />)}
                 </div>
               )}
             </div>
@@ -181,12 +183,15 @@ export function TaskThread({ messages, viewerId, roles = {}, lastSeenAt = null, 
 
 const plural = (n: number, a: string, b: string, c: string) => { const m10 = n % 10, m100 = n % 100; return m10 === 1 && m100 !== 11 ? a : m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20) ? b : c; };
 
-/** Файл сообщения: имя вебхуку чаще недоступно — «Файл 1»; открывается в Битриксе. */
-function FileChip({ name, url, n }: { name: string; url: string | null; n: number }) {
-  const label = name && name !== 'файл' ? name : `Файл ${n}`;
+/** Файл сообщения (30.11): настоящее имя (engine/files.ts — от имени смотрящего или из подписи Монолитики); открывается
+ *  через сервер приложения — с правами смотрящего в Битриксе, а не по прямой ссылке, которая давала «недостаточно прав». */
+function FileChip({ name, url, n, viaApp }: { name: string; url: string | null; n: number; viaApp: boolean }) {
+  const known = !!name && name !== 'файл';
+  const label = known ? name : `Вложение ${n}`;
   const cls = 'inline-flex min-h-8 max-w-full items-center gap-1 rounded-full border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-2.5 text-[12px]';
+  const title = `${known ? name : 'Имя файла Битрикс не отдал'} — ${viaApp ? 'откроется в новой вкладке' : 'откроется в Битриксе (нужен вход в Битрикс)'}`;
   return url
-    ? <a href={url} target="_blank" rel="noreferrer" title="Откроется в Битриксе (нужен вход в Битрикс)" className={`${cls} text-[var(--color-accent)] hover:bg-[var(--color-bg-hover)]`}><Paperclip size={12} className="shrink-0" aria-hidden /><span className="min-w-0 truncate">{label}</span></a>
+    ? <a href={url} target="_blank" rel="noreferrer" title={title} className={`${cls} text-[var(--color-accent)] hover:bg-[var(--color-bg-hover)]`}><Paperclip size={12} className="shrink-0" aria-hidden /><span className="min-w-0 truncate">{label}</span></a>
     : <span className={`${cls} text-[var(--color-text-secondary)]`}><Paperclip size={12} className="shrink-0" aria-hidden /><span className="min-w-0 truncate">{label}</span></span>;
 }
 
@@ -217,11 +222,64 @@ export function TemplatePicker({ onInsert, questions, deal, mock = false, showBe
 
 export interface MentionTarget { id: string; name: string; role: string }
 
+const fold = (x: string) => x.toLowerCase().replace(/ё/g, 'е');
+
+/** «@» (собрание 30.11, Осипов: «подсветить заявку конкретному человеку»): участники задачи с ролью — первыми, дальше
+ *  все активные сотрудники, поиск по имени и должности. Открывается кнопкой @ или набранным «@» в начале слова. */
+function MentionPicker({ open, onOpenChange, targets, people, onPick, trigger }: {
+  open: boolean; onOpenChange: (v: boolean) => void; targets: MentionTarget[];
+  people: { id: string; name: string; hint: string | null }[];
+  onPick: (p: { id: string; name: string }) => void; trigger: React.ReactNode;
+}) {
+  const [q, setQ] = useState('');
+  const [act, setAct] = useState(0);
+  useEffect(() => { if (open) { setQ(''); setAct(0); } }, [open]);
+  const list = useMemo(() => {
+    const n = fold(q.trim());
+    const rows: { id: string; name: string; hint: string | null }[] = [
+      ...targets.map(t => ({ id: t.id, name: t.name, hint: t.role })),
+      ...people.filter(p => !targets.some(t => t.id === p.id)),
+    ];
+    return (n ? rows.filter(r => fold(`${r.name} ${r.hint ?? ''}`).includes(n)) : rows).slice(0, 60);
+  }, [q, targets, people]);
+  const pick = (r: { id: string; name: string }) => { onPick(r); onOpenChange(false); };
+  return (
+    <Popover open={open} onOpenChange={onOpenChange} side="top" align="start" className="flex w-[320px] max-w-[calc(100vw-16px)] flex-col p-1" trigger={trigger}>
+      <input autoFocus value={q} placeholder="Кого отметить — имя или должность"
+        onChange={e => { setQ(e.target.value); setAct(0); }}
+        onKeyDown={e => {
+          if (e.key === 'ArrowDown') { e.preventDefault(); setAct(i => Math.min(i + 1, list.length - 1)); }
+          else if (e.key === 'ArrowUp') { e.preventDefault(); setAct(i => Math.max(i - 1, 0)); }
+          else if (e.key === 'Enter' && list[act]) { e.preventDefault(); pick(list[act]); }
+        }}
+        className="mb-1 min-h-11 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 text-base outline-none focus:border-[var(--color-accent)] sm:min-h-9 sm:text-sm" />
+      <div role="listbox" aria-label="Сотрудники" className="flex max-h-[min(320px,50dvh)] flex-col overflow-y-auto">
+        {list.map((r, i) => (
+          <button key={r.id} type="button" role="option" aria-selected={i === act} onMouseEnter={() => setAct(i)} onClick={() => pick(r)}
+            className={`flex min-h-11 min-w-0 items-center gap-2 rounded px-2 text-left text-[13px] sm:min-h-9 ${i === act ? 'bg-[var(--color-bg-hover)]' : ''}`}>
+            <span className="min-w-0 flex-1 truncate">{r.name}</span>
+            {r.hint && <span className="min-w-0 max-w-[45%] shrink-0 truncate text-[11.5px] text-[var(--color-text-muted)]">{r.hint}</span>}
+          </button>
+        ))}
+        {!list.length && <p className="px-2 py-2 text-[12.5px] text-[var(--color-text-muted)]">Никого не нашли</p>}
+      </div>
+    </Popover>
+  );
+}
+
 /** Поле ответа. onSend бросает ошибку — текст остаётся, ошибка показывается. */
-export function ThreadComposer({ onSend, placeholder, mentions = [], questions, deal, mock = false, inject, compact = false }: {
-  onSend: (text: string, attachments: string[]) => Promise<string[] | void>;
+export function ThreadComposer({ onSend, placeholder, mentions = [], people, participants, canAddAuditor = false, questions, deal, mock = false, inject, compact = false }: {
+  /** extra.addAuditors — отмеченные не-участники, которых добавить наблюдателями перед отправкой (иначе Битрикс не уведомит). */
+  onSend: (text: string, attachments: string[], extra: { addAuditors: string[] }) => Promise<string[] | void>;
   placeholder: string;
+  /** Участники задачи с ролью — первыми в «@». */
   mentions?: MentionTarget[];
+  /** Все активные сотрудники — «@» с поиском (без них — только mentions). */
+  people?: { id: string; name: string; hint: string | null }[];
+  /** Bitrix id участников задачи (исполнитель, постановщик, соисполнители, наблюдатели); не задано — не проверяем. */
+  participants?: string[];
+  /** Может ли смотрящий добавлять наблюдателей (РОП задачи). */
+  canAddAuditor?: boolean;
   questions?: string[];
   deal?: { stageName: string; categoryId?: number | null } | null;
   mock?: boolean;
@@ -236,6 +294,10 @@ export function ThreadComposer({ onSend, placeholder, mentions = [], questions, 
   const [warn, setWarn] = useState<string | null>(null);
   const [tplOpen, setTplOpen] = useState(false);
   const [atOpen, setAtOpen] = useState(false);
+  /** Позиция набранного «@», который заменится упоминанием. */
+  const atPos = useRef<number | null>(null);
+  /** Отмеченные не-участники: id → имя и «добавить наблюдателем» (галочка, по умолчанию да). */
+  const [outsiders, setOutsiders] = useState<{ id: string; name: string; add: boolean }[]>([]);
   const att = useAttachments();
   const ta = useRef<HTMLTextAreaElement>(null);
   const t = useBigTemplates(mock);
@@ -246,6 +308,28 @@ export function ThreadComposer({ onSend, placeholder, mentions = [], questions, 
     requestAnimationFrame(() => ta.current?.focus());
   };
   useEffect(() => { if (inject?.text) insert(inject.text); }, [inject?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const mention = (p: { id: string; name: string }) => {
+    const bb = `[USER=${p.id}]${p.name}[/USER]`;
+    const at = atPos.current;
+    atPos.current = null;
+    if (at != null && text[at] === '@') {
+      // Набранный «@» → упоминание на его месте, курсор — после.
+      const next = `${text.slice(0, at)}${bb} ${text.slice(at + 1)}`;
+      setText(next);
+      setTimeout(() => { const el = ta.current; if (el) { el.focus(); const c = at + bb.length + 1; el.setSelectionRange(c, c); } }, 40);
+    } else {
+      setText(prev => (!prev.trim() ? `${bb}, ` : `${bb}, ${prev.trimStart()}`));
+      setTimeout(() => ta.current?.focus(), 40);
+    }
+    if (participants && !participants.includes(p.id) && !outsiders.some(o => o.id === p.id)) setOutsiders(o => [...o, { id: p.id, name: p.name, add: canAddAuditor }]);
+  };
+  const onAtOpen = (v: boolean) => {
+    setAtOpen(v);
+    if (!v && atPos.current != null) { const c = atPos.current + 1; atPos.current = null; setTimeout(() => { ta.current?.focus(); ta.current?.setSelectionRange(c, c); }, 40); }
+  };
+  // Упомянутые в тексте сейчас (стёр упоминание — строка «не участник» уходит).
+  const liveOutsiders = outsiders.filter(o => text.includes(`[USER=${o.id}]`));
+  const canMention = mentions.length > 0 || !!people;
   // Авторост до ~6 строк.
   useLayoutEffect(() => {
     const el = ta.current; if (!el) return;
@@ -257,8 +341,8 @@ export function ThreadComposer({ onSend, placeholder, mentions = [], questions, 
     setBusy(true); setErr(null); setWarn(null);
     try {
       const attachments = await att.upload();
-      const w = await onSend(text.trim(), attachments);
-      setText(''); for (let i = att.files.length - 1; i >= 0; i--) att.remove(i);
+      const w = await onSend(text.trim(), attachments, { addAuditors: liveOutsiders.filter(o => o.add).map(o => o.id) });
+      setText(''); setOutsiders([]); for (let i = att.files.length - 1; i >= 0; i--) att.remove(i);
       if (w && w.length) setWarn(w.join(' '));
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
@@ -274,18 +358,9 @@ export function ThreadComposer({ onSend, placeholder, mentions = [], questions, 
         </button>
       )}
       <div className={`flex min-w-0 items-end gap-1 rounded-xl border bg-[var(--color-bg-surface)] p-1 ${att.dragOver ? 'border-[var(--color-accent)]' : 'border-[var(--color-border)]'}`}>
-        {mentions.length > 0 && (
-          <Popover open={atOpen} onOpenChange={setAtOpen} side="top" align="start" className="w-[280px] max-w-[calc(100vw-16px)] p-1"
-            trigger={<button type="button" className={iconBtn} aria-label="Отметить человека" title="Отметить — Битрикс пришлёт уведомление"><AtSign size={16} /></button>}>
-            <div className="flex flex-col">
-              {mentions.map(m => (
-                <button key={m.id} type="button" onClick={() => { insert(`[USER=${m.id}]${m.name}[/USER], `); setAtOpen(false); }}
-                  className="flex min-h-11 min-w-0 items-center gap-2 rounded px-2 text-left text-[13px] hover:bg-[var(--color-bg-hover)] sm:min-h-9">
-                  <span className="min-w-0 flex-1 truncate">{m.name}</span><span className="shrink-0 text-[11.5px] text-[var(--color-text-muted)]">{m.role}</span>
-                </button>
-              ))}
-            </div>
-          </Popover>
+        {canMention && (
+          <MentionPicker open={atOpen} onOpenChange={onAtOpen} targets={mentions} people={people ?? []} onPick={mention}
+            trigger={<button type="button" className={iconBtn} aria-label="Отметить человека" title="Отметить — Битрикс пришлёт уведомление (или наберите @ в тексте)"><AtSign size={16} /></button>} />
         )}
         {!compact && (
           <Popover open={tplOpen} onOpenChange={setTplOpen} side="top" align="start" className="w-[420px] max-w-[calc(100vw-16px)] p-3"
@@ -296,7 +371,14 @@ export function ThreadComposer({ onSend, placeholder, mentions = [], questions, 
         <label className={`${iconBtn} cursor-pointer`} title="Прикрепить файл (картинку можно вставить Ctrl/⌘+V или перетащить)">
           <Paperclip size={16} /><input type="file" multiple className="sr-only" onChange={e => { if (e.target.files) att.add(Array.from(e.target.files)); e.target.value = ''; }} />
         </label>
-        <textarea ref={ta} value={text} onChange={e => setText(e.target.value)} onPaste={att.onPaste} rows={1}
+        <textarea ref={ta} value={text} onPaste={att.onPaste} rows={1}
+          onChange={e => {
+            const v = e.target.value, c = e.target.selectionStart ?? v.length;
+            // «@» в начале слова — список сотрудников (как в Битриксе); «a@b» (почта) — нет.
+            // Только что набран (длина +1), а не вставлен/стёрт до «@».
+            if (canMention && v.length === text.length + 1 && v[c - 1] === '@' && (c === 1 || /\s/.test(v[c - 2]))) { atPos.current = c - 1; setAtOpen(true); }
+            setText(v);
+          }}
           placeholder={placeholder} title="Enter — отправить, Shift+Enter — новая строка"
           onKeyDown={e => { if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return; e.preventDefault(); void send(); }}
           className="min-h-9 w-full min-w-0 flex-1 resize-none bg-transparent px-1.5 py-1.5 text-base outline-none sm:text-sm" />
@@ -305,6 +387,17 @@ export function ThreadComposer({ onSend, placeholder, mentions = [], questions, 
           {busy ? <span className="text-[12px]">…</span> : <Send size={15} />}
         </button>
       </div>
+      {liveOutsiders.map(o => (
+        <div key={o.id} className="flex min-w-0 flex-wrap items-center gap-x-2 text-[12.5px] text-[var(--color-text-secondary)]">
+          <span className="min-w-0"><b className="font-medium text-[var(--color-text)]">{o.name}</b> не участник задачи — без этого Битрикс не пришлёт уведомление.</span>
+          {canAddAuditor ? (
+            <label className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 sm:min-h-8">
+              <input type="checkbox" checked={o.add} onChange={e => setOutsiders(list => list.map(x => (x.id === o.id ? { ...x, add: e.target.checked } : x)))} className="h-4 w-4 accent-[var(--color-accent)]" />
+              Добавить наблюдателем при отправке
+            </label>
+          ) : <span className="text-[var(--color-text-muted)]">Добавить наблюдателем может РОП задачи.</span>}
+        </div>
+      ))}
       {att.files.length > 0 && <AttachmentsRow a={att} />}
       {(err || att.error) && <p role="alert" className="text-[12.5px] text-[var(--color-negative)]">{err ?? att.error}</p>}
       {warn && <p role="status" className="text-[12.5px] text-[var(--color-warning)]">{warn}</p>}

@@ -47,13 +47,27 @@ export async function uploadAttachment(login: string, name: string, data: Buffer
 
 /** Токены → id файлов Диска (только свои и свежие; одноразовые). */
 export function takeAttachments(login: string, raw: unknown): number[] {
+  return takeAttachmentsNamed(login, raw).map(x => x.diskId);
+}
+
+/** То же с именами файлов (канбан больших чеков: подпись в чате и ссылка на файл, если Битрикс не принял его в чат). */
+export function takeAttachmentsNamed(login: string, raw: unknown): { diskId: number; name: string }[] {
   if (!Array.isArray(raw)) return [];
-  const out: number[] = [];
+  const out: { diskId: number; name: string }[] = [];
   for (const t of raw.slice(0, ATTACH_MAX_COUNT)) {
     const v = typeof t === 'string' ? tokens.get(t) : undefined;
     if (!v || v.login !== login || Date.now() - v.at > TTL_MS) continue;
     tokens.delete(t as string);
-    out.push(v.diskId);
+    out.push({ diskId: v.diskId, name: v.name });
   }
   return out;
+}
+
+/** Файл из папки вложений Монолитики (её владелец — пользователь вебхука, права есть): имя и ссылка на скачивание.
+ *  Чужой файл Диска (не из этой папки) — null: по подобранному id отсюда ничего не скачать. */
+export async function attachmentFile(diskId: number): Promise<{ name: string; downloadUrl: string; size: number | null } | null> {
+  if (!Number.isInteger(diskId) || diskId <= 0) return null;
+  const f = await read<{ ID: string; NAME?: string; PARENT_ID?: string | number; DOWNLOAD_URL?: string; SIZE?: string | number }>('disk.file.get', { id: diskId }).catch(() => null);
+  if (!f?.DOWNLOAD_URL || Number(f.PARENT_ID) !== await folder()) return null;
+  return { name: String(f.NAME ?? 'file'), downloadUrl: f.DOWNLOAD_URL, size: Number(f.SIZE) || null };
 }

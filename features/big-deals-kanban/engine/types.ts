@@ -222,7 +222,8 @@ export interface BigMassCloseJob { id: string; total: number; done: number; fail
 export type BigAction =
   | { type: 'move'; taskId: number; column: BigColumnKey }
   | { type: 'reassign'; taskId: number; responsibleId: string; comment?: string; deadline?: string }
-  | { type: 'comment'; taskId: number; text: string; attachments?: string[] }
+  /** addAuditors — отмеченные «@» не-участники: добавить наблюдателями до сообщения (собрание 30.11). */
+  | { type: 'comment'; taskId: number; text: string; attachments?: string[]; addAuditors?: string[] }
   /** Сообщение в чат СВЯЗАННОЙ задачи (логист, снабжение) по той же сделке — владелец 25.11: «везде возможность написать из канбана». */
   | { type: 'related_comment'; taskId: number; relatedTaskId: number; text: string }
   /** «Ответ увидел, работаем дальше» (владелец 18.11): НЕ закрывает задачу — возвращает в работу с комментарием, срок по желанию. */

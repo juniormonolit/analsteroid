@@ -2,6 +2,7 @@
 // Вкладка «Звонки» открытой карточки задачи канбана больших чеков (собрание РОПов 18.11): «просто звонки,
 // как в карточке клиента; все друг за другом, с датой; большим текстом во всю ширину; разговор — пузыри
 // чата слева/справа; "Спикер 1/2" → "Менеджер/Клиент"; кнопка отправить на транскрибацию звонков без текста».
+// 30.11 (собрание): во всю ширину 3440px читать нельзя — колонка ≤ 800px, плотные пузыри (клиент слева, менеджер справа).
 // Данные — GET /api/big-deals-kanban/task/{id}/calls: доступ как к самой задаче, заказчик — из её сделки
 // (Осипов 19.11: директор по продажам видел «Звонки видят только РОПы» — раньше шло через ИИ-анализ с правом action.ai_call_analysis).
 // Расшифровка — POST /api/big-deals-kanban/transcribe (общая очередь сервера транскрибации), готовность —
@@ -89,19 +90,19 @@ function Dialogue({ call }: { call: CallListItem }) {
     return (
       <div className="mt-1">
         <div className="mb-1 text-[12px] text-[var(--color-text-muted)]">Роли не размечены распознаванием — сплошной текст</div>
-        <div className="whitespace-pre-wrap break-words rounded-xl bg-[var(--color-bg-hover)] px-3 py-2 text-[14px] leading-relaxed sm:text-[15px]">{call.text}</div>
+        <div className="whitespace-pre-wrap break-words rounded-xl bg-[var(--color-bg-hover)] px-3 py-2 text-[14px] leading-snug">{call.text || 'Текст расшифровки пустой'}</div>
       </div>
     );
   }
   return (
-    <div className="mt-1 flex flex-col gap-1.5">
+    <div className="mt-1 flex flex-col gap-1">
       {bubbles.map((b, i) => {
         const mine = b.role === 'manager';
         const showWho = i === 0 || bubbles[i - 1].who !== b.who;
         return (
-          <div key={i} className={`flex min-w-0 flex-col ${mine ? 'items-end' : 'items-start'}`}>
-            {showWho && b.who && <span className="mb-0.5 px-1 text-[11px] text-[var(--color-text-muted)]">{b.who}</span>}
-            <div className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3 py-2 text-[14px] leading-relaxed sm:text-[15px] ${
+          <div key={i} className={`flex min-w-0 flex-col ${mine ? 'items-end' : 'items-start'} ${showWho && i > 0 ? 'mt-1' : ''}`}>
+            {showWho && b.who && <span className="px-1 text-[11px] leading-4 text-[var(--color-text-muted)]">{b.who}</span>}
+            <div className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3 py-1.5 text-[14px] leading-snug ${
               mine ? 'rounded-br-md bg-[var(--color-accent-soft,color-mix(in_srgb,var(--color-accent)_16%,transparent))]'
                 : 'rounded-bl-md bg-[var(--color-bg-hover)]'}`}>
               {b.text}
@@ -226,8 +227,9 @@ export function CallsTab({ taskId, contactId, companyId, mock }: { taskId: numbe
 
   const pendingN = job ? (state.data?.pending.length ?? job.ids.length) : 0;
 
+  // Колонка ≤ 800px (собрание 30.11, Осипов на 3440px: «очень неудобно, глазами из стороны в сторону»); на телефоне — во всю ширину.
   return (
-    <div className="flex min-w-0 flex-col gap-3">
+    <div className="flex w-full min-w-0 max-w-[800px] flex-col gap-3">
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 text-[13px] text-[var(--color-text-muted)]">
         <span>{calls.length} {plural(calls.length, 'звонок', 'звонка', 'звонков')} · с текстом {withText.length}</span>
         {withText.length > 0 && (
@@ -266,7 +268,8 @@ export function CallsTab({ taskId, contactId, companyId, mock }: { taskId: numbe
                     {c.result !== 'completed' ? ' · не дозвонились' : ` · ${dur(c.durationSec)}`}
                     {' · '}#{c.dealId}
                     {c.manager && <span className="text-[var(--color-text-muted)]"> · {c.manager}</span>}
-                    {!c.hasText && isTalk(c) && <span className="text-[var(--color-text-muted)]"> · без текста</span>}
+                    {/* Собрание 30.11: «где-то не было раскрыть» — у звонка без текста явная подпись, а не пустая строка. */}
+                    {!c.hasText && c.result === 'completed' && <span className="text-[var(--color-text-muted)]"> · {isTalk(c) ? 'нет расшифровки' : 'короткий, без расшифровки'}</span>}
                   </span>
                 </>
               );

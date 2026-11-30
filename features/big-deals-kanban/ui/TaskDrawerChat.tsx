@@ -2,13 +2,13 @@
 // Чат задачи прямо в канбане (встреча 11.11). С 25.11 — на общей ленте TaskThread (свои справа от смотрящего, служебные
 // свёрнуты, автосообщения канбана — событиями) и компактном композере ThreadComposer (владелец 25.11 + спецификация Fable):
 // шаблоны — кнопкой «Шаблоны» и одним чипом «по стадии», «Отметить» — кнопкой @. Отправка — action 'comment' от имени нажавшего.
-import { Paperclip } from 'lucide-react';
 import type { BigTaskCard } from '../engine/types';
-import type { BigChatFile, BigChatMessage } from '../engine/taskDetails';
+import type { BigChatMessage } from '../engine/taskDetails';
 import { postBigAction } from './TaskDrawerShared';
 import { TaskThread, ThreadComposer, type MentionTarget } from './TaskThread';
+import { useBigPeople } from './usePeople';
 
-export function TaskChat({ card, messages, loading, onSent, questions, rop, inject, me = null, lastSeenAt = null, mock = false, className = '', title = 'Чат задачи' }: {
+export function TaskChat({ card, messages, loading, onSent, questions, rop, inject, me = null, lastSeenAt = null, mock = false, className = '', title = 'Чат задачи', participants, canManage = false }: {
   card: BigTaskCard; messages: BigChatMessage[] | null; loading: boolean; onSent: (card?: BigTaskCard) => void;
   /** Вопросы из описания задачи — в «Шаблонах». */
   questions?: string[];
@@ -24,7 +24,12 @@ export function TaskChat({ card, messages, loading, onSent, questions, rop, inje
   className?: string;
   /** Заголовок над лентой; null — без него (вкладки задач над чатом уже подписывают, чей это чат). */
   title?: string | null;
+  /** Участники задачи (свежие из GET /task/{id}): отмеченный «@» не-участник — предложить добавить наблюдателем. */
+  participants?: string[];
+  /** РОП задачи: может добавить отмеченного наблюдателем. */
+  canManage?: boolean;
 }) {
+  const people = useBigPeople(!mock).data;
   // Кого можно отметить: ответственный по сделке первым (Осипов 24.11), исполнитель, РОП. Себя — нет.
   const mentions: MentionTarget[] = [];
   const roles: Record<string, string> = {};
@@ -43,32 +48,19 @@ export function TaskChat({ card, messages, loading, onSent, questions, rop, inje
     <section className={`flex min-h-0 min-w-0 flex-col rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] ${className}`}>
       {title && <h3 className="px-3 pt-3 text-[12px] font-semibold uppercase tracking-wide text-[var(--color-text-muted)]">{title}</h3>}
       <TaskThread messages={messages} viewerId={me} roles={roles} lastSeenAt={lastSeenAt} loading={loading}
+        fileHref={mock ? undefined : f => (f.id ? `/api/big-deals-kanban/task/${card.id}/file/${f.id}` : null)}
         className="min-h-40 flex-1 px-3 py-2" />
       <div className="border-t border-[var(--color-border)] p-2">
-        <ThreadComposer mentions={mentions} questions={questions} deal={card.deal} mock={mock} inject={inject}
-          placeholder="Сообщение менеджеру — уйдёт в чат задачи от вашего имени"
-          onSend={async (text, attachments) => {
+        <ThreadComposer mentions={mentions} people={people} participants={participants} canAddAuditor={canManage}
+          questions={questions} deal={card.deal} mock={mock} inject={inject}
+          placeholder="Сообщение менеджеру — уйдёт в чат задачи от вашего имени. @ — отметить"
+          onSend={async (text, attachments, extra) => {
             if (mock) { onSent(); return; }
-            const r = await postBigAction({ type: 'comment', taskId: card.id, text, attachments });
+            const r = await postBigAction({ type: 'comment', taskId: card.id, text, attachments, ...(extra.addAuditors.length ? { addAuditors: extra.addAuditors } : {}) });
             onSent(r.card);
             return r.warnings;
           }} />
       </div>
     </section>
-  );
-}
-
-/** Файл в ленте чата (Осипов 23.11: «не открыть файл из чата») — ссылка в Битрикс, имя вебхуку неизвестно. */
-export function ChatFileLink({ file }: { file: BigChatFile }) {
-  const label = file.name === 'файл' ? 'Файл — открыть в Битриксе' : file.name;
-  return file.url ? (
-    <a href={file.url} target="_blank" rel="noreferrer" title="Откроется в Битриксе (нужен вход в Битрикс)"
-      className="flex min-h-8 min-w-0 items-center gap-1 text-[12.5px] text-[var(--color-accent)] underline">
-      <Paperclip size={12} className="shrink-0" aria-hidden /><span className="min-w-0 truncate">{label}</span>
-    </a>
-  ) : (
-    <div className="flex min-w-0 items-center gap-1 text-[12.5px] text-[var(--color-text-secondary)]">
-      <Paperclip size={12} className="shrink-0" aria-hidden /><span className="min-w-0 truncate">{file.name}</span>
-    </div>
   );
 }
