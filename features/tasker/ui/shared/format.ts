@@ -155,3 +155,35 @@ export function statusLockReason(t: TaskerTask): string | null {
   }
   return null;
 }
+
+// ── Доска исполнителя «по дням» (собрание 30.11, п.1) ───────────────────────
+// РОП/тренер видит не статусы Битрикса, а свою работу по дням: Новые (не на сегодня/завтра) · На сегодня · На завтра ·
+// Выполнено. День задачи — по слоту (время работы), без слота — по сроку. Просроченные и прошедший слот без закрытия —
+// «На сегодня» (наверху, красным). В «Выполнено» — только закрытием с отчётом; дальше автозамер как раньше.
+export type DayColumn = 'd_new' | 'd_today' | 'd_tomorrow' | 'd_done';
+export const DAY_COLUMNS: DayColumn[] = ['d_new', 'd_today', 'd_tomorrow', 'd_done'];
+export const DAY_COLUMN_LABELS: Record<DayColumn, string> = {
+  d_new: 'Новые', d_today: 'На сегодня', d_tomorrow: 'На завтра', d_done: 'Выполнено',
+};
+export const DAY_COLOR: Record<DayColumn, string> = {
+  d_new: '#4a86e8', d_today: '#ff9900', d_tomorrow: '#45818e', d_done: '#6aa84f',
+};
+
+/** День работы по задаче (МСК): слот, без слота — срок. */
+export const workDay = (t: TaskerTask) => mskDay(t.slotStart ?? t.deadline);
+
+export function dayColumn(t: TaskerTask, today = todayMsk(), now = Date.now()): DayColumn {
+  if (!isOpen(t)) return 'd_done';
+  if (isOverdue(t, now)) return 'd_today';
+  const d = workDay(t);
+  if (d <= today) return 'd_today';
+  if (d === addDays(today, 1)) return 'd_tomorrow';
+  return 'd_new';
+}
+
+/** Порядок внутри дневной колонки: просроченные и «без отчёта» — наверх, дальше по времени работы. */
+export function dayOrder(a: TaskerTask, b: TaskerTask): number {
+  const ka = isOverdue(a) || a.noReport ? 0 : 1, kb = isOverdue(b) || b.noReport ? 0 : 1;
+  if (ka !== kb) return ka - kb;
+  return (a.slotStart ?? a.deadline).localeCompare(b.slotStart ?? b.deadline);
+}

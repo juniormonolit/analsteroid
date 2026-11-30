@@ -13,7 +13,12 @@ import { invalidateLive } from './live';
 import { hardConflictMessage } from './availability';
 
 const PATCHABLE: TaskerPatchableStatus[] = ['new', 'in_progress', 'done'];
-export const MIN_DONE_NOTE = 10;
+/** Порог по умолчанию; действующий — tasker_settings 'done_note' (loadSettings().doneNoteMin, собрание 30.11 п.2). */
+export const MIN_DONE_NOTE = 200;
+
+function noteTooShort(len: number, min: number): string {
+  return `Отчёт слишком короткий: ${len} из ${min} символов. Опишите, что сделали с менеджером: какие сделки разобрали, что нашли, что поручили`;
+}
 
 /** Видит задачу (и может к ней обращаться): срез, постановщик, исполнитель, РОП, директор, наблюдатель, сам менеджер. */
 export function canTouchTask(session: SessionUser, scope: SessionScope, row: TaskRow): boolean {
@@ -45,7 +50,8 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
     if (!row.bitrix_task_id) throw new TaskerError('Задача ещё не создана в Битриксе — статус поменять нельзя', 'bitrix', 409);
     if (b.status === 'done') {
       const note = typeof b.doneNote === 'string' ? b.doneNote.trim().slice(0, 4000) : '';
-      if (note.length < MIN_DONE_NOTE) throw new TaskerError('Опишите, что сделано: например, «обработано 14 сделок, проверены брони…»');
+      const min = (await loadSettings()).doneNoteMin;
+      if (note.length < min) throw new TaskerError(noteTooShort(note.length, min));
       params.push(note); sets.push(`done_note = $${params.length}`);
       sets.push('done_at = now()');
       params.push(who); sets.push(`done_by = $${params.length}`);
@@ -56,6 +62,18 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
       ops.push({ op: 'comment', text: `[COLOR=#999999]Завершение отменено (${who}) — задача снова в работе.[/COLOR]` });
     }
     ops.push({ op: 'status', target: b.status, asBitrixId: me });
+  } else if (typeof b.doneNote === 'string') {
+    // Закрыли прямо в Битриксе без отчёта (собрание 30.11 п.2) — отчёт дописывается в Задачнике, задача остаётся закрытой.
+    if (!mayChange) throw new TaskerError('Отчёт пишет исполнитель (РОП или тренер) или постановщик', 'forbidden', 403);
+    if (!isClosed(row)) throw new TaskerError('Отчёт пишется при завершении задачи — кнопкой «Завершить»');
+    if (row.done_note) throw new TaskerError('Отчёт по задаче уже есть', 'bad_request', 409);
+    const note = b.doneNote.trim().slice(0, 4000);
+    const min = (await loadSettings()).doneNoteMin;
+    if (note.length < min) throw new TaskerError(noteTooShort(note.length, min));
+    params.push(note); sets.push(`done_note = $${params.length}`);
+    sets.push('done_at = now()');
+    params.push(who); sets.push(`done_by = $${params.length}`);
+    if (row.bitrix_task_id) ops.push({ op: 'comment', text: `[B]Что сделано[/B] (${who}, отчёт дописан после закрытия):\n${note}` });
   }
 
   const fields: Record<string, unknown> = {};

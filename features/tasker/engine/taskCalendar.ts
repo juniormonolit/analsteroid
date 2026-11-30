@@ -4,12 +4,14 @@
 // Вызывается из outbox (op 'task_calendar'); при ошибке бросает — очередь повторит. Идемпотентность — как у сессий:
 // FOR UPDATE строки, add без автоповтора, перед созданием ищем событие прошлой попытки по маркеру.
 // Автор события в Битриксе — владелец вебхука (2098); организатор (host) — исполнитель.
+// Режим «каждому в календарь» (собрание 30.11 п.5) — простые события исполнителю и менеджеру (personalCalendar.ts).
 import { systemDb } from '@/lib/db/clients';
 import { bx } from '@/lib/bitrix/notify';
 import { taskWebhook, writeOnce } from '@/features/repeat-kanban/engine/createDeal';
 import { TASKER_KIND_LABELS, type TaskerTaskKind } from '../types';
 import { appBaseUrl, bitrixTaskUrl, loadMetricDefs, loadSettings } from './config';
 import { findCreatedEvent, isNotFound, mskStamp, sectionFor } from './calendar';
+import { dropCopies, personalMode, syncPersonalCalendar } from './personalCalendar';
 
 const TZ = 'Europe/Moscow';
 export const taskMarker = (taskId: number) => `Задачник · задача #${taskId}`;
@@ -39,11 +41,18 @@ export async function syncTaskCalendar(taskId: number): Promise<{ eventId: numbe
     const want = !!t.slot_start && !t.session_id && !t.cancelled_at && !!owner;
     let calId = t.calendar_event_id ? Number(t.calendar_event_id) : null;
 
-    // Слот сняли / задача ушла в сессию / сменился исполнитель — старое событие убрать.
-    if (calId && (!want || (t.calendar_owner_id && t.calendar_owner_id !== owner))) {
+    const personal = await personalMode();
+    // Слот сняли / задача ушла в сессию / сменился исполнитель — старое событие убрать (копии участникам — тоже).
+    if (personal && !want) {
+      await syncPersonalCalendar({ entity: 'task', entityId: taskId, host: owner, owners: [], fields: {}, marker: taskMarker(taskId), slot: new Date(),
+        legacy: calId ? { id: calId, owner: t.calendar_owner_id } : null });
+      calId = null;
+    }
+    if (!personal && calId && (!want || (t.calendar_owner_id && t.calendar_owner_id !== owner))) {
       await dropEvent(calId, t.calendar_owner_id);
       calId = null;
     }
+    if (!personal && !want) await dropCopies('task', taskId, null);
     if (!want) {
       await client.query(`UPDATE tasker_tasks SET calendar_event_id = NULL, calendar_owner_id = NULL WHERE id = $1`, [taskId]);
       await client.query('COMMIT');
@@ -63,10 +72,18 @@ export async function syncTaskCalendar(taskId: number): Promise<{ eventId: numbe
       `Задачник в Монолитике: ${appBaseUrl()}/tasker?task=${taskId}`,
       marker,
     ].filter(Boolean).join('\n\n');
+    const fields = {
+      name: `${kind}${label} — ${who}`, description,
+      from: mskStamp(start), to: mskStamp(end), timezone_from: TZ, timezone_to: TZ,
+    };
+    if (personal) {
+      // Каждому в календарь без приглашения (собрание 30.11 п.5): исполнителю и менеджеру — по простому событию.
+      calId = await syncPersonalCalendar({ entity: 'task', entityId: taskId, host: owner, owners: [owner!, t.manager_bitrix_id], fields, marker, slot: start,
+        legacy: calId ? { id: calId, owner: t.calendar_owner_id } : null });
+    } else {
     const attendees = [...new Set([owner!, t.manager_bitrix_id])].map(Number).filter(n => Number.isInteger(n) && n > 0);
     const common = {
-      type: 'user', ownerId: Number(owner), name: `${kind}${label} — ${who}`, description,
-      from: mskStamp(start), to: mskStamp(end), timezone_from: TZ, timezone_to: TZ,
+      type: 'user', ownerId: Number(owner), ...fields,
       is_meeting: 'Y', host: Number(owner), attendees,
       meeting: { notify: true, reinvite: false, allow_invite: false, hide_guests: false },
       private_event: 'N',
@@ -84,6 +101,8 @@ export async function syncTaskCalendar(taskId: number): Promise<{ eventId: numbe
       const id = Number(await writeOnce<number>(taskWebhook(), 'calendar.event.add', { ...common, section: await sectionFor(owner!) }));
       if (!Number.isInteger(id) || id <= 0) throw new Error('Битрикс не вернул id события календаря');
       calId = id;
+    }
+    await dropCopies('task', taskId, calId);
     }
     await client.query(`UPDATE tasker_tasks SET calendar_event_id = $2, calendar_owner_id = $3 WHERE id = $1`, [taskId, calId, owner]);
     await client.query('COMMIT');

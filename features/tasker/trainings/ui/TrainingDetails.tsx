@@ -81,6 +81,12 @@ export function TrainingDetails({
   return (
     <div className="flex min-w-0 flex-col gap-4 text-sm">
       {cancelled && <p className="rounded-lg border border-[var(--color-negative)] px-3 py-2 text-[var(--color-negative)]">Обучение отменено</p>}
+      {canManage && ended && !cancelled && event.effect.unmarked > 0 && (
+        <p className="rounded-lg border border-[var(--color-warning)]/50 bg-[var(--color-warning)]/10 px-3 py-2 text-[13px] text-[var(--color-text)]">
+          Отметьте участников: у {event.effect.unmarked} не стоит «был / не был». Ниже по каждому — отметка и комментарий: как прошло, что на доработку.
+          РОП и директор видят это в карточке задачи менеджера.
+        </p>
+      )}
 
       <div className="flex min-w-0 flex-col gap-1.5">
         <h2 className={`text-base font-semibold ${cancelled ? 'line-through opacity-70' : ''}`}>{event.title}</h2>

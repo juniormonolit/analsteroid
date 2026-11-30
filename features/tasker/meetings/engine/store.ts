@@ -118,7 +118,8 @@ async function mapMeeting(r: MeetingRow, participants: TaskerPerson[], canEdit: 
 }
 
 export async function listMeetings(
-  session: SessionUser, scope: SessionScope, opts: { from?: string | null; to?: string | null; includeCancelled?: boolean; managerId?: number | null } = {},
+  session: SessionUser, scope: SessionScope,
+  opts: { from?: string | null; to?: string | null; includeCancelled?: boolean; managerId?: number | null; ropId?: number | null } = {},
 ): Promise<{ meetings: TaskerMeeting[]; occurrences: TaskerMeetingOccurrence[] }> {
   const r = await systemDb().query<MeetingRow>(
     `${MEETING_SELECT} WHERE ($1 OR m.cancelled_at IS NULL) ORDER BY m.start_time, m.id LIMIT 500`, [!!opts.includeCancelled]);
@@ -128,6 +129,8 @@ export async function listMeetings(
     const participants = await participantsOf(row, memo);
     if (!canSeeMeeting(session, scope, row, participants)) continue;
     if (opts.managerId && String(opts.managerId) !== row.organizer_bitrix_id && !participants.some(p => p.id === opts.managerId)) continue;
+    // Фильтр РОПа (собрание 30.11 п.7): его собрания — где он организатор или участник.
+    if (opts.ropId && String(opts.ropId) !== row.organizer_bitrix_id && !participants.some(p => p.id === opts.ropId)) continue;
     visible.push({ row, participants });
   }
   const meetings = await Promise.all(visible.map(v => mapMeeting(v.row, v.participants, canEditMeeting(session, scope, v.row))));

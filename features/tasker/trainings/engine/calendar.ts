@@ -2,6 +2,8 @@
 // Событие обучения = calendar.event.add в календаре тренера (type=user, ownerId=тренер, раздел — из
 // calendar.section.get, is_meeting=Y); записанные менеджеры — участники (calendar.event.update при записи/отписке);
 // отмена — calendar.event.delete. id события в Битриксе — tasker_training_events.calendar_event_id.
+// Режим «каждому в календарь» (собрание 30.11 п.5) — простые события тренеру и каждому записанному (engine/personalCalendar.ts):
+// нет кнопки «Отказаться». Маркер «Задачник · занятие #ID» в описании — поиск события прошлой попытки.
 //
 // Ошибка календаря НЕ ломает событие в Монолитике: calendar_sync_state='failed' + текст ошибки; повтор — кнопкой
 // тренера (POST /api/tasker/trainings/:id/sync) и лениво при чтении расписания (retryStaleCalendarSyncs).
@@ -72,6 +74,30 @@ export async function syncTrainingCalendar(eventId: number): Promise<CalendarSyn
       if (!webhook()) throw new Error('Не задан BITRIX_WEBHOOK_URL');
       const owner = e.trainer_bitrix_user_id;
 
+      const { personalMode, syncPersonalCalendar, dropCopies } = await import('../../engine/personalCalendar');
+      const personal = await personalMode();
+      const marker = `Задачник · занятие #${eventId}`;
+      const end = new Date(e.start_at.getTime() + e.duration_min * 60_000);
+      const description = [
+        e.description.trim(),
+        e.place ? `Место: ${e.place}` : '',
+        `Расписание обучений в Монолитике: ${APP()}/tasker/trainings`,
+        marker,
+      ].filter(Boolean).join('\n\n');
+      const fields = {
+        name: `Обучение: ${e.title}`, description, location: e.place ?? '',
+        from: mskStamp(e.start_at), to: mskStamp(end), timezone_from: TZ, timezone_to: TZ,
+      };
+
+      if (personal) {
+        // Каждому в календарь без приглашения (собрание 30.11 п.5): тренеру и каждому записанному — нет «Отказаться».
+        if (!e.cancelled_at && !owner) throw new Error('У обучения не указан тренер — некуда ставить событие в календарь');
+        calId = await syncPersonalCalendar({
+          entity: 'training', entityId: eventId, host: owner, owners: e.cancelled_at || !owner ? [] : [owner, ...managers],
+          fields, marker, slot: e.start_at, legacy: calId ? { id: calId, owner: calOwner } : null,
+        });
+        calOwner = calId ? owner : null;
+      } else {
       // Старое событие убрать: отмена, тренера сняли или сменили (событие живёт в календаре владельца).
       if (calId && (e.cancelled_at || !owner || calOwner !== owner)) {
         try {
@@ -85,23 +111,11 @@ export async function syncTrainingCalendar(eventId: number): Promise<CalendarSyn
 
       if (!e.cancelled_at) {
         if (!owner) throw new Error('У обучения не указан тренер — некуда ставить событие в календарь');
-        const end = new Date(e.start_at.getTime() + e.duration_min * 60_000);
         const attendees = [...new Set([owner, ...managers])].map(Number).filter(n => Number.isFinite(n) && n > 0);
-        const description = [
-          e.description.trim(),
-          e.place ? `Место: ${e.place}` : '',
-          `Расписание обучений в Монолитике: ${APP()}/tasker/trainings`,
-        ].filter(Boolean).join('\n\n');
         const common = {
           type: 'user',
           ownerId: Number(owner),
-          name: `Обучение: ${e.title}`,
-          description,
-          location: e.place ?? '',
-          from: mskStamp(e.start_at),
-          to: mskStamp(end),
-          timezone_from: TZ,
-          timezone_to: TZ,
+          ...fields,
           is_meeting: 'Y',
           host: Number(owner),
           attendees,
@@ -124,6 +138,8 @@ export async function syncTrainingCalendar(eventId: number): Promise<CalendarSyn
           calId = id;
           calOwner = owner;
         }
+      }
+      await dropCopies('training', eventId, calId);
       }
       state = 'synced';
     } catch (err) {

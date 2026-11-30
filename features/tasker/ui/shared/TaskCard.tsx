@@ -40,9 +40,9 @@ export function TaskCard({ task: t, onOpen, draggable, dragging, onDragStart, on
       onDragEnd={() => onDragEnd?.()}
       data-task-id={t.id}
       title={`№ ${t.id} · ${t.title}`}
-      className={`relative flex w-full min-w-0 shrink-0 flex-col gap-1 overflow-hidden rounded-lg border bg-[var(--color-bg)] p-2.5 pl-3 text-left text-xs shadow-sm outline-none transition hover:border-[var(--color-border-strong)] hover:shadow focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] active:scale-[0.99] ${overdue ? 'border-[var(--color-negative)]/50' : 'border-[var(--color-border)]'} ${dragging ? 'opacity-40' : ''} ${draggable ? 'cursor-grab' : 'cursor-pointer'}`}
+      className={`relative flex w-full min-w-0 shrink-0 flex-col gap-1 overflow-hidden rounded-lg border bg-[var(--color-bg)] p-2.5 pl-3 text-left text-xs shadow-sm outline-none transition hover:border-[var(--color-border-strong)] hover:shadow focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] active:scale-[0.99] ${overdue || t.noReport ? 'border-[var(--color-negative)]/50' : 'border-[var(--color-border)]'} ${dragging ? 'opacity-40' : ''} ${draggable ? 'cursor-grab' : 'cursor-pointer'}`}
     >
-      {overdue && <span aria-hidden className="absolute inset-y-0 left-0 w-[3px] bg-[var(--color-negative)]" />}
+      {(overdue || t.noReport) && <span aria-hidden className="absolute inset-y-0 left-0 w-[3px] bg-[var(--color-negative)]" />}
       {/* 1. Менеджер — ключевой идентификатор: целиком, с переносом, без многоточия (правка владельца 24.11). */}
       <div className="flex min-w-0 items-start justify-between gap-2">
         {/* Узкая колонка (неделя): русские переносы с дефисом вместо разрыва посреди слова. */}
@@ -78,6 +78,11 @@ export function TaskCard({ task: t, onOpen, draggable, dragging, onDragStart, on
           <span aria-hidden className="text-[var(--color-text-muted)]">→</span>
           <span><span className="text-[var(--color-text-muted)]">цель</span> <b className="font-semibold">{fmtValue(t.target, t.format)}</b></span>
           {now && <span className={tone(now.value)}>· {now.label} {fmtValue(now.value, t.format)}</span>}
+        </div>
+      )}
+      {t.noReport && (
+        <div className="flex min-w-0 items-center gap-1 rounded bg-[var(--color-negative-soft)] px-1.5 py-1 font-medium text-[var(--color-negative)]" title="Закрыта без отчёта «Что сделано» — откройте карточку и допишите">
+          <AlertTriangle size={12} className="shrink-0" aria-hidden />закрыта без отчёта
         </div>
       )}
       {doneNote && !compact && (

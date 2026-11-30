@@ -4,7 +4,7 @@
 // Встречи видны и в «Неделе»/«Сегодня» Задачника (MeetingBlock). Открытая серия — в URL (?meeting=).
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, CalendarCheck, MapPin, Plus, Repeat, RotateCcw, Users } from 'lucide-react';
+import { AlertTriangle, CalendarCheck, MapPin, Pencil, Plus, Repeat, RotateCcw, Users, XCircle } from 'lucide-react';
 import { Drawer } from '@/components/ui/Drawer';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { stringParam, useUrlState } from '@/lib/hooks/useUrlState';
@@ -68,6 +68,17 @@ function MeetingDetails({ m, busy, onEdit, onCancelSeries, onToggle, onResync }:
         <span className="text-[var(--color-text-secondary)] first-letter:uppercase">{m.recurrenceLabel} · {m.durationMin} мин</span>
         <CalendarBadge m={m} />
       </div>
+      {/* Собрание 30.11 п.6: «не нашли, где отменить» — действия с серией первыми, крупно. */}
+      {m.canEdit && !m.cancelledAt && (
+        <div className="flex min-w-0 flex-col gap-1.5 rounded-lg bg-[var(--color-bg-surface)] p-3">
+          <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
+            <button type="button" onClick={onEdit} disabled={busy} className={`${BTN} font-medium`}><Pencil size={15} aria-hidden /> Изменить серию</button>
+            <button type="button" onClick={onCancelSeries} disabled={busy}
+              className={`${BTN} border-[var(--color-negative)]/60 font-medium text-[var(--color-negative)] hover:bg-[var(--color-negative)]/10`}><XCircle size={15} aria-hidden /> Отменить серию</button>
+          </div>
+          <span className="text-[11px] text-[var(--color-text-muted)]">Пропустить одну встречу — «Отменить» у даты в «Ближайших встречах» ниже.</span>
+        </div>
+      )}
       {m.calendar.state === 'failed' && !m.cancelledAt && (
         <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg bg-[var(--color-negative)]/10 p-3 text-[var(--color-negative)]">
           <span className="min-w-0 break-words">Календарь Битрикса: {m.calendar.error ?? 'ошибка'}. Повторим автоматически.</span>
@@ -119,12 +130,6 @@ function MeetingDetails({ m, busy, onEdit, onCancelSeries, onToggle, onResync }:
             Отмена одной встречи — только в Монолитике: Битрикс через REST не даёт исключить дату из серии, в календаре участников она останется.
           </p>
         </section>
-      )}
-      {m.canEdit && !m.cancelledAt && (
-        <div className="flex min-w-0 flex-wrap gap-2">
-          <button type="button" onClick={onEdit} disabled={busy} className={BTN}>Изменить серию</button>
-          <button type="button" onClick={onCancelSeries} disabled={busy} className={`${BTN} text-[var(--color-negative)]`}>Отменить серию</button>
-        </div>
       )}
       {m.createdBy && <div className="text-xs text-[var(--color-text-muted)]">Создал: {m.createdBy}</div>}
     </div>
@@ -196,7 +201,7 @@ export function MeetingsPage({ canAssign }: { canAssign: boolean }) {
           // Пояснение «что такое собрание» — здесь, в пустом состоянии, а не абзацем над списком (аудит 23.11, п.42).
           <div className="flex min-w-0 flex-col items-center gap-3 rounded-xl border border-dashed border-[var(--color-border)] px-4 py-8 text-center text-sm text-[var(--color-text-muted)]">
             <p className="font-medium text-[var(--color-text)]">{canAssign ? 'Собраний пока нет' : 'Собраний с вашим участием пока нет'}</p>
-            <p className="max-w-xl">Регулярные планёрки и разборы: серия встаёт одним повторяющимся событием в календарь организатора в Битриксе, встречи видны в «Неделе» и «Сегодня».</p>
+            <p className="max-w-xl">Регулярные планёрки и разборы: серия встаёт повторяющимся событием в календарь Битрикса организатору и участникам, встречи видны в «Неделе» и «Сегодня».</p>
             {canAssign && (
               <button type="button" onClick={() => { setErr(null); setOpenParam(''); setCreating(true); }}
                 className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 font-medium text-[var(--color-accent)] hover:bg-[var(--color-bg-hover)]">

@@ -243,6 +243,11 @@ export interface TaskerTask {
   doneNote: string | null;
   doneAt: string | null;
   doneBy: string | null;
+  /** Закрыта (в т.ч. прямо в Битриксе) без отчёта «Что сделано» — красная пометка, отчёт можно дописать
+   *  (собрание 30.11 п.2; возвращать ли такие в работу — решение владельца, пока только пометка). */
+  noReport?: boolean;
+  /** Текущий пользователь может дописать отчёт к noReport-задаче (исполнитель / постановщик / РОП / директор). */
+  canReport?: boolean;
   /** «Сейчас» для карточки — из прогретого кэша (фоновая задача, warm.ts); нет — карточка считает сама
    *  (POST /api/tasker/snapshot с withOwnAvg:false). Период — с дня постановки по сегодня (МСК). */
   current?: TaskerCurrent | null;
@@ -426,7 +431,8 @@ export interface TaskerDealPreviewResponse {
 /** PATCH /api/tasker/tasks/:id */
 export interface TaskerPatchRequest {
   status?: TaskerPatchableStatus;
-  /** Обязателен при status='done': «Что сделано» → комментарий в задачу Битрикса + tasker_tasks.done_note. */
+  /** Обязателен при status='done': «Что сделано» → комментарий в задачу Битрикса + tasker_tasks.done_note.
+   *  Без status — дописать отчёт к задаче, закрытой без него (noReport). Минимум — doneNoteMin из /metrics. */
   doneNote?: string;
   slot?: { start: string } | null;
   deadline?: string;
@@ -457,6 +463,8 @@ export interface TaskerMetricsResponse {
   bitrixConfigured: boolean;
   /** Тренер для задач «Теория» (tasker_settings.trainer, по умолчанию Будковский 2054). */
   trainer?: TaskerPerson | null;
+  /** Минимум символов отчёта при закрытии задачи (tasker_settings 'done_note', по умолчанию 200). */
+  doneNoteMin?: number;
 }
 
 /** GET /api/tasker/templates?metricId */
@@ -665,6 +673,14 @@ export interface TaskerOccurrenceRequest {
   date: string;
   cancelled: boolean;
 }
+
+/** POST /api/tasker/meetings/preview — состав до сохранения (собрание 30.11 п.6). */
+export interface TaskerMeetingPreviewResponse {
+  participants: TaskerPerson[];
+}
+
+/** Больше стольких участников — форма собрания переспрашивает «точно весь департамент?». */
+export const MEETING_CONFIRM_OVER = 20;
 
 /** GET /api/tasker/meetings/options — справочники формы. */
 export interface TaskerMeetingOptionsResponse {
