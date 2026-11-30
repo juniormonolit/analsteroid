@@ -17,6 +17,9 @@ import { createEvent, enroll, getEvent, publicMetrics, TrainingError, type Train
 import { closureMessage, closuresBetween, findClosure } from './closures';
 import { defaultTrainerId, groupMaxFor, groupSettings, loadSlots } from './slots';
 import { theoryTaskWhere } from './theory';
+import { drainTask, enqueue } from '../../engine/bitrix';
+import { loadSettings } from '../../engine/config';
+import { invalidateLive } from '../../engine/live';
 
 const seesAll = (a: TrainingActor) => a.canManage || a.scope.kind === 'all';
 
@@ -212,4 +215,32 @@ export async function assemble(actor: TrainingActor, raw: unknown): Promise<Trai
     await systemDb().query('UPDATE tasker_tasks SET training_event_id = $1, updated_at = now() WHERE id = ANY($2::bigint[])', [event.id, linked]);
   }
   return { event: await getEvent(actor, event.id), failed };
+}
+
+// ── «Убрать из очереди» (Будковский 30.11: «вот это как можно отменить?») ──────────────────────────────
+/** Тренер снимает задачу «Теория» из очереди: задача отменяется в Монолитике (cancelled_at — без замера),
+ *  в Битриксе — комментарий с причиной (видят постановщик и наблюдатели) и закрытие от имени тренера. */
+export async function removeFromQueue(actor: TrainingActor, raw: unknown): Promise<{ ok: true; warning: string | null }> {
+  if (!actor.canManage) throw new TrainingError('Убирать из очереди может тренер', 403);
+  const b = (raw ?? {}) as Record<string, unknown>;
+  const taskId = Number(b.taskId);
+  const reason = String(b.reason ?? '').trim().slice(0, 2000);
+  if (!Number.isInteger(taskId) || taskId <= 0) throw new TrainingError('Не указана задача');
+  if (!reason) throw new TrainingError('Напишите причину — её увидит РОП в задаче');
+  const items = await loadQueue(actor, { taskIds: [taskId] });
+  const it = items?.[0];
+  if (!it) throw new TrainingError('Задачи уже нет в очереди — обновите список', 409);
+  if (it.event) throw new TrainingError('Менеджер уже записан на занятие — снимите его в карточке занятия', 409);
+  const r = await systemDb().query(
+    `UPDATE tasker_tasks SET cancelled_at = now(), done_note = $2, updated_at = now() WHERE id = $1 AND cancelled_at IS NULL`,
+    [taskId, `Снята тренером из очереди: ${reason}`]);
+  if (!r.rowCount) throw new TrainingError('Задача уже снята', 409);
+  const trainer = await defaultTrainerId();
+  await enqueue(taskId, [
+    { op: 'comment', text: `[B]Тренер убрал задачу из очереди обучений[/B]\nПричина: ${reason}` },
+    { op: 'status', target: 'done', asBitrixId: trainer },
+  ]);
+  const res = await drainTask(taskId, { force: true }).catch(e => ({ done: 0, error: e instanceof Error ? e.message : String(e) }));
+  invalidateLive((await loadSettings()).groupId);
+  return { ok: true, warning: res.error ? `В Монолитике снята, Битрикс пока не принял (${res.error}) — повторим автоматически` : null };
 }

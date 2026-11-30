@@ -117,9 +117,10 @@ export async function managerHistory(actor: TrainingActor, managerId: string): P
     db.query<{
       event_id: string; enrolled_by_name: string | null; goal_metric_ids: string[]; goal_note: string | null;
       tasker_task_id: string | null; attended: boolean | null; task_metric_id: string | null; task_snapshot: Snapshot | null;
+      trainer_feedback: string | null;
     }>(
       `SELECT x.event_id, u.display_name AS enrolled_by_name, x.goal_metric_ids, x.goal_note, x.tasker_task_id, x.attended,
-              x.task_metric_id, x.task_snapshot
+              x.task_metric_id, x.task_snapshot, x.trainer_feedback
          FROM tasker_training_enrollments x LEFT JOIN users u ON u.id = x.enrolled_by
         WHERE x.manager_bitrix_user_id = $1`, [managerId]),
     db.query<{ event_id: string; action: TrainingLogEntry['action']; created_at: Date; actor_name: string | null; details: Record<string, unknown> }>(
@@ -156,6 +157,8 @@ export async function managerHistory(actor: TrainingActor, managerId: string): P
       goalNote: x?.goal_note ?? ((lastEnroll?.details?.goalNote as string | undefined) ?? null),
       taskerTaskId: x?.tasker_task_id ? Number(x.tasker_task_id) : null,
       attended: x?.attended ?? null,
+      // Обратная связь тренера — для руководителей; сам менеджер её здесь не видит.
+      feedback: String(actor.session.bitrixUserId ?? '') === String(managerId) ? null : x?.trainer_feedback ?? null,
       results: res,
       outcome: x?.attended ? outcomeIfComplete(need, res) : null,
       log: log.rows.filter(l => l.event_id === e.id).map(l => ({

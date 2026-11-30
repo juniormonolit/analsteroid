@@ -1,13 +1,14 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarCheck, Sparkles, UserRound, Users } from 'lucide-react';
+import { CalendarCheck, Sparkles, UserRound, Users, X } from 'lucide-react';
+import { Modal } from '@/components/ui/Modal';
 import { Drawer } from '@/components/ui/Drawer';
 import type { TaskerMetric } from '../../types';
 import type {
   TrainingGroupSettings, TrainingQueueGroup, TrainingQueueItem, TrainingQueueResponse, TrainingSuggestion,
 } from '../types';
-import { QUEUE_KEY, SLOTS_KEY, TRAININGS_KEY, assembleTraining, getJson, suggestSlots } from './api';
+import { QUEUE_KEY, SLOTS_KEY, TRAININGS_KEY, assembleTraining, getJson, removeFromQueue, suggestSlots } from './api';
 import { ddmm, fmtMetric, isoWeekday, mskDateKey, mskTime, mskToIso, WEEKDAYS_SHORT } from './format';
 
 const INPUT = 'min-h-11 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 text-base sm:text-sm outline-none focus:border-[var(--color-accent)]';
@@ -25,6 +26,7 @@ const slotText = (s: { startsAt: string; durationMin: number }) => {
 export function TrainerQueue({ onOpenEvent }: { onOpenEvent: (id: number) => void }) {
   const q = useQuery({ queryKey: QUEUE_KEY, queryFn: () => getJson<TrainingQueueResponse>('/api/tasker/trainings/queue') });
   const [assembling, setAssembling] = useState<{ group: TrainingQueueGroup; items: TrainingQueueItem[]; suggestion: TrainingSuggestion | null } | null>(null);
+  const [removing, setRemoving] = useState<TrainingQueueItem | null>(null);
 
   if (q.isLoading) return <p className="text-sm text-[var(--color-text-muted)]">Загружаю очередь…</p>;
   if (q.isError) return <p className="text-sm text-[var(--color-negative)]">{(q.error as Error).message}</p>;
@@ -44,7 +46,8 @@ export function TrainerQueue({ onOpenEvent }: { onOpenEvent: (id: number) => voi
         </p>
         {data.groups.map(g => (
           <QueueGroup key={g.metricId} g={g} metric={metrics.get(g.metricId)} settings={data.group} canManage={data.canManage}
-            onOpenEvent={onOpenEvent} onAssemble={(items, suggestion) => setAssembling({ group: g, items, suggestion })} />
+            onOpenEvent={onOpenEvent} onAssemble={(items, suggestion) => setAssembling({ group: g, items, suggestion })}
+            onRemove={setRemoving} />
         ))}
         </>
       )}
@@ -54,7 +57,44 @@ export function TrainerQueue({ onOpenEvent }: { onOpenEvent: (id: number) => voi
             onDone={id => { setAssembling(null); onOpenEvent(id); }} onCancel={() => setAssembling(null)} />
         )}
       </Drawer>
+      <Modal open={removing !== null} onOpenChange={o => { if (!o) setRemoving(null); }} title="Убрать из очереди">
+        {removing && <RemoveForm key={removing.taskId} item={removing} onDone={() => setRemoving(null)} />}
+      </Modal>
     </section>
+  );
+}
+
+/** Причина обязательна: уходит комментарием в задачу Битрикса — РОП увидит, почему сняли. */
+function RemoveForm({ item, onDone }: { item: TrainingQueueItem; onDone: () => void }) {
+  const qc = useQueryClient();
+  const [reason, setReason] = useState('');
+  const [err, setErr] = useState<string | null>(null);
+  const mut = useMutation({
+    mutationFn: () => removeFromQueue(item.taskId, reason.trim()),
+    onSuccess: r => {
+      qc.invalidateQueries({ queryKey: QUEUE_KEY });
+      qc.invalidateQueries({ queryKey: ['tasker'] });
+      if (r.warning) setErr(r.warning); else onDone();
+    },
+    onError: e => setErr(e instanceof Error ? e.message : 'Не получилось'),
+  });
+  return (
+    <form onSubmit={e => { e.preventDefault(); if (!reason.trim()) return setErr('Напишите причину'); mut.mutate(); }}
+      className="flex min-w-0 flex-col gap-3 text-sm">
+      <p className="text-[var(--color-text-secondary)]">
+        Задача «Теория» на <b>{item.manager.name}</b> будет снята{item.creatorName ? `, ${item.creatorName} увидит причину в задаче Битрикса` : ' — причина уйдёт комментарием в задачу Битрикса'}.
+      </p>
+      <textarea value={reason} onChange={e => setReason(e.target.value)} rows={3} maxLength={2000} autoFocus
+        aria-label="Причина" placeholder="Например: уже прошёл это обучение / дубль задачи / сначала практика с РОПом"
+        className="min-h-11 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-base outline-none focus:border-[var(--color-accent)] sm:text-sm" />
+      {err && <p className="text-[13px] text-[var(--color-negative)]">{err}</p>}
+      <div className="flex flex-wrap justify-end gap-2">
+        <button type="button" onClick={onDone} className="min-h-11 rounded-lg border border-[var(--color-border)] px-4 hover:bg-[var(--color-bg-hover)]">Отмена</button>
+        <button type="submit" disabled={mut.isPending} className="min-h-11 rounded-lg bg-[var(--color-negative)] px-4 font-medium text-white disabled:opacity-60">
+          {mut.isPending ? 'Убираю…' : 'Убрать из очереди'}
+        </button>
+      </div>
+    </form>
   );
 }
 
@@ -70,9 +110,10 @@ function Empty({ title, text }: { title?: string; text: string }) {
 /** Сколько дней ждёт задача (с постановки). */
 const waitDays = (iso: string) => Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000));
 
-function QueueGroup({ g, metric, settings, canManage, onAssemble, onOpenEvent }: {
+function QueueGroup({ g, metric, settings, canManage, onAssemble, onOpenEvent, onRemove }: {
   g: TrainingQueueGroup; metric: TaskerMetric | undefined; settings: TrainingGroupSettings; canManage: boolean;
   onAssemble: (items: TrainingQueueItem[], suggestion: TrainingSuggestion | null) => void; onOpenEvent: (id: number) => void;
+  onRemove: (item: TrainingQueueItem) => void;
 }) {
   // Дольше ждущие — первыми.
   // Своё время от РОПа (ownSlot) — занятие один на один: не ждёт группу, не отмечается в «Собрать занятие».
@@ -140,6 +181,12 @@ function QueueGroup({ g, metric, settings, canManage, onAssemble, onOpenEvent }:
                 <span>поставил {i.creatorName ?? i.ropName ?? '—'} {ddmm(mskDateKey(i.createdAt))}</span>
               </span>
             </div>
+            {canManage && (
+              <button type="button" onClick={() => onRemove(i)} aria-label={`Убрать из очереди: ${i.manager.name}`} title="Убрать из очереди"
+                className="tap-target flex min-h-9 min-w-9 shrink-0 items-center justify-center rounded-lg text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-negative)]">
+                <X size={16} />
+              </button>
+            )}
           </li>
         ))}
         {solo.map(i => (

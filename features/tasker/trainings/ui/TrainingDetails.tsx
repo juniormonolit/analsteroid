@@ -28,6 +28,7 @@ export function TrainingDetails({
   onCancelEvent,
   onResync,
   onAttendance,
+  onFeedback,
   metrics,
   onApprove,
   onRepeat,
@@ -39,6 +40,8 @@ export function TrainingDetails({
   error: string | null;
   onEnroll: (managerId: number, goalMetricIds: string[], goalNote: string) => void;
   onAttendance: (managerId: number, attended: boolean | null) => void;
+  /** Комментарий тренера по менеджеру ('' — удалить). */
+  onFeedback?: (managerId: number, text: string) => void;
   metrics: TaskerMetric[];
   onUnenroll: (managerId: number) => void;
   onEdit: () => void;
@@ -272,6 +275,10 @@ export function TrainingDetails({
                       ))}
                     </span>
                   )}
+                  {canManage && onFeedback
+                    ? <FeedbackEditor key={`${a.manager.id}|${a.feedback ?? ''}`} name={a.manager.name} value={a.feedback} busy={busy}
+                        onSave={t => onFeedback(a.manager.id, t)} />
+                    : a.feedback && <span className="break-words rounded-md bg-[var(--color-bg-hover)] px-2 py-1 text-[12.5px] text-[var(--color-text-secondary)]">Тренер: {a.feedback}</span>}
                   <ResultLines results={a.results} metrics={metricMap} />
                 </span>
                 {a.canUnenroll && open && (
@@ -292,5 +299,41 @@ export function TrainingDetails({
         )}
       </section>
     </div>
+  );
+}
+
+/** Комментарий тренера по менеджеру (Будковский 30.11): свёрнут в ссылку, пока пусто; видят тренер и РОП. */
+function FeedbackEditor({ name, value, busy, onSave }: { name: string; value: string | null; busy: boolean; onSave: (text: string) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(value ?? '');
+  if (!editing) {
+    return value ? (
+      <button type="button" onClick={() => setEditing(true)} title="Изменить комментарий"
+        className="min-h-9 self-start whitespace-pre-wrap break-words rounded-md bg-[var(--color-bg-hover)] px-2 py-1 text-left text-[12.5px] text-[var(--color-text-secondary)]">
+        {value}
+      </button>
+    ) : (
+      <button type="button" onClick={() => setEditing(true)}
+        className="min-h-9 self-start text-[12.5px] font-medium text-[var(--color-accent)] hover:underline">
+        + Комментарий по менеджеру
+      </button>
+    );
+  }
+  return (
+    <span className="flex min-w-0 flex-col gap-1.5">
+      <textarea value={text} onChange={e => setText(e.target.value)} rows={3} maxLength={4000} autoFocus
+        aria-label={`Комментарий по менеджеру: ${name}`} placeholder="Как прошло, что подтянуть, на что обратить внимание РОПу"
+        className="min-h-11 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-base outline-none focus:border-[var(--color-accent)] sm:text-sm" />
+      <span className="flex flex-wrap gap-1.5">
+        <button type="button" disabled={busy} onClick={() => { onSave(text.trim()); setEditing(false); }}
+          className="min-h-11 rounded-lg bg-[var(--color-accent)] px-3 text-[13px] font-medium text-white disabled:opacity-60">Сохранить</button>
+        <button type="button" onClick={() => { setText(value ?? ''); setEditing(false); }}
+          className="min-h-11 rounded-lg border border-[var(--color-border)] px-3 text-[13px] hover:bg-[var(--color-bg-hover)]">Отмена</button>
+        {value && (
+          <button type="button" disabled={busy} onClick={() => { onSave(''); setEditing(false); }}
+            className="min-h-11 rounded-lg px-3 text-[13px] text-[var(--color-negative)] hover:bg-[var(--color-bg-hover)]">Удалить</button>
+        )}
+      </span>
+    </span>
   );
 }

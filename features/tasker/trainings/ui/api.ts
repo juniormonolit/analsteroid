@@ -32,6 +32,9 @@ export const enrollManager = (id: number, managerId: number, goalMetricIds?: str
 export const setAttendance = (id: number, managerId: number, attended: boolean | null) =>
   call<TrainingEventResponse>(`/api/tasker/trainings/${id}/attendance`, { method: 'POST', body: JSON.stringify({ managerId, attended }) });
 
+export const setTrainerFeedback = (id: number, managerId: number, feedback: string) =>
+  call<TrainingEventResponse>(`/api/tasker/trainings/${id}/attendance`, { method: 'POST', body: JSON.stringify({ managerId, feedback }) });
+
 export const unenrollManager = (id: number, managerId: number) =>
   call<TrainingEventResponse>(`/api/tasker/trainings/${id}/enroll`, { method: 'DELETE', body: JSON.stringify({ managerId }) });
 
@@ -57,6 +60,9 @@ export const suggestSlots = (req: TrainingSuggestRequest) =>
 
 export const assembleTraining = (req: TrainingAssembleRequest) =>
   call<TrainingAssembleResponse>('/api/tasker/trainings/queue/assemble', { method: 'POST', body: JSON.stringify(req) });
+
+export const removeFromQueue = (taskId: number, reason: string) =>
+  call<{ ok: true; warning: string | null }>('/api/tasker/trainings/queue/remove', { method: 'POST', body: JSON.stringify({ taskId, reason }) });
 
 export const CLOSURES_KEY = ['tasker-training-closures'] as const;
 

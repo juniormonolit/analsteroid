@@ -21,8 +21,10 @@ import { SlotAssemble, type SlotPick } from './SlotAssemble';
  * - над сеткой — полоса «что делать»: сколько ждут в очереди / пустая неделя.
  * lg+ — таблица; уже — карточки по дням (на 768 с сайдбаром 5 колонок не читаются).
  */
-export function WeekGrid({ canManage, canEnroll, onOpen, onCreate, onOpenQueue }: {
+export function WeekGrid({ canManage, canEnroll, onOpen, onCreate, onOpenQueue, onOpenSettings }: {
   canManage: boolean;
+  /** Чип закрепления слота (напр. «Москва») у тренера ведёт в «Настройки» — там его меняют (Будковский 30.11). */
+  onOpenSettings?: () => void;
   canEnroll: boolean;
   onOpen: (id: number) => void;
   onCreate: (preset: TrainingFormPreset) => void;
@@ -157,11 +159,16 @@ export function WeekGrid({ canManage, canEnroll, onOpen, onCreate, onOpenQueue }
     if (past) return <span title="Слот прошёл" className="px-1 text-[12px] text-[var(--color-text-muted)]">—</span>;
     return (
       <div className="flex min-w-0 flex-col gap-1">
-        {tag && (
+        {tag && (canManage && onOpenSettings ? (
+          <button type="button" onClick={onOpenSettings} title={`Слот закреплён: ${tag}. Убрать или поменять — в «Настройках» (сетка слотов)`}
+            className="inline-flex min-h-7 min-w-0 max-w-full items-center gap-1 self-start rounded bg-[var(--color-bg-hover)] px-1.5 py-0.5 text-[11px] text-[var(--color-text-secondary)] hover:text-[var(--color-accent)]">
+            <Lock size={10} className="shrink-0" /><span className="truncate">{tag}</span>
+          </button>
+        ) : (
           <span title="Слот закреплён" className="inline-flex min-w-0 max-w-full items-center gap-1 self-start rounded bg-[var(--color-bg-hover)] px-1.5 py-0.5 text-[11px] text-[var(--color-text-secondary)]">
             <Lock size={10} className="shrink-0" /><span className="truncate">{tag}</span>
           </span>
-        )}
+        ))}
         {canManage ? (
           // Свободный слот визуально пустой (20 одинаковых кнопок — шум): на мыши «+ Собрать занятие» проявляется
           // по наведению/фокусу ячейки (hover-reveal), на таче виден только бледный «+», тап по ячейке — сборка.

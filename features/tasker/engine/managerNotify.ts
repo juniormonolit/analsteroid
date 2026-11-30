@@ -120,7 +120,8 @@ const what = (w: Work) => (w.kind === 'practice' ? 'разбор с РОПом' 
 
 export function workMessage(type: 'new' | 'moved' | 'topic' | 'remind' | 'gone' | 'approved', w: Work, prev?: { start: string; end: string; topic: string }, remindMin?: number): string {
   switch (type) {
-    case 'new': return [`[B]С вами запланирован ${what(w)}[/B]`, ...body(w)].join('\n');
+    // Род по слову: «разбор» — запланирован, «занятие» — запланировано (Будковский 30.11).
+    case 'new': return [`[B]С вами ${w.kind === 'practice' ? 'запланирован' : 'запланировано'} ${what(w)}[/B]`, ...body(w)].join('\n');
     case 'moved': return [`[B]Перенос: ${what(w)}[/B]`, prev ? `[COLOR=#999999]Было: ${fmtWhen(prev.start, prev.end)}[/COLOR]` : '', ...body(w)].filter(Boolean).join('\n');
     case 'topic': return [`[B]Новая тема занятия[/B]`, prev ? `[COLOR=#999999]Было: «${prev.topic}»[/COLOR]` : '', ...body(w)].filter(Boolean).join('\n');
     case 'remind': return [`⏰ [B]Напоминание: ${remindMin === 1440 ? 'завтра' : `через ${remindMin && remindMin >= 60 ? 'час' : `${remindMin ?? DEFAULT_REMIND_MIN} минут`}`} ${what(w)}[/B]`, ...body(w)].join('\n');

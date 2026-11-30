@@ -22,6 +22,9 @@ export interface TrainingAttendee {
   taskSnapshot: Snapshot | null;
   /** Посещение: true — был, false — не был, null — не отмечено (в оценку не идёт). */
   attended: boolean | null;
+  /** Комментарий тренера по менеджеру (обратная связь с занятия); менеджеру не показывается. */
+  feedback: string | null;
+  feedbackAt: string | null;
   /** Замер по показателям (только у посетивших, после окна «после»). */
   results: TrainingResult[];
   /** Итог по человеку по всем его показателям; null — ещё не замерено. */
@@ -159,7 +162,9 @@ export interface TrainingEnrollRequest {
 export interface TrainingAttendanceRequest {
   managerId: number;
   /** null — снять отметку. */
-  attended: boolean | null;
+  attended?: boolean | null;
+  /** Комментарий тренера по менеджеру; '' — удалить. Передан — меняется только он. */
+  feedback?: string;
 }
 
 // ── Эффективность ───────────────────────────────────────────────────────────
@@ -219,6 +224,8 @@ export interface TrainingHistoryItem {
   goalNote: string | null;
   taskerTaskId: number | null;
   attended: boolean | null;
+  /** Комментарий тренера (null — нет или смотрит сам менеджер). */
+  feedback: string | null;
   results: TrainingResult[];
   outcome: TrainingOutcome | null;
   log: TrainingLogEntry[];

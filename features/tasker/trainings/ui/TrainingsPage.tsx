@@ -8,7 +8,7 @@ import type { TrainingEvent, TrainingEventInput, TrainingEventResponse, Training
 import { TaskerTabs } from '../../ui/shared/TaskerPage';
 import { TabStrip } from '../../ui/shared/TabStrip';
 import {
-  QUEUE_KEY, TRAININGS_KEY, approveTraining, cancelTraining, createTraining, enrollManager, getJson, repeatTraining, resyncTraining, setAttendance, unenrollManager, updateTraining,
+  QUEUE_KEY, TRAININGS_KEY, setTrainerFeedback, approveTraining, cancelTraining, createTraining, enrollManager, getJson, repeatTraining, resyncTraining, setAttendance, unenrollManager, updateTraining,
 } from './api';
 import { addDaysKey, durationLabel, endOf, mskDateKey, mskDayLabel, mskTime } from './format';
 import { TrainingDetails } from './TrainingDetails';
@@ -178,7 +178,7 @@ export function TrainingsPage() {
         )}
 
         {mode === 'week' ? (
-          <WeekGrid canManage={canManage} canEnroll={canEnroll} onOpenQueue={() => setMode('queue')} onOpen={id => openPanel({ kind: 'view', id })} onCreate={preset => openPanel({ kind: 'create', preset })} />
+          <WeekGrid canManage={canManage} canEnroll={canEnroll} onOpenQueue={() => setMode('queue')} onOpenSettings={() => setMode('settings')} onOpen={id => openPanel({ kind: 'view', id })} onCreate={preset => openPanel({ kind: 'create', preset })} />
         ) : mode === 'queue' ? (
           <TrainerQueue onOpenEvent={id => openPanel({ kind: 'view', id })} />
         ) : mode === 'tests' ? (
@@ -240,6 +240,7 @@ export function TrainingsPage() {
             metrics={metrics}
             onEnroll={(id, goals, note) => run(() => enrollManager(current.id, id, goals, note))}
             onAttendance={(id, attended) => run(() => setAttendance(current.id, id, attended))}
+            onFeedback={(id, text) => run(() => setTrainerFeedback(current.id, id, text))}
             onUnenroll={id => run(() => unenrollManager(current.id, id))}
             onEdit={() => openPanel({ kind: 'edit', id: current.id })}
             onCancelEvent={() => setConfirmCancel(true)}

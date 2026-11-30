@@ -65,6 +65,7 @@ function HistoryItem({ it, metrics, compact }: { it: TrainingHistoryItem; metric
       </span>
       {it.goalMetricIds.length > 0 && <span className="flex min-w-0 flex-wrap items-center gap-1 text-[12px]">Цель: <MetricChips ids={it.goalMetricIds} metrics={metrics} /></span>}
       {it.goalNote && <span className="break-words text-[12px] text-[var(--color-text-secondary)]">«{it.goalNote}»</span>}
+      {it.feedback && <span className="whitespace-pre-wrap break-words rounded-md bg-[var(--color-bg-hover)] px-2 py-1 text-[12px] text-[var(--color-text-secondary)]">Тренер: {it.feedback}</span>}
       <ResultLines results={it.results} metrics={metrics} />
       {!compact && it.log.length > 0 && (
         <details className="text-[12px] text-[var(--color-text-muted)]">

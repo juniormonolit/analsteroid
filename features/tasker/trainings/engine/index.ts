@@ -70,7 +70,7 @@ interface EnrollRow {
   event_id: string; manager_bitrix_user_id: string; enrolled_by_name: string | null;
   tasker_task_id: string | null; created_at: Date;
   goal_metric_ids: string[]; goal_note: string | null; task_metric_id: string | null; task_snapshot: Snapshot | null;
-  attended: boolean | null;
+  attended: boolean | null; trainer_feedback: string | null; feedback_at: Date | null;
 }
 
 export interface ListEventsParams {
@@ -112,7 +112,7 @@ export async function listEvents(actor: TrainingActor, p: ListEventsParams = {})
   if (ev.rows.length === 0) return [];
   const en = await db.query<EnrollRow>(
     `SELECT x.event_id, x.manager_bitrix_user_id, u.display_name AS enrolled_by_name, x.tasker_task_id, x.created_at,
-            x.goal_metric_ids, x.goal_note, x.task_metric_id, x.task_snapshot, x.attended
+            x.goal_metric_ids, x.goal_note, x.task_metric_id, x.task_snapshot, x.attended, x.trainer_feedback, x.feedback_at
        FROM tasker_training_enrollments x
        LEFT JOIN users u ON u.id = x.enrolled_by
       WHERE x.event_id = ANY($1::bigint[])
@@ -147,6 +147,8 @@ export async function listEvents(actor: TrainingActor, p: ListEventsParams = {})
       taskMetricId: r.task_metric_id,
       taskSnapshot: r.task_snapshot,
       attended: r.attended,
+      feedback: r.trainer_feedback,
+      feedbackAt: r.feedback_at ? r.feedback_at.toISOString() : null,
       results: r.attended ? results.get(resultKey(r.event_id, r.manager_bitrix_user_id)) ?? [] : [],
       outcome: null,
     });
@@ -550,6 +552,21 @@ export async function unenroll(actor: TrainingActor, eventId: number, rawManager
     await systemDb().query(`UPDATE tasker_training_events SET calendar_sync_state = 'pending' WHERE id = $1`, [eventId]);
     await syncTrainingCalendar(eventId);
   }
+  return getEvent(actor, eventId);
+}
+
+/** Комментарий тренера по менеджеру в занятии (Будковский 30.11). Только тренер; '' — удалить. */
+export async function setFeedback(actor: TrainingActor, eventId: number, rawManagerId: unknown, rawText: unknown): Promise<TrainingEvent> {
+  requireManage(actor);
+  const managerId = parseManagerId(rawManagerId);
+  if (typeof rawText !== 'string') throw new TrainingError('feedback — строка');
+  const text = rawText.trim().slice(0, 4000) || null;
+  const r = await systemDb().query(
+    `UPDATE tasker_training_enrollments
+        SET trainer_feedback = $3, feedback_by = $4, feedback_at = CASE WHEN $3::text IS NULL THEN NULL ELSE now() END
+      WHERE event_id = $1 AND manager_bitrix_user_id = $2`,
+    [eventId, managerId, text, actor.session.id]);
+  if (!r.rowCount) throw new TrainingError('Менеджер не записан на это занятие', 404);
   return getEvent(actor, eventId);
 }
 
