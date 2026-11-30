@@ -50,11 +50,15 @@ function Diff({ a, b, fmt }: { a: number | null | undefined; b: number | null | 
 
 type View = 'compare' | 'task' | 'deal';
 
-export function TaskBriefSection({ brief, dealProducts, dealAmount, loading, error, taskUrl, taskId, dealUrl, dealId, clientUrl }: {
+export function TaskBriefSection({ brief, dealProducts, dealAmount, loading, error, taskUrl, taskId, dealUrl, dealId, clientUrl, omit = [], hideCallCenter = false }: {
   brief: BigTaskBrief | undefined; dealProducts: BigDealProduct[] | null | undefined; dealAmount: number | null;
   loading: boolean; error: string | null;
   /** Ссылки в Битрикс по месту (владелец 25.11): задача — у заголовка, сделка — у товаров, клиент — у имени. */
   taskUrl?: string; taskId?: number; dealUrl?: string | null; dealId?: number | null; clientUrl?: string | null;
+  /** Поля, которые уже показаны в блоке «Сделка» (DealSection) — без дублей. */
+  omit?: string[];
+  /** Комментарий сделки уже в «Сделке» — «Заявку из колл-центра» не повторять. */
+  hideCallCenter?: boolean;
 }) {
   const task = brief?.taskProducts ?? [];
   const deal = dealProducts ?? [];
@@ -69,6 +73,7 @@ export function TaskBriefSection({ brief, dealProducts, dealAmount, loading, err
   const dealTotal = dealProducts?.length ? dealProducts.reduce((a, p) => a + p.sum, 0) : dealAmount;
   const delta = taskTotal != null && dealTotal != null ? dealTotal - taskTotal : null;
   const competitor = brief?.competitor ?? [];
+  const fields = (brief?.fields ?? []).filter(f => !omit.includes(f.label));
 
   return (
     <Section title="Задача" extra={<BxLink href={taskUrl}>Задача № {taskId}</BxLink>}>
@@ -76,9 +81,9 @@ export function TaskBriefSection({ brief, dealProducts, dealAmount, loading, err
       {error && <p className="text-[var(--color-negative)]">{error}</p>}
       {brief && (
         <div className="flex min-w-0 flex-col gap-3">
-          {brief.fields.length > 0 && (
+          {fields.length > 0 && (
             <dl className="grid min-w-0 grid-cols-1 gap-x-4 gap-y-1.5 sm:grid-cols-2">
-              {brief.fields.map(f => (
+              {fields.map(f => (
                 <div key={f.label} className={`min-w-0 ${f.label === 'Адрес' ? 'sm:col-span-2' : ''}`}>
                   <dt className="text-[11.5px] text-[var(--color-text-muted)]">{f.label}</dt>
                   <dd className={`min-w-0 break-words ${f.warn ? 'font-semibold text-[var(--color-warning)]' : ''}`}>
@@ -183,7 +188,7 @@ export function TaskBriefSection({ brief, dealProducts, dealAmount, loading, err
             </div>
           )}
 
-          {brief.callCenter && (
+          {brief.callCenter && !hideCallCenter && (
             <div className="min-w-0">
               <button type="button" onClick={() => setCc(!cc)} aria-expanded={cc}
                 className="inline-flex min-h-11 items-center gap-1 text-[12.5px] text-[var(--color-accent)] sm:min-h-8">

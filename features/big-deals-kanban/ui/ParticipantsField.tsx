@@ -1,19 +1,20 @@
 'use client';
 // «Наблюдатели» в карточке задачи канбана больших чеков (встреча: «подключаем РОПа в наблюдатели»). Список людей —
-// тот же, что у участников задач повторки (/api/repeat-kanban/people: менеджеры, РОПы, руководители). Изменение сразу
-// уходит action `participants` (tasks.task.update AUDITORS). Свежий состав — из GET /task/{id}, не из снимка доски.
+// ВСЕ активные сотрудники (собрание 30.11: Осипов не нашёл Коваленко и Руденко — список повторки был оргструктурой
+// продаж; engine/people.ts). Изменение сразу уходит action `participants` (tasks.task.update AUDITORS). Свежий состав —
+// из GET /task/{id}, не из снимка доски.
 import { useState } from 'react';
 import { Eye, X } from 'lucide-react';
 import { SearchMultiSelect } from '@/components/ui/SearchMultiSelect';
-import { usePeople } from '@/features/repeat-kanban/ui/ParticipantsPicker';
 import type { BigTaskCard } from '../engine/types';
 import { Section, postBigAction } from './TaskDrawerShared';
+import { useBigPeople } from './usePeople';
 
 export function ParticipantsField({ taskId, auditors, me, canManage, onChanged }: {
   taskId: number; auditors: string[]; me: string | null; canManage: boolean; onChanged: (card?: BigTaskCard) => void;
 }) {
-  const { data } = usePeople();
-  const people = data?.people ?? [];
+  const peopleQ = useBigPeople();
+  const people = peopleQ.data ?? [];
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [warn, setWarn] = useState<string | null>(null);
@@ -30,8 +31,8 @@ export function ParticipantsField({ taskId, auditors, me, canManage, onChanged }
   };
 
   const options = [
-    ...people.map(p => ({ value: p.id, label: p.name, hint: p.dept ?? undefined })),
-    // Наблюдатель не из оргструктуры — чтобы не пропал из выбора.
+    ...people.map(p => ({ value: p.id, label: p.name, hint: p.hint ?? undefined })),
+    // Наблюдатель, которого нет в списке (уволен, бот) — чтобы не пропал из выбора.
     ...auditors.filter(id => !people.some(p => p.id === id)).map(id => ({ value: id, label: nameOf(id) })),
   ];
 
@@ -64,6 +65,7 @@ export function ParticipantsField({ taskId, auditors, me, canManage, onChanged }
             )}
           </div>
         )}
+        {canManage && peopleQ.isError && <p className="text-[12px] text-[var(--color-warning)]">Список сотрудников не загрузился — <button type="button" className="underline" onClick={() => void peopleQ.refetch()}>повторить</button></p>}
         {busy && <p className="text-[12px] text-[var(--color-text-muted)]">Сохраняю…</p>}
         {err && <p className="text-[var(--color-negative)]">{err}</p>}
         {warn && <p className="text-[var(--color-warning)]">{warn}</p>}

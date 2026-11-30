@@ -4,14 +4,37 @@ import { bx } from '@/lib/bitrix/notify';
 import { read, taskWebhook } from '@/features/repeat-kanban/engine/createDeal';
 import { stripBb } from '@/features/repeat-kanban/engine/taskNotes';
 import type { BxBigTask } from './actions';
+import { isPickupAddress, parseAddressCoords } from '@/lib/bitrix/addressUtils';
 import { buildBrief, type BigTaskBrief, type BriefDeal } from './taskBrief';
 
 export interface BigChatMessage { id: number; author: string | null; authorId: string; at: string; text: string; system: boolean;
   /** Исходный BB-текст (даты [TIMESTAMP] уже подставлены) — лента рисует ссылки/жирный/упоминания (ui/BbText). */
   bb?: string; /** Вложенные файлы (картинки и т.п.): имя и ссылка на просмотр в Битриксе. */ files?: BigChatFile[] }
-/** Файл из чата задачи. Вебхуку Битрикс не отдаёт ни имя, ни сам файл (disk.file.get — «нет доступа», проверено 23.11),
- *  поэтому ссылка ведёт в Битрикс (/disk/showFile/{id}/) — откроется у того, кто залогинен в Битриксе и видит чат. */
-export interface BigChatFile { name: string; url: string | null }
+/** Файл из чата задачи. Вебхуку Битрикс не отдаёт ни имя, ни сам файл (disk.file.get — «нет доступа», проверено 23.11
+ *  и 30.11): открывается через сервер приложения (engine/files.ts, роут task/{id}/file/{fileId}) — от имени смотрящего,
+ *  потом вебхуком, иначе уводит в Битрикс (url — /disk/showFile/{id}/). name — «файл», пока имя неизвестно. */
+export interface BigChatFile { name: string; url: string | null; /** id файла Диска (FILE_ID сообщения). */ id?: string }
+/** Сделка «как в Битриксе» — то, ради чего заходят в сделку. Свежий crm.deal.get (тот же вызов, что для «Задачи»):
+ *  адреса, даты поставки и комментария в sa.deals нет, а стадия/сумма там отстают от Битрикса на синк. */
+export interface BigDealCard {
+  amount: number | null;
+  stageId: string | null;
+  contactName: string | null;
+  company: string | null;
+  /** Первый телефон: контакта, нет — компании. */
+  phone: string | null;
+  /** Адрес доставки; «Париж» — самовывоз (правило проекта) → pickup. */
+  address: string | null;
+  pickup: boolean;
+  /** Дата поставки (UF_CRM_1744960397885), ISO. */
+  deliveryAt: string | null;
+  purpose: string | null;
+  createdAt: string | null;
+  stageAt: string | null;
+  lastActivityAt: string | null;
+  /** Комментарий сделки (COMMENTS, без BB). */
+  comment: string | null;
+}
 export interface BigDealProduct { name: string; qty: number; price: number; sum: number; unit: string | null }
 export interface BigTaskDetails {
   taskId: number;
@@ -33,6 +56,8 @@ export interface BigTaskDetails {
   /** РОП исполнителя по оргструктуре (sa.org_resolved_hierarchy) — кнопка «Отметить РОПа» в чате (роут дописывает). */
   rop?: { id: string; name: string } | null;
   dealProducts: BigDealProduct[] | null;
+  /** Ключевые поля сделки на вкладке «Работа» (собрание 30.11: «чтобы из карточки вообще не нужно было выходить»). */
+  dealCard?: BigDealCard | null;
   /** Товары сделки не совпадают с товарами из описания (по названиям). */
   productsChanged: boolean;
   chat: BigChatMessage[];
@@ -84,9 +109,9 @@ export async function fetchTaskDetails(t: BxTaskFull, dealId: number | null): Pr
   const raw = String(t.description ?? '');
   const { fields, taskProducts, questions } = parseDescription(raw);
   const dealRow = dealId ? await fetchDeal(dealId).catch(() => null) : null;
-  const [dealProducts, phone, chat, relatedDescriptions] = await Promise.all([
+  const [dealProducts, client, chat, relatedDescriptions] = await Promise.all([
     dealId ? fetchDealProducts(dealId) : Promise.resolve(null),
-    dealRow ? fetchClientPhone(dealRow).catch(() => null) : Promise.resolve(null),
+    dealRow ? fetchClient(dealRow).catch(() => null) : Promise.resolve(null),
     t.chatId ? fetchChat(Number(t.chatId)).catch(e => { console.warn('[big-deals details] чат', e instanceof Error ? e.message : e); return [] as BigChatMessage[]; }) : Promise.resolve([] as BigChatMessage[]),
     dealId ? fetchRelatedDescriptions(dealId, Number(t.id)).catch(() => [] as string[]) : Promise.resolve([] as string[]),
   ]);
@@ -108,8 +133,9 @@ export async function fetchTaskDetails(t: BxTaskFull, dealId: number | null): Pr
     taskProducts,
     questions,
     dealId,
-    phone,
+    phone: client?.phone ?? null,
     dealProducts,
+    dealCard: dealRow ? dealCardOf(dealRow, client) : null,
     productsChanged: productsDiffer(taskProducts, dealProducts),
     chat,
     brief,
@@ -147,19 +173,46 @@ async function fetchRelatedDescriptions(dealId: number, selfId: number): Promise
   return (r?.tasks ?? []).filter(x => Number(x.id) !== selfId).map(x => String(x.description ?? '')).filter(Boolean).slice(0, 10);
 }
 
-/** Первый телефон клиента сделки: контакт, нет — компания. Только чтение CRM, лениво при открытии карточки. */
-async function fetchClientPhone(deal: DealRow): Promise<string | null> {
+interface ClientInfo { phone: string | null; contactName: string | null; companyName: string | null }
+
+/** Клиент сделки: имя контакта, название компании и первый телефон (контакт, нет — компания). Только чтение CRM. */
+async function fetchClient(deal: DealRow): Promise<ClientInfo> {
   const w = crmWebhook();
-  if (!w) return null;
-  const first = (r: unknown) => {
-    const list = (r as { result?: { PHONE?: { VALUE?: string }[] } } | null)?.result?.PHONE ?? [];
-    return list.map(p => String(p.VALUE ?? '').trim()).find(Boolean) ?? null;
+  const out: ClientInfo = { phone: null, contactName: null, companyName: null };
+  if (!w) return out;
+  type Ent = { result?: { PHONE?: { VALUE?: string }[]; NAME?: string; LAST_NAME?: string; SECOND_NAME?: string; TITLE?: string } } | null;
+  const first = (r: Ent) => (r?.result?.PHONE ?? []).map(p => String(p.VALUE ?? '').trim()).find(Boolean) ?? null;
+  const contactId = Number(deal.CONTACT_ID) || 0, companyId = Number(deal.COMPANY_ID) || 0;
+  const [c, k] = await Promise.all([
+    contactId ? bx(w, 'crm.contact.get', { id: contactId }).catch(() => null) as Promise<Ent> : Promise.resolve(null),
+    companyId ? bx(w, 'crm.company.get', { id: companyId }).catch(() => null) as Promise<Ent> : Promise.resolve(null),
+  ]);
+  out.contactName = c?.result ? [c.result.NAME, c.result.SECOND_NAME, c.result.LAST_NAME].map(x => String(x ?? '').trim()).filter(Boolean).join(' ') || null : null;
+  out.companyName = str(k?.result?.TITLE);
+  out.phone = first(c) ?? first(k);
+  return out;
+}
+
+const iso = (v: unknown) => { const x = str(v); return x && Number.isFinite(Date.parse(x)) ? new Date(x).toISOString() : null; };
+
+export function dealCardOf(d: DealRow, client: ClientInfo | null): BigDealCard {
+  const addr = parseAddressCoords(str(d.UF_ADDRESS_COORDS_INPUT) ?? str(d.UF_ADDRESS_COORDS)).address;
+  const comment = str(d.COMMENTS) ? stripBb(String(d.COMMENTS)).trim().slice(0, 3000) || null : null;
+  return {
+    amount: d.OPPORTUNITY != null && d.OPPORTUNITY !== '' ? Number(d.OPPORTUNITY) || 0 : null,
+    stageId: str(d.STAGE_ID),
+    contactName: client?.contactName ?? null,
+    company: client?.companyName ?? null,
+    phone: client?.phone ?? null,
+    address: addr,
+    pickup: isPickupAddress(addr),
+    deliveryAt: iso(d.UF_CRM_1744960397885),
+    purpose: str(d.UF_CRM_1789046051),
+    createdAt: iso(d.DATE_CREATE),
+    stageAt: iso(d.MOVED_TIME),
+    lastActivityAt: iso(d.LAST_ACTIVITY_TIME),
+    comment,
   };
-  const contactId = Number(deal.CONTACT_ID) || 0;
-  if (contactId) { const p = first(await bx(w, 'crm.contact.get', { id: contactId }).catch(() => null)); if (p) return p; }
-  const companyId = Number(deal.COMPANY_ID) || 0;
-  if (companyId) return first(await bx(w, 'crm.company.get', { id: companyId }).catch(() => null));
-  return null;
 }
 
 interface ImMessage { id: number; author_id: number; date: string; text: string; params?: { FILE_ID?: (number | string)[] } | null }
@@ -192,7 +245,7 @@ export async function fetchChat(chatId: number): Promise<BigChatMessage[]> {
   // Сообщение с одной картинкой — пустой текст + params.FILE_ID. Раньше такие отбрасывались, и фото в ленте
   // Монолитики не было вовсе (18.11, РОП Осипов: «фотка не отправилась»).
   return (r?.messages ?? [])
-    .map(m => ({ m, bb: fillTimestamps(m.text ?? ''), files: (m.params?.FILE_ID ?? []).map(id => ({ name: fileNames.get(Number(id)) ?? 'файл', url: fileUrl(id) })) }))
+    .map(m => ({ m, bb: fillTimestamps(m.text ?? ''), files: (m.params?.FILE_ID ?? []).map(id => ({ id: String(id), name: fileNames.get(Number(id)) ?? 'файл', url: fileUrl(id) })) }))
     .map(x => ({ ...x, text: stripBb(x.bb) }))
     .filter(x => x.text.length > 0 || x.files.length > 0)
     .sort((a, b) => a.m.date.localeCompare(b.m.date))

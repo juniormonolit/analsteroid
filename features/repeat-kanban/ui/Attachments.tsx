@@ -6,7 +6,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { FileText, Paperclip, X } from 'lucide-react';
 
 const MAX_COUNT = 6;
-const MAX_BYTES = 10 * 1024 * 1024;
+// Чуть меньше серверных 10 МБ: прокси Next 16 (proxy.ts) обрезает тело запроса больше 10 МБ, и вместе с обвязкой
+// multipart файл ровно в 10 МБ до роута целым не доходит (30.11 — «вставленный файл не загрузился»).
+const MAX_BYTES = 9.5 * 1024 * 1024;
+const mb = (n: number) => `${(n / 1024 / 1024).toLocaleString('ru-RU', { maximumFractionDigits: 1 })} МБ`;
 
 export function useAttachments() {
   const [files, setFiles] = useState<File[]>([]);
@@ -19,7 +22,8 @@ export function useAttachments() {
     let err: string | null = null;
     for (const f of picked) {
       if (files.length + accepted.length >= MAX_COUNT) { err = `Не больше ${MAX_COUNT} файлов`; break; }
-      if (f.size > MAX_BYTES) { err = `Файл больше ${MAX_BYTES / 1024 / 1024} МБ: ${f.name}`; continue; }
+      if (f.size > MAX_BYTES) { err = `«${f.name || 'файл'}» — ${mb(f.size)}, а можно до ${mb(MAX_BYTES)}. Сожмите его или отправьте в чате задачи в Битриксе.`; continue; }
+      if (!f.size) { err = `«${f.name || 'файл'}» пустой — это ярлык или папка? Прикрепите сам файл кнопкой со скрепкой.`; continue; }
       const ext = f.type.split('/')[1]?.replace('jpeg', 'jpg') ?? 'png';
       // Скриншоты из буфера приходят как image.png — даём различимое имя.
       const name = !f.name || /^image\.\w+$/.test(f.name) ? `скриншот-${Date.now()}-${accepted.length + 1}.${ext}` : f.name;
@@ -49,14 +53,23 @@ export function useAttachments() {
   };
 
   /** Перед действием: файлы → Битрикс, токены — в тело действия. Пусто — пустой массив. */
+  // По одному файлу за запрос: несколько скриншотов вместе легко превышали лимит тела запроса (10 МБ) — и падали все.
   const upload = async (): Promise<string[]> => {
-    if (!files.length) return [];
-    const fd = new FormData();
-    files.forEach(f => fd.append('files', f));
-    const r = await fetch('/api/repeat-kanban/attachments', { method: 'POST', body: fd });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error ?? 'Не удалось загрузить файлы');
-    return (j.files as { token: string }[]).map(x => x.token);
+    const out: string[] = [];
+    for (const f of files) {
+      const fd = new FormData();
+      fd.append('files', f);
+      const r = await fetch('/api/repeat-kanban/attachments', { method: 'POST', body: fd }).catch(() => null);
+      if (!r) throw new Error(`Файл «${f.name}» не загрузился: нет связи с сервером. Проверьте интернет и отправьте ещё раз.`);
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        if (r.status === 413) throw new Error(`Файл «${f.name}» слишком большой для загрузки (${mb(f.size)}).`);
+        if (r.status === 401) throw new Error('Сессия истекла — обновите страницу и войдите снова. Текст сообщения не пропадёт до обновления.');
+        throw new Error(j.error ?? `Файл «${f.name}» не загрузился (ошибка ${r.status}).`);
+      }
+      out.push(...(j.files as { token: string }[]).map(x => x.token));
+    }
+    return out;
   };
 
   return { files, error, dragOver, add, onPaste, dropZone, upload, remove: (i: number) => setFiles(prev => prev.filter((_, k) => k !== i)) };

@@ -6,6 +6,7 @@ import { BigActionError, fetchBigTask, taskPeople } from '@/features/big-deals-k
 import { canSeeTask } from '@/features/big-deals-kanban/engine/visibility';
 import { fetchChat, type BxTaskFull } from '@/features/big-deals-kanban/engine/taskDetails';
 import { BIG_DEALS_GROUP_IDS } from '@/features/big-deals-kanban/engine/config';
+import { fillFileNames } from '@/features/big-deals-kanban/engine/files';
 
 // Чат связанной задачи (логист, снабжение) по сделке задачи больших чеков — вкладка «Задачи по сделке»
 // (собрание РОПов 18.11: «задачи списком, кликабельные, и раскрывался чатик из них»). Чтение; ответ — action 'related_comment'.
@@ -31,6 +32,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     const mine = dealsOf(t);
     if (![...dealsOf(rel)].some(d => mine.has(d))) return NextResponse.json({ error: 'Задача не по этой сделке' }, { status: 403 });
     const chat = rel.chatId ? await fetchChat(Number(rel.chatId)).catch(() => null) : null;
+    await fillFileNames(chat, actor.userId).catch(() => {});
     const raw = String(rel.description ?? '');
     const description = raw.replace(/\[[^\]]+\]/g, '').trim().slice(0, 3000);
     // descriptionBb — исходная BB-разметка (таблицы товаров с ценой конкурента, поля) — рисует ui/BbText.
