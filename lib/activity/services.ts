@@ -72,11 +72,24 @@ const BIG_ACTIONS: Record<string, MonoAction> = {
   return: 'task_return', renew: 'task_create', deadline: 'task_reschedule',
 };
 
-/** POST /api/big-deals-kanban/action. */
-export async function logBigAction(s: S, body: { type: string; taskId?: unknown; column?: unknown; toColumn?: unknown }, dealId?: number | null): Promise<void> {
+/** POST /api/big-deals-kanban/action. payload.text — текст комментария / возврата / приёмки (первые 500 знаков,
+ *  «День РОПа» склеивает «комментарий + возврат» в одну строку с текстом, собрание 30.11); payload.to — кому назначил
+ *  (reassign — выбранный, move — авто-назначение ответственного по сделке). У move с 01.12 ещё from (колонка до переноса),
+ *  column (куда) и unassigned (задача висела на постановщике/нажавшем): «День РОПа» считает раздачу карточки постановкой. */
+export async function logBigAction(s: S, body: {
+  type: string; taskId?: unknown; column?: unknown; toColumn?: unknown; comment?: unknown; text?: unknown; responsibleId?: unknown;
+}, dealId?: number | null, run?: { from: string | null; unassigned: boolean; assignedTo: string | null }): Promise<void> {
+  const raw = typeof body.text === 'string' ? body.text : typeof body.comment === 'string' ? body.comment : '';
+  const text = raw.trim().slice(0, 500);
+  const picked = body.type === 'reassign' && /^\d{1,10}$/.test(String(body.responsibleId ?? '')) ? String(body.responsibleId) : null;
+  const to = picked ?? run?.assignedTo ?? null;
+  const move = body.type === 'move' && run
+    ? { from: run.from, column: typeof body.column === 'string' ? body.column : null, unassigned: run.unassigned }
+    : {};
   await logActivity(s, {
     kind: 'mono_action', section: 'big_deals', action: BIG_ACTIONS[body.type] ?? 'other',
-    entityType: 'bitrix_task', entityId: Number(body.taskId) || null, dealId: dealId ?? null, payload: { op: body.type },
+    entityType: 'bitrix_task', entityId: Number(body.taskId) || null, dealId: dealId ?? null,
+    payload: { op: body.type, ...(text ? { text } : {}), ...(to ? { to } : {}), ...move },
   });
 }
 

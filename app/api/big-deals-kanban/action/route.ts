@@ -35,7 +35,7 @@ export async function POST(req: NextRequest) {
     const r = await runBigAction(body, actor, { dryRun, fileNames: new Map(named.map(f => [f.diskId, f.name])) }, named.map(f => f.diskId));
     // Своё действие — не «новое» для себя: отметить карточку просмотренной (engine/fresh.ts).
     if (!dryRun) await markSeen(String(session.id), Number(body.taskId)).catch(() => null);
-    if (!dryRun) void logBigAction(session, body, r.card?.deal?.id ?? null);
+    if (!dryRun) void logBigAction(session, body, r.card?.deal?.id ?? null, r.log);
     console.info(`[big-deals action] ${session.login} ${body.type} task=${body.taskId}${dryRun ? ' DRY' : ''}${r.viaWebhook ? ' VIA-WEBHOOK' : ''} calls=${r.calls.map(c => c.method).join(',')}`);
     return NextResponse.json({ ok: true, card: (await withNote(r.card ?? null)) ?? undefined, warnings: r.warnings.length ? r.warnings : undefined, ...(dryRun ? { calls: r.calls } : {}) });
   } catch (e) {

@@ -2,14 +2,17 @@
 // «Большой брат» → «РОПы» → «День РОПа» (собрание 26.11): «что сделал Руденко сегодня» за два клика — вкладка «РОПы»
 // открывается на этом виде со списком руководителей за сегодня, клик по человеку — его день: итог одной строкой
 // (каждое число — фильтр списка), события по времени со ссылками на задачу / сделку, команда за день, лента по минутам.
-// GET /api/big-brother/rop/day?date&id → RopDayResponse. Состояние — в URL (?date, ?rop), «назад» возвращает к списку.
+// GET /api/big-brother/rop/day?date&id → RopDayResponse. Состояние — в URL (?date, ?rop, ?ev), «назад» возвращает к списку.
+// Собрание 30.11: «прочих действий в канбанах N» с подсказкой, из чего они; переключатель «События: по времени / по сделкам».
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ExternalLink } from 'lucide-react';
+import { ArrowLeft, ExternalLink, Info } from 'lucide-react';
+import { Popover } from '@/components/ui/Popover';
 import { SearchSelect } from '@/components/ui/SearchSelect';
 import { stringParam, useUrlState } from '@/lib/hooks/useUrlState';
 import type { PeopleResponse, PersonDayResponse } from '../../engine/daily/types';
-import type { RopDayItem, RopDayKind, RopDayPerson, RopDayResponse, RopDaySummary } from '../../engine/rop/types';
+import type { RopDayDeal, RopDayItem, RopDayKind, RopDayPerson, RopDayResponse, RopDaySummary } from '../../engine/rop/types';
+import { fmtMoney } from './format';
 import { DateBar } from '../people/DateBar';
 import { DayTimeline } from '../people/DayTimeline';
 import { CARD, callsOf, dealsOf, fmtDateLong, fmtMin, fmtTime, tasksOf, todayMsk } from '../people/shared';
@@ -36,7 +39,7 @@ function summaryParts(s: RopDaySummary): [RopDayKind, string][] {
   if (s.returned) out.push(['task_return', `вернул ${s.returned}`]);
   if (s.meetings) out.push(['meeting', `провёл ${s.meetings} ${plural(s.meetings, 'разбор', 'разбора', 'разборов')}${s.meetingMin ? ` (${fmtMin(s.meetingMin)})` : ''}`]);
   if (s.calls) out.push(['calls', `${s.calls} ${plural(s.calls, 'звонок', 'звонка', 'звонков')}, ${fmtMin(s.callMin)}`]);
-  if (s.kanban) out.push(['kanban', `в канбанах ${s.kanban}`]);
+  if (s.kanban) out.push(['kanban', `прочих действий в канбанах ${s.kanban}`]);
   return out;
 }
 
@@ -82,7 +85,7 @@ export function RopDayView() {
         <p className="text-xs text-[var(--color-negative)]">Не прочитались: {d.failed.join(', ')} — картина дня неполная.</p>
       )}
       {d && (rop
-        ? (d.detail ? <RopDetail person={d.detail.person} items={d.detail.items} date={date} notes={d.notes} /> : q.isFetching
+        ? (d.detail ? <RopDetail person={d.detail.person} items={d.detail.items} deals={d.detail.deals ?? []} date={date} notes={d.notes} /> : q.isFetching
           ? <div className={`${CARD} p-4 text-sm text-[var(--color-text-muted)]`}>Собираю день…</div>
           : <div className={`${CARD} p-4 text-sm text-[var(--color-text-muted)]`}>Руководитель не найден.</div>)
         : <RopList rops={d.rops} date={date} onOpen={setRop} />)}
@@ -112,7 +115,8 @@ function RopList({ rops, date, onOpen }: { rops: RopDayPerson[]; date: string; o
                   </span>
                   {p.firstAt && <span className="ml-auto text-xs tabular-nums text-[var(--color-text-muted)]">{fmtTime(p.firstAt)}–{fmtTime(p.lastAt)}</span>}
                 </span>
-                <span className={`text-sm ${parts.length ? 'text-[var(--color-text)]' : 'text-[var(--color-text-muted)]'}`}>
+                <span title={kanbanHint(p.summary) ?? undefined}
+                  className={`text-sm ${parts.length ? 'text-[var(--color-text)]' : 'text-[var(--color-text-muted)]'}`}>
                   {parts.length ? parts.map(x => x[1]).join(', ') : 'ничего не видно: ни задач, ни разборов, ни звонков'}
                 </span>
               </button>
@@ -124,11 +128,28 @@ function RopList({ rops, date, onOpen }: { rops: RopDayPerson[]; date: string; o
   );
 }
 
-function RopDetail({ person, items, date, notes }: { person: RopDayPerson; items: RopDayItem[]; date: string; notes: string[] }) {
+/** Подсказка к «поставил» (собрание 30.11). */
+const SET_HINT = 'Поставил — создал задачу (Задачник, канбан повторки, прямо в Битриксе) или назначил исполнителя в канбане больших; '
+  + 'раздача карточки из «Новых» переносом — с 01.12. Одна задача за день — одно «поставил».';
+
+/** Подсказка к «прочим действиям в канбанах»: из чего число. */
+function kanbanHint(s: RopDaySummary): string | null {
+  if (!s.kanban) return null;
+  return `Прочие действия в канбанах — без «поставил / проверил / вернул»: ${(s.kanbanParts ?? []).map(p => `${p.label} ${p.n}`).join(', ')}`;
+}
+
+type EvView = 'time' | 'deals';
+
+function RopDetail({ person, items, deals, date, notes }: {
+  person: RopDayPerson; items: RopDayItem[]; deals: RopDayDeal[]; date: string; notes: string[];
+}) {
   const [only, setOnly] = useState<RopDayKind | null>(null);
+  const [evRaw, setEv] = useUrlState('ev', stringParam(''));
+  const ev: EvView = evRaw === 'deals' ? 'deals' : 'time';
   const parts = summaryParts(person.summary);
   const shown = only ? items.filter(i => i.kind === only) : items;
   const nowIso = new Date().toISOString();
+  const s = person.summary;
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -148,12 +169,33 @@ function RopDetail({ person, items, date, notes }: { person: RopDayPerson; items
           <div className="flex min-w-0 flex-wrap gap-1.5">
             {parts.map(([k, text]) => (
               <button key={k} type="button" aria-pressed={only === k} onClick={() => setOnly(o => (o === k ? null : k))}
+                title={k === 'task_set' ? SET_HINT : k === 'kanban' ? kanbanHint(s) ?? undefined : undefined}
                 className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 text-sm ${only === k
                   ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-white'
                   : 'border-[var(--color-border)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
                 <span aria-hidden className={`inline-block h-2 w-2 rounded-full ${KIND_DOT[k]}`} />{text}
               </button>
             ))}
+            {s.kanban > 0 && (
+              <Popover align="end" className="w-72 max-w-[calc(100vw-16px)] p-3"
+                trigger={(
+                  <button type="button" aria-label="Что входит в прочие действия в канбанах"
+                    className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)]">
+                    <Info size={16} aria-hidden />
+                  </button>
+                )}>
+                <p className="mb-2 text-xs text-[var(--color-text-secondary)]">
+                  Прочие действия в канбанах — всё, что не вошло в «поставил / проверил / вернул». Комментарий, написанный
+                  вместе с действием (в пределах 2 минут), сюда не входит — он внутри строки действия. Раздача карточек из
+                  «Новых» с назначением исполнителя считается в «поставил» с 01.12; более ранние переносы — здесь.
+                </p>
+                <ul className="space-y-0.5 text-sm text-[var(--color-text)]">
+                  {(s.kanbanParts ?? []).map(p => (
+                    <li key={p.label} className="flex justify-between gap-3"><span className="min-w-0">{p.label}</span><span className="tabular-nums">{p.n}</span></li>
+                  ))}
+                </ul>
+              </Popover>
+            )}
             {only && (
               <button type="button" onClick={() => setOnly(null)} className="min-h-11 rounded-lg px-3 text-sm text-[var(--color-accent)] hover:bg-[var(--color-bg-hover)]">
                 Показать всё
@@ -165,34 +207,21 @@ function RopDetail({ person, items, date, notes }: { person: RopDayPerson; items
 
       {shown.length > 0 && (
         <section className={`${CARD} min-w-0`}>
-          <h3 className="px-3 pt-3 text-sm font-semibold text-[var(--color-text)]">События по времени</h3>
-          <ul className="mt-2">
-            {shown.map(it => (
-              <li key={it.key} className={`flex min-w-0 gap-2 border-t border-[var(--color-border)] px-3 py-2 ${it.at > nowIso ? 'opacity-60' : ''}`}>
-                <span className="w-11 shrink-0 pt-0.5 text-sm tabular-nums text-[var(--color-text-secondary)]">{fmtTime(it.at)}</span>
-                <span aria-hidden className={`mt-2 inline-block h-2 w-2 shrink-0 rounded-full ${KIND_DOT[it.kind]}`} />
-                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="text-sm text-[var(--color-text)]">
-                    {it.title}{it.who && <span className="text-[var(--color-text-secondary)]"> → {it.who}</span>}
-                  </span>
-                  {it.detail && <span className="break-words text-xs text-[var(--color-text-muted)]">{it.detail}</span>}
-                  {it.links.length > 0 && (
-                    <span className="flex flex-wrap gap-x-3">
-                      {it.links.map(l => {
-                        const ext = /^https?:/.test(l.href);
-                        return (
-                          <a key={l.href} href={l.href} target={ext ? '_blank' : undefined} rel={ext ? 'noopener noreferrer' : undefined}
-                            className="inline-flex min-h-11 items-center gap-1 text-xs text-[var(--color-accent)] hover:underline sm:min-h-0 sm:py-0.5">
-                            {l.label}{ext && <ExternalLink size={11} aria-hidden />}
-                          </a>
-                        );
-                      })}
-                    </span>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
+          <div className="flex min-w-0 flex-wrap items-center gap-2 px-3 pt-3">
+            <h3 className="text-sm font-semibold text-[var(--color-text)]">События</h3>
+            <div role="group" aria-label="Как показать события" className="inline-flex rounded-lg border border-[var(--color-border)] p-0.5">
+              {([['time', 'по времени'], ['deals', 'по сделкам']] as const).map(([k, label]) => (
+                <button key={k} type="button" aria-pressed={ev === k} onClick={() => setEv(k === 'time' ? '' : k)}
+                  className={`min-h-11 rounded-md px-3 text-sm sm:min-h-9 ${ev === k
+                    ? 'bg-[var(--color-accent)] text-white' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {ev === 'time'
+            ? <ul className="mt-2">{shown.map(it => <EventRow key={it.key} it={it} nowIso={nowIso} />)}</ul>
+            : <ByDeals items={shown} deals={deals} nowIso={nowIso} />}
         </section>
       )}
 
@@ -203,6 +232,80 @@ function RopDetail({ person, items, date, notes }: { person: RopDayPerson; items
         <summary className="min-h-11 cursor-pointer py-2 text-sm text-[var(--color-accent)]">Что и откуда здесь считается</summary>
         <ul className="list-disc space-y-1 pl-5">{notes.map(n => <li key={n}>{n}</li>)}</ul>
       </details>
+    </div>
+  );
+}
+
+/** Строка события: время, точка вида, что сделал → кому, подробности, ссылки. */
+function EventRow({ it, nowIso }: { it: RopDayItem; nowIso: string }) {
+  return (
+    <li className={`flex min-w-0 gap-2 border-t border-[var(--color-border)] px-3 py-2 ${it.at > nowIso ? 'opacity-60' : ''}`}>
+      <span className="w-11 shrink-0 pt-0.5 text-sm tabular-nums text-[var(--color-text-secondary)]">{fmtTime(it.at)}</span>
+      <span aria-hidden className={`mt-2 inline-block h-2 w-2 shrink-0 rounded-full ${KIND_DOT[it.kind]}`} />
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="text-sm text-[var(--color-text)]">
+          {it.title}{it.who && <span className="text-[var(--color-text-secondary)]"> → {it.who}</span>}
+        </span>
+        {it.detail && <span className="break-words text-xs text-[var(--color-text-muted)]">{it.detail}</span>}
+        {it.links.length > 0 && (
+          <span className="flex flex-wrap gap-x-3">
+            {it.links.map(l => {
+              const ext = /^https?:/.test(l.href);
+              return (
+                <a key={l.href} href={l.href} target={ext ? '_blank' : undefined} rel={ext ? 'noopener noreferrer' : undefined}
+                  className="inline-flex min-h-11 items-center gap-1 text-xs text-[var(--color-accent)] hover:underline sm:min-h-0 sm:py-0.5">
+                  {l.label}{ext && <ExternalLink size={11} aria-hidden />}
+                </a>
+              );
+            })}
+          </span>
+        )}
+      </div>
+    </li>
+  );
+}
+
+/** «По сделкам»: сделка (название, сумма, стадия, ссылка) и под ней — что руководитель с ней сделал, по времени.
+ *  Порядок сделок — по первому событию; события без сделки (разборы, звонки, задачи без сделки) — в конце. */
+function ByDeals({ items, deals, nowIso }: { items: RopDayItem[]; deals: RopDayDeal[]; nowIso: string }) {
+  const groups = useMemo(() => {
+    const byId = new Map(deals.map(d => [d.id, d]));
+    const m = new Map<string, RopDayItem[]>();
+    for (const it of items) {
+      const k = it.dealId ?? '';
+      const a = m.get(k) ?? [];
+      a.push(it);
+      m.set(k, a);
+    }
+    const withDeal = [...m].filter(([k]) => k).map(([k, list]) => ({ id: k, deal: byId.get(k) ?? null, list }));
+    return { withDeal, rest: m.get('') ?? [] };
+  }, [items, deals]);
+  return (
+    <div className="mt-2">
+      {groups.withDeal.length === 0 && <p className="px-3 pb-3 text-sm text-[var(--color-text-muted)]">Ни одно событие не привязано к сделке.</p>}
+      {groups.withDeal.map(g => (
+        <div key={g.id} className="border-t border-[var(--color-border)]">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 bg-[var(--color-bg-hover)] px-3 py-2">
+            {g.deal ? (
+              <a href={g.deal.url} target="_blank" rel="noopener noreferrer"
+                className="inline-flex min-h-11 min-w-0 items-center gap-1 break-words text-sm font-medium text-[var(--color-accent)] hover:underline sm:min-h-0">
+                {g.deal.title || `Сделка ${g.id}`}<ExternalLink size={11} aria-hidden className="shrink-0" />
+              </a>
+            ) : <span className="text-sm font-medium text-[var(--color-text)]">Сделка {g.id}</span>}
+            <span className="text-xs text-[var(--color-text-muted)]">
+              {[`№ ${g.id}`, g.deal?.amount != null ? `${fmtMoney(g.deal.amount)} ₽` : null, g.deal?.stage].filter(Boolean).join(' · ')}
+              {` · ${g.list.length} ${plural(g.list.length, 'действие', 'действия', 'действий')}`}
+            </span>
+          </div>
+          <ul>{g.list.map(it => <EventRow key={it.key} it={it} nowIso={nowIso} />)}</ul>
+        </div>
+      ))}
+      {groups.rest.length > 0 && (
+        <div className="border-t border-[var(--color-border)]">
+          <div className="bg-[var(--color-bg-hover)] px-3 py-2 text-sm font-medium text-[var(--color-text-secondary)]">Без сделки · {groups.rest.length}</div>
+          <ul>{groups.rest.map(it => <EventRow key={it.key} it={it} nowIso={nowIso} />)}</ul>
+        </div>
+      )}
     </div>
   );
 }

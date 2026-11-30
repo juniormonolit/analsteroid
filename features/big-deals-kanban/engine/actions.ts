@@ -25,7 +25,7 @@
 // список REST-вызовов, которые ушли бы (scratchpad-скрипт проверки, без записи в прод-портал).
 import { BIG_COLUMNS, BIG_DEALS_GROUP_IDS, AUTO_COMPLETE_COLUMNS, type BigColumnKey } from './config';
 import type { BigAction, BigTaskCard } from './types';
-import { stageIdForColumn } from './stages';
+import { columnOfStage, stageIdForColumn, stagesOfGroup } from './stages';
 import { cardFromSnapshot, refreshTask } from './load';
 import { canManageTask, canSeeTask, type TaskPeople } from './visibility';
 import { markColumn } from './stageSince';
@@ -74,7 +74,12 @@ export interface BxBigTask {
 export interface PlannedCall { as: 'user→webhook' | 'webhook' | 'chat-comment'; method: string; params: Record<string, unknown>; note?: string }
 /** fileNames — имена загруженных файлов (diskId → имя): подпись в чате и ссылки, если Битрикс не принял файл в чат. */
 export interface RunOpts { dryRun?: boolean; fileNames?: Map<number, string> }
-export interface RunResult { card: BigTaskCard | null; calls: PlannedCall[]; warnings: string[]; viaWebhook: boolean }
+export interface RunResult {
+  card: BigTaskCard | null; calls: PlannedCall[]; warnings: string[]; viaWebhook: boolean;
+  /** Для журнала действий (lib/activity/services.ts → «День РОПа», собрание 30.11): колонка до действия, была ли задача
+   *  нераспределённой (исполнитель — постановщик или нажавший), кому назначена этим действием. */
+  log?: { from: BigColumnKey | null; unassigned: boolean; assignedTo: string | null };
+}
 
 const TASK_SELECT = ['ID', 'TITLE', 'STATUS', 'GROUP_ID', 'STAGE_ID', 'RESPONSIBLE_ID', 'CREATED_BY', 'AUDITORS', 'ACCOMPLICES', 'TASK_CONTROL', 'UF_CRM_TASK'];
 const columnTitle = (k: BigColumnKey) => BIG_COLUMNS.find(c => c.key === k)?.title ?? k;
@@ -242,6 +247,10 @@ export async function runBigAction(action: BigAction, actor: BigActor, opts: Run
   const status = String(t.status ?? '');
   const control = String(t.taskControl ?? '').toUpperCase() === 'Y';
   const who = ` · ${actorLabel(actor)}`;
+  const respBefore = String(t.responsibleId ?? '');
+  const log: NonNullable<RunResult['log']> = {
+    from: null, unassigned: respBefore === String(t.createdBy) || respBefore === actor.userId, assignedTo: null,
+  };
 
   const moveTo = async (column: BigColumnKey) => {
     const stageId = Number(await stageIdForColumn(groupId, column));
@@ -270,12 +279,14 @@ export async function runBigAction(action: BigAction, actor: BigActor, opts: Run
     if (addAuditors.length) fields.AUDITORS = [...auditors, ...addAuditors];
     if (Object.keys(fields).length) await run.task('tasks.task.update', { taskId, fields }, rop ? `РОП исполнителя по оргструктуре: ${rop}` : 'РОП исполнителя в оргструктуре не найден');
     const rname = await read<{ NAME?: string; LAST_NAME?: string }[]>('user.get', { ID: rid }).then(u => [u?.[0]?.NAME, u?.[0]?.LAST_NAME].filter(Boolean).join(' ')).catch(() => '');
+    if (rid !== respBefore) log.assignedTo = rid;
     await run.comment(taskId, `[USER=${rid}]${rname || 'Менеджер'}[/USER], задача назначена на вас из Монолитики${who}${reason ? ` (${reason})` : ''}.${deadline ? `\nСрок: ${fmtDeadline(deadline)}.` : ''}${tz ? `\n[b]ТЗ:[/b]\n${tz.slice(0, 4000)}` : ''}`, uploadedFiles);
   };
 
   switch (action.type) {
     case 'move': {
       if (!COLUMN_KEYS.has(action.column)) throw new BigActionError('Неизвестная колонка');
+      log.from = await stagesOfGroup(groupId).then(st => columnOfStage(st, t.stageId).column).catch(() => null);
       await moveTo(action.column);
       // Осипов 24.11 «ОТВЕТСТВЕННЫЙ НЕ СТАВИТСЯ»: переносил в «Назначил менеджера, дал ТЗ» и ждал, что задача уйдёт
       // менеджеру, а она оставалась на РОПе (180924, 180931 — исполнителя потом ставил руками в Битриксе).
@@ -442,7 +453,7 @@ export async function runBigAction(action: BigAction, actor: BigActor, opts: Run
     return null;
   });
   if (run.viaWebhook && !opts.dryRun) run.warnings.push(VIA_WEBHOOK_WARNING);
-  return { card, calls: run.calls, warnings: run.warnings, viaWebhook: run.viaWebhook };
+  return { card, calls: run.calls, warnings: run.warnings, viaWebhook: run.viaWebhook, log };
 }
 
 /** Текущая колонка задачи — по карточке движка (он знает соответствие стадий проекта колонкам). */
