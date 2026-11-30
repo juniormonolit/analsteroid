@@ -14,6 +14,7 @@
 // Собрание 30.11 (ТЗ tz/2026-11-30_big-brother.md, пп. 1–4):
 //  - «поставил» включает «назначил исполнителя» в канбане больших (op reassign) — раз на задачу за день, и не второй раз,
 //    если ту же задачу этот человек сегодня уже поставил (Осипов разбирает «Новые» назначением, а не созданием задачи).
+//    С 01.12 так же — перенос карточки из «Новых» / нераспределённой с авто-назначением исполнителя (payload.from/to);
 //    В повторке назначение = постановка задачи кнопкой канбана, она уже в loadRopTasks; manager_reassigned — смена
 //    менеджера клиента, не постановка;
 //  - комментарий и действие по одной задаче от одного человека в пределах 2 минут — одна строка, текст комментария
@@ -117,10 +118,12 @@ export async function buildRopDay(date: string, detailId: string | null, now = D
         ORDER BY ts`, [ids, fromIso, toIso]).then(r => r.rows)),
     safe('activity_events (канбан больших)', failed, [] as {
       who: string; ts: Date; op: string | null; task_id: string | null; deal_id: string | null; text: string | null; to_id: string | null;
+      from_col: string | null; unassigned: boolean | null;
     }[],
       () => sys.query(
         `SELECT bitrix_user_id AS who, ts, payload->>'op' AS op, entity_id AS task_id, deal_id::text,
-                nullif(btrim(payload->>'text'), '') AS text, payload->>'to' AS to_id
+                nullif(btrim(payload->>'text'), '') AS text, payload->>'to' AS to_id,
+                payload->>'from' AS from_col, (payload->>'unassigned')::boolean AS unassigned
            FROM activity_events
           WHERE kind = 'mono_action' AND section = 'big_deals' AND bitrix_user_id = ANY($1::text[]) AND ts >= $2 AND ts < $3
           ORDER BY ts`, [ids, fromIso, toIso]).then(r => r.rows)),
@@ -256,14 +259,17 @@ export async function buildRopDay(date: string, detailId: string | null, now = D
       links: taskLinks(tid, e.deal_id), dealId: dealOf(tid, e.deal_id), taskId: tid,
     };
     const withText = (t: string) => (e.text ? `${t}: «${e.text.slice(0, 300)}»` : t);
-    if (op === 'reassign' && tid) {
+    // Раздача карточки: перенос из «Новых» / нераспределённой задачи, при котором ей назначен исполнитель. Пишется в журнал
+    // с 01.12 (payload.from/unassigned/to); у более ранних переносов этого нет — постановкой не считаем, без догадок.
+    const handout = op === 'move' && !!e.to_id && (e.from_col === 'new' || e.unassigned === true);
+    if ((op === 'reassign' || handout) && tid) {
       // Назначение исполнителя = постановка (собрание 30.11, п. 1): раз на задачу за день и не поверх своей постановки.
       const k = `${e.who}:${tid}`;
       if (setTasks.has(k)) continue;
       setTasks.add(k);
       push(e.who, {
         ...common, key: `bd:${e.who}:${op}:${new Date(e.ts).getTime()}:${tid}`, kind: 'task_set',
-        title: withText('Поставил задачу — Большие чеки, назначил исполнителя'),
+        title: withText(op === 'move' ? 'Поставил задачу — Большие чеки, раздал карточку из «Новых»' : 'Поставил задачу — Большие чеки, назначил исполнителя'),
         who: nameOf(e.to_id) ?? bx?.responsible_name ?? null,
       });
       continue;
@@ -378,7 +384,7 @@ export async function buildRopDay(date: string, detailId: string | null, now = D
     detail: detailPerson ? { person: detailPerson, items: detailItems, deals } : null,
     failed,
     notes: [
-      'Время — МСК. «Поставил» — те же задачи, что в рейтинге РОПов: Задачник, канбан повторки (засчитывается нажавшему) и задачи, созданные прямо в Битриксе в проектах трёх сервисов, плюс «назначил исполнителя» в канбане больших чеков (один раз на задачу за день). Задачи вне этих проектов здесь не показываются.',
+      'Время — МСК. «Поставил» — те же задачи, что в рейтинге РОПов: Задачник, канбан повторки (засчитывается нажавшему) и задачи, созданные прямо в Битриксе в проектах трёх сервисов, плюс «назначил исполнителя» в канбане больших чеков и раздача карточки из «Новых» / нераспределённых с назначением исполнителя (один раз на задачу за день). Раздача переносом карточки считается с 01.12: у более ранних переносов в журнале нет, откуда перенесли. Задачи вне этих проектов здесь не показываются.',
       'Комментарий и действие по той же задаче в пределах 2 минут — одна строка, текст комментария в кавычках. Текст пишется в журнал с 30.11; у более ранних событий — «с комментарием» без текста.',
       '«Прочие действия в канбанах» — всё, что не вошло в «поставил / проверил / вернул» и не склеилось с ними: переносы карточек, сроки, участники, отдельные комментарии, очередь и отказы повторки.',
       'Правки сделок без задач (смена стадии, даты) не показываются: в копии сделок нет автора правки — только ответственный.',

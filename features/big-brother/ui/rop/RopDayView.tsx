@@ -128,6 +128,10 @@ function RopList({ rops, date, onOpen }: { rops: RopDayPerson[]; date: string; o
   );
 }
 
+/** Подсказка к «поставил» (собрание 30.11). */
+const SET_HINT = 'Поставил — создал задачу (Задачник, канбан повторки, прямо в Битриксе) или назначил исполнителя в канбане больших; '
+  + 'раздача карточки из «Новых» переносом — с 01.12. Одна задача за день — одно «поставил».';
+
 /** Подсказка к «прочим действиям в канбанах»: из чего число. */
 function kanbanHint(s: RopDaySummary): string | null {
   if (!s.kanban) return null;
@@ -165,6 +169,7 @@ function RopDetail({ person, items, deals, date, notes }: {
           <div className="flex min-w-0 flex-wrap gap-1.5">
             {parts.map(([k, text]) => (
               <button key={k} type="button" aria-pressed={only === k} onClick={() => setOnly(o => (o === k ? null : k))}
+                title={k === 'task_set' ? SET_HINT : k === 'kanban' ? kanbanHint(s) ?? undefined : undefined}
                 className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 text-sm ${only === k
                   ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-white'
                   : 'border-[var(--color-border)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
@@ -181,7 +186,8 @@ function RopDetail({ person, items, deals, date, notes }: {
                 )}>
                 <p className="mb-2 text-xs text-[var(--color-text-secondary)]">
                   Прочие действия в канбанах — всё, что не вошло в «поставил / проверил / вернул». Комментарий, написанный
-                  вместе с действием (в пределах 2 минут), сюда не входит — он внутри строки действия.
+                  вместе с действием (в пределах 2 минут), сюда не входит — он внутри строки действия. Раздача карточек из
+                  «Новых» с назначением исполнителя считается в «поставил» с 01.12; более ранние переносы — здесь.
                 </p>
                 <ul className="space-y-0.5 text-sm text-[var(--color-text)]">
                   {(s.kanbanParts ?? []).map(p => (
