@@ -71,6 +71,9 @@ const OPEN_BITRIX = 'COALESCE(t.bitrix_status, 2) NOT IN (5, 7)';
 /** Задача «открыта» для лимитов: не отменена, не закрыта в Битриксе, без вердикта. */
 export const OPEN_TASK_SQL = `t.cancelled_at IS NULL AND t.verdict IS NULL AND ${OPEN_BITRIX}`;
 
+/** С этого дня закрытие требует отчёта (правка 23.11) — старые задачи без отчёта красным не метим. */
+const NO_REPORT_SINCE = Date.parse('2026-11-24T00:00:00+03:00');
+
 export function deriveStatus(bitrixStatus: number | null, verdict: TaskerVerdict | null, controlDate: string, today = mskToday()): TaskerStatus {
   if (verdict) return 'result';
   const s = bitrixStatus ?? 2;
@@ -94,6 +97,10 @@ export function mapTask(
   const useLive = lv && new Date(r.updated_at).getTime() <= live!.at;
   const bitrixStatus = useLive ? lv!.status : r.bitrix_status;
   const closedAt = useLive ? lv!.closedDate : isoOf(r.closed_at);
+  const status = deriveStatus(bitrixStatus, r.verdict, r.control_date);
+  const closed = status === 'done' || status === 'measuring' || status === 'result';
+  const closedMs = closedAt ? Date.parse(closedAt) : Date.parse(new Date(r.updated_at).toISOString());
+  const noReport = closed && !r.done_note && (r.kind ?? 'practice') !== 'deal' && closedMs >= NO_REPORT_SINCE;
   return {
     id: Number(r.id),
     bitrixTaskId: bxId,
@@ -124,12 +131,14 @@ export function mapTask(
     slotStart: isoOf(r.slot_start),
     slotEnd: isoOf(r.slot_end),
     controlDate: r.control_date,
-    status: deriveStatus(bitrixStatus, r.verdict, r.control_date),
+    status,
     bitrixStatus: bitrixStatus ?? null,
     closedAt,
     doneNote: r.done_note ?? null,
     doneAt: isoOf(r.done_at),
     doneBy: r.done_by ?? null,
+    noReport,
+    canReport: noReport && !!viewer && canChangeStatusOf(r, viewer),
     canChangeStatus: !r.verdict && !!viewer && canChangeStatusOf(r, viewer),
     verdict: r.verdict,
     measuredValue: num(r.measured_value),

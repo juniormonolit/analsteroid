@@ -1,6 +1,8 @@
 // Регулярное собрание → календарь Битрикса (как сессии РОПа, features/tasker/engine/calendar.ts).
 // Одно повторяющееся событие в календаре организатора: calendar.event.add с rrule, is_meeting=Y, host=организатор,
 // участники — люди отделов + отдельные люди. Правка серии = update, отмена серии = delete.
+// Режим «каждому в календарь» (tasker_settings.calendar, собрание 30.11 п.5) — то же событие без приглашения отдельно
+// в календарь организатора и каждого участника (engine/personalCalendar.ts): нет кнопки «Отказаться».
 //
 // Ограничения REST Битрикса (проверено на портале 23.11, тестовые события удалены):
 //  - EXDATE (exdate/EXDATE, строка или массив) молча игнорируется → отмена одного вхождения живёт только в Монолитике;
@@ -17,6 +19,7 @@ import { appBaseUrl, mskToday } from '../../engine/config';
 import { isNotFound, mskDay, mskStamp, sectionFor } from '../../engine/calendar';
 import { addDays, expandDates, firstOccurrence, occurrenceStart, toBitrixRrule } from './recurrence';
 import { MEETING_SELECT, participantsOf, recurrenceOf, seriesOf, type MeetingRow } from './store';
+import { dropCopies, personalMode, syncPersonalCalendar } from '../../engine/personalCalendar';
 
 const TZ = 'Europe/Moscow';
 export const meetingMarker = (id: number) => `Задачник · собрание #${id}`;
@@ -67,18 +70,12 @@ export async function syncMeetingCalendar(meetingId: number): Promise<'synced' |
       const target = r.cancelled_at ? null : rrule ? firstOccurrence(seriesOf(r)) : nextLiveOccurrence(r);
       const wantRolling = !rrule;
       const haveRolling = occDate !== null;
-      // Убрать старое событие: серию отменили / вхождений больше нет / сменился организатор / сменился вид события
-      // (повтор ↔ скользящее — rrule через update не снимается надёжно, проще пересоздать).
-      if (calId && (!target || calOwner !== owner || wantRolling !== haveRolling)) {
-        await deleteEvent(calId, calOwner ?? owner);
-        calId = null; calOwner = null; occDate = null;
-      }
-      if (target) {
+      const marker = meetingMarker(meetingId);
+      // Поля события (без владельца и состава) — общие для встречи и для копий участникам (п.5 собрания 30.11).
+      const built = target ? await (async () => {
         const participants = await participantsOf(r);
-        const attendees = [...new Set([owner, ...participants.map(p => String(p.id))])].map(Number).filter(n => Number.isInteger(n) && n > 0);
         const start = new Date(occurrenceStart(target, r.start_time));
         const end = new Date(start.getTime() + r.duration_min * 60_000);
-        const marker = meetingMarker(meetingId);
         const description = [
           r.agenda.trim() ? `Повестка:\n${r.agenda.trim()}` : '',
           r.place ? `Место: ${r.place}` : '',
@@ -86,20 +83,47 @@ export async function syncMeetingCalendar(meetingId: number): Promise<'synced' |
           `Регулярные собрания в Монолитике: ${appBaseUrl()}/tasker/meetings`,
           marker,
         ].filter(Boolean).join('\n\n');
-        const common: Record<string, unknown> = {
-          type: 'user', ownerId: Number(owner), name: r.title, description, location: r.place ?? '',
+        const fields: Record<string, unknown> = {
+          name: r.title, description, location: r.place ?? '',
           from: mskStamp(start), to: mskStamp(end), timezone_from: TZ, timezone_to: TZ,
+          ...(rrule ? { rrule } : {}),
+        };
+        return { start, fields, people: [...new Set([owner, ...participants.map(p => String(p.id))])] };
+      })() : null;
+
+      if (await personalMode()) {
+        // Каждому в календарь, без приглашения. Смена вида (повтор ↔ скользящее) — пересоздать: rrule через update ненадёжен.
+        if (calId && wantRolling !== haveRolling) {
+          await syncPersonalCalendar({ entity: 'meeting', entityId: meetingId, host: owner, owners: [], fields: {}, marker, slot: new Date(), legacy: { id: calId, owner: calOwner } });
+          calId = null;
+        }
+        calId = await syncPersonalCalendar({
+          entity: 'meeting', entityId: meetingId, host: owner, owners: built ? built.people : [], fields: built?.fields ?? {},
+          marker, slot: built?.start ?? new Date(), legacy: calId ? { id: calId, owner: calOwner } : null,
+        });
+        calOwner = calId ? owner : null;
+        occDate = calId && wantRolling ? target : null;
+      } else {
+      // Убрать старое событие: серию отменили / вхождений больше нет / сменился организатор / сменился вид события
+      // (повтор ↔ скользящее — rrule через update не снимается надёжно, проще пересоздать).
+      if (calId && (!target || calOwner !== owner || wantRolling !== haveRolling)) {
+        await deleteEvent(calId, calOwner ?? owner);
+        calId = null; calOwner = null; occDate = null;
+      }
+      if (target && built) {
+        const attendees = built.people.map(Number).filter(n => Number.isInteger(n) && n > 0);
+        const common: Record<string, unknown> = {
+          type: 'user', ownerId: Number(owner), ...built.fields,
           is_meeting: 'Y', host: Number(owner), attendees,
           meeting: { notify: true, reinvite: false, allow_invite: false, hide_guests: false },
           private_event: 'N',
-          ...(rrule ? { rrule } : {}),
         };
         if (calId) {
           try { await bx(taskWebhook(), 'calendar.event.update', { id: calId, ...common }); }
           catch (e) { if (!isNotFound(e)) throw e; calId = null; }
         }
         if (!calId) {
-          calId = await findCreated(owner, mskDay(start), marker);
+          calId = await findCreated(owner, mskDay(built.start), marker);
           if (calId) await bx(taskWebhook(), 'calendar.event.update', { id: calId, ...common });
         }
         if (!calId) {
@@ -109,6 +133,9 @@ export async function syncMeetingCalendar(meetingId: number): Promise<'synced' |
         }
         calOwner = owner;
         occDate = wantRolling ? target : null;
+      }
+      // Были копии участникам (режим «каждому в календарь») — снять, событие организатора теперь встреча.
+      await dropCopies('meeting', meetingId, calId);
       }
       state = 'synced';
     } catch (e) {
@@ -148,4 +175,11 @@ export async function syncStaleMeetings(limit = 10): Promise<{ synced: number; f
   let synced = 0, failed = 0;
   for (const x of r.rows) (await syncMeetingCalendar(Number(x.id))) === 'synced' ? synced++ : failed++;
   return { synced, failed };
+}
+
+/** Синк для ответа API: ждём не дольше waitMs, дальше он идёт в фоне (в режиме «каждому в календарь» собрание на
+ *  60 человек — это 60+ вызовов Битрикса, форма не должна висеть минуту). Состояние «синхронизируется…» видно в карточке. */
+export async function syncMeetingCalendarSoon(meetingId: number, waitMs = 8000): Promise<void> {
+  const run = syncMeetingCalendar(meetingId).catch(() => 'failed' as const);
+  await Promise.race([run, new Promise(r => setTimeout(r, waitMs))]);
 }

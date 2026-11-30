@@ -8,6 +8,7 @@
 // созданием ищем событие прошлой попытки по маркеру в описании (ответ Битрикса мог потеряться).
 // Автор события в Битриксе — владелец вебхука (2098, Сергей Афанасьев): REST от имени РОПа без его OAuth-токена
 // невозможен; событие лежит в календаре РОПа, организатор (host) — РОП.
+// Режим «каждому в календарь» (собрание 30.11 п.5) — простые события РОПу и менеджерам (personalCalendar.ts).
 import { systemDb } from '@/lib/db/clients';
 import { bx } from '@/lib/bitrix/notify';
 import { taskWebhook, writeOnce } from '@/features/repeat-kanban/engine/createDeal';
@@ -88,16 +89,27 @@ export async function syncSessionCalendar(sessionId: number): Promise<{ eventId:
     ].filter(Boolean).join('\n\n');
     const start = new Date(s.slot_start);
     const end = new Date(start.getTime() + s.duration_min * 60_000);
+    const fields = {
+      name: `Сессия: ${label}`, description,
+      from: mskStamp(start), to: mskStamp(end), timezone_from: TZ, timezone_to: TZ,
+    };
+    let calId = s.calendar_event_id ? Number(s.calendar_event_id) : null;
+    const { personalMode, syncPersonalCalendar, dropCopies } = await import('./personalCalendar');
+    if (await personalMode()) {
+      // Каждому в календарь без приглашения (собрание 30.11 п.5): РОПу и каждому менеджеру сессии.
+      calId = await syncPersonalCalendar({
+        entity: 'session', entityId: sessionId, host: owner, owners: [owner, ...tasks.map(t => t.manager_bitrix_id)], fields, marker, slot: start,
+        legacy: calId ? { id: calId, owner: s.calendar_owner_id } : null,
+      });
+    } else {
     const attendees = [...new Set([owner, ...tasks.map(t => t.manager_bitrix_id)])].map(Number).filter(n => Number.isInteger(n) && n > 0);
     const common = {
-      type: 'user', ownerId: Number(owner), name: `Сессия: ${label}`, description,
-      from: mskStamp(start), to: mskStamp(end), timezone_from: TZ, timezone_to: TZ,
+      type: 'user', ownerId: Number(owner), ...fields,
       is_meeting: 'Y', host: Number(owner), attendees,
       meeting: { notify: true, reinvite: false, allow_invite: false, hide_guests: false },
       private_event: 'N',
     };
 
-    let calId = s.calendar_event_id ? Number(s.calendar_event_id) : null;
     // РОП у сессии не меняется, но если событие жило в другом календаре — убрать старое.
     if (calId && s.calendar_owner_id && s.calendar_owner_id !== owner) {
       try { await bx(taskWebhook(), 'calendar.event.delete', { id: calId, type: 'user', ownerId: Number(s.calendar_owner_id) }); }
@@ -117,6 +129,8 @@ export async function syncSessionCalendar(sessionId: number): Promise<{ eventId:
       const id = Number(await writeOnce<number>(taskWebhook(), 'calendar.event.add', { ...common, section: await sectionFor(owner) }));
       if (!Number.isInteger(id) || id <= 0) throw new Error('Битрикс не вернул id события календаря');
       calId = id;
+    }
+    await dropCopies('session', sessionId, calId);
     }
     await client.query(
       `UPDATE tasker_sessions SET calendar_event_id = $2, calendar_owner_id = $3, calendar_sync_state = 'synced', calendar_sync_error = NULL WHERE id = $1`,

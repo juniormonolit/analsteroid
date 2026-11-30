@@ -10,7 +10,7 @@ import { TabStrip } from '../../ui/shared/TabStrip';
 import {
   QUEUE_KEY, TRAININGS_KEY, setTrainerFeedback, approveTraining, cancelTraining, createTraining, enrollManager, getJson, repeatTraining, resyncTraining, setAttendance, unenrollManager, updateTraining,
 } from './api';
-import { addDaysKey, durationLabel, endOf, mskDateKey, mskDayLabel, mskTime } from './format';
+import { addDaysKey, durationLabel, endOf, mskDateKey, mskDayLabel, mskTime, plural } from './format';
 import { TrainingDetails } from './TrainingDetails';
 import { TrainingForm, type TrainingFormPreset } from './TrainingForm';
 import { EffectivenessView } from './EffectivenessView';
@@ -80,6 +80,16 @@ export function TrainingsPage() {
 
   const canManage = q.data?.canManage ?? false;
   const canEnroll = q.data?.canEnroll ?? false;
+  // Прошедшие занятия без отметок «был / не был» (собрание 30.11 п.4) — тренеру плашкой над расписанием.
+  const unmarkedQ = useQuery({
+    queryKey: [...TRAININGS_KEY, 'unmarked', today],
+    queryFn: () => getJson<TrainingsResponse>(`/api/tasker/trainings?from=${addDaysKey(today, -14)}&to=${today}`),
+    enabled: canManage,
+    staleTime: 60_000,
+  });
+  const unmarked = useMemo(() => (unmarkedQ.data?.events ?? [])
+    .filter(e => !e.cancelledAt && e.effect.unmarked > 0 && endOf(e.startsAt, e.durationMin).getTime() <= Date.now())
+    .sort((a, b) => b.startsAt.localeCompare(a.startsAt)), [unmarkedQ.data]);
   const panelId = panel && panel.kind !== 'create' ? panel.id : null;
   const inList = panelId !== null ? events.find(e => e.id === panelId) ?? null : null;
   // Событие не из текущего списка (прошедшее, отменённое, по ссылке) — грузим отдельно.
@@ -137,6 +147,25 @@ export function TrainingsPage() {
           )}
         </header>
         <TaskerTabs active="trainings" />
+
+        {canManage && unmarked.length > 0 && (
+          <section aria-label="Отметьте участников" className="flex min-w-0 flex-col gap-2 rounded-xl border border-[var(--color-warning)]/50 bg-[var(--color-warning)]/10 p-3">
+            <p className="text-sm font-medium text-[var(--color-text)]">
+              Отметьте участников: {unmarked.length} {plural(unmarked.length, 'прошедшее занятие', 'прошедших занятия', 'прошедших занятий')} без отметки «был / не был»
+            </p>
+            <p className="-mt-1 text-xs text-[var(--color-text-muted)]">Отметка и комментарий по каждому видны РОПу и директору в карточке задачи менеджера.</p>
+            <div className="flex min-w-0 flex-wrap gap-1.5">
+              {unmarked.slice(0, 12).map(e => (
+                <button key={e.id} type="button" onClick={() => openPanel({ kind: 'view', id: e.id })}
+                  className="inline-flex min-h-11 min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 text-left text-[13px] hover:bg-[var(--color-bg-hover)]">
+                  <span className="shrink-0 tabular-nums text-[var(--color-text-muted)]">{mskDayLabel(e.startsAt)}, {mskTime(e.startsAt)}</span>
+                  <span className="min-w-0 truncate font-medium">{e.title}</span>
+                  <span className="shrink-0 rounded-full bg-[var(--color-warning)]/20 px-1.5 text-[11px] tabular-nums text-[var(--color-warning)]">{e.effect.unmarked}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
 
         <TabStrip activeKey={mode === 'past' ? 'upcoming' : mode} role="tablist" ariaLabel="Обучения" className="border-b border-[var(--color-border)]" innerClassName="gap-x-1">
           {TAB_MODES.filter(m => (m === 'settings' ? canManage : m === 'queue' ? canManage || canEnroll : m === 'tests' ? canTests : true)).map(m => {

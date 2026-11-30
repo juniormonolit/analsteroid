@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { taskerAuth, intParam } from '@/features/tasker/engine/http';
 import { errorResponse, TaskerError } from '@/features/tasker/engine/config';
 import { cancelMeeting, canEditMeeting, getMeeting, getMeetingRow, updateMeeting } from '@/features/tasker/meetings/engine/store';
-import { syncMeetingCalendar } from '@/features/tasker/meetings/engine/calendar';
+import { syncMeetingCalendar, syncMeetingCalendarSoon } from '@/features/tasker/meetings/engine/calendar';
 import type { TaskerMeetingResponse } from '@/features/tasker/types';
 import { logTaskerMeeting } from '@/lib/activity/services';
 
@@ -33,7 +33,7 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
     const id = await idOf(ctx);
     await updateMeeting(auth.session, auth.scope, id, await req.json().catch(() => null));
     void logTaskerMeeting(auth.session, id, 'update');
-    await syncMeetingCalendar(id);
+    await syncMeetingCalendarSoon(id);
     const out: TaskerMeetingResponse = { meeting: await getMeeting(auth.session, auth.scope, id) };
     return NextResponse.json(out);
   } catch (e) { return errorResponse(e); }
@@ -46,7 +46,7 @@ export async function DELETE(_req: NextRequest, ctx: Ctx) {
     const id = await idOf(ctx);
     await cancelMeeting(auth.session, auth.scope, id);
     void logTaskerMeeting(auth.session, id, 'cancel');
-    await syncMeetingCalendar(id);
+    await syncMeetingCalendarSoon(id);
     const out: TaskerMeetingResponse = { meeting: await getMeeting(auth.session, auth.scope, id) };
     return NextResponse.json(out);
   } catch (e) { return errorResponse(e); }

@@ -49,6 +49,29 @@ export interface TaskerSettings {
   directors: Record<string, string>;
   /** Bitrix ID тренера — исполнитель задач «Теория». */
   trainerId: string;
+  /** Минимум символов отчёта «Что сделано» при закрытии (собрание 30.11 п.2; tasker_settings 'done_note'). */
+  doneNoteMin: number;
+  /** Календарь Битрикса (собрание 30.11 п.5): personal — копия события каждому участнику без приглашения (нет кнопки
+   *  «Отказаться», миграция 306); meeting — одна встреча с участниками, как было. Нет ключа (305 не накачена) — meeting. */
+  calendarMode: CalendarMode;
+}
+
+export type CalendarMode = 'personal' | 'meeting';
+export const DEFAULT_DONE_NOTE_MIN = 200;
+export const DONE_NOTE_MIN_RANGE = [10, 1000] as const;
+
+export function clampDoneNoteMin(v: unknown): number {
+  const n = Math.round(Number(v));
+  if (!Number.isFinite(n)) return DEFAULT_DONE_NOTE_MIN;
+  return Math.min(DONE_NOTE_MIN_RANGE[1], Math.max(DONE_NOTE_MIN_RANGE[0], n));
+}
+
+/** Записать ключ tasker_settings (слияние jsonb-объекта). */
+export async function saveSettingPatch(key: 'done_note' | 'calendar', patch: Record<string, unknown>): Promise<void> {
+  await systemDb().query(
+    `INSERT INTO tasker_settings (key, value, updated_at) VALUES ($1, $2::jsonb, now())
+     ON CONFLICT (key) DO UPDATE SET value = tasker_settings.value || EXCLUDED.value, updated_at = now()`,
+    [key, JSON.stringify(patch)]);
 }
 
 export async function loadSettings(): Promise<TaskerSettings> {
@@ -59,7 +82,13 @@ export async function loadSettings(): Promise<TaskerSettings> {
   const directors: Record<string, string> = { default: DEFAULT_DIRECTOR_BITRIX_ID };
   for (const [k, v] of Object.entries(dirs)) if (v != null && String(v).trim()) directors[k] = String(v).trim();
   const tr = String(map.get('trainer') ?? '').trim();
-  return { groupId: Number.isInteger(g) && g > 0 ? g : null, directors, trainerId: /^\d+$/.test(tr) ? tr : DEFAULT_TRAINER_BITRIX_ID };
+  const dn = map.get('done_note') as { min_chars?: unknown } | undefined;
+  const cal = map.get('calendar') as { mode?: unknown } | undefined;
+  return {
+    groupId: Number.isInteger(g) && g > 0 ? g : null, directors, trainerId: /^\d+$/.test(tr) ? tr : DEFAULT_TRAINER_BITRIX_ID,
+    doneNoteMin: dn?.min_chars != null ? clampDoneNoteMin(dn.min_chars) : DEFAULT_DONE_NOTE_MIN,
+    calendarMode: cal?.mode === 'personal' ? 'personal' : 'meeting',
+  };
 }
 
 export function directorFor(settings: TaskerSettings, branch: string | null | undefined): string {

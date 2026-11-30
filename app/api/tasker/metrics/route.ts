@@ -14,7 +14,7 @@ export async function GET() {
     const [metrics, settings] = await Promise.all([loadMetricDefs(), loadSettings()]);
     const dir = await getEmployeeDirectory().catch(() => null);
     const trainer = { id: Number(settings.trainerId), name: dir?.get(Number(settings.trainerId))?.name ?? `#${settings.trainerId}` };
-    const out: TaskerMetricsResponse = { metrics: metrics.map(publicMetric), bitrixConfigured: !!settings.groupId, trainer };
+    const out: TaskerMetricsResponse = { metrics: metrics.map(publicMetric), bitrixConfigured: !!settings.groupId, trainer, doneNoteMin: settings.doneNoteMin };
     return NextResponse.json(out);
   } catch (e) {
     return errorResponse(e);

@@ -18,12 +18,14 @@ import { TaskerFilters } from './TaskerFilters';
 import { TabStrip } from './TabStrip';
 import { TaskDrawer } from './TaskDrawer';
 import { CreateTaskDrawer } from '../create/CreateTaskDrawer';
-import { TaskerBoard } from '../board/TaskerBoard';
+import { TaskerBoard, type BoardLayout } from '../board/TaskerBoard';
 import { TaskerWeek } from '../week/TaskerWeek';
 import { TaskerToday } from '../today/TaskerToday';
 import { useCanManageTemplates } from '../templates/useCanManageTemplates';
 
 const VIEWS = ['board', 'week', 'today'] as const;
+const LAYOUTS = ['days', 'status'] as const;
+const LAYOUT_LABELS: Record<BoardLayout, string> = { days: 'По дням', status: 'По статусам' };
 const VIEW_LABELS: Record<TaskerView, string> = { board: 'Доска', week: 'Неделя', today: 'Сегодня' };
 const tabCls = (on: boolean) => `inline-flex min-h-10 items-center gap-1 rounded-md px-3 text-sm ${on ? 'bg-[var(--color-accent)] text-white' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`;
 const BTN = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-3 text-sm text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]';
@@ -61,6 +63,8 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
   const isTouch = useIsTouch();
   const [view, setView] = useUrlState('view', { ...enumParam(VIEWS, 'board'), mode: 'push' });
   const [weekParam, setWeek] = useUrlState('week', stringParam(''));
+  // Доска: «по дням» — рабочий вид исполнителя (собрание 30.11, п.1), «по статусам» — прежняя аналитика (замер вырос/не вырос).
+  const [layout, setLayout] = useUrlState('layout', enumParam(LAYOUTS, 'days'));
   const [taskParam, setTaskParam] = useUrlState('task', { ...stringParam(''), mode: 'push' });
   const f = useTaskerFilters();
 
@@ -138,6 +142,13 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
 
         {/* Неделя — в строке фильтров, а не рядом с вкладками: вкладки не прыгают при переключении вида (аудит 23.11, п.35). */}
         <div className="flex min-w-0 flex-wrap items-center gap-2">
+          {view === 'board' && (
+            <div className="flex shrink-0 rounded-lg border border-[var(--color-border)] p-0.5" role="group" aria-label="Колонки доски">
+              {LAYOUTS.map(l => (
+                <button key={l} type="button" aria-pressed={layout === l} onClick={() => setLayout(l)} className={tabCls(layout === l)}>{LAYOUT_LABELS[l]}</button>
+              ))}
+            </div>
+          )}
           {view === 'week' && (
             <div className="flex min-w-0 items-center gap-1" role="group" aria-label="Неделя">
               <button type="button" onClick={() => setWeek(addDays(monday, -7))} aria-label="Предыдущая неделя" className={BTN}><ChevronLeft size={16} /></button>
@@ -167,7 +178,7 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
       </div>
 
       {data && (view === 'board' ? (
-        <TaskerBoard tasks={data.tasks} dragEnabled={!isTouch} onOpen={onOpen} onMove={move} />
+        <TaskerBoard tasks={data.tasks} dragEnabled={!isTouch} onOpen={onOpen} onMove={move} layout={layout} />
       ) : view === 'week' ? (
         <TaskerWeek monday={monday} tasks={data.tasks} sessions={data.sessions} trainings={data.trainings} meetings={data.meetings ?? []} onOpen={onOpen} />
       ) : (

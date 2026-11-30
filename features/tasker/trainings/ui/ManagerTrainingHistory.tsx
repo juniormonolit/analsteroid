@@ -19,8 +19,12 @@ const fmtAt = (iso: string) => new Date(iso).toLocaleString('ru-RU', { timeZone:
 /**
  * История обучений менеджера: на что, зачем, кто отправил, был ли, что изменилось. Встраивается в карточку задачи
  * Задачника и во вкладку «Эффективность». compact — без журнала и не больше 3 последних.
+ * focusEventId/focusTaskId (карточка задачи «Теория», собрание 30.11 п.4): занятие по этой задаче — первым и с явной
+ * отметкой тренера «был / не был / не отмечено» и его комментарием.
  */
-export function ManagerTrainingHistory({ managerId, compact = false }: { managerId: number | null; compact?: boolean }) {
+export function ManagerTrainingHistory({ managerId, compact = false, focusEventId = null, focusTaskId = null }: {
+  managerId: number | null; compact?: boolean; focusEventId?: number | null; focusTaskId?: number | null;
+}) {
   // managerId null — свои обучения (сервер берёт bitrix id сессии).
   const q = useQuery({
     queryKey: ['tasker-trainings', 'history', managerId ?? 'me'],
@@ -31,13 +35,15 @@ export function ManagerTrainingHistory({ managerId, compact = false }: { manager
   const metrics = useMemo(() => new Map((q.data?.metrics ?? []).map(m => [m.id, m])), [q.data]);
   if (q.isLoading) return <p className="text-[13px] text-[var(--color-text-muted)]">Загружаю обучения…</p>;
   if (q.isError) return compact ? null : <p className="text-[13px] text-[var(--color-negative)]">{(q.error as Error).message}</p>;
-  const items = q.data?.items ?? [];
-  if (!items.length) return <p className="text-[13px] text-[var(--color-text-muted)]">Обучений ещё не было.</p>;
+  const all = q.data?.items ?? [];
+  if (!all.length) return <p className="text-[13px] text-[var(--color-text-muted)]">Обучений ещё не было.</p>;
+  const isFocus = (it: TrainingHistoryItem) => (focusEventId != null && it.event.id === focusEventId) || (focusTaskId != null && it.taskerTaskId === focusTaskId);
+  const items = [...all.filter(isFocus), ...all.filter(it => !isFocus(it))];
   const shown = compact ? items.slice(0, 3) : items;
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <ul className="flex min-w-0 flex-col gap-2">
-        {shown.map(it => <HistoryItem key={it.event.id} it={it} metrics={metrics} compact={compact} />)}
+        {shown.map(it => <HistoryItem key={it.event.id} it={it} metrics={metrics} compact={compact} focus={isFocus(it)} />)}
       </ul>
       {compact && items.length > shown.length && (
         <Link href={`/tasker/trainings?tab=effect${managerId ? `&manager=${managerId}` : ''}`} className="inline-flex min-h-11 items-center text-[13px] text-[var(--color-accent)] underline">
@@ -48,10 +54,17 @@ export function ManagerTrainingHistory({ managerId, compact = false }: { manager
   );
 }
 
-function HistoryItem({ it, metrics, compact }: { it: TrainingHistoryItem; metrics: Map<string, TaskerMetric>; compact: boolean }) {
+function HistoryItem({ it, metrics, compact, focus = false }: { it: TrainingHistoryItem; metrics: Map<string, TaskerMetric>; compact: boolean; focus?: boolean }) {
   const started = new Date(it.event.startsAt).getTime() <= Date.now();
   return (
-    <li className={`flex min-w-0 flex-col gap-1 rounded-lg border border-[var(--color-border)] px-3 py-2 text-[13px] ${!it.enrolled || it.event.cancelledAt ? 'opacity-70' : ''}`}>
+    <li className={`flex min-w-0 flex-col gap-1 rounded-lg border px-3 py-2 text-[13px] ${focus ? 'border-[var(--color-accent)]' : 'border-[var(--color-border)]'} ${!it.enrolled || it.event.cancelledAt ? 'opacity-70' : ''}`}>
+      {focus && (
+        <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--color-accent)]">
+          Занятие по этой задаче{started && it.enrolled && !it.event.cancelledAt
+            ? ` · ${it.attended === true ? 'тренер отметил: был' : it.attended === false ? 'тренер отметил: не был' : 'тренер ещё не отметил'}`
+            : !started ? ' · ещё не прошло' : ''}
+        </span>
+      )}
       <span className="flex min-w-0 flex-wrap items-center gap-1.5">
         <GraduationCap size={14} className="shrink-0 text-[var(--color-accent)]" />
         <b className={`min-w-0 break-words ${it.event.cancelledAt ? 'line-through' : ''}`}>{it.event.title}</b>

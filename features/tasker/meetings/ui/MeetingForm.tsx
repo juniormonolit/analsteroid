@@ -1,14 +1,19 @@
 'use client';
 // Форма серии регулярного собрания (создание и правка). Повтор: по будням / еженедельно по дням /
 // раз в 2 недели / ежемесячно (число или n-й день недели). Участники — отделы целиком и/или люди.
+// Собрание 30.11 п.6: итоговый состав виден до сохранения (раскрывашка с именами), при > 20 участниках — переспрос
+// «точно весь департамент?» (пятиминутка по отделу ушла на 61 человека, включая тренера).
 import { useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Users } from 'lucide-react';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { SearchSelect, type SearchSelectOption } from '@/components/ui/SearchSelect';
 import { SearchMultiSelect } from '@/components/ui/SearchMultiSelect';
-import type { TaskerMeeting, TaskerMeetingInput, TaskerMeetingOptionsResponse, TaskerRecurrence } from '../../types';
+import { MEETING_CONFIRM_OVER, type TaskerMeeting, type TaskerMeetingInput, type TaskerMeetingOptionsResponse, type TaskerMeetingPreviewResponse, type TaskerRecurrence } from '../../types';
 import { DOW_SHORT, isoDow, nextDates, occurrenceStart, recurrenceLabel } from '../engine/recurrence';
 import { AvailabilityWarning } from '../../ui/shared/AvailabilityWarning';
 import type { TaskerAvailabilityRequest } from '../../types';
-import { todayMsk } from '../../ui/shared/format';
+import { cleanName, plural, todayMsk } from '../../ui/shared/format';
 
 const INPUT = 'min-h-11 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-3 text-base text-[var(--color-text)] outline-none focus:border-[var(--color-accent)] disabled:opacity-50 sm:text-sm';
 
@@ -103,6 +108,26 @@ export function MeetingForm({ initial, options, pending, error, onSubmit, onCanc
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [startDate, startTime, duration, kind, days, monthDay, nth, weekday, untilDate, deptIds, personIds, organizer, initial, today]);
 
+  // Итоговый состав (люди отделов с поддеревом + отдельные люди, без организатора) — с сервера, как при сохранении.
+  const previewKey = [[...deptIds].sort().join(','), [...personIds].sort().join(','), organizer];
+  const preview = useQuery<TaskerMeetingPreviewResponse>({
+    queryKey: ['tasker-meetings', 'preview', ...previewKey],
+    enabled: deptIds.length > 0 || personIds.length > 0,
+    staleTime: 60_000,
+    queryFn: async () => {
+      const r = await fetch('/api/tasker/meetings/preview', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ departmentIds: deptIds, personIds: personIds.map(Number), organizerId: organizer ? Number(organizer) : null }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error((j as { error?: string }).error ?? `Ошибка ${r.status}`);
+      return j as TaskerMeetingPreviewResponse;
+    },
+  });
+  const people = deptIds.length || personIds.length ? preview.data?.participants ?? null : [];
+  const [confirmBig, setConfirmBig] = useState(false);
+  const organizerName = peopleOptions.find(o => o.value === organizer)?.label ?? null;
+
   const problems: string[] = [];
   if (!title.trim()) problems.push('название');
   if ((kind === 'weekly' || kind === 'biweekly') && days.length === 0) problems.push('дни недели');
@@ -110,14 +135,19 @@ export function MeetingForm({ initial, options, pending, error, onSubmit, onCanc
   if (untilDate && untilDate < startDate) problems.push('дата окончания раньше начала');
   if (!organizer) problems.push('организатор');
 
-  const submit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (problems.length) return;
+  const doSubmit = () => {
     onSubmit({
       title: title.trim(), agenda, startDate, startTime, durationMin: Number(duration), recurrence,
       untilDate: untilDate || null, place: place.trim() || null, departmentIds: deptIds, personIds: personIds.map(Number),
       organizerId: organizer ? Number(organizer) : null,
     });
+  };
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (problems.length) return;
+    // Много людей — переспросить (п.6 собрания 30.11). Состав ещё считается — тоже спросим, когда досчитается.
+    if (people && people.length > MEETING_CONFIRM_OVER) { setConfirmBig(true); return; }
+    doSubmit();
   };
 
   const toggleDay = (d: number) => setDays(cur => (cur.includes(d) ? cur.filter(x => x !== d) : [...cur, d].sort()));
@@ -187,7 +217,7 @@ export function MeetingForm({ initial, options, pending, error, onSubmit, onCanc
       </div>
 
       {options?.canPickOrganizer && (
-        <Field label="Организатор" hint="Событие встанет в его календарь Битрикса">
+        <Field label="Организатор" hint="Чьё это собрание: событие встанет в его календарь Битрикса, собрание — в его «Сегодня» и «Неделю». Ставите за РОПа — выберите РОПа.">
           <SearchSelect options={peopleOptions} value={organizer} onChange={setOrganizer} ariaLabel="Организатор" className="min-h-11 w-full" searchable />
         </Field>
       )}
@@ -197,6 +227,27 @@ export function MeetingForm({ initial, options, pending, error, onSubmit, onCanc
       <Field label="Отдельные люди">
         <SearchMultiSelect options={peopleOptions} value={personIds} onChange={setPersonIds} allLabel="Не выбраны" unitLabel="чел." ariaLabel="Люди" className="min-h-11 w-full" />
       </Field>
+
+      {(deptIds.length > 0 || personIds.length > 0) && (
+        <section aria-label="Итоговый состав" className={`flex min-w-0 flex-col gap-1 rounded-lg border p-3 text-sm ${people && people.length > MEETING_CONFIRM_OVER ? 'border-[var(--color-warning)] bg-[var(--color-warning)]/10' : 'border-[var(--color-border)]'}`}>
+          {people == null ? (
+            <span className="text-[var(--color-text-muted)]">{preview.error ? `Состав не посчитался: ${(preview.error as Error).message}` : 'Считаю участников…'}</span>
+          ) : (
+            <details>
+              <summary className="flex min-h-11 cursor-pointer select-none flex-wrap items-center gap-x-2 gap-y-0.5">
+                <Users size={15} className="shrink-0 text-[var(--color-text-muted)]" aria-hidden />
+                <b>Участники: {people.length} {plural(people.length, 'человек', 'человека', 'человек')}</b>
+                {organizerName && <span className="text-xs text-[var(--color-text-muted)]">+ организатор {cleanName(organizerName)}</span>}
+                <span className="text-xs text-[var(--color-accent)]">показать всех</span>
+              </summary>
+              <p className="mt-1 break-words text-xs leading-relaxed text-[var(--color-text-secondary)]">{people.map(p => cleanName(p.name)).join(', ') || '—'}</p>
+            </details>
+          )}
+          {people && people.length > MEETING_CONFIRM_OVER && (
+            <span className="text-xs text-[var(--color-text)]">Больше {MEETING_CONFIRM_OVER} — проверьте, что выбран нужный отдел, а не весь департамент.</span>
+          )}
+        </section>
+      )}
 
       {error && <div role="alert" className="rounded-lg bg-[var(--color-negative)]/10 p-3 text-sm text-[var(--color-negative)]">{error}</div>}
       {problems.length > 0 && <div className="text-xs text-[var(--color-text-muted)]">Не заполнено: {problems.join(', ')}</div>}
@@ -208,6 +259,12 @@ export function MeetingForm({ initial, options, pending, error, onSubmit, onCanc
           {pending ? 'Сохраняю…' : initial ? 'Сохранить серию' : 'Создать собрание'}
         </button>
       </div>
+      <ConfirmDialog open={confirmBig} tone="danger" pending={pending}
+        title={`Точно ${people?.length ?? 0} ${plural(people?.length ?? 0, 'участник', 'участника', 'участников')}?`}
+        description={`Собрание встанет в календарь каждому: ${(people ?? []).slice(0, 12).map(p => cleanName(p.name)).join(', ')}${(people?.length ?? 0) > 12 ? ` и ещё ${(people?.length ?? 0) - 12}` : ''}. Если нужна одна команда — выберите её отдел или людей поимённо.`}
+        confirmLabel="Да, всем" cancelLabel="Изменить состав"
+        onCancel={() => setConfirmBig(false)}
+        onConfirm={() => { setConfirmBig(false); doSubmit(); }} />
     </form>
   );
 }

@@ -9,6 +9,15 @@ import { getTrainingActor, listEnrollments } from '@/features/tasker/trainings/e
 import { listMeetings } from '@/features/tasker/meetings/engine/store';
 import type { TaskerTasksQuery, TaskerTasksResponse, TaskerView } from '@/features/tasker/types';
 import { logTaskerCreated } from '@/lib/activity/services';
+import { analyticsDb } from '@/lib/db/clients';
+
+/** Команда РОПа (собрание 30.11 п.7): активные менеджеры по оргструктуре + менеджеры его задач. */
+async function teamOfRop(ropId: number, taskManagers: number[]): Promise<number[]> {
+  const r = await analyticsDb().query<{ m: string }>(
+    `SELECT DISTINCT manager_bitrix_user_id AS m FROM sa.org_resolved_hierarchy WHERE rop_bitrix_user_id = $1 AND is_active`, [String(ropId)],
+  ).catch(e => { console.warn('[tasker] команда РОПа:', e instanceof Error ? e.message : e); return { rows: [] as { m: string }[] }; });
+  return [...new Set([...r.rows.map(x => Number(x.m)), ...taskManagers])].filter(n => Number.isInteger(n) && n > 0 && n !== ropId);
+}
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
@@ -36,12 +45,15 @@ export async function GET(req: NextRequest) {
       ...(q.from || q.to ? {} : { ids: [...new Set(tasks.map(t => t.sessionId).filter((x): x is number => x !== null))] }),
     });
     // Записи на обучения (сессия D, миграция 275) — для «Недели»/«Сегодня»; сбой обучений не ломает доску.
-    const trainings = await getTrainingActor(auth.session)
-      .then(actor => listEnrollments(actor, { managerIds: q.managerId ? [q.managerId] : [], from: q.from ?? null, to: q.to ?? null }))
+    // Фильтр РОПа (собрание 30.11 п.7: у Новикова в расписании были Колганова и Лунёва из команды Руденко) — только
+    // записи менеджеров его команды; в слоте занятия видны только они.
+    const ropTeam = q.ropId && !q.managerId && (q.from || q.to) ? await teamOfRop(q.ropId, tasks.map(t => t.manager.id)) : null;
+    const trainings = ropTeam && ropTeam.length === 0 ? [] : await getTrainingActor(auth.session)
+      .then(actor => listEnrollments(actor, { managerIds: q.managerId ? [q.managerId] : ropTeam ?? [], from: q.from ?? null, to: q.to ?? null }))
       .catch(e => { console.warn('[tasker] обучения:', e instanceof Error ? e.message : e); return []; });
     // Вхождения регулярных собраний — только для «Недели»/«Сегодня» (окно задано); сбой не ломает виды.
     const meetings = q.from && q.to
-      ? await listMeetings(auth.session, auth.scope, { from: q.from, to: q.to, managerId: q.managerId ?? null })
+      ? await listMeetings(auth.session, auth.scope, { from: q.from, to: q.to, managerId: q.managerId ?? null, ropId: q.ropId ?? null })
         .then(r => r.occurrences)
         .catch(e => { if ((e as { code?: string }).code !== '42P01') console.warn('[tasker] собрания:', e instanceof Error ? e.message : e); return []; })
       : [];
