@@ -4,6 +4,10 @@
 // виден рейтинг РОПов (canViewBigBrotherRop, вычисляется в layout на сервере).
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { useStickyHref } from '@/lib/hooks/useStickyParams';
+
+// Фильтры, общие для вкладок: выбранный РОП/день/период/отдел переживают смену вкладки (правка владельца 01.12).
+const STICKY = ['rop', 'date', 'from', 'to', 'dept', 'team'] as const;
 
 const TABS = [
   { href: '/big-brother', label: 'Обзор', exact: true },
@@ -17,6 +21,7 @@ const TABS = [
 
 export function BigBrotherTabs({ canRop }: { canRop: boolean }) {
   const pathname = usePathname();
+  const withFilters = useStickyHref('big-brother', STICKY);
   return (
     <nav aria-label="Разделы «Большого брата»" className="flex min-w-0 flex-wrap gap-1">
       {TABS.filter(t => !t.rop || canRop).map(t => {
@@ -24,7 +29,7 @@ export function BigBrotherTabs({ canRop }: { canRop: boolean }) {
         return (
           <Link
             key={t.href}
-            href={t.href}
+            href={withFilters(t.href)}
             aria-current={on ? 'page' : undefined}
             className={`inline-flex min-h-11 items-center rounded-md px-3 text-sm ${on
               ? 'bg-[var(--color-accent)] text-white'

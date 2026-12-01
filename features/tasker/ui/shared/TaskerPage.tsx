@@ -10,6 +10,7 @@ import Link from 'next/link';
 import { useQueryClient } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight, Plus, RefreshCw } from 'lucide-react';
 import { enumParam, stringParam, useUrlState } from '@/lib/hooks/useUrlState';
+import { useStickyHref } from '@/lib/hooks/useStickyParams';
 import { useIsTouch } from '@/lib/hooks/useMediaQuery';
 import type { TaskerTask, TaskerTasksResponse, TaskerView } from '../../types';
 import { TASKS_KEY, patchTask, useMockFlag, useTaskerFilters, useTaskerMetrics, useTaskerTasks } from './api';
@@ -27,6 +28,7 @@ const VIEWS = ['board', 'week', 'today'] as const;
 const LAYOUTS = ['days', 'status'] as const;
 const LAYOUT_LABELS: Record<BoardLayout, string> = { days: 'По дням', status: 'По статусам' };
 const VIEW_LABELS: Record<TaskerView, string> = { board: 'Доска', week: 'Неделя', today: 'Сегодня' };
+const TASKER_STICKY = ['rop', 'manager', 'metric', 'mine'] as const;
 const tabCls = (on: boolean) => `inline-flex min-h-10 items-center gap-1 rounded-md px-3 text-sm ${on ? 'bg-[var(--color-accent)] text-white' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`;
 const BTN = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-3 text-sm text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]';
 
@@ -36,11 +38,13 @@ const BTN = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg
  */
 export function TaskerTabs({ active, onSelect }: { active: TaskerView | 'trainings' | 'meetings' | 'templates'; onSelect?: (v: TaskerView) => void }) {
   const canTemplates = useCanManageTemplates();
+  // Фильтр (РОП, менеджер, метрика, «мои») переживает переход в «Собрания/Обучения/Шаблоны» и обратно (правка владельца 01.12).
+  const withFilters = useStickyHref('tasker', TASKER_STICKY);
   // Лента без переноса (правило 12; раньше на 375/768 вкладки уезжали во вторую строку).
   const tab = (key: string, on: boolean, label: string, href: string) => onSelect && (VIEWS as readonly string[]).includes(key) ? (
     <button key={key} type="button" data-tab-key={key} aria-current={on ? 'page' : undefined} onClick={() => onSelect(key as TaskerView)} className={`${tabCls(on)} shrink-0`}>{label}</button>
   ) : (
-    <Link key={key} href={href} data-tab-key={key} aria-current={on ? 'page' : undefined} className={`${tabCls(on)} shrink-0`}>{label}</Link>
+    <Link key={key} href={withFilters(href)} data-tab-key={key} aria-current={on ? 'page' : undefined} className={`${tabCls(on)} shrink-0`}>{label}</Link>
   );
   return (
     <TabStrip activeKey={active} ariaLabel="Вид Задачника" className="w-fit rounded-lg border border-[var(--color-border)]" innerClassName="gap-1 p-0.5">
