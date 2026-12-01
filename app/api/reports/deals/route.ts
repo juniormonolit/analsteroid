@@ -4,7 +4,7 @@ import { getCallControlManagedDepts } from '@/lib/org/callControlScope';
 import { analyticsDb, systemDb } from '@/lib/db/clients';
 import { loadMetrics } from '@/lib/metrics/catalog';
 import { resolveFilterClause, dateFieldExpr, dateFieldScope } from '@/lib/metrics/sqlGen';
-import { dimensionWhere, resolveBranchManagerIds, managerIdsWhere, loadManagerInfoMap, loadSourceMap, type SourceDimension } from '@/lib/marketing/sources';
+import { dimensionWhere, resolveBranchManagerIds, managerIdsWhere, loadManagerInfoMap, loadSourceMap, sourceLabel, type SourceDimension } from '@/lib/marketing/sources';
 import { STAGE_SNAPSHOT_GROUPS, DEALS_IN_WORK_METRIC_IDS } from '@/features/reports/engine/stageSnapshot';
 import { STAGE_ENTERED_GROUP_KEYS, stageEnteredMetricIds } from '@/features/reports/engine/stageEntered';
 import { DRILL_RULES, NO_DEAL_LIST_METRIC_IDS } from '@/features/reports/engine/drillRules';
@@ -670,7 +670,7 @@ export async function GET(req: NextRequest) {
   }[]).map(r => ({
     ...r,
     manager_name: mgrInfo.get(r.manager_id)?.name ?? (r.manager_id ? `#${r.manager_id}` : null),
-    source_name: r.source_id ? (srcMap.get(r.source_id)?.name ?? r.source_id) : null,
+    source_name: r.source_id ? sourceLabel(srcMap.get(r.source_id)?.name, r.source_id) : null,
     product_group_display: pgMode === 'by_max'
       ? (r.head_group_name    ?? 'Без группы')
       : (r.product_group_name ?? 'Без группы'),
