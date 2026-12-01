@@ -27,6 +27,7 @@ interface QueueRow {
   id: string; bitrix_task_id: string | null; title: string; body: string; manager_bitrix_id: string; manager_name: string | null;
   dept_name: string | null; creator_name: string | null; rop_name: string | null; metric_id: string; snapshot: Snapshot | null;
   created_at: Date; deadline: Date; slot_start: Date | null; ev_id: string | null; ev_title: string | null; ev_start: Date | null;
+  tr_id: string | null; tr_title: string | null; tr_start: Date | null;
 }
 
 async function loadQueue(actor: TrainingActor, opts: { metricId?: string; taskIds?: number[] } = {}): Promise<TrainingQueueItem[] | null> {
@@ -41,9 +42,21 @@ async function loadQueue(actor: TrainingActor, opts: { metricId?: string; taskId
   if (opts.taskIds) { args.push(opts.taskIds); where.push(`t.id = ANY($${args.length}::bigint[])`); }
   const r = await systemDb().query<QueueRow>(
     `SELECT t.id, t.bitrix_task_id, t.title, t.body, t.manager_bitrix_id, t.manager_name, t.dept_name, t.creator_name, t.rop_name,
-            t.metric_id, t.snapshot, t.created_at, t.deadline, t.slot_start, ev.id AS ev_id, ev.title AS ev_title, ev.start_at AS ev_start
+            t.metric_id, t.snapshot, t.created_at, t.deadline, t.slot_start, ev.id AS ev_id, ev.title AS ev_title, ev.start_at AS ev_start,
+            tr.id AS tr_id, tr.title AS tr_title, tr.start_at AS tr_start
        FROM tasker_tasks t
        LEFT JOIN tasker_training_events ev ON ev.id = t.training_event_id AND ev.cancelled_at IS NULL
+       -- Уже обучен: после постановки задачи менеджер БЫЛ на прошедшем занятии по этой теме (Будковский 01.12:
+       -- «оно уже было … как это отменить?») — тренер закрывает задачу одной кнопкой.
+       LEFT JOIN LATERAL (
+         SELECT e2.id, e2.title, e2.start_at
+           FROM tasker_training_enrollments en2
+           JOIN tasker_training_events e2 ON e2.id = en2.event_id AND e2.cancelled_at IS NULL
+          WHERE en2.manager_bitrix_user_id = t.manager_bitrix_id AND en2.attended IS TRUE
+            AND e2.start_at <= now() AND e2.start_at + interval '1 day' >= t.created_at
+            AND (t.metric_id = ANY(e2.metric_ids) OR t.metric_id = ANY(en2.goal_metric_ids))
+          ORDER BY e2.start_at DESC LIMIT 1
+       ) tr ON true
       WHERE ${where.join(' AND ')}
       ORDER BY t.created_at, t.id
       LIMIT 1000`, args);
@@ -58,6 +71,7 @@ async function loadQueue(actor: TrainingActor, opts: { metricId?: string; taskId
     createdAt: x.created_at.toISOString(), deadline: x.deadline.toISOString(),
     event: x.ev_id ? { id: Number(x.ev_id), title: x.ev_title ?? '', startsAt: (x.ev_start as Date).toISOString() } : null,
     ownSlot: !x.ev_id && x.slot_start ? x.slot_start.toISOString() : null,
+    trainedIn: x.tr_id ? { id: Number(x.tr_id), title: x.tr_title ?? '', startsAt: (x.tr_start as Date).toISOString() } : null,
   }));
 }
 
@@ -178,14 +192,16 @@ export async function assemble(actor: TrainingActor, raw: unknown): Promise<Trai
   const items = await loadQueue(actor, { taskIds });
   if (!items) throw new TrainingError('Задачи «Теория» ещё не развёрнуты в ядре Задачника', 409);
   const found = new Map(items.map(i => [i.taskId, i]));
-  const lost = taskIds.filter(id => !found.get(id) || found.get(id)!.event || found.get(id)!.ownSlot);
+  // Своё время РОПа (один на один) тоже можно оформить занятием — в т.ч. задним числом («обучение было»).
+  const lost = taskIds.filter(id => !found.get(id) || found.get(id)!.event);
   if (lost.length) throw new TrainingError('Часть задач уже не в очереди (закрыты или назначены на занятие) — обновите список', 409);
   const chosen = taskIds.map(id => found.get(id)!);
   const max = await groupMaxFor([...new Set(chosen.map(i => i.metricId))], group);
   if (taskIds.length > max) throw new TrainingError(`В группе не больше ${max} человек`);
   const startMs = Date.parse(String(b.startsAt ?? ''));
   const durMin = Number(b.durationMin);
-  if (Number.isFinite(startMs) && Number.isFinite(durMin) && durMin > 0) {
+  // Прошедшее время — занятие задним числом: закрытое время не проверяем, участники сразу «были» (enroll).
+  if (Number.isFinite(startMs) && Number.isFinite(durMin) && durMin > 0 && startMs + durMin * 60_000 > Date.now()) {
     const closed = await findClosure(await defaultTrainerId(), startMs, startMs + durMin * 60_000);
     if (closed) throw new TrainingError(closureMessage(closed), 409);
   }

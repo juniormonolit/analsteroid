@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarCheck, Sparkles, UserRound, Users, X } from 'lucide-react';
+import { CalendarCheck, CheckCheck, History, Sparkles, UserRound, Users, X } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { Drawer } from '@/components/ui/Drawer';
 import type { TaskerMetric } from '../../types';
@@ -26,7 +26,8 @@ const slotText = (s: { startsAt: string; durationMin: number }) => {
 export function TrainerQueue({ onOpenEvent }: { onOpenEvent: (id: number) => void }) {
   const q = useQuery({ queryKey: QUEUE_KEY, queryFn: () => getJson<TrainingQueueResponse>('/api/tasker/trainings/queue') });
   const [assembling, setAssembling] = useState<{ group: TrainingQueueGroup; items: TrainingQueueItem[]; suggestion: TrainingSuggestion | null } | null>(null);
-  const [removing, setRemoving] = useState<TrainingQueueItem | null>(null);
+  const [removing, setRemoving] = useState<{ item: TrainingQueueItem; reason?: string } | null>(null);
+  const [retro, setRetro] = useState<{ group: TrainingQueueGroup; item: TrainingQueueItem } | null>(null);
 
   if (q.isLoading) return <p className="text-sm text-[var(--color-text-muted)]">Загружаю очередь…</p>;
   if (q.isError) return <p className="text-sm text-[var(--color-negative)]">{(q.error as Error).message}</p>;
@@ -47,7 +48,7 @@ export function TrainerQueue({ onOpenEvent }: { onOpenEvent: (id: number) => voi
         {data.groups.map(g => (
           <QueueGroup key={g.metricId} g={g} metric={metrics.get(g.metricId)} settings={data.group} canManage={data.canManage}
             onOpenEvent={onOpenEvent} onAssemble={(items, suggestion) => setAssembling({ group: g, items, suggestion })}
-            onRemove={setRemoving} />
+            onRemove={(item, reason) => setRemoving({ item, reason })} onRetro={item => setRetro({ group: g, item })} />
         ))}
         </>
       )}
@@ -58,16 +59,21 @@ export function TrainerQueue({ onOpenEvent }: { onOpenEvent: (id: number) => voi
         )}
       </Drawer>
       <Modal open={removing !== null} onOpenChange={o => { if (!o) setRemoving(null); }} title="Убрать из очереди">
-        {removing && <RemoveForm key={removing.taskId} item={removing} onDone={() => setRemoving(null)} />}
+        {removing && <RemoveForm key={removing.item.taskId} item={removing.item} initialReason={removing.reason} onDone={() => setRemoving(null)} />}
+      </Modal>
+      <Modal open={retro !== null} onOpenChange={o => { if (!o) setRetro(null); }} title="Занятие уже было">
+        {retro && <RetroForm key={retro.item.taskId} {...retro} onDone={id => { setRetro(null); onOpenEvent(id); }} onCancel={() => setRetro(null)} />}
       </Modal>
     </section>
   );
 }
 
 /** Причина обязательна: уходит комментарием в задачу Битрикса — РОП увидит, почему сняли. */
-function RemoveForm({ item, onDone }: { item: TrainingQueueItem; onDone: () => void }) {
+const QUICK_REASONS = ['Уже обучен', 'Неактуально', 'Дубль задачи'];
+
+function RemoveForm({ item, initialReason, onDone }: { item: TrainingQueueItem; initialReason?: string; onDone: () => void }) {
   const qc = useQueryClient();
-  const [reason, setReason] = useState('');
+  const [reason, setReason] = useState(initialReason ?? '');
   const [err, setErr] = useState<string | null>(null);
   const mut = useMutation({
     mutationFn: () => removeFromQueue(item.taskId, reason.trim()),
@@ -84,6 +90,14 @@ function RemoveForm({ item, onDone }: { item: TrainingQueueItem; onDone: () => v
       <p className="text-[var(--color-text-secondary)]">
         Задача «Теория» на <b>{item.manager.name}</b> будет снята{item.creatorName ? `, ${item.creatorName} увидит причину в задаче Битрикса` : ' — причина уйдёт комментарием в задачу Битрикса'}.
       </p>
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Быстрая причина">
+        {QUICK_REASONS.map(r => (
+          <button key={r} type="button" onClick={() => setReason(r)} aria-pressed={reason === r}
+            className={`min-h-11 rounded-full border px-3 text-[13px] ${reason === r ? 'border-[var(--color-accent)] text-[var(--color-accent)]' : 'border-[var(--color-border)] hover:bg-[var(--color-bg-hover)]'}`}>
+            {r}
+          </button>
+        ))}
+      </div>
       <textarea value={reason} onChange={e => setReason(e.target.value)} rows={3} maxLength={2000} autoFocus
         aria-label="Причина" placeholder="Например: уже прошёл это обучение / дубль задачи / сначала практика с РОПом"
         className="min-h-11 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-base outline-none focus:border-[var(--color-accent)] sm:text-sm" />
@@ -110,10 +124,10 @@ function Empty({ title, text }: { title?: string; text: string }) {
 /** Сколько дней ждёт задача (с постановки). */
 const waitDays = (iso: string) => Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000));
 
-function QueueGroup({ g, metric, settings, canManage, onAssemble, onOpenEvent, onRemove }: {
+function QueueGroup({ g, metric, settings, canManage, onAssemble, onOpenEvent, onRemove, onRetro }: {
   g: TrainingQueueGroup; metric: TaskerMetric | undefined; settings: TrainingGroupSettings; canManage: boolean;
   onAssemble: (items: TrainingQueueItem[], suggestion: TrainingSuggestion | null) => void; onOpenEvent: (id: number) => void;
-  onRemove: (item: TrainingQueueItem) => void;
+  onRemove: (item: TrainingQueueItem, reason?: string) => void; onRetro: (item: TrainingQueueItem) => void;
 }) {
   // Дольше ждущие — первыми.
   // Своё время от РОПа (ownSlot) — занятие один на один: не ждёт группу, не отмечается в «Собрать занятие».
@@ -173,13 +187,14 @@ function QueueGroup({ g, metric, settings, canManage, onAssemble, onOpenEvent, o
                 aria-label={`Взять ${i.manager.name}`} className="tap-target mt-1 size-4 shrink-0 accent-[var(--color-accent)]" />
             )}
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="min-w-0 break-words text-sm font-medium">{i.manager.name}</span>
+              <TaskName item={i} />
               <span className="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-[12px] text-[var(--color-text-muted)]">
                 {i.departmentName && <span className="min-w-0 truncate">{i.departmentName}</span>}
                 {i.snapshot && <span>сейчас {fmtMetric(i.snapshot.value, fmt)}{i.snapshot.deptAvg != null ? ` (отдел ${fmtMetric(i.snapshot.deptAvg, fmt)})` : ''}</span>}
                 <span className={waitDays(i.createdAt) >= 7 ? 'font-medium text-[var(--color-warning)]' : ''}>ждёт {waitDays(i.createdAt)} дн.</span>
                 <span>поставил {i.creatorName ?? i.ropName ?? '—'} {ddmm(mskDateKey(i.createdAt))}</span>
               </span>
+              <TrainedHint item={i} canManage={canManage} onOpenEvent={onOpenEvent} onRemove={onRemove} />
             </div>
             {canManage && (
               <button type="button" onClick={() => onRemove(i)} aria-label={`Убрать из очереди: ${i.manager.name}`} title="Убрать из очереди"
@@ -189,18 +204,43 @@ function QueueGroup({ g, metric, settings, canManage, onAssemble, onOpenEvent, o
             )}
           </li>
         ))}
-        {solo.map(i => (
-          <li key={i.taskId} className="flex min-w-0 items-start gap-2 border-t border-[var(--color-border)] py-2">
-            <UserRound size={15} className="mt-0.5 shrink-0 text-[var(--color-accent)]" />
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="min-w-0 break-words text-sm font-medium">{i.manager.name}</span>
-              <span className="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-[12px] text-[var(--color-text-muted)]">
-                <span className="font-medium text-[var(--color-text-secondary)]">один на один · {slotText({ startsAt: i.ownSlot!, durationMin: 0 })}</span>
-                <span>время выбрал {i.creatorName ?? i.ropName ?? 'РОП'}</span>
-              </span>
-            </div>
-          </li>
-        ))}
+        {solo.map(i => {
+          // Время РОПа уже прошло, а занятия в системе нет (задачи до автопостановки 26.11) — тренер отмечает,
+          // что занятие было (оформится задним числом, «был»), или снимает задачу с причиной.
+          const gone = new Date(i.ownSlot!).getTime() <= Date.now();
+          return (
+            <li key={i.taskId} className="flex min-w-0 items-start gap-2 border-t border-[var(--color-border)] py-2">
+              <UserRound size={15} className={`mt-0.5 shrink-0 ${gone ? 'text-[var(--color-text-muted)]' : 'text-[var(--color-accent)]'}`} />
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <TaskName item={i} />
+                <span className="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-[12px] text-[var(--color-text-muted)]">
+                  <span className="font-medium text-[var(--color-text-secondary)]">один на один · {slotText({ startsAt: i.ownSlot!, durationMin: 0 })}</span>
+                  {gone && <span className="font-medium text-[var(--color-warning)]">время прошло — занятие не отмечено</span>}
+                  <span>время выбрал {i.creatorName ?? i.ropName ?? 'РОП'}</span>
+                </span>
+                <TrainedHint item={i} canManage={canManage} onOpenEvent={onOpenEvent} onRemove={onRemove} />
+                {canManage && gone && !i.trainedIn && (
+                  <span className="flex flex-wrap gap-1.5">
+                    <button type="button" onClick={() => onRetro(i)}
+                      className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[var(--color-accent)]/50 px-3 text-[13px] font-medium text-[var(--color-accent)] hover:bg-[var(--color-bg-hover)]">
+                      <History size={14} /> Было — отметить
+                    </button>
+                    <button type="button" onClick={() => onRemove(i, 'Неактуально')}
+                      className="min-h-11 rounded-lg border border-[var(--color-border)] px-3 text-[13px] hover:bg-[var(--color-bg-hover)]">
+                      Не было — снять
+                    </button>
+                  </span>
+                )}
+              </div>
+              {canManage && (
+                <button type="button" onClick={() => onRemove(i)} aria-label={`Убрать из очереди: ${i.manager.name}`} title="Убрать из очереди"
+                  className="tap-target flex min-h-9 min-w-9 shrink-0 items-center justify-center rounded-lg text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-negative)]">
+                  <X size={16} />
+                </button>
+              )}
+            </li>
+          );
+        })}
         {planned.map(i => (
           <li key={i.taskId} className="flex min-w-0 items-start gap-2 border-t border-[var(--color-border)] py-2 opacity-70">
             <CalendarCheck size={15} className="mt-0.5 shrink-0 text-[var(--color-positive)]" />
@@ -225,6 +265,88 @@ function QueueGroup({ g, metric, settings, canManage, onAssemble, onOpenEvent, o
         </div>
       )}
     </article>
+  );
+}
+
+/** Имя менеджера — ссылка на задачу «Теория» в Задачнике (там же ссылка на Битрикс). */
+function TaskName({ item }: { item: TrainingQueueItem }) {
+  return (
+    <a href={`/tasker?task=${item.taskId}`} title={item.title}
+      className="min-w-0 self-start break-words text-sm font-medium hover:text-[var(--color-accent)] hover:underline">
+      {item.manager.name}
+    </a>
+  );
+}
+
+/** «Уже был на занятии по теме» — тренер закрывает задачу одной кнопкой (причина подставлена). */
+function TrainedHint({ item, canManage, onOpenEvent, onRemove }: {
+  item: TrainingQueueItem; canManage: boolean; onOpenEvent: (id: number) => void; onRemove: (item: TrainingQueueItem, reason?: string) => void;
+}) {
+  const t = item.trainedIn;
+  if (!t) return null;
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12px]">
+      <span className="inline-flex min-w-0 items-center gap-1 text-[var(--color-positive)]">
+        <CheckCheck size={13} className="shrink-0" /> уже был на занятии
+      </span>
+      <button type="button" onClick={() => onOpenEvent(t.id)} className="min-h-9 min-w-0 truncate text-left text-[var(--color-accent)] hover:underline">
+        {ddmm(mskDateKey(t.startsAt))} · {t.title}
+      </button>
+      {canManage && (
+        <button type="button" onClick={() => onRemove(item, `Уже обучен: был на занятии ${ddmm(mskDateKey(t.startsAt))} «${t.title}»`)}
+          className="min-h-9 rounded-lg border border-[var(--color-border)] px-2.5 text-[12.5px] hover:bg-[var(--color-bg-hover)]">
+          Закрыть задачу
+        </button>
+      )}
+    </span>
+  );
+}
+
+/** Занятие один на один уже прошло, а в системе его нет: оформить задним числом — менеджер сразу «был»,
+ *  без календаря Битрикса и сообщений. Дальше — обычная карточка прошедшего занятия (комментарий, тест, замер). */
+function RetroForm({ group, item, onDone, onCancel }: {
+  group: TrainingQueueGroup; item: TrainingQueueItem; onDone: (eventId: number) => void; onCancel: () => void;
+}) {
+  const qc = useQueryClient();
+  const [title, setTitle] = useState(group.label);
+  const [date, setDate] = useState(mskDateKey(item.ownSlot ?? new Date()));
+  const [time, setTime] = useState(mskTime(item.ownSlot ?? new Date()));
+  const [duration, setDuration] = useState('45');
+  const [err, setErr] = useState<string | null>(null);
+  const mut = useMutation({
+    mutationFn: () => {
+      const startsAt = mskToIso(date, time);
+      if (new Date(startsAt).getTime() > Date.now()) throw new Error('Время ещё не наступило — задним числом отмечаются только прошедшие занятия');
+      return assembleTraining({ taskIds: [item.taskId], title: title.trim(), description: '', startsAt, durationMin: Number(duration), place: null, slotId: null, departmentLabel: null });
+    },
+    onMutate: () => setErr(null),
+    onSuccess: r => {
+      qc.invalidateQueries({ queryKey: QUEUE_KEY });
+      qc.invalidateQueries({ queryKey: TRAININGS_KEY });
+      if (r.failed.length) setErr(r.failed.map(f => f.reason).join('; ')); else onDone(r.event.id);
+    },
+    onError: (e: Error) => setErr(e.message),
+  });
+  return (
+    <form onSubmit={e => { e.preventDefault(); if (!title.trim()) return setErr('Укажите тему'); mut.mutate(); }} className="flex min-w-0 flex-col gap-3 text-sm">
+      <p className="text-[var(--color-text-secondary)]">
+        <b className="text-[var(--color-text)]">{item.manager.name}</b> будет отмечен(а) «был» на занятии задним числом. В календарь Битрикса
+        не ставится, сообщений не уходит. Задача уйдёт из очереди; комментарий, тест и замер — в карточке занятия.
+      </p>
+      <label className={LABEL}>Тема<input className={INPUT} value={title} onChange={e => setTitle(e.target.value)} maxLength={200} /></label>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <label className={LABEL}>Дата<input type="date" className={INPUT} value={date} max={mskDateKey(new Date())} onChange={e => setDate(e.target.value)} /></label>
+        <label className={LABEL}>Начало (МСК)<input type="time" className={INPUT} value={time} onChange={e => setTime(e.target.value)} step={300} /></label>
+        <label className={LABEL}>Минут<input type="number" inputMode="numeric" min={5} max={600} className={INPUT} value={duration} onChange={e => setDuration(e.target.value)} /></label>
+      </div>
+      {err && <p className="text-[13px] text-[var(--color-negative)]">{err}</p>}
+      <div className="flex flex-wrap justify-end gap-2">
+        <button type="button" onClick={onCancel} disabled={mut.isPending} className="min-h-11 rounded-lg border border-[var(--color-border)] px-4 hover:bg-[var(--color-bg-hover)]">Отмена</button>
+        <button type="submit" disabled={mut.isPending} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 font-medium text-[var(--color-text-inverse)] disabled:opacity-50">
+          {mut.isPending ? 'Отмечаю…' : 'Отметить «был»'}
+        </button>
+      </div>
+    </form>
   );
 }
 

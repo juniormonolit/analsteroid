@@ -63,6 +63,12 @@ export async function syncTrainingCalendar(eventId: number): Promise<CalendarSyn
     );
     const e = r.rows[0];
     if (!e) { await client.query('ROLLBACK'); return 'failed'; }
+    // Занятие задним числом (Будковский 01.12: «обучение было, а добавить уже не могу»): уже прошло и в календаре
+    // его нет — в Битрикс не ставим, иначе людям прилетят события/приглашения в прошлое.
+    if (!e.cancelled_at && !e.calendar_event_id && e.start_at.getTime() + e.duration_min * 60_000 <= Date.now()) {
+      await client.query('ROLLBACK');
+      return 'pending';
+    }
     const managers = (await client.query<{ m: string }>(
       'SELECT manager_bitrix_user_id AS m FROM tasker_training_enrollments WHERE event_id = $1 ORDER BY created_at', [eventId],
     )).rows.map(x => x.m);

@@ -139,6 +139,12 @@ export function TrainingForm({
         Описание / программа
         <textarea className={`${INPUT} min-h-28 py-2`} value={description} onChange={e => setDescription(e.target.value)} rows={5} placeholder="Что разбираем, что подготовить" />
       </label>
+      {!initial && new Date(mskToIso(date, time)).getTime() < Date.now() && (
+        <p className="rounded-lg border border-[var(--color-warning)]/50 bg-[var(--color-warning)]/10 px-3 py-2 text-[13px]">
+          Время уже прошло — занятие оформится задним числом: в календарь Битрикса не ставится, сообщений не уходит.
+          После сохранения добавьте участников в карточке — отметка «был» встанет сразу.
+        </p>
+      )}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className={LABEL}>
           Дата
