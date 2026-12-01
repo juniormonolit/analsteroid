@@ -1316,6 +1316,16 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
   const canAssignTasks = hasPerm(currentUser ?? null, 'action.tasker.assign');
   const [taskFor, setTaskFor] = useState<string | null>(null);
   const handleCreateTask = useCallback((id: string) => setTaskFor(id), []);
+  // Строка команды (__team__<id>) — все менеджеры команды: задачи встают на её РОПа (правка владельца 01.12).
+  const taskManagerIds = useMemo(() => {
+    if (taskFor === null) return undefined;
+    if (!taskFor.startsWith('__team__')) return [taskFor];
+    const t = taskFor.slice('__team__'.length);
+    const ids = ((data?.rows as MergedRow[] | undefined) ?? [])
+      .filter(r => !r.dimensionId.startsWith('__') && (r.teamId ?? '__no_team__') === t)
+      .map(r => r.dimensionId);
+    return [...new Set(ids)];
+  }, [taskFor, data]);
   const taskManagerOptions = useMemo(() => {
     if (taskFor === null) return [];
     const seen = new Set<string>();
@@ -2201,7 +2211,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
         <CreateTaskDrawer
           open={taskFor !== null}
           onClose={() => setTaskFor(null)}
-          managerIds={taskFor ? [taskFor] : undefined}
+          managerIds={taskManagerIds}
           metricId={sortBy ?? undefined}
           metricCandidates={orderedMetrics.map((m: { id: string }) => m.id)}
           period={period}
