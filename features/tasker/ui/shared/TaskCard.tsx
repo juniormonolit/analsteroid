@@ -97,9 +97,11 @@ export function TaskCard({ task: t, onOpen, draggable, dragging, onDragStart, on
             Ведёт: {executor.role === 'менеджер' ? 'сам менеджер' : `${executor.role ? `${executor.role} ` : ''}${shortName(executor.person.name)}`}
           </span>
         )}
-        {t.verdict ? (
-          <span className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${VERDICT_CLS[t.verdict]}`}>{TASKER_VERDICT_LABELS[t.verdict]}</span>
-        ) : t.status === 'measuring' ? (
+        {t.verdict && (
+          <span className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${VERDICT_CLS[t.verdict]}`} title={kind === 'deal' ? 'Автопроверка сделки к сроку' : undefined}>{TASKER_VERDICT_LABELS[t.verdict]}</span>
+        )}
+        {/* Открытая задача по сделке с вердиктом автопроверки (баг 01.12): срок тоже виден — задача ещё не закрыта. */}
+        {t.verdict && t.status === 'result' ? null : t.status === 'measuring' ? (
           <span className="inline-flex items-center gap-1 whitespace-nowrap" title={kind === 'deal' ? 'Проверка сделки к сроку' : 'Дата автозамера'}><CalendarClock size={12} aria-hidden />{kind === 'deal' ? 'проверка' : 'замер'} {fmtD(t.controlDate)}</span>
         ) : (
           <span className={`inline-flex items-center gap-1 whitespace-nowrap ${overdue ? 'font-medium text-[var(--color-negative)]' : ''}`} title="Срок">

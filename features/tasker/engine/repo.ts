@@ -68,15 +68,22 @@ export function canChangeStatusOf(r: TaskRow, v: TaskViewer): boolean {
 export const TASK_COLUMNS = `t.*, t.period_from::text AS period_from, t.period_to::text AS period_to, t.control_date::text AS control_date`;
 
 const OPEN_BITRIX = 'COALESCE(t.bitrix_status, 2) NOT IN (5, 7)';
-/** Задача «открыта» для лимитов: не отменена, не закрыта в Битриксе, без вердикта. */
-export const OPEN_TASK_SQL = `t.cancelled_at IS NULL AND t.verdict IS NULL AND ${OPEN_BITRIX}`;
+/** Задача «открыта» для лимитов: не отменена, не закрыта в Битриксе, без вердикта. У задачи по сделке вердикт —
+ *  итог автопроверки к сроку, а не закрытие: пока она не закрыта в Битриксе, она открыта (баг 01.12, см. deriveStatus). */
+export const OPEN_TASK_SQL = `t.cancelled_at IS NULL AND (t.verdict IS NULL OR t.kind = 'deal') AND ${OPEN_BITRIX}`;
 
 /** С этого дня закрытие требует отчёта (правка 23.11) — старые задачи без отчёта красным не метим. */
 const NO_REPORT_SINCE = Date.parse('2026-11-24T00:00:00+03:00');
 
-export function deriveStatus(bitrixStatus: number | null, verdict: TaskerVerdict | null, controlDate: string, today = mskToday()): TaskerStatus {
-  if (verdict) return 'result';
+export function deriveStatus(
+  bitrixStatus: number | null, verdict: TaskerVerdict | null, controlDate: string, today = mskToday(), kind: TaskerTaskKind | null = null,
+): TaskerStatus {
   const s = bitrixStatus ?? 2;
+  // Задача по сделке: вердикт ставит автопроверка К СРОКУ (checkDealsDue), даже если менеджер задачу не закрывал.
+  // Раньше любой вердикт = «result» — незакрытые задачи по сделкам падали в «Выполнено» через час после постановки
+  // (жалоба 01.12). Теперь «result» у сделки — только когда задача закрыта в Битриксе; открытая остаётся в работе
+  // (просроченная — «На сегодня»), вердикт виден чипом.
+  if (verdict && (kind !== 'deal' || s === 5 || s === 7 || s === 4)) return 'result';
   // 4 «ждёт контроля» — только у старых задач (до TASK_CONTROL='N'): исполнитель уже сдал — считаем завершённой.
   if (s === 5 || s === 7 || s === 4) return controlDate > today ? 'measuring' : 'done';
   if (s === 3) return 'in_progress';
@@ -97,7 +104,7 @@ export function mapTask(
   const useLive = lv && new Date(r.updated_at).getTime() <= live!.at;
   const bitrixStatus = useLive ? lv!.status : r.bitrix_status;
   const closedAt = useLive ? lv!.closedDate : isoOf(r.closed_at);
-  const status = deriveStatus(bitrixStatus, r.verdict, r.control_date);
+  const status = deriveStatus(bitrixStatus, r.verdict, r.control_date, undefined, r.kind);
   const closed = status === 'done' || status === 'measuring' || status === 'result';
   const closedMs = closedAt ? Date.parse(closedAt) : Date.parse(new Date(r.updated_at).toISOString());
   const noReport = closed && !r.done_note && (r.kind ?? 'practice') !== 'deal' && closedMs >= NO_REPORT_SINCE;

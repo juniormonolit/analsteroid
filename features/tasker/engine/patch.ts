@@ -43,7 +43,8 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
   if (b.status !== undefined) {
     if (!PATCHABLE.includes(b.status)) throw new TaskerError('Недопустимый статус');
     if (!mayChange) throw new TaskerError('Менять статус может исполнитель (РОП или тренер) или постановщик; менеджеру задача видна только для чтения', 'forbidden', 403);
-    if (row.verdict) throw new TaskerError('По задаче уже есть итог замера — вернуть нельзя. Нужен новый подход — поставьте новую задачу', 'bad_request', 409);
+    // У открытой задачи по сделке вердикт — итог автопроверки к сроку, не закрытие: её можно завершить (баг 01.12).
+    if (row.verdict && !(row.kind === 'deal' && !isClosed(row))) throw new TaskerError('По задаче уже есть итог замера — вернуть нельзя. Нужен новый подход — поставьте новую задачу', 'bad_request', 409);
     if (!row.bitrix_task_id) throw new TaskerError('Задача ещё не создана в Битриксе — статус поменять нельзя', 'bitrix', 409);
     if (b.status === 'done') {
       const note = typeof b.doneNote === 'string' ? b.doneNote.trim().slice(0, 4000) : '';

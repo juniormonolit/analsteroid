@@ -95,10 +95,16 @@ export const isGrown = (v: TaskerVerdict | null) => v === 'achieved' || v === 'i
 
 export function boardColumn(t: TaskerTask): BoardColumn {
   const s = t.status as string;
-  if (s === 'result' || t.verdict) return isGrown(t.verdict) ? 'grown' : 'not_grown';
+  // Вердикт закрывает задачу, только когда сервер вывел «result»: у открытой задачи по сделке вердикт — итог
+  // автопроверки к сроку, задача остаётся в работе (баг 01.12, repo.deriveStatus).
+  if (s === 'result') return isGrown(t.verdict) ? 'grown' : 'not_grown';
   if (s === 'awaiting_control') return 'in_progress';
   return s as BoardColumn;
 }
+
+/** Итог замера запирает задачу. Исключение — открытая задача по сделке: её вердикт ставит автопроверка к сроку,
+ *  а закрыть (с отчётом) задачу менеджер/РОП всё ещё должны. */
+export const verdictLocks = (t: TaskerTask) => !!t.verdict && t.status === 'result';
 
 /** Статусы, которые человек ставит сам (= смена статуса задачи в Битриксе). */
 export type MoveTarget = 'new' | 'in_progress' | 'done';
@@ -109,7 +115,7 @@ export const MOVE_TARGETS: MoveTarget[] = ['new', 'in_progress', 'done'];
  *  плохой итог = новая задача (собрание 23.11). */
 export function moveTargets(t: TaskerTask): MoveTarget[] {
   // canChangeStatus — с сервера: исполнитель или постановщик; менеджер видит задачу только для чтения.
-  if (t.bitrixTaskId == null || t.verdict || t.canChangeStatus === false) return [];
+  if (t.bitrixTaskId == null || verdictLocks(t) || t.canChangeStatus === false) return [];
   const col = boardColumn(t);
   if (col === 'new' || col === 'in_progress') return MOVE_TARGETS.filter(s => s !== col);
   if (col === 'done' || col === 'measuring') return ['in_progress'];
@@ -147,7 +153,7 @@ export function executorOf(t: TaskerTask): { person: TaskerPerson; role: Executo
 
 /** Почему в карточке нет кнопок статуса (вместо молчаливо пустого блока). null — менять можно. */
 export function statusLockReason(t: TaskerTask): string | null {
-  if (t.verdict) return 'По задаче есть итог замера — она закрыта. Нужен новый подход — поставьте новую задачу.';
+  if (verdictLocks(t)) return 'По задаче есть итог замера — она закрыта. Нужен новый подход — поставьте новую задачу.';
   if (t.bitrixTaskId == null) return 'Задача ещё не создана в Битриксе — статус можно будет менять после отправки.';
   if (t.canChangeStatus === false) {
     const ex = executorOf(t);
