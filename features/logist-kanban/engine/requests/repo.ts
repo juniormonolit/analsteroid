@@ -596,6 +596,27 @@ export async function postMessage(a: LogistActor, id: number, body: string, file
   return { message };
 }
 
+/** Правка своего сообщения чата (жалоба 01.12 «в чате карточки не могу редактировать сообщения»).
+ *  Только автор (по Bitrix id, без привязки — по логину), не удалённое; edited_at → «изменено» в ленте.
+ *  Комментарий, уже ушедший хуком в задачу Битрикса, не переписываем — правка живёт в Монолитике. */
+export async function editMessage(a: LogistActor, id: number, messageId: number, body: string): Promise<{ message: ReturnType<typeof toMessage> }> {
+  const row = await loadRow(db(), id, a.bitrixId);
+  if (!row) throw new LogistError('Запрос не найден', 404, 'not_found');
+  if (!canSee(a, peopleOf(row))) throw new LogistError('Нет доступа к этому запросу', 403, 'forbidden');
+  const cur = await db().query<MessageRow>(
+    `SELECT * FROM logist_request_messages WHERE id = $1 AND request_id = $2`, [messageId, id]);
+  const m = cur.rows[0];
+  if (!m || m.deleted_at) throw new LogistError('Сообщение не найдено', 404, 'not_found');
+  const mine = a.bitrixId ? m.author_bitrix_id === a.bitrixId : !m.author_bitrix_id && m.author_login === a.login;
+  if (!mine) throw new LogistError('Редактировать можно только свои сообщения', 403, 'forbidden');
+  const r = await db().query<MessageRow>(
+    `UPDATE logist_request_messages SET body = $3, edited_at = now() WHERE id = $1 AND request_id = $2 AND deleted_at IS NULL RETURNING *`,
+    [messageId, id, body]);
+  if (!r.rows[0]) throw new LogistError('Сообщение не найдено', 404, 'not_found');
+  const files = await db().query<FileRow>(`SELECT * FROM logist_request_files WHERE request_id = $1 AND owner_kind = 'message' AND owner_id = $2`, [id, messageId]);
+  return { message: toMessage(r.rows[0], files.rows.map(toFile)) };
+}
+
 // ── исход сделки (sa.deals → deal_outcome) ─────────────────────────────────────────────
 
 /** Подтягивает исход сделки для запросов без исхода за последние days дней: sold_at → sold, lost_at без sold_at → lost.

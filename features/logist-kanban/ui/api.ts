@@ -28,5 +28,8 @@ export const postAction = (id: number, body: ActionBody) =>
 export const postMessage = (id: number, text: string) =>
   lkFetch<PostMessageResponse>(`/api/logist-kanban/request/${id}/messages`, json('POST', { body: text }));
 
+export const editMessage = (id: number, messageId: number, text: string) =>
+  lkFetch<PostMessageResponse>(`/api/logist-kanban/request/${id}/messages/${messageId}`, json('PATCH', { body: text }));
+
 export const putJson = <T,>(url: string, body: unknown) => lkFetch<T>(url, json('PUT', body));
 export const postJson = <T,>(url: string, body?: unknown) => lkFetch<T>(url, json('POST', body ?? {}));

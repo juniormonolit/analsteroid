@@ -17,7 +17,7 @@ import {
   REQUEST_STATUS_LABEL, REQUEST_TYPE_LABEL,
   type ActionBody, type ItemInput, type Offer, type QueueRef, type QueuesResponse, type RequestCard, type RequestDetails,
 } from '../engine/requests/contract';
-import { LogistApiError, lkFetch, postAction, postMessage } from './api';
+import { LogistApiError, lkFetch, editMessage, postAction, postMessage } from './api';
 import { eventText } from './events';
 import { INPUT, OfferCard, OfferForm } from './Offers';
 import { RequestChat } from './RequestChat';
@@ -88,6 +88,18 @@ export function RequestDrawer({ id, hint, queues, me, onClose, onChanged }: {
     } finally { setBusy(false); }
   };
 
+  const editOwnMessage = async (messageId: number, text: string) => {
+    setBusy(true);
+    try {
+      await editMessage(id, messageId, text);
+      await q.refetch();
+      return true;
+    } catch (e) {
+      flash(e instanceof Error ? e.message : 'Сообщение не изменено', true);
+      return false;
+    } finally { setBusy(false); }
+  };
+
   const tabs = useMemo(() => {
     const t: { key: Pane; label: string; count?: number }[] = [
       { key: 'request', label: 'Запрос', count: d?.items.length },
@@ -148,7 +160,7 @@ export function RequestDrawer({ id, hint, queues, me, onClose, onChanged }: {
               </div>
               <div className={`${pane === 'chat' ? 'flex' : 'hidden md:flex'} h-[70dvh] min-w-0 flex-col md:h-auto border-[var(--color-border)] px-4 py-3 md:min-h-0 md:border-l`}>
                 <RequestChat messages={d.messages} events={d.events} me={me} canPost={!!can?.message} busy={busy}
-                  onSend={sendMessage} queueName={queueName} offerN={offerN} />
+                  onSend={sendMessage} onEdit={editOwnMessage} queueName={queueName} offerN={offerN} />
               </div>
             </div>
           )}
