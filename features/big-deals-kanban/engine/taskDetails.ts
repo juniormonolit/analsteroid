@@ -9,7 +9,8 @@ import { buildBrief, type BigTaskBrief, type BriefDeal } from './taskBrief';
 
 export interface BigChatMessage { id: number; author: string | null; authorId: string; at: string; text: string; system: boolean;
   /** Исходный BB-текст (даты [TIMESTAMP] уже подставлены) — лента рисует ссылки/жирный/упоминания (ui/BbText). */
-  bb?: string; /** Вложенные файлы (картинки и т.п.): имя и ссылка на просмотр в Битриксе. */ files?: BigChatFile[] }
+  bb?: string; /** Вложенные файлы (картинки и т.п.): имя и ссылка на просмотр в Битриксе. */ files?: BigChatFile[];
+  /** Сообщение исправлено (params.IS_EDITED Битрикса) — «изменено» в ленте. */ edited?: boolean }
 /** Файл из чата задачи. Вебхуку Битрикс не отдаёт ни имя, ни сам файл (disk.file.get — «нет доступа», проверено 23.11
  *  и 30.11): открывается через сервер приложения (engine/files.ts, роут task/{id}/file/{fileId}) — от имени смотрящего,
  *  потом вебхуком, иначе уводит в Битрикс (url — /disk/showFile/{id}/). name — «файл», пока имя неизвестно. */
@@ -215,7 +216,7 @@ export function dealCardOf(d: DealRow, client: ClientInfo | null): BigDealCard {
   };
 }
 
-interface ImMessage { id: number; author_id: number; date: string; text: string; params?: { FILE_ID?: (number | string)[] } | null }
+interface ImMessage { id: number; author_id: number; date: string; text: string; params?: { FILE_ID?: (number | string)[]; IS_EDITED?: string } | null }
 interface ImUser { id: number; name: string }
 interface ImFile { id: number | string; name?: string }
 
@@ -253,5 +254,6 @@ export async function fetchChat(chatId: number): Promise<BigChatMessage[]> {
       id: m.id, author: users.get(m.author_id) ?? null, authorId: String(m.author_id),
       at: new Date(m.date).toISOString(), text: text.slice(0, 3000), bb: bb.slice(0, 4000), system: m.author_id === 0,
       ...(files.length ? { files } : {}),
+      ...(m.params?.IS_EDITED === 'Y' ? { edited: true } : {}),
     }));
 }

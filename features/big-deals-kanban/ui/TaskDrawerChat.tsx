@@ -2,6 +2,8 @@
 // Чат задачи прямо в канбане (встреча 11.11). С 25.11 — на общей ленте TaskThread (свои справа от смотрящего, служебные
 // свёрнуты, автосообщения канбана — событиями) и компактном композере ThreadComposer (владелец 25.11 + спецификация Fable):
 // шаблоны — кнопкой «Шаблоны» и одним чипом «по стадии», «Отметить» — кнопкой @. Отправка — action 'comment' от имени нажавшего.
+// Своё сообщение можно исправить (жалоба 01.12): карандаш → action edit_comment (im.message.update от имени автора).
+import { useState } from 'react';
 import type { BigTaskCard } from '../engine/types';
 import type { BigChatMessage } from '../engine/taskDetails';
 import { postBigAction } from './TaskDrawerShared';
@@ -30,6 +32,7 @@ export function TaskChat({ card, messages, loading, onSent, questions, rop, inje
   canManage?: boolean;
 }) {
   const people = useBigPeople(!mock).data;
+  const [editError, setEditError] = useState<string | null>(null);
   // Кого можно отметить: ответственный по сделке первым (Осипов 24.11), исполнитель, РОП. Себя — нет.
   const mentions: MentionTarget[] = [];
   const roles: Record<string, string> = {};
@@ -49,7 +52,23 @@ export function TaskChat({ card, messages, loading, onSent, questions, rop, inje
       {title && <h3 className="px-3 pt-3 text-[12px] font-semibold uppercase tracking-wide text-[var(--color-text-muted)]">{title}</h3>}
       <TaskThread messages={messages} viewerId={me} roles={roles} lastSeenAt={lastSeenAt} loading={loading}
         fileHref={mock ? undefined : f => (f.id ? `/api/big-deals-kanban/task/${card.id}/file/${f.id}` : null)}
-        className="min-h-40 flex-1 px-3 py-2" />
+        className="min-h-40 flex-1 px-3 py-2"
+        onEdit={mock ? undefined : async (messageId, text) => {
+          try {
+            await postBigAction({ type: 'edit_comment', taskId: card.id, messageId, text });
+            onSent();
+            return true;
+          } catch (e) {
+            setEditError(e instanceof Error ? e.message : 'Не удалось исправить сообщение');
+            return false;
+          }
+        }} />
+      {editError && (
+        <div role="alert" className="mx-3 mb-2 flex items-start justify-between gap-2 rounded-md bg-[var(--color-negative-soft)] px-2.5 py-1.5 text-[12px] text-[var(--color-negative)]">
+          <span className="min-w-0 break-words">{editError}</span>
+          <button type="button" onClick={() => setEditError(null)} aria-label="Скрыть" className="tap-target shrink-0">×</button>
+        </div>
+      )}
       <div className="border-t border-[var(--color-border)] p-2">
         <ThreadComposer mentions={mentions} people={people} participants={participants} canAddAuditor={canManage}
           questions={questions} deal={card.deal} mock={mock} inject={inject}

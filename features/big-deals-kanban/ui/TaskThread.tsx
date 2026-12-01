@@ -10,7 +10,7 @@
 //  • «— новое с прошлого раза —» по lastSeenAt и прокрутка к нему; иначе — к последнему сообщению.
 // ThreadComposer — поле ответа: Enter — отправить, Shift+Enter — строка, @ — отметить, «Шаблоны» — вопросы, скрепка — файлы.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, AtSign, CheckCircle2, ChevronDown, CornerUpLeft, Paperclip, Send, Settings, UserRoundCog, Zap } from 'lucide-react';
+import { AlertTriangle, AtSign, CheckCircle2, ChevronDown, CornerUpLeft, Paperclip, Pencil, Send, Settings, UserRoundCog, Zap } from 'lucide-react';
 import { Popover } from '@/components/ui/Popover';
 import { AttachmentsRow, useAttachments } from '@/features/repeat-kanban/ui/Attachments';
 import type { BigChatFile, BigChatMessage } from '../engine/taskDetails';
@@ -46,7 +46,8 @@ type Item =
   | { k: 'new'; key: string; since: string }
   | { k: 'event'; key: string; m: BigChatMessage; icon: 'done' | 'back' | 'late' | 'user' | 'auto' | 'other'; text: string }
   | { k: 'events'; key: string; list: BigChatMessage[] }
-  | { k: 'msg'; key: string; m: BigChatMessage; bb: string; mine: boolean; head: boolean };
+  /** editable — своё обычное сообщение (не автособытие канбана): можно исправить (жалоба 01.12). */
+  | { k: 'msg'; key: string; m: BigChatMessage; bb: string; mine: boolean; head: boolean; editable?: boolean };
 
 function iconOf(t: string): 'done' | 'back' | 'late' | 'user' | 'other' {
   if (/завершил|принял|результат/i.test(t)) return 'done';
@@ -92,7 +93,7 @@ export function buildItems(messages: BigChatMessage[], viewerId: string | null, 
     }
     const t = Date.parse(m.at);
     const head = !(prev && prev.author === m.authorId && t - prev.at < 5 * 60_000);
-    out.push({ k: 'msg', key: `m${m.id}`, m, bb: raw, mine, head });
+    out.push({ k: 'msg', key: `m${m.id}`, m, bb: raw, mine, head, editable: mine && !!raw.trim() });
     prev = { author: m.authorId, at: t };
   }
   flush();
@@ -102,8 +103,10 @@ export function buildItems(messages: BigChatMessage[], viewerId: string | null, 
 const ICON = { done: CheckCircle2, back: CornerUpLeft, late: AlertTriangle, user: UserRoundCog, auto: Zap, other: Settings } as const;
 const ICON_CLS = { done: 'text-[var(--color-positive)]', back: 'text-[var(--color-warning)]', late: 'text-[var(--color-negative)]', user: 'text-[var(--color-accent)]', auto: 'text-[var(--color-accent)]', other: 'text-[var(--color-text-muted)]' } as const;
 
-export function TaskThread({ messages, viewerId, roles = {}, lastSeenAt = null, loading = false, emptyText = 'Сообщений пока нет', className = '', fileHref }: {
+export function TaskThread({ messages, viewerId, roles = {}, lastSeenAt = null, loading = false, emptyText = 'Сообщений пока нет', className = '', fileHref, onEdit }: {
   messages: BigChatMessage[] | null; viewerId: string | null;
+  /** Правка своего сообщения (action edit_comment); нет — карандаш не показываем. true — сохранено. */
+  onEdit?: (messageId: number, text: string) => Promise<boolean>;
   /** Ссылка на файл через сервер приложения (роут task/{id}/file/{fileId}); нет — ссылка в Битрикс. */
   fileHref?: (f: BigChatFile) => string | null;
   /** Bitrix id → роль у имени: «исполнитель», «логист», «РОП». */
@@ -113,6 +116,16 @@ export function TaskThread({ messages, viewerId, roles = {}, lastSeenAt = null, 
   const items = useMemo(() => buildItems(messages ?? [], viewerId, lastSeenAt), [messages, viewerId, lastSeenAt]);
   const box = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState<Set<string>>(new Set());
+  const [editing, setEditing] = useState<{ id: number; text: string; orig: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const saveEdit = async () => {
+    if (!editing || !onEdit || saving) return;
+    const t = editing.text.trim();
+    if (!t) return;
+    if (t === editing.orig.trim()) { setEditing(null); return; }
+    setSaving(true);
+    try { if (await onEdit(editing.id, t)) setEditing(null); } finally { setSaving(false); }
+  };
   const count = messages?.length ?? 0;
   // Прокрутка: к «новому», иначе вниз — при первой загрузке и при новых сообщениях.
   useLayoutEffect(() => {
@@ -165,15 +178,43 @@ export function TaskThread({ messages, viewerId, roles = {}, lastSeenAt = null, 
                 <span style={hue ? { color: hue } : undefined} className={hue ? 'font-medium' : undefined}>{it.mine ? 'Вы' : (m.author ?? `#${m.authorId}`)}</span>{role && !it.mine ? <span className="ml-1 rounded bg-[var(--color-bg-hover)] px-1">{role}</span> : null} · {hm(m.at)}
               </div>
             )}
-            <div className={`min-w-0 max-w-full rounded-2xl px-3 py-1.5 ${it.mine ? 'rounded-tr-md bg-[var(--color-accent-soft)]' : 'rounded-tl-md'}`}
-              style={hue ? { background: `color-mix(in srgb, ${hue} 13%, var(--color-bg-surface))` } : undefined} title={it.head ? undefined : fullDT(m.at)}>
-              {it.bb && <BbText text={it.bb} />}
-              {m.files && m.files.length > 0 && (
-                <div className="mt-1 flex flex-wrap gap-1.5">
-                  {m.files.map((f, i) => <FileChip key={i} name={f.name} url={fileHref?.(f) ?? f.url} viaApp={!!fileHref?.(f)} n={i + 1} />)}
+            {editing?.id === m.id ? (
+              <div className="flex w-full min-w-0 flex-col gap-1.5">
+                <textarea value={editing.text} autoFocus rows={3} aria-label="Текст сообщения"
+                  onChange={e => setEditing({ ...editing, text: e.target.value })}
+                  onKeyDown={e => {
+                    if (e.key === 'Escape') { e.preventDefault(); setEditing(null); }
+                    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void saveEdit(); }
+                  }}
+                  className="min-h-11 w-full min-w-0 resize-y rounded-lg border border-[var(--color-border-focus)] bg-[var(--color-bg)] px-3 py-2 text-base text-[var(--color-text)] outline-none sm:w-80 sm:max-w-full sm:text-sm" />
+                <div className="flex flex-wrap justify-end gap-2">
+                  <button type="button" onClick={() => setEditing(null)} disabled={saving}
+                    className="min-h-11 rounded-lg border border-[var(--color-border)] px-3 text-[13px] text-[var(--color-text-secondary)] sm:min-h-9">Отмена</button>
+                  <button type="button" onClick={() => void saveEdit()} disabled={saving || !editing.text.trim()}
+                    className="min-h-11 rounded-lg bg-[var(--color-accent)] px-3 text-[13px] font-medium text-[var(--color-text-inverse)] disabled:opacity-50 sm:min-h-9">{saving ? 'Сохраняю…' : 'Сохранить'}</button>
                 </div>
-              )}
-            </div>
+              </div>
+            ) : (
+              <div className={`group flex min-w-0 max-w-full items-end gap-1 ${it.mine ? 'flex-row-reverse' : ''}`}>
+                <div className={`min-w-0 max-w-full rounded-2xl px-3 py-1.5 ${it.mine ? 'rounded-tr-md bg-[var(--color-accent-soft)]' : 'rounded-tl-md'}`}
+                  style={hue ? { background: `color-mix(in srgb, ${hue} 13%, var(--color-bg-surface))` } : undefined} title={it.head ? undefined : fullDT(m.at)}>
+                  {it.bb && <BbText text={it.bb} />}
+                  {m.files && m.files.length > 0 && (
+                    <div className="mt-1 flex flex-wrap gap-1.5">
+                      {m.files.map((f, i) => <FileChip key={i} name={f.name} url={fileHref?.(f) ?? f.url} viaApp={!!fileHref?.(f)} n={i + 1} />)}
+                    </div>
+                  )}
+                  {m.edited && <span className="ml-1 text-[10.5px] text-[var(--color-text-muted)]">· изменено</span>}
+                </div>
+                {it.editable && onEdit && (
+                  <button type="button" onClick={() => setEditing({ id: m.id, text: it.bb, orig: it.bb })}
+                    aria-label="Редактировать сообщение" title="Редактировать"
+                    className="hover-reveal tap-target mb-1 inline-flex shrink-0 items-center rounded p-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
+                    <Pencil size={12} />
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         );
       })}
