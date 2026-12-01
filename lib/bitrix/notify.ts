@@ -138,6 +138,9 @@ export const BOT_FUNCTION_KEYS = [
   // Задачник: исполнителю (РОП/тренер) — «когда возьмёте в работу?», утренний список «сегодня с кем работа», «сегодня срок»
   // (собрание 30.11, п.3). Миграция 305, включено — пишет только исполнителю своих задач.
   'tasker_executor_notify',
+  // Задачник: опрос участников-менеджеров после планёрки (ТЗ 30.11 п.8, решение владельца 01.12). Миграция 307, ВЫКЛЮЧЕНО —
+  // включает владелец после проверки; организатору не пишет.
+  'tasker_meeting_polls',
 ] as const;
 export type BotChannel = (typeof BOT_FUNCTION_KEYS)[number];
 
@@ -238,6 +241,25 @@ export async function sendBitrixBotMessage(
     });
     return Number(body?.result) || 0;
   });
+}
+
+/** Правка уже отправленного сообщения бота (опрос после планёрки, 01.12): новый текст и без кнопок — так повторный клик
+ *  по ответу невозможен. Это ответ на действие человека, поэтому гейт — только общий рубильник, не функция. Не бросает. */
+export async function updateBitrixBotMessage(messageId: number, message: string): Promise<boolean> {
+  if (!messageId || await isBotKilled()) return false;
+  const webhook = process.env.BITRIX_BOT_WEBHOOK_URL || '';
+  const botId = process.env.BITRIX_BOT_ID || '';
+  const clientId = process.env.BITRIX_BOT_CLIENT_ID || '';
+  if (!webhook || !botId || !clientId) return false;
+  try {
+    const body = await bx(webhook, 'imbot.message.update', {
+      CLIENT_ID: clientId, BOT_ID: botId, MESSAGE_ID: messageId, MESSAGE: message, KEYBOARD: 'N',
+    });
+    return !!body?.result;
+  } catch (e) {
+    console.warn(`[bot] правка сообщения ${messageId} не удалась:`, e instanceof Error ? e.message : e);
+    return false;
+  }
 }
 
 /** Сообщение с картинкой-вложением (дайджест «Как дела?», 15.09): Битрикс сам

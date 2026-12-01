@@ -14,6 +14,7 @@ import { TASKS_KEY } from '../../ui/shared/api';
 import { fmtDayLong, fmtTime, plural, shortName } from '../../ui/shared/format';
 import { MEETINGS_KEY, cancelMeeting, createMeeting, resyncMeeting, setOccurrence, updateMeeting, useMeetingOptions, useMeetings } from './api';
 import { MeetingForm } from './MeetingForm';
+import { MeetingPollsBlock } from '../polls/ui/MeetingPollsBlock';
 
 const BTN = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 text-sm text-[var(--color-text)] hover:bg-[var(--color-bg-hover)] disabled:opacity-50';
 
@@ -131,6 +132,7 @@ function MeetingDetails({ m, busy, onEdit, onCancelSeries, onToggle, onResync }:
           </p>
         </section>
       )}
+      {m.pollsVisible && <MeetingPollsBlock meetingId={m.id} hasTemplate={!!m.pollTemplateId} />}
       {m.createdBy && <div className="text-xs text-[var(--color-text-muted)]">Создал: {m.createdBy}</div>}
     </div>
   );

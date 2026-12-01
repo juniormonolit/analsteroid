@@ -72,6 +72,15 @@ export function MeetingForm({ initial, options, pending, error, onSubmit, onCanc
   const [place, setPlace] = useState(initial?.place ?? '');
   const [deptIds, setDeptIds] = useState<string[]>(initial?.departments.map(d => d.id) ?? []);
   const [personIds, setPersonIds] = useState<string[]>(initial?.people.map(p => String(p.id)) ?? []);
+  // Шаблон опроса (ТЗ 30.11 п.8) — поле только у админов+: сервер отдаёт pollTemplates лишь им; РОП поле не видит и не шлёт.
+  const [pollTemplate, setPollTemplate] = useState(initial?.pollTemplateId ? String(initial.pollTemplateId) : '');
+  const pollOptions = useMemo<SearchSelectOption[] | null>(() => {
+    const list = options?.pollTemplates;
+    if (!list || (!list.length && !initial?.pollTemplateId)) return null;
+    const opts: SearchSelectOption[] = [{ value: '', label: 'Без опроса' }, ...list.map(t => ({ value: String(t.id), label: t.title }))];
+    if (initial?.pollTemplateId && !list.some(t => t.id === initial.pollTemplateId)) opts.push({ value: String(initial.pollTemplateId), label: 'Шаблон в архиве' });
+    return opts;
+  }, [options, initial]);
 
   const recurrence: TaskerRecurrence = kind === 'weekdays' ? { kind }
     : kind === 'weekly' || kind === 'biweekly' ? { kind, days }
@@ -140,6 +149,7 @@ export function MeetingForm({ initial, options, pending, error, onSubmit, onCanc
       title: title.trim(), agenda, startDate, startTime, durationMin: Number(duration), recurrence,
       untilDate: untilDate || null, place: place.trim() || null, departmentIds: deptIds, personIds: personIds.map(Number),
       organizerId: organizer ? Number(organizer) : null,
+      ...(pollOptions ? { pollTemplateId: pollTemplate ? Number(pollTemplate) : null } : {}),
     });
   };
   const submit = (e: React.FormEvent) => {
@@ -227,6 +237,12 @@ export function MeetingForm({ initial, options, pending, error, onSubmit, onCanc
       <Field label="Отдельные люди">
         <SearchMultiSelect options={peopleOptions} value={personIds} onChange={setPersonIds} allLabel="Не выбраны" unitLabel="чел." ariaLabel="Люди" className="min-h-11 w-full" />
       </Field>
+
+      {pollOptions && (
+        <Field label="Шаблон опроса" hint="После каждой встречи бот спросит 2–3 случайных участников-менеджеров, была ли она и как прошла. Организатору об опросе не пишем. Шаблоны — «Задачник → Опросы собраний».">
+          <SearchSelect options={pollOptions} value={pollTemplate} onChange={setPollTemplate} ariaLabel="Шаблон опроса" className="min-h-11 w-full" />
+        </Field>
+      )}
 
       {(deptIds.length > 0 || personIds.length > 0) && (
         <section aria-label="Итоговый состав" className={`flex min-w-0 flex-col gap-1 rounded-lg border p-3 text-sm ${people && people.length > MEETING_CONFIRM_OVER ? 'border-[var(--color-warning)] bg-[var(--color-warning)]/10' : 'border-[var(--color-border)]'}`}>

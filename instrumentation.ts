@@ -87,6 +87,7 @@ export async function register() {
     if (allow.has('repeatAutoBrak')) scheduleRepeatAutoBrak();
     if (allow.has('metricMapNightly')) scheduleMetricMapNightly();
     if (allow.has('tasker')) scheduleTasker();
+    if (allow.has('meetingPolls')) scheduleMeetingPolls();
     if (allow.has('idleWatch')) scheduleIdleWatch();
     if (allow.has('activityDaily')) scheduleActivityDaily();
     if (allow.has('bigBrotherDigest')) scheduleBigBrotherDigest();
@@ -121,6 +122,7 @@ export async function register() {
   scheduleLogistBxSync();
   scheduleLogistRequests();
   scheduleTasker();
+  scheduleMeetingPolls();
   scheduleIdleWatch();
   scheduleActivityDaily();
   scheduleBigBrotherDigest();
@@ -986,6 +988,26 @@ function scheduleTasker() {
   };
   setTimeout(() => { void tick(); }, 90 * 1000);
   setInterval(() => { void tick(); }, 60 * 1000);
+}
+
+// Задачник — опрос участников-менеджеров после планёрки (ТЗ tz/2026-11-30_tasker.md п.8, features/tasker/meetings/polls/job.ts):
+// тик раз в 2 мин — закрыть просроченные, создать опросы по прошедшим вхождениям, запустить очередь, одно напоминание.
+// Гейт — функция бота tasker_meeting_polls (выключена миграцией 307), будни 09–19 МСК. Advisory lock внутри.
+// На проде — ключ meetingPolls в BACKGROUND_JOBS_ALLOW. Нет таблиц 307 — молчит.
+function scheduleMeetingPolls() {
+  const tick = async () => {
+    try {
+      const { meetingPollsTick } = await import('./features/tasker/meetings/polls/job');
+      const r = await meetingPollsTick();
+      if (r && (r.closed || r.created || r.started || r.reminded)) {
+        console.log(`[meetingPolls] закрыто: ${r.closed}, новых опросов: ${r.created}, начато: ${r.started}, напоминаний: ${r.reminded}`);
+      }
+    } catch (err) {
+      console.error('[meetingPolls] не удалось:', err instanceof Error ? err.message : err);
+    }
+  };
+  setTimeout(() => { void tick(); }, 2 * 60 * 1000);
+  setInterval(() => { void tick(); }, 2 * 60 * 1000);
 }
 
 // «Большой брат» — сторож МОПов (lib/bots/idleWatch.ts): тик раз в 5 мин, бот «Аналитик» пишет менеджеру/РОПу,
