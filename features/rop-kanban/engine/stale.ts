@@ -99,31 +99,69 @@ async function loadOrg(): Promise<Map<string, OrgRow>> {
 }
 
 /**
- * Сделки колонок контроля (все 4 группы, попавшие в стадию ≤ 15 дн.) с моментом попадания и последним звонком
- * (по сделке или контакту, за 30 дн.). Окна и «висит» — в JS (staleRules), чтобы экран и бот считали одинаково.
+ * Сделки колонок + момент попадания в текущую стадию — ОДНИМ проходом по sa.deal_events (без коррелированного
+ * подзапроса на каждую сделку). Экспортирован SQL — для EXPLAIN на проде (scripts/explain-rop-stale.sql).
  */
-async function loadDeals(evalMs: number): Promise<DealRow[]> {
-  const r = await analyticsDb().query<DealRow>(
-    `WITH dd AS (
-       SELECT d.deal_id, d.deal_name, d.amount, d.stage_id, d.contact_id, d.current_manager_id::text AS manager_id,
-              greatest(d.created_at, coalesce((SELECT max(e.event_at) FROM sa.deal_events e
-                                               WHERE e.deal_id = d.deal_id AND e.stage_id = d.stage_id), d.created_at)) AS since
+export const DEALS_SQL = `WITH d AS (
+       SELECT d.deal_id, d.deal_name, d.amount, d.stage_id, d.contact_id, d.current_manager_id, d.created_at
          FROM sa.deals d
         WHERE d.stage_id = ANY($1::text[])
+     ), ev AS (
+       SELECT e.deal_id, e.stage_id, max(e.event_at) AS at
+         FROM sa.deal_events e
+         JOIN d ON d.deal_id = e.deal_id AND d.stage_id = e.stage_id
+        WHERE e.stage_id = ANY($1::text[])
+        GROUP BY 1, 2
+     ), x AS (
+       SELECT d.*, greatest(d.created_at, coalesce(ev.at, d.created_at)) AS since
+         FROM d LEFT JOIN ev ON ev.deal_id = d.deal_id AND ev.stage_id = d.stage_id
      )
-     SELECT dd.deal_id, dd.deal_name, dd.amount::text AS amount, dd.stage_id, s.name AS stage_name, dd.manager_id, dd.since,
-            (SELECT max(c.called_at) FROM va.calls c
-              WHERE c.failed_at_stage IS NULL
-                AND c.called_at >= dd.since AND c.called_at <= $2::timestamptz
-                AND (c.direction::text = 'outbound' OR coalesce(c.result::text, '') <> 'missed')
-                AND (c.deal_id = dd.deal_id::bigint
-                     OR (coalesce(dd.contact_id, 0) <> 0 AND c.contact_id = dd.contact_id))) AS last_call
-       FROM dd LEFT JOIN sa.stages s ON s.id = dd.stage_id
+     SELECT x.deal_id, x.deal_name, x.amount::text AS amount, x.stage_id, s.name AS stage_name,
+            x.current_manager_id::text AS manager_id, x.contact_id, x.since
+       FROM x LEFT JOIN sa.stages s ON s.id = x.stage_id
       -- окна групп — в JS; «Срочно обработать» берём целиком (главная цифра — без окна давности)
-      WHERE dd.since >= now() - interval '15 days' OR dd.stage_id = ANY($3::text[])`,
-    [[...STALE_ALL_STAGES], new Date(evalMs).toISOString(), [...UNPROCESSED_STAGE_IDS]],
+      WHERE x.since >= now() - interval '15 days' OR x.stage_id = ANY($2::text[])`;
+
+/** Звонок, который засчитывается: не служебная строка n8n; исходящий (любой исход) или принятый входящий. */
+const CALL_OK = `c.failed_at_stage IS NULL AND (c.direction::text = 'outbound' OR coalesce(c.result::text, '') <> 'missed')`;
+/** Последний звонок по сделке — по списку id (индекс по deal_id), без OR с контактом. */
+export const CALLS_BY_DEAL_SQL = `SELECT c.deal_id::text AS k, max(c.called_at) AS last
+       FROM va.calls c
+      WHERE c.deal_id = ANY($1::bigint[]) AND c.called_at <= $2::timestamptz AND ${CALL_OK}
+      GROUP BY 1`;
+/** Последний звонок по контакту за CONTACT_CALLS_DAYS (звонок, привязанный n8n к соседней сделке клиента). */
+export const CALLS_BY_CONTACT_SQL = `SELECT c.contact_id::text AS k, max(c.called_at) AS last
+       FROM va.calls c
+      WHERE c.contact_id = ANY($1::int[]) AND c.called_at >= now() - make_interval(days => $3)
+        AND c.called_at <= $2::timestamptz AND ${CALL_OK}
+      GROUP BY 1`;
+const CONTACT_CALLS_DAYS = 120;
+
+/**
+ * Сделки колонок контроля с моментом попадания и последним звонком (по сделке — за всё время, по контакту — за 120 дн.).
+ * Три множественных запроса вместо подзапроса на сделку: прежний OR (deal_id | contact_id) не шёл по индексу и
+ * сканировал va.calls на каждую из ~3 тыс. сделок (на проде > 90 с). Окна и «висит» — в JS (staleRules).
+ */
+async function loadDeals(evalMs: number): Promise<DealRow[]> {
+  const db = analyticsDb();
+  const evalIso = new Date(evalMs).toISOString();
+  const deals = await db.query<Omit<DealRow, 'last_call'> & { contact_id: number | null }>(
+    DEALS_SQL, [[...STALE_ALL_STAGES], [...UNPROCESSED_STAGE_IDS]],
   );
-  return r.rows;
+  const dealIds = deals.rows.map(r => r.deal_id);
+  const contactIds = [...new Set(deals.rows.map(r => r.contact_id).filter((c): c is number => !!c))];
+  const [byDeal, byContact] = await Promise.all([
+    dealIds.length ? db.query<{ k: string; last: string }>(CALLS_BY_DEAL_SQL, [dealIds, evalIso]) : Promise.resolve({ rows: [] }),
+    contactIds.length ? db.query<{ k: string; last: string }>(CALLS_BY_CONTACT_SQL, [contactIds, evalIso, CONTACT_CALLS_DAYS]) : Promise.resolve({ rows: [] }),
+  ]);
+  const dealLast = new Map(byDeal.rows.map(r => [r.k, new Date(r.last).getTime()]));
+  const contactLast = new Map(byContact.rows.map(r => [r.k, new Date(r.last).getTime()]));
+  return deals.rows.map(r => {
+    const a = dealLast.get(String(r.deal_id));
+    const b = r.contact_id ? contactLast.get(String(r.contact_id)) : undefined;
+    const last = Math.max(a ?? -Infinity, b ?? -Infinity);
+    return { ...r, last_call: Number.isFinite(last) ? new Date(last).toISOString() : null };
+  });
 }
 
 /** Кладбище: сколько сделок в колонках (плюс «Срочно обработать») стоит дольше 30 дн. — по РОПам. */
@@ -131,11 +169,13 @@ export async function loadCemetery(): Promise<Map<string, { name: string; count:
   const [org, leaders, r] = await Promise.all([
     loadOrg(), getAllRopAndDirectorIds(),
     analyticsDb().query<{ manager_id: string | null; cnt: number }>(
-      `SELECT d.current_manager_id::text AS manager_id, count(*)::int AS cnt
-         FROM sa.deals d
-        WHERE d.stage_id = ANY($1::text[])
-          AND coalesce((SELECT max(e.event_at) FROM sa.deal_events e WHERE e.deal_id = d.deal_id AND e.stage_id = d.stage_id),
-                       d.created_at) < now() - make_interval(days => $2)
+      `WITH d AS (SELECT deal_id, stage_id, current_manager_id, created_at FROM sa.deals WHERE stage_id = ANY($1::text[])),
+            ev AS (SELECT e.deal_id, e.stage_id, max(e.event_at) AS at FROM sa.deal_events e
+                     JOIN d ON d.deal_id = e.deal_id AND d.stage_id = e.stage_id
+                    WHERE e.stage_id = ANY($1::text[]) GROUP BY 1, 2)
+       SELECT d.current_manager_id::text AS manager_id, count(*)::int AS cnt
+         FROM d LEFT JOIN ev ON ev.deal_id = d.deal_id AND ev.stage_id = d.stage_id
+        WHERE coalesce(ev.at, d.created_at) < now() - make_interval(days => $2)
         GROUP BY 1`,
       [[...STALE_ALL_STAGES], CEMETERY_DAYS],
     ),
