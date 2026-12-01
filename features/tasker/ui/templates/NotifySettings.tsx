@@ -75,7 +75,7 @@ export function NotifySettings() {
 }
 
 function DoneNoteMin({ d, pending, onSave }: { d: Resp; pending: boolean; onSave: (n: number) => void }) {
-  const [val, setVal] = useState(String(d.doneNoteMin ?? 200));
+  const [val, setVal] = useState(String(d.doneNoteMin ?? 50));
   const [lo, hi] = d.doneNoteRange ?? [10, 1000];
   const n = Number(val);
   const valid = Number.isInteger(n) && n >= lo && n <= hi;
@@ -85,7 +85,7 @@ function DoneNoteMin({ d, pending, onSave }: { d: Resp; pending: boolean; onSave
       <FileText size={18} className="hidden shrink-0 text-[var(--color-accent)] sm:block" aria-hidden />
       <div className="min-w-0 flex-1 text-sm leading-snug text-[var(--color-text)]">
         <b>Отчёт при закрытии задачи.</b>{' '}
-        <span className="text-[var(--color-text-secondary)]">Без отчёта «Что сделано» не короче этого числа символов задачу в Задачнике не закрыть (решение директора 30.11 — 200).</span>
+        <span className="text-[var(--color-text-secondary)]">Отчёт «Что сделано» короче этого числа символов примут, но сначала переспросят: «точно отправить или допишешь?» (с 01.12 — 50). Пустой отчёт — нельзя.</span>
       </div>
       <div className="flex min-w-0 items-center gap-2 sm:w-64">
         <input type="number" inputMode="numeric" min={lo} max={hi} value={val} onChange={e => setVal(e.target.value)} disabled={!d.canEdit || pending}

@@ -18,12 +18,12 @@ import { ManagerTrainingHistory } from '@/features/tasker/trainings/ui/ManagerTr
 import { TASKS_KEY, patchTask, useTaskerMetrics } from './api';
 
 /** Минимум символов отчёта по умолчанию; действующий — doneNoteMin из /api/tasker/metrics («Шаблоны», собрание 30.11 п.2). */
-const DEFAULT_DONE_NOTE_MIN = 200;
+const DEFAULT_DONE_NOTE_MIN = 50;
 
 /** Поле отчёта «Что сделано» со счётчиком до порога (кнопка неактивна, пока отчёт короче). */
 function ReportField({ id, value, onChange, min }: { id: string; value: string; onChange: (v: string) => void; min: number }) {
   const len = value.trim().length;
-  const ok = len >= min;
+  const ok = len >= min; // порог мягкий: короче — переспрос перед отправкой (ShortNoteConfirm)
   return (
     <>
       <textarea id={id} value={value} onChange={e => onChange(e.target.value)} rows={5} autoFocus
@@ -33,12 +33,28 @@ function ReportField({ id, value, onChange, min }: { id: string; value: string; 
         <span className={`tabular-nums font-medium ${ok ? 'text-[var(--color-positive)]' : 'text-[var(--color-text-muted)]'}`} aria-live="polite">
           {len} / {min} символов{ok ? ' ✓' : ` — ещё ${min - len}`}
         </span>
-        <span className="text-[var(--color-text-muted)]">Короче {min} — не принимаем: задача серьёзная.</span>
+        <span className="text-[var(--color-text-muted)]">Короче {min} — переспросим: задача серьёзная.</span>
       </div>
     </>
   );
 }
 
+/** Переспрос перед отправкой короткого отчёта (порог мягкий, решение владельца 01.12). */
+function ShortNoteConfirm({ len, min, busy, onSend, onEdit }: { len: number; min: number; busy?: boolean; onSend: () => void; onEdit: () => void }) {
+  return (
+    <div role="alertdialog" aria-label="Короткий отчёт" className="flex min-w-0 flex-col gap-2 rounded-lg border border-[var(--color-warning,#d97706)]/50 bg-[var(--color-warning-soft,rgba(217,119,6,0.08))] p-3">
+      <p className="text-[13px] leading-snug text-[var(--color-text)]">
+        Что-то так себе отчёт, коротенький ({len} из {min} символов). Точно отправить или допишешь по-нормальному?
+      </p>
+      <div className="flex min-w-0 flex-wrap gap-2">
+        <button type="button" autoFocus disabled={busy} onClick={onEdit}
+          className="inline-flex min-h-11 items-center rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-white disabled:opacity-50">Допишу</button>
+        <button type="button" disabled={busy} onClick={onSend}
+          className="inline-flex min-h-11 items-center rounded-lg border border-[var(--color-border)] px-4 text-sm hover:bg-[var(--color-bg-hover)] disabled:opacity-50">Отправить как есть</button>
+      </div>
+    </div>
+  );
+}
 
 function useLiveValue(t: TaskerTask, mock: boolean) {
   const from = mskDay(t.createdAt);
@@ -166,7 +182,9 @@ export function TaskDrawer({ task: t, mock, onClose, onStatus, busy }: {
   const minNote = useTaskerMetrics(mock).data?.doneNoteMin ?? DEFAULT_DONE_NOTE_MIN;
   const [completing, setCompleting] = useState(false);
   const [note, setNote] = useState('');
-  const noteOk = note.trim().length >= minNote;
+  const noteLen = note.trim().length;
+  // Короче порога — не блокируем, а переспрашиваем (shortAsk); пустой — нельзя.
+  const [shortAsk, setShortAsk] = useState<'done' | 'report' | null>(null);
   // Закрыта без отчёта (в т.ч. в Битриксе) — отчёт дописывается здесь (PATCH только doneNote).
   const qc = useQueryClient();
   const [reporting, setReporting] = useState(false);
@@ -174,8 +192,11 @@ export function TaskDrawer({ task: t, mock, onClose, onStatus, busy }: {
   const [reportBusy, setReportBusy] = useState(false);
   const [reportErr, setReportErr] = useState<string | null>(null);
   const canReport = !!t.canReport;
-  const submitReport = async () => {
-    if (reportNote.trim().length < minNote) return;
+  const submitReport = async (force = false) => {
+    const len = reportNote.trim().length;
+    if (!len) return;
+    if (len < minNote && !force) { setShortAsk('report'); return; }
+    setShortAsk(null);
     setReportBusy(true); setReportErr(null);
     try {
       if (!mock) await patchTask(t.id, { doneNote: reportNote.trim() });
@@ -187,8 +208,10 @@ export function TaskDrawer({ task: t, mock, onClose, onStatus, busy }: {
       setReportBusy(false);
     }
   };
-  const submitDone = async () => {
-    if (!noteOk) return;
+  const submitDone = async (force = false) => {
+    if (!noteLen) return;
+    if (noteLen < minNote && !force) { setShortAsk('done'); return; }
+    setShortAsk(null);
     const ok = await onStatus(t, 'done', note.trim());
     if (ok !== false) { setCompleting(false); setNote(''); }
   };
@@ -308,14 +331,15 @@ export function TaskDrawer({ task: t, mock, onClose, onStatus, busy }: {
             {reporting && (
               <div className="flex min-w-0 flex-col gap-2">
                 <label htmlFor={`report-${t.id}`} className="text-xs font-semibold text-[var(--color-text-muted)]">Что сделано</label>
-                <ReportField id={`report-${t.id}`} value={reportNote} onChange={setReportNote} min={minNote} />
+                <ReportField id={`report-${t.id}`} value={reportNote} onChange={v => { setReportNote(v); if (shortAsk === 'report') setShortAsk(null); }} min={minNote} />
+                {shortAsk === 'report' && <ShortNoteConfirm len={reportNote.trim().length} min={minNote} busy={reportBusy} onSend={() => submitReport(true)} onEdit={() => setShortAsk(null)} />}
                 {reportErr && <p role="alert" className="text-xs text-[var(--color-negative)]">{reportErr}</p>}
                 <div className="flex min-w-0 flex-wrap gap-2">
-                  <button type="button" disabled={reportBusy || reportNote.trim().length < minNote} onClick={submitReport}
+                  <button type="button" disabled={reportBusy || !reportNote.trim() || shortAsk === 'report'} onClick={() => submitReport()}
                     className="inline-flex min-h-11 items-center rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-white disabled:opacity-50">
                     {reportBusy ? 'Сохраняю…' : 'Сохранить отчёт'}
                   </button>
-                  <button type="button" disabled={reportBusy} onClick={() => { setReporting(false); setReportNote(''); }}
+                  <button type="button" disabled={reportBusy} onClick={() => { setReporting(false); setReportNote(''); setShortAsk(null); }}
                     className="inline-flex min-h-11 items-center rounded-lg border border-[var(--color-border)] px-4 text-sm hover:bg-[var(--color-bg-hover)]">Отмена</button>
                 </div>
               </div>
@@ -386,16 +410,17 @@ export function TaskDrawer({ task: t, mock, onClose, onStatus, busy }: {
             {completing && (
               <div className="mt-3 flex min-w-0 flex-col gap-2 rounded-lg border border-[var(--color-border)] p-3">
                 <label htmlFor={`done-note-${t.id}`} className="text-xs font-semibold text-[var(--color-text-muted)]">Что сделано</label>
-                <ReportField id={`done-note-${t.id}`} value={note} onChange={setNote} min={minNote} />
+                <ReportField id={`done-note-${t.id}`} value={note} onChange={v => { setNote(v); if (shortAsk === 'done') setShortAsk(null); }} min={minNote} />
+                {shortAsk === 'done' && <ShortNoteConfirm len={noteLen} min={minNote} busy={busy} onSend={() => submitDone(true)} onEdit={() => setShortAsk(null)} />}
                 <p className="text-[11px] leading-snug text-[var(--color-text-muted)]">
                   Уйдёт комментарием в задачу Битрикса и будет видно директору. После завершения — автозамер {fmtD(t.controlDate)}; ошибочно завершили — «Вернуть в работу», пока нет итога.
                 </p>
                 <div className="flex min-w-0 flex-wrap gap-2">
-                  <button type="button" disabled={busy || !noteOk} onClick={submitDone}
+                  <button type="button" disabled={busy || !noteLen || shortAsk === 'done'} onClick={() => submitDone()}
                     className="inline-flex min-h-11 items-center rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-white disabled:opacity-50">
                     {busy ? 'Завершаю…' : 'Завершить'}
                   </button>
-                  <button type="button" disabled={busy} onClick={() => { setCompleting(false); setNote(''); }}
+                  <button type="button" disabled={busy} onClick={() => { setCompleting(false); setNote(''); setShortAsk(null); }}
                     className="inline-flex min-h-11 items-center rounded-lg border border-[var(--color-border)] px-4 text-sm hover:bg-[var(--color-bg-hover)]">
                     Отмена
                   </button>

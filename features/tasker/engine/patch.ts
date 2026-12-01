@@ -13,12 +13,9 @@ import { invalidateLive } from './live';
 import { hardConflictMessage } from './availability';
 
 const PATCHABLE: TaskerPatchableStatus[] = ['new', 'in_progress', 'done'];
-/** Порог по умолчанию; действующий — tasker_settings 'done_note' (loadSettings().doneNoteMin, собрание 30.11 п.2). */
-export const MIN_DONE_NOTE = 200;
-
-function noteTooShort(len: number, min: number): string {
-  return `Отчёт слишком короткий: ${len} из ${min} символов. Опишите, что сделали с менеджером: какие сделки разобрали, что нашли, что поручили`;
-}
+// Порог отчёта (tasker_settings 'done_note', «Шаблоны») с 01.12 — МЯГКИЙ: короче порога интерфейс переспрашивает
+// «точно отправить?», но сервер принимает (решение владельца 01.12: «сжалиться над РОПами»). Пустой отчёт — нельзя.
+const EMPTY_NOTE = 'Напишите, что сделали с менеджером: какие сделки разобрали, что нашли, что поручили';
 
 /** Видит задачу (и может к ней обращаться): срез, постановщик, исполнитель, РОП, директор, наблюдатель, сам менеджер. */
 export function canTouchTask(session: SessionUser, scope: SessionScope, row: TaskRow): boolean {
@@ -50,8 +47,7 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
     if (!row.bitrix_task_id) throw new TaskerError('Задача ещё не создана в Битриксе — статус поменять нельзя', 'bitrix', 409);
     if (b.status === 'done') {
       const note = typeof b.doneNote === 'string' ? b.doneNote.trim().slice(0, 4000) : '';
-      const min = (await loadSettings()).doneNoteMin;
-      if (note.length < min) throw new TaskerError(noteTooShort(note.length, min));
+      if (!note) throw new TaskerError(EMPTY_NOTE);
       params.push(note); sets.push(`done_note = $${params.length}`);
       sets.push('done_at = now()');
       params.push(who); sets.push(`done_by = $${params.length}`);
@@ -68,8 +64,7 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
     if (!isClosed(row)) throw new TaskerError('Отчёт пишется при завершении задачи — кнопкой «Завершить»');
     if (row.done_note) throw new TaskerError('Отчёт по задаче уже есть', 'bad_request', 409);
     const note = b.doneNote.trim().slice(0, 4000);
-    const min = (await loadSettings()).doneNoteMin;
-    if (note.length < min) throw new TaskerError(noteTooShort(note.length, min));
+    if (!note) throw new TaskerError(EMPTY_NOTE);
     params.push(note); sets.push(`done_note = $${params.length}`);
     sets.push('done_at = now()');
     params.push(who); sets.push(`done_by = $${params.length}`);

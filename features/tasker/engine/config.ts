@@ -57,7 +57,7 @@ export interface TaskerSettings {
 }
 
 export type CalendarMode = 'personal' | 'meeting';
-export const DEFAULT_DONE_NOTE_MIN = 200;
+export const DEFAULT_DONE_NOTE_MIN = 50; // мягкий порог: короче — переспрос «точно отправить?» (владелец 01.12)
 export const DONE_NOTE_MIN_RANGE = [10, 1000] as const;
 
 export function clampDoneNoteMin(v: unknown): number {
