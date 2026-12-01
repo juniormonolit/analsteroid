@@ -78,7 +78,20 @@ export interface KanbanResults {
 
 interface ShipRow { at: number; amount: number; dealId: number; soldAt: number | null }
 
-export async function fetchKanbanResults(opts: { date: string; period: Period; managerIds: string[] | null }): Promise<KanbanResults> {
+/** Promise.all по «ленивым» запросам; sequential — строго по одному (держит одно соединение пула за раз). */
+async function runAll<T extends unknown[]>(sequential: boolean, fns: { [K in keyof T]: () => Promise<T[K]> }): Promise<T> {
+  const list = fns as unknown as (() => Promise<unknown>)[];
+  if (!sequential) return Promise.all(list.map(f => f())) as Promise<T>;
+  const out: unknown[] = [];
+  for (const f of list) out.push(await f());
+  return out as T;
+}
+
+/**
+ * sequential (добавлено 01.12 для «Висяков по РОПам»): запросы по одному, а не Promise.all — расчёт держит не больше
+ * одного соединения пула за раз (фоновые экраны не должны выедать пул). Страница аналитики повторки — как раньше.
+ */
+export async function fetchKanbanResults(opts: { date: string; period: Period; managerIds: string[] | null; sequential?: boolean }): Promise<KanbanResults> {
   const { fromDate, from, to } = periodBounds(opts.date, opts.period);
   const now = Date.now();
   const toMs = new Date(to).getTime();
@@ -86,15 +99,16 @@ export async function fetchKanbanResults(opts: { date: string; period: Period; m
 
   // 1. Задачи проекта с начала периода ПО СЕЙЧАС: более поздние нужны, чтобы понять, что
   // задача периода перепоставлена. Индекс (group_id, created_at).
-  const [taskRows, directory, org] = await Promise.all([
-    db.query<{ task_id: string; deal_id: string | null; responsible_id: string | null; created_at: Date }>(
+  const seq = !!opts.sequential;
+  const [taskRows, directory, org] = await runAll(seq, [
+    () => db.query<{ task_id: string; deal_id: string | null; responsible_id: string | null; created_at: Date }>(
       `SELECT task_id, deal_id, responsible_id::text AS responsible_id, created_at
          FROM sa.bitrix_task_current
         WHERE group_id = $1 AND NOT is_deleted AND created_at >= $2::timestamptz`,
       [REPEAT_PROJECT_GROUP_ID, from],
     ).then(r => r.rows),
-    fetchManagerDirectory(),
-    fetchOrg(),
+    () => fetchManagerDirectory(),
+    () => fetchOrg(),
   ]);
   const taskDealIds = [...new Set(taskRows.map(t => (t.deal_id !== null ? Number(t.deal_id) : 0)).filter(Boolean))];
   const dealRefs = await fetchDealsById(taskDealIds);
@@ -111,8 +125,8 @@ export async function fetchKanbanResults(opts: { date: string; period: Period; m
 
   // 2. Продажи и отгрузки заказчиков после начала периода — один проход по sa.deals.
   // 3. Дозвоны по сделкам задач (va.calls по deal_id, как fetchDealCalls доски).
-  const [custDeals, calls, history, tailTable] = await Promise.all([
-    companies.size || contacts.size ? db.query<{ deal_id: string; funnel_id: number; company_id: string | null; contact_id: string | null; sold_at: Date | null; delivered_at: Date | null; amount: string | null }>(
+  const [custDeals, calls, history, tailTable] = await runAll(seq, [
+    () => companies.size || contacts.size ? db.query<{ deal_id: string; funnel_id: number; company_id: string | null; contact_id: string | null; sold_at: Date | null; delivered_at: Date | null; amount: string | null }>(
       `SELECT d.deal_id, d.funnel_id, d.company_id, d.contact_id, d.sold_at, d.delivered_at, d.amount
          FROM sa.deals d
         WHERE d.funnel_id IN (0,1,2,3)
@@ -120,7 +134,7 @@ export async function fetchKanbanResults(opts: { date: string; period: Period; m
           AND (d.sold_at >= $3::timestamptz OR d.delivered_at >= $3::timestamptz)`,
       [[...companies], [...contacts], from],
     ).then(r => r.rows) : Promise.resolve([]),
-    taskDealIds.length ? db.query<{ deal_id: string; called_at: Date }>(
+    () => taskDealIds.length ? db.query<{ deal_id: string; called_at: Date }>(
       `SELECT deal_id, called_at FROM va.calls
         WHERE deal_id = ANY($1::bigint[]) AND called_at >= $2::timestamptz
           AND failed_at_stage IS NULL
@@ -128,13 +142,13 @@ export async function fetchKanbanResults(opts: { date: string; period: Period; m
       [taskDealIds, from],
     ).then(r => r.rows).catch(() => []) : Promise.resolve([]),
     // Все отгрузки заказчиков задач (за всю историю) — сколько их было ДО задачи, для потенциала.
-    companies.size || contacts.size ? db.query<{ funnel_id: number; company_id: string | null; contact_id: string | null; delivered_at: Date }>(
+    () => companies.size || contacts.size ? db.query<{ funnel_id: number; company_id: string | null; contact_id: string | null; delivered_at: Date }>(
       `SELECT d.funnel_id, d.company_id, d.contact_id, d.delivered_at FROM sa.deals d
         WHERE d.funnel_id IN (0,1,2,3) AND d.delivered_at IS NOT NULL
           AND (d.company_id = ANY($1::bigint[]) OR d.contact_id = ANY($2::bigint[]))`,
       [[...companies], [...contacts]],
     ).then(r => r.rows).catch(() => []) : Promise.resolve([]),
-    fetchTailTable().catch(() => ({ seg: {} }) as TailTable),
+    () => fetchTailTable().catch(() => ({ seg: {} }) as TailTable),
   ]);
   const deliveredOf = new Map<string, number[]>();
   for (const d of history) {

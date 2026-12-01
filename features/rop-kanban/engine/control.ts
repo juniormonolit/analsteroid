@@ -109,7 +109,7 @@ interface CallAgg { last: number | null; outSince: boolean; talkSince: boolean; 
 
 const money = (v: string | null) => { const n = Number(v); return Number.isFinite(n) && n > 0 && n < 1e9 ? n : 0; };
 
-async function callAggs(q: Q, rows: Row[], dayStartIso: string, evalIso: string): Promise<Map<number, CallAgg>> {
+async function callAggs(q: Q, rows: Row[], dayStartIso: string, evalIso: string, mark: (n: string) => void = () => {}): Promise<Map<number, CallAgg>> {
   const uniq = [...new Map(rows.map(r => [r.deal_id, r])).values()];
   const out = new Map<number, CallAgg>();
   if (!uniq.length) return out;
@@ -125,12 +125,14 @@ async function callAggs(q: Q, rows: Row[], dayStartIso: string, evalIso: string)
   type R = { k: string; last_call: string | null; out_since: boolean; talk_since: boolean; today: boolean };
   const byDeal = await q.query<R>(C_CALLS_DEAL_SQL, [uniq.map(r => r.deal_id), uniq.map(r => r.since), dayStartIso, evalIso]);
   byDeal.rows.forEach(merge);
+  mark('V4 звонки по сделке');
   const withContact = uniq.filter(r => r.contact_id);
   if (withContact.length) {
     const byContact = await q.query<R>(C_CALLS_CONTACT_SQL,
       [withContact.map(r => r.deal_id), withContact.map(r => r.contact_id), withContact.map(r => r.since), dayStartIso, evalIso]);
     byContact.rows.forEach(merge);
   }
+  mark('V5 звонки по контакту');
   return out;
 }
 
@@ -151,29 +153,40 @@ export function buildControlReport(now = Date.now()): Promise<ControlReport> {
 }
 
 async function buildNow(now: number): Promise<ControlReport> {
-  const leaders = await getAllRopAndDirectorIds();
   const t0 = Date.now();
+  const st: string[] = [];
+  let lap = t0;
+  const mark = (name: string) => { const t = Date.now(); st.push(`${name} ${t - lap}`); lap = t; };
+  const leaders = await getAllRopAndDirectorIds();
+  mark('оргроли');
   const allStages = [...UNPROCESSED, ...REPEAT_NEW, ...RESERVED_STAGES, ...CONFIRMED_RESERVE, ...PRICED, ...BETTER_PRICE_STAGES, ...LOGIST_REQUEST_STAGES];
   const res = await withStaleDb(async q => {
+    mark('соединение');
     const frontier = await callsFrontier(q);
+    mark('фронтир');
     const evalMs = frontier == null ? now : Math.min(now, frontier - CALLS_MARGIN_MS);
     const today = mskDateOf(evalMs);
     const dayStart = new Date(mskAtMinutes(today, 0)).toISOString();
     const evalIso = new Date(evalMs).toISOString();
     const reserveDay = prevWorkingDate(today);
     const deals = (await q.query<Row>(C_DEALS_SQL, [allStages])).rows;
+    mark('V1 сделки');
     const resDay = (await q.query<Row>(C_RESERVE_DAY_SQL, [[...RESERVED_STAGES],
       new Date(mskAtMinutes(reserveDay, 0)).toISOString(), new Date(mskAtMinutes(reserveDay, 24 * 60)).toISOString()])).rows;
+    mark('V2 брони вчера');
     const todayDeals = (await q.query<Row>(C_TODAY_DEALS_SQL, [dayStart])).rows;
+    mark('V3 сегодня');
     // Звонки нужны необработанным, повторным, броням, доле прозвона и «Озвучил»; плиточным спискам — нет.
     const needCalls = [...deals.filter(r => !(BETTER_PRICE_STAGES as readonly string[]).includes(r.stage_id)
       && !(LOGIST_REQUEST_STAGES as readonly string[]).includes(r.stage_id)), ...resDay];
-    const aggs = await callAggs(q, needCalls, dayStart, evalIso);
+    const aggs = await callAggs(q, needCalls, dayStart, evalIso, mark);
     const calls = (await q.query<{ mid: string; n_all: number; n_out: number; sec: number }>(C_CALLS_TODAY_SQL, [dayStart, evalIso])).rows;
+    mark('V6 звонки сегодня');
     const org = await loadOrg(q);
-    return { frontier, evalMs, dayStart, reserveDay, deals, resDay, todayDeals, aggs, calls, org };
+    mark('оргструктура');
+    return { frontier, evalMs, dayStart, reserveDay, deals, resDay, todayDeals, aggs, calls, org, needCallsCount: needCalls.length };
   });
-  const { frontier, evalMs, dayStart, reserveDay, deals, resDay, todayDeals, aggs, calls, org } = res;
+  const { frontier, evalMs, dayStart, reserveDay, deals, resDay, todayDeals, aggs, calls, org, needCallsCount } = res;
 
   const inSet = (set: readonly string[]) => (r: Row) => set.includes(r.stage_id);
   const unproc = (set: readonly string[]): CUnprocDeal[] => deals.filter(inSet(set)).map(r => {
@@ -215,6 +228,7 @@ async function buildNow(now: number): Promise<ControlReport> {
     const r = await withStaleDb(q => q.query<{ mid: string }>(ACTIVE_TODAY_SQL, [late, dayStart, new Date(now).toISOString()]));
     r.rows.forEach(x => active.add(x.mid));
   }
+  mark('без действий');
   for (const id of ids) {
     const { ropId, ropName } = ropOf(id, org as Map<string, OrgRow>, leaders.ropIds);
     const holder = holderOf(id);
@@ -223,7 +237,7 @@ async function buildNow(now: number): Promise<ControlReport> {
       idleToday: holder === 'manager' && late.includes(id) && !active.has(id),
     };
   }
-  console.log(`[rop-control] расчёт ${Date.now() - t0} мс: сделок ${deals.length + resDay.length + todayDeals.length}`);
+  console.log(`[rop-control] расчёт ${Date.now() - t0} мс: сделок ${deals.length + resDay.length + todayDeals.length}, звонков-сделок ${needCallsCount}; этапы: ${st.join(', ')} мс`);
   return report;
 }
 

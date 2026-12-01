@@ -2,23 +2,22 @@
 // (те же окна, что у аналитики канбана повторки, periodBounds). Списки по менеджерам; фильтр по структуре — на клиенте.
 //  6. Обучения — записи менеджеров на занятия периода (Задачник: tasker_training_enrollments.attended): был / не был /
 //     не отмечено / предстоит.
-//  7. Канбан больших чеков — задачи, созданные в периоде (снимок доски loadSnapshot: закрытые держит 30 дней), исход —
-//     isSold / isLost (аналитика канбана); сумма — cardAmount.
+//  7. Канбан больших чеков — задачи групп больших сделок, созданные в периоде, из sa.bitrix_task_current (копия Roan,
+//     лаг ~5 мин) + сделка: продано (sold_at), отказ (стадия LOSS), в работе. НЕ снимок доски loadSnapshot: тот при
+//     устаревании пересобирается в фоне (REST + обогащение из БД параллельно) — инцидент 01.12, выедал пул.
 //     Канбан повторных — задачи проекта 118 периода (fetchKanbanResults — «Результат» аналитики повторки): продано (+сумма),
 //     брак (repeat_kanban_reviews.decision='brak'), в работе; перепоставленные не считаются (как в аналитике).
 //     Задачник: тесты (tasker_test_assignments, назначены в периоде: сдан / не сдан / просрочен / в работе) и задачи
 //     тренера/РОПа «Теория»/«Практика» (tasker_tasks, созданы в периоде: выполнено / просрочено / в работе).
-// Нагрузка: system — одно соединение READ ONLY, statement_timeout 20 с, последовательно; повторка и доска больших — их
-// собственные расчёты (кэш Redis / свои запросы), всё под serial(); результат — кэш 3 мин на период.
+// Нагрузка (инцидент 01.12): считается лениво — только по раскрытию блока; кэш 10 мин на период; под serial() (не
+// параллельно с основным расчётом); system и analytics — по одному соединению READ ONLY с таймаутом 20 с, по очереди;
+// повторка — fetchKanbanResults({ sequential: true }) — её запросы по одному. Одновременно не больше 2 соединений.
 import { systemDb } from '@/lib/db/clients';
-import { loadSnapshot } from '@/features/big-deals-kanban/engine/load';
-import { isLost, isSold } from '@/features/big-deals-kanban/engine/analytics';
-import { cardAmount } from '@/features/big-deals-kanban/engine/filters';
 import { fetchKanbanResults } from '@/features/repeat-kanban/engine/results';
 import { REPEAT_PROJECT_GROUP_ID } from '@/features/repeat-kanban/engine/config';
 import { periodBounds } from '@/features/repeat-kanban/engine/saLookups';
 import { OPEN_TASK_SQL } from '@/features/tasker/engine/repo';
-import { taskUrl } from './config';
+import { BIG_DEALS_GROUP_IDS, taskUrl } from './config';
 import { loadOrg, ropOf, serial, withStaleDb, type Q } from './stale';
 import { getAllRopAndDirectorIds } from '@/lib/org/callControlScope';
 import { mskDateOf } from './staleRules';
@@ -42,6 +41,14 @@ async function withSysDb<T>(fn: (q: Q) => Promise<T>): Promise<T> {
     client.release();
   }
 }
+
+export const R_BIG_SQL = `SELECT t.task_id::text AS id, coalesce(nullif(trim(d.deal_name), ''), t.title) AS title,
+            t.responsible_id::text AS mid, t.created_at AS at, t.group_id, d.amount::text AS amount,
+            d.sold_at IS NOT NULL AS sold, coalesce(s.stage_type = 'LOSS', false) AS lost
+       FROM sa.bitrix_task_current t
+       LEFT JOIN sa.deals d ON d.deal_id = t.deal_id
+       LEFT JOIN sa.stages s ON s.id = d.stage_id
+      WHERE NOT t.is_deleted AND t.group_id = ANY($1::int[]) AND t.created_at >= $2::timestamptz AND t.created_at < $3::timestamptz`;
 
 export const R_TRAININGS_SQL = `SELECT en.event_id::text AS id, e.title, e.start_at AS at, en.manager_bitrix_user_id AS mid, en.attended
        FROM tasker_training_enrollments en JOIN tasker_training_events e ON e.id = en.event_id
@@ -75,7 +82,9 @@ async function buildNow(period: RPeriod, now: number): Promise<ResultsReport> {
   const fromIso = new Date(from).toISOString();
   const toIso = new Date(now).toISOString();
   const warnings: string[] = [];
+  const stages: string[] = [];
 
+  const lap0 = Date.now();
   const sys = await withSysDb(async q => {
     const tr = (await q.query<{ id: string; title: string; at: string; mid: string; attended: boolean | null }>(R_TRAININGS_SQL, [fromIso, toIso])).rows;
     // Предстоящие занятия периода «сегодня» (до конца дня) — тоже назначены.
@@ -89,6 +98,7 @@ async function buildNow(period: RPeriod, now: number): Promise<ResultsReport> {
       R_TRAINER_TASKS_SQL, [fromIso, toIso])).rows;
     return { tr: [...tr, ...trAhead], tests, tasks };
   });
+  stages.push(`задачник ${Date.now() - lap0}`);
 
   const trainings: RItem[] = sys.tr.map(r => ({
     id: `${r.id}:${r.mid}`, title: r.title, managerId: r.mid, at: new Date(r.at).toISOString(), amount: 0, url: `${ORIGIN}/tasker`,
@@ -104,27 +114,32 @@ async function buildNow(period: RPeriod, now: number): Promise<ResultsReport> {
     outcome: !r.open ? 'done' : new Date(r.deadline).getTime() < now ? 'overdue' : 'open',
   }));
 
-  // Канбан больших чеков — снимок доски (кэш Redis; закрытые за 30 дней — периоду «30 дней» хватает).
+  // Канбан больших чеков — одним запросом на соединении analytics.
   let big: RItem[] = [];
+  const lap1 = Date.now();
   try {
-    const snap = await loadSnapshot();
-    const seen = new Set<number>();
-    big = snap.cards.filter(c => {
-      if (seen.has(c.id) || mskDateOf(Date.parse(c.createdAt)) < fromDate) return false;
-      seen.add(c.id); return true;
-    }).map(c => ({
-      id: String(c.id), title: c.deal?.title?.trim() || c.title, managerId: c.responsible?.id ?? '', at: c.createdAt,
-      amount: cardAmount(c), url: c.url, outcome: isSold(c) ? 'sold' : isLost(c) ? 'lost' : 'open',
-    }));
+    const rows = await withStaleDb(q => q.query<{ id: string; title: string | null; mid: string; at: string; group_id: number; amount: string | null; sold: boolean; lost: boolean }>(
+      R_BIG_SQL, [[...BIG_DEALS_GROUP_IDS], fromIso, toIso]));
+    big = rows.rows.map(r => {
+      const amount = Number(r.amount);
+      return {
+        id: r.id, title: r.title?.trim() || `Задача ${r.id}`, managerId: r.mid ?? '', at: new Date(r.at).toISOString(),
+        amount: Number.isFinite(amount) && amount > 0 && amount < 1e9 ? amount : 0, url: taskUrl(r.group_id, Number(r.id)),
+        outcome: r.sold ? 'sold' : r.lost ? 'lost' : 'open',
+      };
+    });
   } catch (e) {
-    warnings.push('Канбан больших чеков: снимок доски не загрузился');
+    warnings.push('Канбан больших чеков: не посчитался');
     console.warn('[rop-results] big:', e instanceof Error ? e.message : e);
   }
+  stages.push(`большие ${Date.now() - lap1}`);
 
   // Канбан повторных — «Результат» аналитики повторки + брак из разборов.
   let repeat: RItem[] = [];
   try {
-    const res = await fetchKanbanResults({ date: today, period, managerIds: null });
+    const lap2 = Date.now();
+    const res = await fetchKanbanResults({ date: today, period, managerIds: null, sequential: true });
+    stages.push(`повторка ${Date.now() - lap2}`);
     const tasks = res.tasks.filter(t => !t.superseded && mskDateOf(Date.parse(t.createdAt)) >= fromDate);
     const dealIds = [...new Set(tasks.map(t => t.dealId).filter((d): d is number => !!d))];
     const brak = new Set<number>();
@@ -143,6 +158,7 @@ async function buildNow(period: RPeriod, now: number): Promise<ResultsReport> {
     console.warn('[rop-results] repeat:', e instanceof Error ? e.message : e);
   }
 
+  const lap3 = Date.now();
   // Имена и РОП — для подписей и фильтра по РОПу (в этих списках бывают менеджеры, которых нет среди висяков).
   const leaders = await getAllRopAndDirectorIds();
   const org = await withStaleDb(q => loadOrg(q));
@@ -152,7 +168,8 @@ async function buildNow(period: RPeriod, now: number): Promise<ResultsReport> {
     const { ropId } = ropOf(x.managerId, org, leaders.ropIds);
     people[x.managerId] = { name: org.get(x.managerId)?.name ?? (x.managerId ? `#${x.managerId}` : '—'), ropId };
   }
-  console.log(`[rop-results] ${period}: ${Date.now() - t0} мс`);
+  stages.push(`оргструктура ${Date.now() - lap3}`);
+  console.log(`[rop-results] ${period}: ${Date.now() - t0} мс; этапы: ${stages.join(', ')} мс`);
   return { period, fromDate, toDate: today, generatedAt: new Date(now).toISOString(), trainings, tests, trainerTasks, big, repeat, warnings, people };
 }
 
@@ -160,11 +177,11 @@ const memo = new Map<RPeriod, { at: number; r: ResultsReport }>();
 const inflight = new Map<RPeriod, Promise<ResultsReport>>();
 const errAt = new Map<RPeriod, number>();
 
-/** Кэш 3 мин на период, без дублей идущего расчёта, после ошибки — 2 мин паузы. */
+/** Кэш 10 мин на период, без дублей идущего расчёта, после ошибки — 2 мин паузы. */
 export function getResultsCached(period: RPeriod): Promise<ResultsReport> {
   const t = Date.now();
   const m = memo.get(period);
-  if (m && t - m.at < 3 * 60_000) return Promise.resolve(m.r);
+  if (m && t - m.at < 10 * 60_000) return Promise.resolve(m.r);
   const running = inflight.get(period);
   if (running) return running;
   if (t - (errAt.get(period) ?? 0) < 2 * 60_000) return m ? Promise.resolve(m.r) : Promise.reject(new Error('Расчёт недавно упал — повторите через пару минут'));

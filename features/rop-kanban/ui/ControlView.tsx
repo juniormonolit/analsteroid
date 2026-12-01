@@ -456,7 +456,10 @@ function ResultsBlock({ sel, rop, onDrill, onNames }: {
   sel: Set<string>; rop: string; onDrill: (d: Drill) => void; onNames: (n: Record<string, string>) => void;
 }) {
   const [period, setPeriod] = useUrlState<RPeriod>('p', enumParam<RPeriod>(R_PERIODS, 'day'));
+  // Лениво (инцидент 01.12): тяжёлые источники считаются только по раскрытию блока; сервер держит кэш 10 мин.
+  const [open, setOpen] = useState(false);
   const { data, isLoading, error } = useQuery<ResultsReport>({
+    enabled: open,
     queryKey: ['rop-kanban-control-results', period],
     queryFn: async () => {
       const r = await fetch(`/api/rop-kanban/control/results?period=${period}`);
@@ -464,7 +467,8 @@ function ResultsBlock({ sel, rop, onDrill, onNames }: {
       if (!r.ok) throw new Error(j.error ?? `Ошибка ${r.status}`);
       return j as ResultsReport;
     },
-    refetchInterval: 180_000,
+    refetchInterval: open ? 600_000 : false,
+    staleTime: 600_000,
     retry: false,
   });
   useEffect(() => {
@@ -481,7 +485,13 @@ function ResultsBlock({ sel, rop, onDrill, onNames }: {
   ];
   const bad = new Set(['missed', 'unmarked', 'lost', 'brak', 'failed', 'overdue']);
   return (
-    <Section title="Обучения и задачи" sub={data ? `${R_PERIOD_LABEL[period]}: ${ddmm(data.fromDate)}–${ddmm(data.toDate)}; по дате занятия / постановки` : undefined}>
+    <Section title="Обучения и задачи" sub={data ? `${R_PERIOD_LABEL[period]}: ${ddmm(data.fromDate)}–${ddmm(data.toDate)}; по дате занятия / постановки` : 'Обучения, канбаны больших и повторных, тесты, задачи «Теория»/«Практика»'}>
+      {!open ? (
+        <button type="button" onClick={() => setOpen(true)}
+          className="min-h-11 rounded-lg bg-[var(--color-bg)] px-4 text-sm text-[var(--color-accent)] hover:bg-[var(--color-bg-hover)]">
+          Показать обучения и задачи
+        </button>
+      ) : <>
       <div className="flex min-w-0 flex-wrap gap-2">
         {R_PERIODS.map(p => <Chip key={p} on={period === p} onClick={() => setPeriod(p)}>{R_PERIOD_LABEL[p]}</Chip>)}
       </div>
@@ -509,6 +519,7 @@ function ResultsBlock({ sel, rop, onDrill, onNames }: {
           })}
         </div>
       )}
+      </>}
     </Section>
   );
 }
