@@ -10,7 +10,10 @@ import { CEMETERY_DAYS, STALE_ALL_STAGES } from './staleRules';
 export const CALLS_MARGIN_MS = 15 * 60_000;
 export const CALLS_STALE_MS = 60 * 60_000;
 
-export interface OrgRow { id: string; name: string | null; active: boolean; rop_id: string | null; rop_name: string | null }
+export interface OrgRow {
+  id: string; name: string | null; active: boolean; rop_id: string | null; rop_name: string | null;
+  team_id: string | null; team_name: string | null; branch: string | null;
+}
 
 export type Q = Pick<PoolClient, 'query'>;
 const STATEMENT_TIMEOUT = '20s';
@@ -51,7 +54,8 @@ export async function callsFrontier(q: Q = analyticsDb()): Promise<number | null
 export async function loadOrg(q: Q): Promise<Map<string, OrgRow>> {
   const r = await q.query<OrgRow>(
     `SELECT DISTINCT ON (manager_bitrix_user_id::text) manager_bitrix_user_id::text AS id, manager_name AS name,
-            coalesce(is_active, false) AS active, rop_bitrix_user_id::text AS rop_id, rop_name
+            coalesce(is_active, false) AS active, rop_bitrix_user_id::text AS rop_id, rop_name,
+            department_id::text AS team_id, department_name AS team_name, branch
        FROM sa.org_resolved_hierarchy
       WHERE manager_bitrix_user_id IS NOT NULL
       ORDER BY manager_bitrix_user_id::text, is_active DESC NULLS LAST`,

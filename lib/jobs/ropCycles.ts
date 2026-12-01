@@ -23,8 +23,6 @@ export const SEND_WINDOW_MIN = 30;
 const MAX_ATTEMPTS = 2;
 const RETRY_AFTER_MS = 10 * 60_000;
 const attempts = new Map<string, { n: number; at: number }>();
-const MAX_MANAGERS = 5;
-const MAX_DEAL_LINKS = 6;
 const MSG_CHUNK = 3800;
 /** «Зависшие» в «Озвучил» для бота — дольше стольких дней в стадии. */
 export const PRICED_STUCK_DAYS = 7;
@@ -36,7 +34,6 @@ const plural = (n: number, one: string, few: string, many: string) => {
   return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 10 || b >= 20) ? few : many;
 };
 const screenUrl = (ropId?: string) => `${ORIGIN}/rop-kanban?view=stale${ropId ? `&rop=${ropId}` : ''}`;
-const dealLink = (d: { id: number; url: string }) => `[URL=${d.url}]#${d.id}[/URL]`;
 
 /** Блоки отчёта по проверкам (итерация 2): необработанные — всегда; брони — 12:00 и 17:30; «Озвучил» — 16:00 и 17:30;
  *  повторные — 17:30. */
@@ -46,28 +43,22 @@ const BLOCKS: Record<CheckDef['key'], { reserve: boolean; priced: boolean; repea
   c1730: { reserve: true, priced: true, repeat: true },
 };
 
-interface RopAgg {
-  id: string; name: string;
+/** Итоги по отделу (итерация 3: как строки отдела в таблицах экрана, без списков сделок и менеджеров). */
+interface TeamAgg {
+  id: string; name: string; ropId: string; ropName: string;
   un: CUnprocDeal[]; rep: CUnprocDeal[]; share: CDeal[]; stuck: CDeal[];
-  /** «Не раскидано»: необработанные > 1 ч без разговора на РОПе/руководителе, неактивном, не работающем сегодня. */
-  nd: CUnprocDeal[];
 }
 
-function byRop(r: ControlReport): RopAgg[] {
-  const m = new Map<string, RopAgg>();
+function byTeam(r: ControlReport): TeamAgg[] {
+  const m = new Map<string, TeamAgg>();
   const get = (mid: string) => {
     const p = r.people[mid];
-    const id = p?.ropId ?? '';
+    const id = p?.teamId ?? 'none';
     let a = m.get(id);
-    if (!a) { a = { id, name: p?.ropName ?? 'Без РОПа', un: [], rep: [], share: [], stuck: [], nd: [] }; m.set(id, a); }
+    if (!a) { a = { id, name: p?.teamName ?? 'Без отдела', ropId: p?.ropId ?? '', ropName: p?.ropName ?? '', un: [], rep: [], share: [], stuck: [] }; m.set(id, a); }
     return a;
   };
-  for (const d of r.unprocessed) {
-    if (d.bucket === 'fresh') continue;
-    const a = get(d.managerId); a.un.push(d);
-    const p = r.people[d.managerId];
-    if (d.bucket !== 'talked' && (!p || p.holder !== 'manager' || p.idleToday)) a.nd.push(d);
-  }
+  for (const d of r.unprocessed) if (d.bucket !== 'fresh') get(d.managerId).un.push(d);
   for (const d of r.repeatNew) if (d.bucket !== 'fresh') get(d.managerId).rep.push(d);
   for (const d of r.reserveShare) get(d.managerId).share.push(d);
   for (const d of r.priced) if (d.days > PRICED_STUCK_DAYS) get(d.managerId).stuck.push(d);
@@ -80,32 +71,15 @@ const unLine = (l: CUnprocDeal[]) => {
 };
 const pct = (l: CDeal[]) => (l.length ? `${Math.round((l.filter(d => d.calledToday).length / l.length) * 100)}% (${l.filter(d => d.calledToday).length} из ${l.length})` : '—');
 
-function ropBlock(a: RopAgg, idx: number, r: ControlReport, b: typeof BLOCKS['c12'], prevMain: number | undefined): string[] {
-  const who = a.id ? `[USER=${a.id}]${a.name}[/USER]` : a.name;
+function teamLine(a: TeamAgg, idx: number, b: typeof BLOCKS['c12'], prevMain: number | undefined): string {
+  const who = `${a.name}${a.ropId ? ` ([USER=${a.ropId}]${a.ropName}[/USER])` : ''}`;
   const main = a.un.length;
   const delta = prevMain == null ? '' : main > prevMain ? ` ↑ +${main - prevMain}` : main < prevMain ? ` ↓ −${prevMain - main}` : '';
   const parts = [`необраб. > 1 ч: [B]${main}[/B]${main ? ` (${unLine(a.un)})` : ''}${delta}`];
   if (b.reserve && a.share.length) parts.push(`прозвон броней ${pct(a.share)}`);
   if (b.priced && a.stuck.length) parts.push(`«Озвучил» > ${PRICED_STUCK_DAYS} дн.: ${a.stuck.length}`);
   if (b.repeat && a.rep.length) parts.push(`повт. > 1 ч: ${a.rep.length}`);
-  const lines = [`[B]${idx}. ${who}[/B] — ${parts.join(' · ')} → [URL=${screenUrl(a.id)}]экран[/URL]`];
-  if (a.nd.length) {
-    lines.push(`[COLOR=#b22222]Не раскидано ${a.nd.length}[/COLOR] (на РОПе / уволенных / не работающих сегодня): `
-      + `${a.nd.slice(0, MAX_DEAL_LINKS).map(dealLink).join(' ')}${a.nd.length > MAX_DEAL_LINKS ? ' …' : ''}`);
-  }
-  const mm = new Map<string, CUnprocDeal[]>();
-  for (const d of a.un) if (r.people[d.managerId]?.holder === 'manager') mm.set(d.managerId, [...(mm.get(d.managerId) ?? []), d]);
-  const ms = [...mm].sort((x, y) => y[1].length - x[1].length);
-  if (ms.length) {
-    const shown = ms.slice(0, MAX_MANAGERS).map(([mid, l]) => {
-      const s = summarizeUnproc(l);
-      return `${r.people[mid]?.name ?? mid}${r.people[mid]?.idleToday ? ' (сегодня без действий)' : ''} — ${l.length} (не трог. ${s.untouched}, недозв. ${s.noAnswer})`;
-    });
-    const rest = ms.slice(MAX_MANAGERS);
-    const restN = rest.reduce((t, [, l]) => t + l.length, 0);
-    lines.push(`• ${shown.join(' · ')}${rest.length ? ` · ещё ${rest.length} ${plural(rest.length, 'менеджер', 'менеджера', 'менеджеров')}, ${restN}` : ''}`);
-  }
-  return lines;
+  return `[B]${idx}. ${who}[/B] — ${parts.join(' · ')}`;
 }
 
 export interface CycleText { text: string; byRop: Record<string, number>; total: number; unprocessedAll: number }
@@ -117,15 +91,14 @@ export function buildCycleText(
   const b = BLOCKS[check.key];
   const un = summarizeUnproc(r.unprocessed);
   const rep = summarizeUnproc(r.repeatNew);
-  const rops = byRop(r)
+  const rops = byTeam(r)
     .filter(a => a.un.length || (b.reserve && a.share.length) || (b.priced && a.stuck.length) || (b.repeat && a.rep.length))
-    .sort((x, y) => y.un.length - x.un.length || y.nd.length - x.nd.length || y.stuck.length - x.stuck.length);
-  const ndAll = rops.reduce((t, a) => t + a.nd.length, 0);
+    .sort((x, y) => y.un.length - x.un.length || y.stuck.length - x.stuck.length);
   const stuck = r.priced.filter(d => d.days > PRICED_STUCK_DAYS).length;
 
   const head = [
     `[B]Висяки · ${check.title} · ${ddmm(day)}[/B] · звонки учтены по ${hhmm(r.evalAt)}`,
-    `[B]Необработанных > 1 ч: ${un.over1h}[/B] из ${un.total} — ${unLine(r.unprocessed.filter(d => d.bucket !== 'fresh'))}${ndAll ? `; [COLOR=#b22222]не раскидано ${ndAll}[/COLOR]` : ''}`,
+    `[B]Необработанных > 1 ч: ${un.over1h}[/B] из ${un.total} — ${unLine(r.unprocessed.filter(d => d.bucket !== 'fresh'))}`,
   ];
   if (b.reserve) head.push(`Прозвон броней за ${ddmm(r.reserveDay)}: ${pct(r.reserveShare)}`);
   if (b.priced) head.push(`Зависших в «Озвучил» > ${PRICED_STUCK_DAYS} дн.: ${stuck} из ${r.priced.length}`);
@@ -134,16 +107,16 @@ export function buildCycleText(
   if (r.callsStale) head.push('[COLOR=#b22222]Звонки доезжают с опозданием — часть «без звонка» может быть ложной.[/COLOR]');
 
   const byRopMain: Record<string, number> = Object.fromEntries(rops.filter(a => a.un.length).map(a => [a.id || '-', a.un.length]));
-  const blocks = rops.map((a, i) => ropBlock(a, i + 1, r, b, prev ? (prev[a.id || '-'] ?? 0) : undefined).join('\n'));
+  const blocks = [rops.map((a, i) => teamLine(a, i + 1, b, prev ? (prev[a.id || '-'] ?? 0) : undefined)).join('\n')].filter(Boolean);
   const fixed = prev ? Object.keys(prev).filter(id => prev[id] > 0 && !byRopMain[id]).length : 0;
   const tail: string[] = [];
-  if (fixed) tail.push(`✅ Ещё ${fixed} ${plural(fixed, 'РОП', 'РОПа', 'РОПов')} с необработанными в прошлый раз — сейчас 0.`);
+  if (fixed) tail.push(`✅ Ещё ${fixed} ${plural(fixed, 'отдел', 'отдела', 'отделов')} с необработанными в прошлый раз — сейчас 0.`);
   if (cemetery && cemetery.size) {
     const all = [...cemetery.values()].reduce((t, x) => t + x.count, 0);
     const top = [...cemetery.values()].sort((x, y) => y.count - x.count).slice(0, 4).map(x => `${x.name} ${x.count}`).join(', ');
     tail.push(`🪦 Кладбище (раз в неделю): ${all} сделок стоят в колонках > ${CEMETERY_DAYS} дн. — ${top}`);
   }
-  tail.push('[I]Недозвон — исходящие были, разговора > 20 с нет; не трогали — ни одного исходящего с попадания в стадию. Звонок — по сделке или контакту. РОПам и менеджерам не отправлялось.[/I]');
+  tail.push('[I]Только менеджеры отдела продаж. Недозвон — исходящие были, разговора > 20 с нет; не трогали — ни одного исходящего с попадания в стадию. Звонок — по сделке или контакту. Списки — на экране. РОПам и менеджерам не отправлялось.[/I]');
   const text = [head.join('\n'), ...blocks, tail.join('\n')].join('\n\n');
   return { text, byRop: byRopMain, total: un.over1h + (b.repeat ? rep.over1h : 0) + (b.priced ? stuck : 0), unprocessedAll: un.over1h };
 }

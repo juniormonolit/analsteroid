@@ -14,6 +14,8 @@ export interface RItem {
   amount: number;
   at: string;
   url: string | null;
+  /** Сделка (большие чеки — сделка задачи; повторка — проданная, иначе сделка задачи) — для дрилл-дауна сделок. */
+  dealId?: number | null;
 }
 
 export interface ResultsReport {
@@ -29,7 +31,7 @@ export interface ResultsReport {
   /** Источники, которые не посчитались (блок показывает пометку вместо нулей). */
   warnings: string[];
   /** Имя и РОП каждого менеджера из списков. */
-  people: Record<string, { name: string; ropId: string }>;
+  people: Record<string, import('./controlShared').CPerson>;
 }
 
 export const OUTCOME_LABEL: Record<string, string> = {

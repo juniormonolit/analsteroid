@@ -18,7 +18,9 @@ import { REPEAT_PROJECT_GROUP_ID } from '@/features/repeat-kanban/engine/config'
 import { periodBounds } from '@/features/repeat-kanban/engine/saLookups';
 import { OPEN_TASK_SQL } from '@/features/tasker/engine/repo';
 import { BIG_DEALS_GROUP_IDS, taskUrl } from './config';
-import { loadOrg, ropOf, serial, withStaleDb, type Q } from './stale';
+import { loadOrg, serial, withStaleDb, type Q } from './stale';
+import { personOf } from './control';
+import { salesManagerIds } from '@/lib/org/salesOrgTree';
 import { getAllRopAndDirectorIds } from '@/lib/org/callControlScope';
 import { mskDateOf } from './staleRules';
 import type { RItem, RPeriod, ResultsReport } from './resultsShared';
@@ -42,7 +44,7 @@ async function withSysDb<T>(fn: (q: Q) => Promise<T>): Promise<T> {
   }
 }
 
-export const R_BIG_SQL = `SELECT t.task_id::text AS id, coalesce(nullif(trim(d.deal_name), ''), t.title) AS title,
+export const R_BIG_SQL = `SELECT t.task_id::text AS id, t.deal_id::text AS deal_id, coalesce(nullif(trim(d.deal_name), ''), t.title) AS title,
             t.responsible_id::text AS mid, t.created_at AS at, t.group_id, d.amount::text AS amount,
             d.sold_at IS NOT NULL AS sold, coalesce(s.stage_type = 'LOSS', false) AS lost
        FROM sa.bitrix_task_current t
@@ -100,15 +102,15 @@ async function buildNow(period: RPeriod, now: number): Promise<ResultsReport> {
   });
   stages.push(`задачник ${Date.now() - lap0}`);
 
-  const trainings: RItem[] = sys.tr.map(r => ({
+  let trainings: RItem[] = sys.tr.map(r => ({
     id: `${r.id}:${r.mid}`, title: r.title, managerId: r.mid, at: new Date(r.at).toISOString(), amount: 0, url: `${ORIGIN}/tasker`,
     outcome: r.attended === true ? 'attended' : r.attended === false ? 'missed' : new Date(r.at).getTime() > now ? 'upcoming' : 'unmarked',
   }));
-  const tests: RItem[] = sys.tests.map(r => ({
+  let tests: RItem[] = sys.tests.map(r => ({
     id: r.id, title: r.title, managerId: r.mid, at: new Date(r.at).toISOString(), amount: 0, url: `${ORIGIN}/tasker`,
     outcome: r.submitted_at ? (r.passed ? 'passed' : 'failed') : new Date(r.due_at).getTime() < now ? 'overdue' : 'open',
   }));
-  const trainerTasks: RItem[] = sys.tasks.map(r => ({
+  let trainerTasks: RItem[] = sys.tasks.map(r => ({
     id: r.id, title: `${r.kind === 'theory' ? 'Теория' : 'Практика'}: ${r.title}`, managerId: r.mid, at: new Date(r.at).toISOString(),
     amount: 0, url: r.bx ? taskUrl(null, Number(r.bx)) : `${ORIGIN}/tasker`,
     outcome: !r.open ? 'done' : new Date(r.deadline).getTime() < now ? 'overdue' : 'open',
@@ -118,14 +120,14 @@ async function buildNow(period: RPeriod, now: number): Promise<ResultsReport> {
   let big: RItem[] = [];
   const lap1 = Date.now();
   try {
-    const rows = await withStaleDb(q => q.query<{ id: string; title: string | null; mid: string; at: string; group_id: number; amount: string | null; sold: boolean; lost: boolean }>(
+    const rows = await withStaleDb(q => q.query<{ id: string; deal_id: string | null; title: string | null; mid: string; at: string; group_id: number; amount: string | null; sold: boolean; lost: boolean }>(
       R_BIG_SQL, [[...BIG_DEALS_GROUP_IDS], fromIso, toIso]));
     big = rows.rows.map(r => {
       const amount = Number(r.amount);
       return {
         id: r.id, title: r.title?.trim() || `Задача ${r.id}`, managerId: r.mid ?? '', at: new Date(r.at).toISOString(),
         amount: Number.isFinite(amount) && amount > 0 && amount < 1e9 ? amount : 0, url: taskUrl(r.group_id, Number(r.id)),
-        outcome: r.sold ? 'sold' : r.lost ? 'lost' : 'open',
+        outcome: r.sold ? 'sold' : r.lost ? 'lost' : 'open', dealId: r.deal_id ? Number(r.deal_id) : null,
       };
     });
   } catch (e) {
@@ -152,6 +154,7 @@ async function buildNow(period: RPeriod, now: number): Promise<ResultsReport> {
       id: String(t.taskId), title: `Задача повторки ${t.taskId}`, managerId: t.managerId ?? '', at: t.createdAt,
       amount: t.soldAt ? t.soldAmount ?? 0 : 0, url: taskUrl(REPEAT_PROJECT_GROUP_ID, t.taskId),
       outcome: t.soldAt ? 'sold' : t.dealId && brak.has(t.dealId) ? 'brak' : 'open',
+      dealId: (t.soldAt ? t.soldDealId : null) ?? t.dealId,
     }));
   } catch (e) {
     warnings.push('Канбан повторных: «Результат» не посчитался');
@@ -159,14 +162,15 @@ async function buildNow(period: RPeriod, now: number): Promise<ResultsReport> {
   }
 
   const lap3 = Date.now();
-  // Имена и РОП — для подписей и фильтра по РОПу (в этих списках бывают менеджеры, которых нет среди висяков).
+  // Только менеджеры «Отдела продаж» (итерация 3); имена, отдел, филиал, РОП — как у основного расчёта.
+  const sales = await salesManagerIds();
+  const only = (l: RItem[]) => l.filter(x => sales.has(x.managerId));
+  [trainings, tests, trainerTasks, big, repeat] = [only(trainings), only(tests), only(trainerTasks), only(big), only(repeat)];
   const leaders = await getAllRopAndDirectorIds();
   const org = await withStaleDb(q => loadOrg(q));
   const people: ResultsReport['people'] = {};
   for (const x of [...trainings, ...tests, ...trainerTasks, ...big, ...repeat]) {
-    if (people[x.managerId]) continue;
-    const { ropId } = ropOf(x.managerId, org, leaders.ropIds);
-    people[x.managerId] = { name: org.get(x.managerId)?.name ?? (x.managerId ? `#${x.managerId}` : '—'), ropId };
+    if (!people[x.managerId]) people[x.managerId] = personOf(x.managerId, org, leaders.ropIds);
   }
   stages.push(`оргструктура ${Date.now() - lap3}`);
   console.log(`[rop-results] ${period}: ${Date.now() - t0} мс; этапы: ${stages.join(', ')} мс`);
@@ -191,4 +195,11 @@ export function getResultsCached(period: RPeriod): Promise<ResultsReport> {
     .finally(() => inflight.delete(period));
   inflight.set(period, p);
   return p;
+}
+
+/** id сделок из посчитанных отчётов п.6–7 (все периоды в кэше) — белый список для дрилл-дауна. */
+export function cachedResultDealIds(): Set<number> {
+  const out = new Set<number>();
+  for (const { r } of memo.values()) for (const x of [...r.big, ...r.repeat]) if (x.dealId) out.add(x.dealId);
+  return out;
 }

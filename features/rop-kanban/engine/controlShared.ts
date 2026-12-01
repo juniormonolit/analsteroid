@@ -5,7 +5,6 @@ import { STALE_AFTER_WORK_MIN } from './staleRules';
 export const TALK_SEC = 20;
 
 export type Bucket = 'fresh' | 'untouched' | 'noAnswer' | 'talked';
-export type Holder = 'manager' | 'leader' | 'inactive';
 
 export interface CDeal {
   id: number;
@@ -25,7 +24,8 @@ export interface CDeal {
 }
 export interface CUnprocDeal extends CDeal { bucket: Bucket }
 
-export interface CPerson { name: string; ropId: string; ropName: string; holder: Holder; idleToday: boolean }
+/** Менеджер отдела продаж (итерация 3: только они) — иерархия как в отчёте «По менеджерам»: филиал → отдел (РОП). */
+export interface CPerson { name: string; ropId: string; ropName: string; teamId: string; teamName: string; branch: string }
 
 export interface CTiles {
   unprocessed: number; betterPrice: number; logistRequest: number;

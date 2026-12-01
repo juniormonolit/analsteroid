@@ -6,6 +6,7 @@ import {
 } from '../features/rop-kanban/engine/staleRules.ts';
 import { buildCycleText, chunkText, dueCheck } from '../lib/jobs/ropCycles.ts';
 import { bucketOf, summarizeUnproc } from '../features/rop-kanban/engine/controlShared.ts';
+import { buildHier } from '../features/rop-kanban/ui/hier.ts';
 
 const at = (date: string, hh: number, mm = 0) => mskAtMinutes(date, hh * 60 + mm);
 let n = 0;
@@ -67,16 +68,13 @@ ok('корзины необработанных: свежая / разговор
   assert.deepEqual(s, { total: 4, over1h: 3, untouched: 2, noAnswer: 1, talked: 0 });
 });
 
-ok('текст отчёта v2: главная цифра, РОПы по убыванию, «не раскидано», Δ, блоки по проверке', () => {
+ok('текст отчёта v3: главная цифра, отделы по убыванию, Δ, блоки по проверке, без списков', () => {
   const deal = (id: number, mid: string, extra: Record<string, unknown> = {}) => ({
     id, title: `Сделка ${id}`, amount: 0, stageId: 'NEW', stageName: 's', managerId: mid, since: '2026-12-01T07:00:00Z',
     workMin: 200, days: 0, lastCall: null, calledToday: false, url: `https://x/${id}`, ...extra,
   });
-  const people = {
-    '11': { name: 'Иванов', ropId: '10', ropName: 'Малый', holder: 'manager', idleToday: false },
-    '21': { name: 'Петров', ropId: '20', ropName: 'Большой', holder: 'manager', idleToday: false },
-    '22': { name: 'Уволенный', ropId: '20', ropName: 'Большой', holder: 'inactive', idleToday: false },
-  };
+  const P = (name: string, teamId: string, teamName: string, ropId: string, ropName: string) => ({ name, teamId, teamName, ropId, ropName, branch: 'МСК' });
+  const people = { '11': P('Иванов', 't1', 'Малый отдел', '10', 'Малый'), '21': P('Петров', 't2', 'Большой отдел', '20', 'Большой'), '22': P('Сидоров', 't2', 'Большой отдел', '20', 'Большой') };
   const r = {
     generatedAt: '', evalAt: '2026-12-01T13:00:00Z', callsFrontier: null, callsStale: false, reserveDay: '2026-11-30', people,
     unprocessed: [deal(1, '21', { bucket: 'untouched' }), deal(2, '21', { bucket: 'noAnswer' }), deal(3, '22', { bucket: 'untouched' }),
@@ -86,20 +84,39 @@ ok('текст отчёта v2: главная цифра, РОПы по убы�
     priced: [deal(9, '11', { days: 10 }), deal(10, '11', { days: 2 })],
     betterPrice: [], logistRequest: [], salesToday: [], resToday: [], callsByManager: {},
   };
-  const c16 = buildCycleText(r as never, { key: 'c16', title: 'Цикл 2 (до 16:00)', minutes: 960, groups: [] }, '2026-12-01', { '20': 1, '30': 4 }, null);
+  const c16 = buildCycleText(r as never, { key: 'c16', title: 'Цикл 2 (до 16:00)', minutes: 960, groups: [] }, '2026-12-01', { t2: 1, t9: 4 }, null);
   assert.equal(c16.unprocessedAll, 4);
   assert.ok(c16.text.split('\n')[1].includes('Необработанных > 1 ч: 4[/B] из 5 — не трогали 3, недозвон 1'), 'главная цифра второй строкой');
   assert.ok(c16.text.includes('Зависших в «Озвучил» > 7 дн.: 1 из 2'));
   assert.ok(!c16.text.includes('Прозвон броней'), 'брони — не в 16:00');
-  assert.ok(c16.text.indexOf('Большой') < c16.text.indexOf('Малый'), 'худший РОП первым');
-  assert.ok(c16.text.includes('[USER=20]Большой[/USER][/B] — необраб. > 1 ч: [B]3[/B] (не трогали 2, недозвон 1) ↑ +2'));
-  assert.ok(c16.text.includes('Не раскидано 1'), 'на неактивном — не раскидано');
-  assert.ok(c16.text.includes('Петров — 2 (не трог. 1, недозв. 1)'));
-  assert.ok(c16.text.includes('Ещё 1 РОП'), 'РОП 30 был, теперь 0');
+  assert.ok(c16.text.indexOf('Большой отдел') < c16.text.indexOf('Малый отдел'), 'худший отдел первым');
+  assert.ok(c16.text.includes('[B]1. Большой отдел ([USER=20]Большой[/USER])[/B] — необраб. > 1 ч: [B]3[/B] (не трогали 2, недозвон 1) ↑ +2'));
+  assert.ok(!c16.text.includes('[URL=https://x/'), 'без ссылок на сделки');
+  assert.ok(!c16.text.includes('Петров'), 'без списков менеджеров');
+  assert.ok(c16.text.includes('Ещё 1 отдел'), 'отдел t9 был, теперь 0');
   const c1730 = buildCycleText(r as never, { key: 'c1730', title: 'Цикл 3', minutes: 1050, groups: [] }, '2026-12-01', null, null);
   assert.ok(c1730.text.includes('Прозвон броней за 30.11: 50% (1 из 2)'));
   assert.ok(c1730.text.includes('Повторных необработанных > 1 ч: 1 из 1'));
   assert.equal(chunkText('a'.repeat(3000) + '\n\n' + 'b'.repeat(3000)).length, 2);
+});
+
+ok('таблица-иерархия: филиал → отдел → менеджер, итоги, процент, индекс ячеек', () => {
+  const P = (name: string, teamId: string, teamName: string, branch: string) => ({ name, teamId, teamName, branch, ropId: 'r', ropName: 'РОП' });
+  const people = { a: P('Аня', 't1', 'Отдел 1', 'МСК'), b: P('Боря', 't1', 'Отдел 1', 'МСК'), c: P('Вика', 't2', 'Отдел 2', 'КРД'), z: P('Ноль', 't2', 'Отдел 2', 'КРД') };
+  const cols = [{ id: 'moved', name: 'Переведено' }, { id: 'called', name: 'Прозвонено' }, { id: 'pct', name: '%', type: 'percent' as const, pct: ['called', 'moved'] as [string, string] }];
+  const data: Record<string, Record<string, { ids: number[] }>> = {
+    a: { moved: { ids: [1, 2] }, called: { ids: [1] } }, b: { moved: { ids: [3] }, called: { ids: [] } }, c: { moved: { ids: [4] }, called: { ids: [4] } }, z: {},
+  };
+  const h = buildHier(people, ['a', 'b', 'c', 'z'], cols, mid => data[mid]);
+  assert.deepEqual(h.rows.map(r => r.dimensionName), ['КРД', 'МСК'], 'филиалы по алфавиту');
+  const msk = h.rows[1];
+  assert.equal(msk.children?.[0].dimensionName, 'Отдел 1');
+  assert.equal(msk.children?.[0].children?.length, 2, 'менеджеры в отделе; пустой «Ноль» не показан');
+  assert.equal(msk.deltas.moved.current, 3);
+  assert.equal(msk.deltas.pct.current, 33.3, 'процент от сумм, а не сумма процентов');
+  assert.equal(h.totals.pct.current, 50);
+  assert.deepEqual(h.index.get('t:t1|moved')?.ids, [1, 2, 3], 'дрилл-даун отдела — сделки всех менеджеров');
+  assert.deepEqual(h.teamIds.sort(), ['t:t1', 't:t2']);
 });
 
 console.log(`\nВсе ${n} проверок пройдены.`);

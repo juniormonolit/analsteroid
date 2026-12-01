@@ -130,6 +130,9 @@ interface Props {
   comparisonThreshold?: number;
   isLoading: boolean;
   grouping?: Grouping;
+  /** Группы, свёрнутые при первом появлении строк (многоуровневые деревья вне отчётов: «Висяки» — филиалы раскрыты,
+   *  отделы свёрнуты). Для grouping team/branch не нужен — там свой дефолт. */
+  initialCollapsedIds?: string[];
   dimensionLabel?: string;
   /** Вторая закреплённая колонка после измерения (отчёты по клиентам: «Менеджер», #11255). */
   secondColumn?: { label: string };
@@ -310,6 +313,7 @@ export function ReportTable({
   comparisonThreshold = 5,
   isLoading,
   grouping = 'none',
+  initialCollapsedIds,
   dimensionLabel = 'Менеджер',
   secondColumn,
   highlights = {},
@@ -410,6 +414,12 @@ export function ReportTable({
   // при смене группировки и гасится, когда пришли строки с группами — так дефолт
   // срабатывает и для сохранённых отчётов (данные приходят позже маунта), а поиск
   // и смена периода не сбрасывают раскрытое пользователем состояние.
+  const needInitialCollapseRef = useRef(true);
+  useEffect(() => {
+    if (!initialCollapsedIds || !needInitialCollapseRef.current || !rows.some(r => r.isGroup)) return;
+    needInitialCollapseRef.current = false;
+    setCollapsed(new Set(initialCollapsedIds));
+  }, [rows, initialCollapsedIds]);
   const needCollapseRef = useRef(false);
   useEffect(() => {
     needCollapseRef.current = grouping === 'team' || grouping === 'branch';

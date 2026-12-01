@@ -12,14 +12,15 @@
 // Нагрузка: всё на ОДНОМ соединении последовательно (withStaleDb: READ ONLY, statement_timeout 20 с), расчёты
 // сериализованы (serial), экран берёт общий кэш на 3 мин (getControlCached). Только SELECT.
 import { getAllRopAndDirectorIds } from '@/lib/org/callControlScope';
+import { salesManagerIds } from '@/lib/org/salesOrgTree';
 import {
-  TALK_SEC, bucketOf, type CCall, type CDeal, type ControlReport, type CPerson, type CUnprocDeal, type Holder,
+  TALK_SEC, bucketOf, type CCall, type CDeal, type ControlReport, type CPerson, type CUnprocDeal,
 } from './controlShared';
 
 export * from './controlShared';
 import { BETTER_PRICE_STAGES, LOGIST_REQUEST_STAGES, RESERVED_STAGES, dealUrl } from './config';
 import {
-  ACTIVE_TODAY_SQL, CALLS_MARGIN_MS, CALLS_STALE_MS, callsFrontier, loadOrg, ropOf, serial, withStaleDb, type OrgRow, type Q,
+  CALLS_MARGIN_MS, CALLS_STALE_MS, callsFrontier, loadOrg, ropOf, serial, withStaleDb, type OrgRow, type Q,
 } from './stale';
 import { mskAtMinutes, mskDateOf, prevWorkingDate, workingMinutes } from './staleRules';
 
@@ -159,6 +160,10 @@ async function buildNow(now: number): Promise<ControlReport> {
   const mark = (name: string) => { const t = Date.now(); st.push(`${name} ${t - lap}`); lap = t; };
   const leaders = await getAllRopAndDirectorIds();
   mark('оргроли');
+  // Итерация 3 (владелец): только сделки и звонки менеджеров «Отдела продаж» — РОПы, руководители, неактивные и
+  // служебные аккаунты, люди вне отделов продаж не считаются вовсе.
+  const sales = await salesManagerIds();
+  mark('отдел продаж');
   const allStages = [...UNPROCESSED, ...REPEAT_NEW, ...RESERVED_STAGES, ...CONFIRMED_RESERVE, ...PRICED, ...BETTER_PRICE_STAGES, ...LOGIST_REQUEST_STAGES];
   const res = await withStaleDb(async q => {
     mark('соединение');
@@ -186,14 +191,14 @@ async function buildNow(now: number): Promise<ControlReport> {
     mark('оргструктура');
     return { frontier, evalMs, dayStart, reserveDay, deals, resDay, todayDeals, aggs, calls, org, needCallsCount: needCalls.length };
   });
-  const { frontier, evalMs, dayStart, reserveDay, deals, resDay, todayDeals, aggs, calls, org, needCallsCount } = res;
+  const { frontier, evalMs, reserveDay, deals, resDay, todayDeals, aggs, calls, org, needCallsCount } = res;
 
-  const inSet = (set: readonly string[]) => (r: Row) => set.includes(r.stage_id);
+  const inSet = (set: readonly string[]) => (r: Row) => set.includes(r.stage_id) && sales.has(r.manager_id ?? '');
   const unproc = (set: readonly string[]): CUnprocDeal[] => deals.filter(inSet(set)).map(r => {
     const d = toDeal(r, aggs.get(r.deal_id), evalMs);
     return { ...d, bucket: bucketOf(d.workMin, aggs.get(r.deal_id)) };
   }).sort((a, b) => b.workMin - a.workMin);
-  const plain = (rows: Row[]) => rows.map(r => toDeal(r, aggs.get(r.deal_id), evalMs));
+  const plain = (rows: Row[]) => rows.filter(r => sales.has(r.manager_id ?? '')).map(r => toDeal(r, aggs.get(r.deal_id), evalMs));
 
   const report: ControlReport = {
     generatedAt: new Date(now).toISOString(), evalAt: new Date(evalMs).toISOString(),
@@ -210,33 +215,16 @@ async function buildNow(now: number): Promise<ControlReport> {
     logistRequest: plain(deals.filter(inSet(LOGIST_REQUEST_STAGES))),
     salesToday: plain(todayDeals.filter(r => r.sold)),
     resToday: plain(todayDeals.filter(r => !r.sold)),
-    callsByManager: Object.fromEntries(calls.map(c => [c.mid, [c.n_all, c.n_out, c.sec]])),
+    callsByManager: Object.fromEntries(calls.filter(c => sales.has(c.mid)).map(c => [c.mid, [c.n_all, c.n_out, c.sec]])),
   };
 
-  // Люди: все, у кого есть сделка или звонок в отчёте. «Сегодня без действий» — у менеджеров с необработанными > 1 ч.
-  const leaderIds = new Set([...leaders.ropIds, ...leaders.directorIds]);
-  const holderOf = (mid: string): Holder => (leaderIds.has(mid) ? 'leader' : org.get(mid)?.active ? 'manager' : 'inactive');
+  // Люди — менеджеры отдела продаж из отчёта: филиал, отдел (= отдел РОПа в оргструктуре), РОП.
   const ids = new Set<string>([
     ...[report.unprocessed, report.repeatNew, report.reservations, report.reserveShare, report.priced, report.betterPrice,
       report.logistRequest, report.salesToday, report.resToday].flatMap(l => l.map(d => d.managerId)),
     ...Object.keys(report.callsByManager),
   ]);
-  const late = [...new Set([...report.unprocessed, ...report.repeatNew].filter(d => d.bucket !== 'fresh').map(d => d.managerId))]
-    .filter(m => /^\d{1,10}$/.test(m) && holderOf(m) === 'manager');
-  const active = new Set<string>();
-  if (late.length) {
-    const r = await withStaleDb(q => q.query<{ mid: string }>(ACTIVE_TODAY_SQL, [late, dayStart, new Date(now).toISOString()]));
-    r.rows.forEach(x => active.add(x.mid));
-  }
-  mark('без действий');
-  for (const id of ids) {
-    const { ropId, ropName } = ropOf(id, org as Map<string, OrgRow>, leaders.ropIds);
-    const holder = holderOf(id);
-    report.people[id] = {
-      name: org.get(id)?.name ?? (id ? `#${id}` : 'без ответственного'), ropId, ropName, holder,
-      idleToday: holder === 'manager' && late.includes(id) && !active.has(id),
-    };
-  }
+  for (const id of ids) report.people[id] = personOf(id, org, leaders.ropIds);
   console.log(`[rop-control] расчёт ${Date.now() - t0} мс: сделок ${deals.length + resDay.length + todayDeals.length}, звонков-сделок ${needCallsCount}; этапы: ${st.join(', ')} мс`);
   return report;
 }
@@ -294,4 +282,13 @@ export async function callsToday(managerIds: string[], outOnly: boolean): Promis
   if (callsMemo.size > 50) callsMemo.clear();
   callsMemo.set(key, { at: Date.now(), list });
   return list;
+}
+
+export function personOf(id: string, org: Map<string, OrgRow>, ropIds: Set<string>): CPerson {
+  const o = org.get(id);
+  const { ropId, ropName } = ropOf(id, org, ropIds);
+  return {
+    name: o?.name ?? `#${id}`, ropId, ropName,
+    teamId: o?.team_id ?? 'none', teamName: o?.team_name ?? 'Без отдела', branch: o?.branch ?? 'СПб',
+  };
 }

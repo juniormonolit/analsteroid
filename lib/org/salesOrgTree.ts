@@ -6,14 +6,13 @@ import type { OrgTreeNode } from './salesOrgTreeTypes';
 export type { OrgTreeNode };
 
 export async function buildSalesOrgTree(): Promise<OrgTreeNode[]> {
-  const [depts, people, logins] = await Promise.all([
-    analyticsDb().query<{ id: string; bitrix_department_id: string; name: string; parent_bitrix_department_id: string | null }>(
-      `SELECT id, bitrix_department_id, name, parent_bitrix_department_id FROM sa.departments WHERE is_active = true ORDER BY name`),
-    analyticsDb().query<{ manager_bitrix_user_id: string; manager_name: string; department_id: string | null }>(
-      `SELECT manager_bitrix_user_id, manager_name, department_id::text AS department_id FROM sa.org_resolved_hierarchy WHERE is_active = true`),
-    systemDb().query<{ bitrix_user_id: string; bitrix_login: string | null }>(
-      `SELECT bitrix_user_id::text AS bitrix_user_id, bitrix_login FROM employees WHERE is_active = true`),
-  ]);
+  // Последовательно (не Promise.all): «Висяки» держат не больше 2 соединений пула за раз (инцидент 01.12).
+  const depts = await analyticsDb().query<{ id: string; bitrix_department_id: string; name: string; parent_bitrix_department_id: string | null }>(
+      `SELECT id, bitrix_department_id, name, parent_bitrix_department_id FROM sa.departments WHERE is_active = true ORDER BY name`);
+  const people = await analyticsDb().query<{ manager_bitrix_user_id: string; manager_name: string; department_id: string | null }>(
+      `SELECT manager_bitrix_user_id, manager_name, department_id::text AS department_id FROM sa.org_resolved_hierarchy WHERE is_active = true`);
+  const logins = await systemDb().query<{ bitrix_user_id: string; bitrix_login: string | null }>(
+      `SELECT bitrix_user_id::text AS bitrix_user_id, bitrix_login FROM employees WHERE is_active = true`);
   const isManager = new Map(logins.rows.map(r => [r.bitrix_user_id, (r.bitrix_login ?? '').toLowerCase().startsWith('manager')]));
 
   const nodes = new Map<string, OrgTreeNode>();
@@ -48,4 +47,15 @@ export async function buildSalesOrgTree(): Promise<OrgTreeNode[]> {
     ? [...sales.children, ...(sales.managers.length ? [{ ...sales, children: [], name: 'Отдел продаж (напрямую)' }] : [])]
     : roots;
   return prune(salesTree);
+}
+
+/** Менеджеры «Отдела продаж» (manager*-аккаунты дерева) — bitrix id. Кэш 10 мин в процессе. */
+let salesMemo: { at: number; ids: Set<string> } | null = null;
+export async function salesManagerIds(): Promise<Set<string>> {
+  if (salesMemo && Date.now() - salesMemo.at < 10 * 60_000) return salesMemo.ids;
+  const ids = new Set<string>();
+  const walk = (n: OrgTreeNode) => { n.managers.forEach(m => ids.add(String(m.bitrixId))); n.children.forEach(walk); };
+  (await buildSalesOrgTree()).forEach(walk);
+  salesMemo = { at: Date.now(), ids };
+  return ids;
 }
