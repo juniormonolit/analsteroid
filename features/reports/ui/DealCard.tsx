@@ -471,6 +471,7 @@ export function DealCard({ dealId, onClose, stackZ }: {
                       {data?.source ? (
                         <>
                           <Row label="Название" value={data.source.name} strong />
+                          <Row label="ID в Битриксе" value={deal.source_id} />
                           <Row label="Тип контакта" value={data.source.contact_type} />
                           <Row label="Канал" value={data.source.channel_group === data.source.ad_channel ? data.source.ad_channel : [data.source.channel_group, data.source.ad_channel].filter(Boolean).join(' · ')} />
                           <Row label="Бренд" value={data.source.brand} />

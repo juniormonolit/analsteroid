@@ -1,5 +1,5 @@
 import { analyticsDb } from '@/lib/db/clients';
-import { loadManagerInfoMap, loadSourceMap } from '@/lib/marketing/sources';
+import { loadManagerInfoMap, loadSourceMap, sourceLabel } from '@/lib/marketing/sources';
 
 // Гидрация плоского списка сделок по явному набору deal_id (задача 2546, дрилл-
 // даун из графиков — features/charts/*). ТА ЖЕ форма строки (SELECT + мэппинг),
@@ -104,7 +104,7 @@ export async function fetchDealsByIds(dealIds: number[], pgMode: 'kc' | 'by_max'
   }[]).map(r => ({
     ...r,
     manager_name: mgrInfo.get(r.manager_id)?.name ?? (r.manager_id ? `#${r.manager_id}` : null),
-    source_name: r.source_id ? (srcMap.get(r.source_id)?.name ?? r.source_id) : null,
+    source_name: r.source_id ? sourceLabel(srcMap.get(r.source_id)?.name, r.source_id) : null,
     product_group_display: pgMode === 'by_max'
       ? (r.head_group_name    ?? 'Без группы')
       : (r.product_group_name ?? 'Без группы'),

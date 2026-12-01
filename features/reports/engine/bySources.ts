@@ -7,7 +7,7 @@ import {
   loadSourceMap, loadDimensionResolver, resolveSourceIds, sourceIdMatcher,
   loadManagerBranchMap, loadManagerInfoMap, managerIdsWhere,
   resolveDeptManagerIds, resolveTeamManagerIds, SOURCE_TEAM_SEP, dimensionWhere,
-  NO_SOURCE_LABEL, UNDEFINED_LABEL, type SourceDimension,
+  NO_SOURCE_LABEL, UNDEFINED_LABEL, sourceLabel, type SourceDimension,
 } from '@/lib/marketing/sources';
 import { isNonSourceDimension, NO_PRODUCT_GROUP_LABEL, NO_TEAM_LABEL } from '@/lib/marketing/dimensions';
 import type { DateRange } from '@/lib/period';
@@ -264,7 +264,7 @@ export async function fetchBySources(opts: BySourcesOptions): Promise<ReportRow[
     } else {
       if (allowed !== null && !allowed(src)) return null;
       if (src === '__null__') { id = '__null__'; name = NO_SOURCE_LABEL; }
-      else if (dim === 'source') { id = src; name = sourceMap.get(src)?.name || `#${src}`; }
+      else if (dim === 'source') { id = src; name = sourceLabel(sourceMap.get(src)?.name, src); }
       else { name = dimResolve!(src); id = name; }
     }
     return { id: team ? `${id}${SOURCE_TEAM_SEP}${team.id}` : id, name, team };

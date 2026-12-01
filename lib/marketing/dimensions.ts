@@ -58,6 +58,19 @@ export const UNDEFINED_LABEL = 'Не определён';
 export const UNASSIGNED_LABEL = 'Не распределено';
 export const NO_SOURCE_LABEL = 'Без источника';
 
+/**
+ * Название источника + его ID в Битриксе (SOURCE_ID = STATUS_ID справочника SOURCE):
+ * «Сайт (WEB)», «… (UC_XXXX)». Идея Захара Некрасова: при восстановлении заявок
+ * с сайта нужно видеть, к какому ID привязан «Источник» (раньше смотрели в Аналитиксе).
+ * Поиск по строкам отчёта идёт по этому тексту — находит и по ID.
+ */
+export function sourceLabel(name: string | null | undefined, sourceId: string | null | undefined): string {
+  const n = (name ?? '').trim();
+  if (!sourceId) return n || NO_SOURCE_LABEL;
+  if (!n || n === sourceId) return sourceId;
+  return `${n} (${sourceId})`;
+}
+
 // Строка маркетингового отчёта при группировке «По отделам/филиалам» — пара «значение
 // измерения × отдел менеджера сделки»: id = `${value}@@${teamId}` (teamId — uuid отдела
 // или '__no_team__'). Без группировки id — само значение, как раньше.

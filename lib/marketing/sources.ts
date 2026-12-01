@@ -1,11 +1,11 @@
 import { analyticsDb, systemDb } from '@/lib/db/clients';
 import {
-  UNDEFINED_LABEL, NO_SOURCE_LABEL, UNASSIGNED_LABEL, NO_PRODUCT_GROUP_LABEL, isCustomDimension, customDimensionId,
+  UNDEFINED_LABEL, NO_SOURCE_LABEL, UNASSIGNED_LABEL, NO_PRODUCT_GROUP_LABEL, isCustomDimension, sourceLabel, customDimensionId,
   type SourceDimension, type BuiltinSourceDimension,
 } from './dimensions';
 import { loadGroupings, canonicalDimension } from './groupings';
 
-export { UNDEFINED_LABEL, NO_SOURCE_LABEL, UNASSIGNED_LABEL };
+export { UNDEFINED_LABEL, NO_SOURCE_LABEL, UNASSIGNED_LABEL, sourceLabel };
 export type { SourceDimension, DrilldownDimension } from './dimensions';
 
 export interface SourceInfo {
@@ -45,7 +45,7 @@ type SourceColumnDimension = 'brand' | 'platform' | 'contact_type' | 'ad_channel
 /** Значение встроенного измерения для источника (label группы в отчёте). */
 export function dimensionValue(info: SourceInfo | undefined, dim: BuiltinSourceDimension): string {
   if (!info) return UNDEFINED_LABEL; // source_id есть в deals, но нет в справочнике
-  if (dim === 'source') return info.name || info.source_id;
+  if (dim === 'source') return sourceLabel(info.name, info.source_id);
   if (dim === 'department' || dim === 'product_group') return UNDEFINED_LABEL; // не из справочника
   return info[dim] ?? UNDEFINED_LABEL;
 }
