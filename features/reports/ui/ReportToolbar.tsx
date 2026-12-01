@@ -74,6 +74,8 @@ export interface ReportToolbarProps {
   onCreatedTimeFilterChange?: (v: CreatedTimeFilter) => void;
   firstTouchFilter?: FirstTouchFilter;
   onFirstTouchFilterChange?: (v: FirstTouchFilter) => void;
+  batchOn?: boolean;
+  onBatchOnChange?: (v: boolean) => void;
   // Кнопка «Создать группу» (правка Серёги 31.07): живёт в одном ряду с
   // «Настройки отчёта»/«Сравнение», тем же стилем. Передаётся слотом из
   // SalesReportPage (там весь стейт групп), бейджи групп остаются в UserGroupsBar.
@@ -183,6 +185,10 @@ function ActiveFilterChips(p: FiltersFieldsProps) {
     const f = p.onFirstTouchFilterChange;
     chips.push({ key: 'ft', label: `Первая обработка: ${p.firstTouchFilter === 'off_hours' ? 'нерабочее' : 'рабочее'}`, reset: () => f('all') });
   }
+  if (p.onBatchOnChange && p.batchOn) {
+    const f = p.onBatchOnChange;
+    chips.push({ key: 'batch', label: 'Выборка: последние сделки', reset: () => f(false) });
+  }
   if (!chips.length) return null;
   return (
     <>
@@ -216,6 +222,7 @@ export function ReportToolbar({
   forceShowSave = false,
   onOpenComparison, comparisonCount = 0,
   createdTimeFilter, onCreatedTimeFilterChange, firstTouchFilter, onFirstTouchFilterChange,
+  batchOn, onBatchOnChange,
   userGroupsSlot,
 }: Props) {
   // Объединённая панель «Настройки отчёта» (правка 09.07) — раньше здесь были две
@@ -234,6 +241,7 @@ export function ReportToolbar({
     zebra, onZebraChange,
     borderMode, onBorderModeChange,
     createdTimeFilter, onCreatedTimeFilterChange, firstTouchFilter, onFirstTouchFilterChange,
+    batchOn, onBatchOnChange,
   };
 
   return (

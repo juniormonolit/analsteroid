@@ -59,6 +59,7 @@ export function MobileReportBar(props: Props) {
     drilldownGrouped, onDrilldownGroupedChange, colorizeMetrics, onColorizeMetricsChange,
     zebra, onZebraChange, borderMode, onBorderModeChange,
     createdTimeFilter, onCreatedTimeFilterChange, firstTouchFilter, onFirstTouchFilterChange,
+    batchOn, onBatchOnChange,
     viewPrefs, onViewPrefsChange,
     basic = false, forceShowSave = false,
     onSaveReport, onCopyTable, onExportExcel, onExportPdf, onExportPng,
@@ -77,6 +78,7 @@ export function MobileReportBar(props: Props) {
     dealScope, onDealScopeChange, clientType, onClientTypeChange,
     productGroupMode, onProductGroupModeChange, showProductGroupPicker,
     createdTimeFilter, onCreatedTimeFilterChange, firstTouchFilter, onFirstTouchFilterChange,
+    batchOn, onBatchOnChange,
     search, grouping, comparisonDisplay,
   });
 
@@ -92,6 +94,7 @@ export function MobileReportBar(props: Props) {
     zebra, onZebraChange,
     borderMode, onBorderModeChange,
     createdTimeFilter, onCreatedTimeFilterChange, firstTouchFilter, onFirstTouchFilterChange,
+    batchOn, onBatchOnChange,
   };
 
   return (

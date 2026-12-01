@@ -961,6 +961,12 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
   const responseMode = RESPONSE_SLUGS.includes(reportSlug);
   const realizationMode = responseMode || REALIZATION_SLUGS.includes(reportSlug);
   const batchActive = batchAvailable && batchMode.on;
+  const changeBatchMode = (v: BatchModeState) => {
+    setBatchMode(v);
+    // Колонки сравнения в режиме пачек пустые по построению — гасим их сразу,
+    // чтобы человек не увидел «-100 %» там, где сравнивать просто не с чем.
+    if (v.on) setShowComparison(false);
+  };
   // Группировка маркетингового отчёта по отделам/филиалам — строки «значение × отдел» с сервера.
   const sourceSplit = sourceMode && (grouping === 'team' || grouping === 'branch');
   const queryKey = ['report', reportSlug, batchActive ? batchMode : null, period, comparison, dealScope, clientType, metricIdsForQuery, departmentIds, productGroupMode, accountType, sourceMode ? sourceDimension : null, sourceSplit, createdTimeFilter, firstTouchFilter, dealFilters,
@@ -1968,6 +1974,8 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
           onCreatedTimeFilterChange: setCreatedTimeFilter,
           firstTouchFilter,
           onFirstTouchFilterChange: setFirstTouchFilter,
+          batchOn: batchMode.on,
+          onBatchOnChange: batchAvailable ? (on: boolean) => changeBatchMode({ ...batchMode, on }) : undefined,
           onSaveReport: () => setShowSaveModal(true),
           onCopyTable: handleCopyTable,
           onExportExcel: handleExportExcel,
@@ -2034,16 +2042,14 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
       {/* Режим выборки (ТЗ владельца 28.09): календарный период или последние N
           закрытых сделок каждого менеджера. Крупный переключатель в шапке, потому
           что он меняет смысл всех чисел таблицы разом. */}
-      {batchAvailable && (
+      {/* Правка владельца 01.12: переключатель «Период / Последние сделки» занимал целую строку —
+          переехал в «Настройки отчёта» → «Выборка». Строка остаётся только когда режим ВКЛЮЧЁН (там
+          N сделок и «зомби»), и в Лайт-режиме, где кнопки «Настройки отчёта» нет. */}
+      {batchAvailable && (batchMode.on || !isPro) && (
         <BatchModeControl
           meta={data?.meta?.batch}
           value={batchMode}
-          onChange={v => {
-            setBatchMode(v);
-            // Колонки сравнения в режиме пачек пустые по построению — гасим их сразу,
-            // чтобы человек не увидел «-100 %» там, где сравнивать просто не с чем.
-            if (v.on) setShowComparison(false);
-          }}
+          onChange={changeBatchMode}
         />
       )}
 

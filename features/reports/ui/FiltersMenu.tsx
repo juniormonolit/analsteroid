@@ -45,6 +45,10 @@ export interface FiltersFieldsProps {
   onCreatedTimeFilterChange?: (v: CreatedTimeFilter) => void;
   firstTouchFilter?: FirstTouchFilter;
   onFirstTouchFilterChange?: (v: FirstTouchFilter) => void;
+  // Режим выборки «Период / Последние сделки» (правка владельца 01.12: переключатель занимал целую строку
+  // над таблицей — переехал сюда). Без хендлера блок не рендерится (отчёт без режима пачек).
+  batchOn?: boolean;
+  onBatchOnChange?: (v: boolean) => void;
 }
 
 // Кол-во нефолтовых фильтров → бейдж (виден без открытия панели). Дефолты: все сделки,
@@ -60,7 +64,7 @@ export interface FiltersFieldsProps {
 // не меняется; MobileReportBar передаёт все три.
 export function countActiveFilters({
   dealScope, clientType, showProductGroupPicker, productGroupMode, accountType, onAccountTypeChange,
-  createdTimeFilter, onCreatedTimeFilterChange, firstTouchFilter, onFirstTouchFilterChange,
+  createdTimeFilter, onCreatedTimeFilterChange, firstTouchFilter, onFirstTouchFilterChange, batchOn, onBatchOnChange,
   search, grouping, comparisonDisplay,
 }: FiltersFieldsProps & { search?: string; grouping?: Grouping; comparisonDisplay?: ComparisonDisplay }): number {
   return (dealScope !== 'all' ? 1 : 0) + (clientType !== 'all' ? 1 : 0)
@@ -70,7 +74,8 @@ export function countActiveFilters({
     + (onFirstTouchFilterChange && firstTouchFilter && firstTouchFilter !== 'all' ? 1 : 0)
     + (search && search.trim() ? 1 : 0)
     + (grouping && grouping !== 'none' ? 1 : 0)
-    + (comparisonDisplay && comparisonDisplay !== 'current' ? 1 : 0);
+    + (comparisonDisplay && comparisonDisplay !== 'current' ? 1 : 0)
+    + (onBatchOnChange && batchOn ? 1 : 0);
 }
 
 // Содержимое «Фильтры» — вынесено из-под Popover-обёртки (правка 09.07), чтобы
@@ -99,10 +104,26 @@ export function FiltersFields({
   dealScope, onDealScopeChange, clientType, onClientTypeChange, productGroupMode, onProductGroupModeChange,
   showProductGroupPicker, hideDealScope = false, accountType, onAccountTypeChange,
   createdTimeFilter, onCreatedTimeFilterChange, firstTouchFilter, onFirstTouchFilterChange,
+  batchOn, onBatchOnChange,
   grouped = false,
 }: FiltersFieldsProps & { grouped?: boolean }) {
   return (
     <div className={`flex flex-col ${grouped ? 'gap-3.5' : 'gap-3'}`}>
+      {onBatchOnChange && (
+        <FieldsGroup title="Выборка" grouped={grouped}>
+          <div>
+            <Seg
+              options={['period', 'batch'] as const}
+              value={batchOn ? 'batch' : 'period'}
+              onChange={v => onBatchOnChange(v === 'batch')}
+              labels={{ period: 'Период', batch: 'Последние сделки' }}
+            />
+            <div className="mt-1.5 text-xs text-[var(--color-text-muted)]">
+              «Последние сделки» — последние N закрытых сделок каждого менеджера, без учёта дат.
+            </div>
+          </div>
+        </FieldsGroup>
+      )}
       <FieldsGroup title="Сделки" grouped={grouped}>
       {!hideDealScope && (
       <div>
