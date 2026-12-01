@@ -1,3 +1,4 @@
+import { dealClientNames } from '@/lib/reports/dealClientNames';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
 import { getCallControlManagedDepts } from '@/lib/org/callControlScope';
@@ -596,6 +597,8 @@ export async function GET(req: NextRequest) {
       ) AS cheaper_price_at,
       NULL::timestamptz AS expected_close_date,  -- нет в sa.deals; форму ответа сохраняем
       d.source_id,
+      d.contact_id::text AS contact_id,
+      d.company_id::text AS company_id,
       d.current_manager_id::text AS manager_id,
       -- Зомби пачки: внутри выборки «последние N закрытых» открытая сделка может
       -- оказаться только по зомби-правилу, значит признак вычисляется прямо здесь,
@@ -662,12 +665,14 @@ export async function GET(req: NextRequest) {
   const totalCount = countRes.rows[0]?.total_count ?? 0;
   const totalAmount = Number(countRes.rows[0]?.total_amount ?? 0);
 
-  const deals = (res.rows as {
+  const deals = (await dealClientNames(res.rows as {
+    contact_id: string | null;
+    company_id: string | null;
     manager_id: string;
     source_id: string | null;
     head_group_name: string | null;
     product_group_name: string | null;
-  }[]).map(r => ({
+  }[])).map(r => ({
     ...r,
     manager_name: mgrInfo.get(r.manager_id)?.name ?? (r.manager_id ? `#${r.manager_id}` : null),
     source_name: r.source_id ? (srcMap.get(r.source_id)?.name ?? r.source_id) : null,

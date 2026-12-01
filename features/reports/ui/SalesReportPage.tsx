@@ -919,6 +919,16 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
     setTabsStore({ ...tabsStore });
   }
 
+  function handleTabReorder(ids: string[]) {
+    if (!tabsStore) return;
+    const byId = new Map(tabsStore.tabs.map(t => [t.id, t]));
+    const tabs = ids.map(id => byId.get(id)).filter((t): t is ReportTab => !!t);
+    if (tabs.length !== tabsStore.tabs.length) return;
+    const next = { ...tabsStore, tabs };
+    saveTabsStore(tabsLogin ?? null, next);
+    setTabsStore(next);
+  }
+
   function handleTabRename(tab: ReportTab, name: string) {
     if (!tabsStore) return;
     tab.name = name;
@@ -1802,6 +1812,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
           onClose={handleTabClose}
           onAdd={handleTabAdd}
           onRename={handleTabRename}
+          onReorder={handleTabReorder}
         />
       )}
       <div className="px-6 pt-4 pb-2 border-b border-[var(--color-border)] bg-[var(--color-bg-surface)]">

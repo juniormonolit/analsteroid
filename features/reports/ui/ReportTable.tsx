@@ -16,6 +16,8 @@ import { resolveHeatmapSet } from '@/lib/metrics/heatmapDefault';
 import { dimensionCountLabel } from '@/lib/format/pluralize';
 import { useIsMobile } from '@/lib/hooks/useMediaQuery';
 import { aggregateGroupDeltas } from '@/features/reports/lib/aggregateDeltas';
+import { useDimColWidth } from '@/features/reports/lib/useDimColWidth';
+import { ColResizeHandle } from './ColResizeHandle';
 
 // Ручной режим подсветки значений (п.9 спеки analsteroid-edits-spec-agreed-20260708.md):
 // пороги (значение+цвет, любое количество ≥1) + aboveColor — цвет «выше последнего порога»
@@ -855,6 +857,8 @@ export function ReportTable({
   // fallback so a momentarily-missing ref can't collapse everything to one column.
   // Refs live on HEADER cells (always rendered, never null) so measurement is reliable.
   const dimRef = useRef<HTMLTableCellElement | null>(null);
+  // Ширина колонки измерения — оттягивается за правый край заголовка (идеи Смекалова 11.11/23.11).
+  const [dimColW, setDimColW] = useDimColWidth();
   const leafRefs = useRef<Record<string, HTMLTableCellElement | null>>({});
   const [leafOffsets, setLeafOffsets] = useState<Record<string, number>>({});
 
@@ -870,6 +874,7 @@ export function ReportTable({
     displayMetrics.map(m => `${m.id}:${visualMode(m.id)}`).join('|'),
     rows.length,
     SECOND_OFFSET,
+    dimColW ?? 0,
   ].join('#');
 
   useLayoutEffect(() => {
@@ -1645,7 +1650,7 @@ export function ReportTable({
           границы строк перенесены с <tr> на ячейки (в separate границы tr не рисуются,
           см. rowBorderCls), у полосы групп убран border-r (иначе с border-l соседней
           группы получалась бы двойная линия — в collapse они сливались). */}
-      <table className="w-full text-sm border-separate border-spacing-0" style={{ fontSize: `calc(${14 * tableScale}px * var(--report-mobile-scale, 1))`, ['--row-py' as string]: rowPy } as React.CSSProperties}>
+      <table className="w-full text-sm border-separate border-spacing-0" style={{ fontSize: `calc(${14 * tableScale}px * var(--report-mobile-scale, 1))`, ['--row-py' as string]: rowPy, ...(dimColW ? { ['--report-dim-col' as string]: `${dimColW}px` } : {}) } as React.CSSProperties}>
         <thead className="report-thead sticky top-0 z-30 bg-[var(--color-table-header)]">
           {hasGroups && (
             <tr>
@@ -1718,6 +1723,8 @@ export function ReportTable({
                   </span>
                 )}
               </div>
+              {/* Ручка ширины колонки названий (идеи Смекалова 11.11/23.11). */}
+              <ColResizeHandle label="Ширина колонки названий" getStart={() => dimRef.current?.offsetWidth ?? DIMENSION_WIDTH} set={setDimColW} />
             </th>
             {secondColumn && (
               <th className={`${secondStick} z-40 bg-[var(--color-table-header)] text-left px-2 py-2.5 font-medium text-[var(--color-text)] border-b border-r border-[var(--color-border)]`}

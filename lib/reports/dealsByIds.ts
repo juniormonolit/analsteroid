@@ -1,3 +1,4 @@
+import { dealClientNames } from '@/lib/reports/dealClientNames';
 import { analyticsDb } from '@/lib/db/clients';
 import { loadManagerInfoMap, loadSourceMap } from '@/lib/marketing/sources';
 
@@ -68,6 +69,8 @@ export async function fetchDealsByIds(dealIds: number[], pgMode: 'kc' | 'by_max'
       ) AS cheaper_price_at,
       NULL::timestamptz AS expected_close_date,
       d.source_id,
+      d.contact_id::text AS contact_id,
+      d.company_id::text AS company_id,
       d.current_manager_id::text AS manager_id,
       s.name  AS stage_name,
       s.event_type AS stage_event_type,
@@ -96,12 +99,14 @@ export async function fetchDealsByIds(dealIds: number[], pgMode: 'kc' | 'by_max'
     loadSourceMap(),
   ]);
 
-  const deals = (res.rows as {
+  const deals = (await dealClientNames(res.rows as {
+    contact_id: string | null;
+    company_id: string | null;
     manager_id: string;
     source_id: string | null;
     head_group_name: string | null;
     product_group_name: string | null;
-  }[]).map(r => ({
+  }[])).map(r => ({
     ...r,
     manager_name: mgrInfo.get(r.manager_id)?.name ?? (r.manager_id ? `#${r.manager_id}` : null),
     source_name: r.source_id ? (srcMap.get(r.source_id)?.name ?? r.source_id) : null,

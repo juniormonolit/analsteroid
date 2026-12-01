@@ -1,9 +1,11 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Search } from 'lucide-react';
 import { ENTITY_COLOR } from '@/lib/metrics/entity-colors';
 import { SearchMultiSelect } from '@/components/ui/SearchMultiSelect';
+import { useColWidth } from '@/features/reports/lib/useDimColWidth';
+import { ColResizeHandle } from './ColResizeHandle';
 import type { ProductDetailResponse, ProductDetailRow, ProductStatus } from '@/features/reports/engine/productDetail';
 
 // ── «По товарам: детально» (задача владельца 28.10.2026) ────────────────────
@@ -72,6 +74,9 @@ export function ProductDetailView({ query, renderDeals }: {
   renderDeals: (query: URLSearchParams) => React.ReactNode;
 }) {
   const qs = query.toString();
+  // Ширина колонки «Товар» — оттягивается за край заголовка (идея Смекалова 11.11).
+  const [productW, setProductW] = useColWidth('report-product-col-width');
+  const productThRef = useRef<HTMLTableCellElement | null>(null);
   const { data, isLoading, error } = useQuery({
     queryKey: ['drill-products', qs],
     queryFn: async (): Promise<ProductDetailResponse> => {
@@ -186,7 +191,10 @@ export function ProductDetailView({ query, renderDeals }: {
             <thead className="sticky top-0 z-10 bg-[var(--color-table-header)]">
               <tr>
                 <th className="px-2 py-2 font-medium text-[var(--color-text-muted)] text-right">№</th>
-                <th className={`${thBase} text-left sticky left-0 z-10 bg-[var(--color-table-header)]`} onClick={() => onSort('product')}>Товар{arrow('product')}</th>
+                <th ref={productThRef} className={`${thBase} text-left sticky left-0 z-10 bg-[var(--color-table-header)]`} style={productW ? { width: productW, minWidth: productW, maxWidth: productW } : undefined} onClick={() => onSort('product')}>
+                  Товар{arrow('product')}
+                  <ColResizeHandle label="Ширина колонки «Товар»" getStart={() => productThRef.current?.offsetWidth ?? 380} set={setProductW} />
+                </th>
                 <th className="px-3 py-2 font-medium text-[var(--color-text-muted)] text-left whitespace-nowrap">Группа</th>
                 {COLS.map(c => (
                   <th key={c.key} className={`${thBase} text-right`} title={c.title} onClick={() => onSort(c.key)}>
@@ -205,7 +213,7 @@ export function ProductDetailView({ query, renderDeals }: {
               {rows.map((r, i) => (
                 <tr key={r.product} className={`border-t border-[var(--color-border)] hover:bg-[var(--color-table-row-hover)] ${i % 2 === 1 ? 'bg-[var(--color-table-stripe)]' : ''}`}>
                   <td className="px-2 py-[7px] text-right text-[11px] text-[var(--color-text-muted)] tabular-nums">{i + 1}</td>
-                  <td className="px-3 py-[7px] sticky left-0 bg-[var(--color-bg)] max-w-[220px] sm:max-w-[380px] truncate text-[var(--color-text)]" title={r.product}>{r.product}</td>
+                  <td className={`px-3 py-[7px] sticky left-0 bg-[var(--color-bg)] truncate text-[var(--color-text)] ${productW ? '' : 'max-w-[220px] sm:max-w-[380px]'}`} style={productW ? { width: productW, minWidth: productW, maxWidth: productW } : undefined} title={r.product}>{r.product}</td>
                   <td className="px-3 py-[7px] whitespace-nowrap text-[var(--color-text-muted)] max-w-[160px] truncate" title={r.group ?? ''}>{r.group ?? '—'}</td>
                   {COLS.map(c => {
                     const v = value(r, c.key, totalDeals);

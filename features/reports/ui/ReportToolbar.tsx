@@ -1,6 +1,6 @@
 'use client';
 import { useState } from 'react';
-import { RefreshCw, Bookmark, Scale, SlidersHorizontal } from 'lucide-react';
+import { RefreshCw, Bookmark, Scale, SlidersHorizontal, X } from 'lucide-react';
 import type { DealScope, ClientType, ProductGroupMode, ComparisonDisplay, AccountType, BorderMode, CreatedTimeFilter, FirstTouchFilter } from '@/lib/metrics/types';
 import { type ViewPrefs } from './ViewSettings';
 import { type FiltersFieldsProps, countActiveFilters } from './FiltersMenu';
@@ -159,6 +159,46 @@ export function RefreshButton({ onRefresh, isLoading }: { onRefresh: () => void;
   );
 }
 
+// Активные (не по умолчанию) фильтры — плашками рядом с «Настройками отчёта» (идея Авдейчика 24.09:
+// «важные настройки скрыты — например, что это юрлица, должно быть видно, иначе делают неверные выводы»).
+// Крестик возвращает фильтр к значению по умолчанию.
+function ActiveFilterChips(p: FiltersFieldsProps) {
+  const chips: { key: string; label: string; reset: () => void }[] = [];
+  if (p.dealScope !== 'all') chips.push({ key: 'scope', label: p.dealScope === 'primary' ? 'Первичные сделки' : 'Повторные сделки', reset: () => p.onDealScopeChange('all') });
+  if (p.clientType !== 'all') chips.push({ key: 'client', label: p.clientType === 'b2b' ? 'Только юрлица' : 'Только физлица', reset: () => p.onClientTypeChange('all') });
+  if (p.showProductGroupPicker && p.onProductGroupModeChange && p.productGroupMode === 'kc') {
+    const f = p.onProductGroupModeChange;
+    chips.push({ key: 'pg', label: 'Группы: категория КЦ', reset: () => f('by_max') });
+  }
+  if (p.onAccountTypeChange && p.accountType && p.accountType !== 'managers') {
+    const f = p.onAccountTypeChange;
+    chips.push({ key: 'acc', label: p.accountType === 'logists' ? 'Аккаунты: логисты' : 'Аккаунты: все', reset: () => f('managers') });
+  }
+  if (p.onCreatedTimeFilterChange && p.createdTimeFilter && p.createdTimeFilter !== 'all') {
+    const f = p.onCreatedTimeFilterChange;
+    const l = { business_hours: 'рабочее время', weekday_after_hours: 'после 18:00', weekend: 'выходные' }[p.createdTimeFilter];
+    chips.push({ key: 'ct', label: `Создана: ${l}`, reset: () => f('all') });
+  }
+  if (p.onFirstTouchFilterChange && p.firstTouchFilter && p.firstTouchFilter !== 'all') {
+    const f = p.onFirstTouchFilterChange;
+    chips.push({ key: 'ft', label: `Первая обработка: ${p.firstTouchFilter === 'off_hours' ? 'нерабочее' : 'рабочее'}`, reset: () => f('all') });
+  }
+  if (!chips.length) return null;
+  return (
+    <>
+      {chips.map(c => (
+        <span key={c.key} className="inline-flex items-center gap-1 h-7 pl-2.5 pr-1 rounded-full text-xs font-medium bg-[color-mix(in_srgb,var(--color-accent)_12%,transparent)] text-[var(--color-accent)]">
+          {c.label}
+          <button onClick={c.reset} title="Сбросить фильтр" aria-label={`Сбросить: ${c.label}`}
+            className="tap-target w-5 h-5 flex items-center justify-center rounded-full hover:bg-[color-mix(in_srgb,var(--color-accent)_20%,transparent)]">
+            <X size={12} />
+          </button>
+        </span>
+      ))}
+    </>
+  );
+}
+
 export function ReportToolbar({
   dealScope, clientType, comparisonDisplay, hasMixedDisplay,
   isLoading,
@@ -199,6 +239,7 @@ export function ReportToolbar({
   return (
     <div className="flex items-center gap-2 px-6 py-2 bg-[var(--color-bg-surface)] border-b border-[var(--color-border)] flex-wrap">
       {!basic && <SettingsPanelButton {...settingsProps} />}
+      {!basic && <ActiveFilterChips {...settingsProps} />}
 
       {!basic && onOpenComparison && (
         <ComparisonTriggerButton onOpenComparison={onOpenComparison} comparisonCount={comparisonCount} />
