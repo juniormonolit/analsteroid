@@ -5,8 +5,9 @@
 // Запрос — с задержкой 600 мс после последней правки (debounce) и кэшем React Query на минуту.
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, CheckCircle2, Loader2 } from 'lucide-react';
-import type { TaskerAvailabilityRequest, TaskerAvailabilityResponse } from '../../types';
+import { AlertTriangle, CheckCircle2, ExternalLink, Loader2 } from 'lucide-react';
+import { useAppMode } from '@/lib/hooks/useAppMode';
+import type { TaskerAvailabilityRequest, TaskerAvailabilityResponse, TaskerBusyInterval } from '../../types';
 import { fmtTime, plural, shortName } from './format';
 
 const DAY_FMT = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', weekday: 'short', timeZone: 'Europe/Moscow' });
@@ -43,6 +44,26 @@ function span(c: { start: string; end: string; allDay?: boolean }, withDay: bool
 }
 
 /**
+ * Название пересечения — ссылкой на источник (жалоба 01.12: «хоть возможность перейти по пересечениям, чтобы зайти»).
+ * Всегда в НОВОЙ вкладке: форма под предупреждением не сохранена, уход со страницы её потеряет. В iframe Битрикса
+ * `_top` увёл бы весь портал со страницы с формой, поэтому и там — новая вкладка браузера (ссылки на портал
+ * открываются под сессией портала, ссылки Монолитики — первосторонней вкладкой, где cookie работает, см. handoff.ts).
+ */
+function ConflictLink({ c, inFrame }: { c: TaskerBusyInterval; inFrame: boolean }) {
+  if (!c.url) return <>{c.title}</>;
+  const external = /^https?:/i.test(c.url);
+  const href = external || !inFrame || typeof window === 'undefined' ? c.url : new URL(c.url, window.location.origin).toString();
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer"
+      title={external ? 'Открыть в Битриксе (новая вкладка)' : 'Открыть в Монолитике (новая вкладка)'}
+      className="inline-flex min-h-6 max-w-full items-baseline gap-1 break-words text-[var(--color-accent)] underline-offset-2 hover:underline">
+      <span className="min-w-0 break-words">{c.title}</span>
+      <ExternalLink size={11} className="shrink-0 self-center" aria-hidden />
+    </a>
+  );
+}
+
+/**
  * Блок под полем времени. multiSlot — проверяются несколько дат (вхождения серии): у каждого конфликта
  * показываем день.
  */
@@ -54,6 +75,7 @@ export function AvailabilityWarning({ req, multiSlot = false, className = '', ha
   hardBlock?: boolean;
 }) {
   const q = useAvailability(req);
+  const { isBitrixIframe } = useAppMode();
   if (!req) return null;
   const base = `min-w-0 rounded-lg px-3 py-2 text-xs ${className}`;
   if (q.isLoading || (q.isFetching && !q.data)) {
@@ -84,11 +106,11 @@ export function AvailabilityWarning({ req, multiSlot = false, className = '', ha
           В это время {d.busy.length === 1 ? 'занят' : 'заняты'} <b>{d.busy.length} из {d.checkedCount}</b>: {inline}{d.busy.length > 2 ? ', …' : ''}.
           {' '}{hard
             ? <b className="text-[var(--color-negative)]">Это работа в Задачнике — в одно время две нельзя, сервер не поставит. Выберите свободное окно.</b>
-            : hardBlock ? 'Это календарь Битрикса — сохранить можно, решите сами.' : 'Сохранить можно и так.'}{noBitrix}
+            : hardBlock ? 'Это календарь Битрикса или собрание — сохранить можно, решите сами.' : 'Сохранить можно и так.'}{noBitrix}
         </span>
       </div>
       <details className="mt-1">
-        <summary className="min-h-9 cursor-pointer select-none py-1.5 text-[var(--color-accent)]">Кто и чем занят</summary>
+        <summary className="min-h-9 cursor-pointer select-none py-1.5 text-[var(--color-accent)]">Кто и чем занят — можно перейти к событию</summary>
         <ul className="flex min-w-0 flex-col gap-1.5 pb-1">
           {d.busy.map(p => (
             <li key={p.id} className="min-w-0">
@@ -96,7 +118,7 @@ export function AvailabilityWarning({ req, multiSlot = false, className = '', ha
               <ul className="ml-3 list-disc">
                 {p.conflicts.map((c, i) => (
                   <li key={i} className="min-w-0 break-words text-[var(--color-text-secondary)]">
-                    {span(c, multiSlot)} · {c.title}{c.source === 'bitrix' ? ' (календарь Битрикса)' : ''}
+                    {span(c, multiSlot)} · <ConflictLink c={c} inFrame={isBitrixIframe} />{c.source === 'bitrix' ? ' (календарь Битрикса)' : ''}
                   </li>
                 ))}
               </ul>

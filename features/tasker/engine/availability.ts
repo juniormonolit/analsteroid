@@ -15,7 +15,7 @@ import { cached } from '@/lib/cache/redis';
 import { getEmployeeDirectory } from '@/lib/org/employeeDirectory';
 import { taskWebhook } from '@/features/repeat-kanban/engine/createDeal';
 import type { TaskerAvailabilityPerson, TaskerAvailabilityResponse, TaskerBusyInterval, TaskerBusySource } from '../types';
-import { loadMetricDefs } from './config';
+import { loadMetricDefs, portalBaseUrl } from './config';
 import { expandDates, occurrenceStart, addDays } from '../meetings/engine/recurrence';
 import { MEETING_SELECT, participantsOf, seriesOf, type MeetingRow } from '../meetings/engine/store';
 
@@ -65,6 +65,8 @@ async function bitrixBusy(ids: string[], fromYmd: string, toYmd: string): Promis
       const list: Busy[] = [];
       for (const e of evs ?? []) {
         if ((e.ACCESSIBILITY ?? 'busy') === 'free') continue;
+        // Ссылка на событие в календаре человека (задача Битрикса с планированием тоже лежит там событием).
+        const url = e.ID && /^\d+$/.test(String(e.ID)) ? `${portalBaseUrl()}/company/personal/user/${uid}/calendar/?EVENT_ID=${e.ID}` : null;
         const allDay = e.DT_SKIP_TIME === 'Y';
         let start = parseBxDate(allDay ? e.DATE_FROM.slice(0, 10) : e.DATE_FROM, allDay ? 'Europe/Moscow' : e.TZ_FROM);
         let end = parseBxDate(allDay ? e.DATE_TO.slice(0, 10) : e.DATE_TO, allDay ? 'Europe/Moscow' : (e.TZ_TO ?? e.TZ_FROM));
@@ -73,7 +75,7 @@ async function bitrixBusy(ids: string[], fromYmd: string, toYmd: string): Promis
         if (end <= start) end = start + 60_000;
         list.push({
           start: new Date(start).toISOString(), end: new Date(end).toISOString(), source: 'bitrix', allDay,
-          title: e.ACCESSIBILITY === 'absent' ? `${e.NAME || 'Отсутствует'} (отсутствует)` : (e.NAME || 'Занят в календаре'),
+          title: e.ACCESSIBILITY === 'absent' ? `${e.NAME || 'Отсутствует'} (отсутствует)` : (e.NAME || 'Занят в календаре'), url,
         });
       }
       out.set(String(uid), list);
@@ -98,15 +100,17 @@ async function monolitikaBusy(want: Set<string>, from: number, to: number, ex: A
   const labels = new Map((await loadMetricDefs().catch(() => [])).map(m => [m.id, m.label]));
 
   // Сессии РОПа: РОП + менеджеры её задач.
-  await db.query<{ id: string; rop_bitrix_id: string; metric_id: string; slot_start: Date; duration_min: number; managers: string[] | null }>(
+  await db.query<{ id: string; rop_bitrix_id: string; metric_id: string; slot_start: Date; duration_min: number; managers: string[] | null; first_task: string | null }>(
     `SELECT s.id, s.rop_bitrix_id, s.metric_id, s.slot_start, s.duration_min,
-            (SELECT array_agg(DISTINCT t.manager_bitrix_id) FROM tasker_tasks t WHERE t.session_id = s.id AND t.cancelled_at IS NULL) AS managers
+            (SELECT array_agg(DISTINCT t.manager_bitrix_id) FROM tasker_tasks t WHERE t.session_id = s.id AND t.cancelled_at IS NULL) AS managers,
+            (SELECT min(t.id) FROM tasker_tasks t WHERE t.session_id = s.id AND t.cancelled_at IS NULL) AS first_task
        FROM tasker_sessions s WHERE s.slot_start BETWEEN $1 AND $2`, [fromIso, toIso],
   ).then(r => {
     for (const s of r.rows) {
       const start = new Date(s.slot_start).getTime();
       const b: Busy = { start: new Date(start).toISOString(), end: new Date(start + s.duration_min * 60_000).toISOString(), source: 'session',
-        title: `Сессия · ${labels.get(s.metric_id) ?? s.metric_id}`, excluded: ex.sessionId === Number(s.id) };
+        title: `Сессия · ${labels.get(s.metric_id) ?? s.metric_id}`, excluded: ex.sessionId === Number(s.id),
+        url: s.first_task ? `/tasker?task=${s.first_task}` : null };
       for (const who of new Set([s.rop_bitrix_id, ...(s.managers ?? [])])) if (want.has(who)) push(out, who, b);
     }
   }).catch(ignoreMissing);
@@ -122,7 +126,8 @@ async function monolitikaBusy(want: Set<string>, from: number, to: number, ex: A
     for (const t of r.rows) {
       const start = new Date(t.slot_start).getTime();
       const end = t.slot_end ? new Date(t.slot_end).getTime() : start + t.duration_min * 60_000;
-      const b: Busy = { start: new Date(start).toISOString(), end: new Date(end).toISOString(), source: 'task', title: `Задача · ${t.title}`, excluded: ex.taskId === Number(t.id) };
+      const b: Busy = { start: new Date(start).toISOString(), end: new Date(end).toISOString(), source: 'task', title: `Задача · ${t.title}`, excluded: ex.taskId === Number(t.id),
+        url: `/tasker?task=${t.id}` };
       for (const who of new Set([t.manager_bitrix_id, t.rop_bitrix_id].filter((x): x is string => !!x))) if (want.has(who)) push(out, who, b);
     }
   }).catch(ignoreMissing);
@@ -136,7 +141,7 @@ async function monolitikaBusy(want: Set<string>, from: number, to: number, ex: A
     for (const e of r.rows) {
       const start = new Date(e.start_at).getTime();
       const b: Busy = { start: new Date(start).toISOString(), end: new Date(start + e.duration_min * 60_000).toISOString(), source: 'training',
-        title: `Обучение · ${e.title}`, excluded: ex.trainingEventId === Number(e.id) };
+        title: `Обучение · ${e.title}`, excluded: ex.trainingEventId === Number(e.id), url: `/tasker/trainings?event=${e.id}` };
       for (const who of new Set([e.trainer, ...(e.managers ?? [])].filter((x): x is string => !!x))) if (want.has(who)) push(out, who, b);
     }
   }).catch(ignoreMissing);
@@ -154,7 +159,7 @@ async function monolitikaBusy(want: Set<string>, from: number, to: number, ex: A
         if (cancelled.has(d)) continue;
         const start = new Date(occurrenceStart(d, m.start_time)).getTime();
         const b: Busy = { start: new Date(start).toISOString(), end: new Date(start + m.duration_min * 60_000).toISOString(), source: 'meeting',
-          title: `Собрание · ${m.title}`, excluded: ex.meetingId === Number(m.id) };
+          title: `Собрание · ${m.title}`, excluded: ex.meetingId === Number(m.id), url: `/tasker/meetings?meeting=${m.id}` };
         for (const who of new Set(people)) push(out, who, b);
       }
     }
@@ -211,7 +216,7 @@ export async function checkAvailability(
         seen.add(key);
         const { excluded: _x, ...rest } = b;
         void _x;
-        conflicts.push({ ...rest, title: titled ? b.title : SOURCE_GENERIC[b.source], slotIndex });
+        conflicts.push({ ...rest, title: titled ? b.title : SOURCE_GENERIC[b.source], url: titled ? (b.url ?? null) : null, slotIndex });
       }
     });
     if (conflicts.length) {
@@ -282,7 +287,7 @@ export async function busyIntervals(
     const busy = [...own, ...(bitrix.m.get(id) ?? []).filter(b => !ownKeys.has(`${b.start}|${b.end}`))]
       .filter(b => overlaps(win, { start: Date.parse(b.start), end: Date.parse(b.end) }))
       .filter(b => { const k = `${b.start}|${b.end}|${b.title}`; if (seen.has(k)) return false; seen.add(k); return true; })
-      .map(b => ({ start: b.start, end: b.end, source: b.source, allDay: b.allDay, title: titled ? b.title : SOURCE_GENERIC[b.source] }))
+      .map(b => ({ start: b.start, end: b.end, source: b.source, allDay: b.allDay, title: titled ? b.title : SOURCE_GENERIC[b.source], url: titled ? (b.url ?? null) : null }))
       .sort((a, b) => a.start.localeCompare(b.start));
     return { id: Number(id), name: dir.get(Number(id))?.name ?? `#${id}`, busy };
   });

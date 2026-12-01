@@ -828,7 +828,7 @@ function TheoryTimeBlock({ slot, onSlot, sameEvent, sameEventFull, closed, avail
       {!closed && slot && (
         <>
           <AvailabilityWarning req={availability} hardBlock />
-          {!sameEvent && <p className="text-[11px] leading-snug text-[var(--color-text-muted)]">Если тренер в это время занят, задача не поставится — сервер подскажет причину.</p>}
+          {!sameEvent && <p className="text-[11px] leading-snug text-[var(--color-text-muted)]">Если у тренера в это время другое занятие, сессия или задача Задачника — задача не поставится, сервер подскажет причину. Календарь Битрикса тренера и собрания не мешают — только предупреждение.</p>}
         </>
       )}
     </div>

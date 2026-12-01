@@ -41,7 +41,9 @@ export function TrainingTestBlock({ eventId, canManage, cancelled }: { eventId: 
   });
 
   if (stats.isError || (!canManage && !s?.link && !s?.assigned)) return null;
-  const options = [{ value: '', label: 'Без теста' }, ...(tests.data?.tests ?? []).filter(t => t.status === 'published').map(t => ({ value: String(t.id), label: t.title }))];
+  const published = (tests.data?.tests ?? []).filter(t => t.status === 'published');
+  const drafts = (tests.data?.tests ?? []).filter(t => t.status === 'draft').length;
+  const options = [{ value: '', label: 'Без теста' }, ...published.map(t => ({ value: String(t.id), label: t.title }))];
   const dirty = !s?.link ? !!testId : String(s.link.testId) !== testId || s.link.afterDays !== after || s.link.dueDays !== due;
 
   return (
@@ -70,7 +72,17 @@ export function TrainingTestBlock({ eventId, canManage, cancelled }: { eventId: 
               дн.
             </label>
           </div>
-          <p className="text-[12px] text-[var(--color-text-muted)]">Уйдёт автоматически всем, кого вы отметили «был», когда пройдёт указанное число дней после занятия.</p>
+          {tests.isSuccess && published.length === 0 && (
+            <p className="text-[12.5px] text-[var(--color-text-secondary)]">
+              {drafts ? `Опубликованных тестов нет (черновиков: ${drafts}) — опубликуйте` : 'Тестов пока нет — создайте'} во вкладке{' '}
+              <a href="/tasker/trainings?tab=tests" target="_blank" rel="noopener noreferrer" className="text-[var(--color-accent)] underline-offset-2 hover:underline">«Тесты»</a>:
+              {' '}вопросы можно вставить пачкой из текста или таблицы.
+            </p>
+          )}
+          <p className="text-[12px] text-[var(--color-text-muted)]">
+            Когда пройдёт указанное число дней после занятия, всем отмеченным «был» уйдёт задача в Битриксе «Пройти тест» со сроком:
+            менеджер — исполнитель, его РОП — соисполнитель. Задача закроется сама, когда тест отправлен; баллы — здесь и во вкладке «Тесты».
+          </p>
           <div className="flex flex-wrap gap-2">
             {dirty && (
               <button type="button" disabled={mut.isPending} className={BTN}

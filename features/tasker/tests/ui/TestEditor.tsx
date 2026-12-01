@@ -1,9 +1,10 @@
 'use client';
 import { useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, ImagePlus, Plus, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ClipboardPaste, ImagePlus, Plus, Trash2, X } from 'lucide-react';
 import { SearchSelect } from '@/components/ui/SearchSelect';
 import type { TaskerMetric } from '../../types';
 import type { TestFull, TestQuestion, TestSaveRequest, TestSettings } from '../types';
+import { parseQuestionsText } from '../importText';
 import { uploadTestImage } from './api';
 import { BTN, BTN_PRIMARY, INPUT } from './format';
 
@@ -31,6 +32,7 @@ export function TestEditor({ test, metrics, busy, error, onSave }: {
   });
   const [qs, setQs] = useState<TestQuestion[]>(test.questions.length ? test.questions : [blankQuestion()]);
   const [uploadErr, setUploadErr] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
   const metricOptions = [{ value: '', label: 'Без темы' }, ...metrics.filter(m => m.active !== false && m.kind !== 'deal').map(m => ({ value: m.id, label: m.label }))];
 
   const upd = (i: number, patch: Partial<TestQuestion>) => setQs(list => list.map((q, j) => (j === i ? { ...q, ...patch } : q)));
@@ -82,7 +84,18 @@ export function TestEditor({ test, metrics, busy, error, onSave }: {
       </section>
 
       <section className="flex min-w-0 flex-col gap-3">
-        <h3 className="text-[15px] font-semibold">Вопросы · {qs.length}</h3>
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <h3 className="min-w-0 flex-1 text-[15px] font-semibold">Вопросы · {qs.length}</h3>
+          {!archived && (
+            <button type="button" onClick={() => setImporting(v => !v)} aria-expanded={importing} className={BTN}>
+              <ClipboardPaste size={16} aria-hidden /> Вставить пачкой
+            </button>
+          )}
+        </div>
+        {importing && (
+          <ImportPanel onCancel={() => setImporting(false)} room={100 - qs.filter(q => !isBlank(q)).length}
+            onImport={list => { setQs(cur => [...cur.filter(q => !isBlank(q)), ...list]); setImporting(false); }} />
+        )}
         {qs.map((q, i) => (
           <QuestionCard key={q.id} q={q} n={i + 1} total={qs.length}
             onChange={p => upd(i, p)} onMove={d => move(i, d)} onRemove={() => setQs(list => list.filter((_, j) => j !== i))}
@@ -110,6 +123,63 @@ export function TestEditor({ test, metrics, busy, error, onSave }: {
         {archived
           ? <button type="button" disabled={busy} onClick={() => onSave({ action: 'unarchive' })} className={BTN}>Вернуть из архива</button>
           : <button type="button" disabled={busy} onClick={() => onSave({ action: 'archive' })} className={`${BTN} sm:ml-auto text-[var(--color-text-secondary)]`}>В архив</button>}
+      </div>
+    </div>
+  );
+}
+
+/** Пустая заготовка вопроса (новый тест) — при импорте заменяется, а не остаётся висеть первой. */
+const isBlank = (q: TestQuestion) => !q.text.trim() && !q.imageUrl && q.options.every(o => !o.text.trim());
+
+const IMPORT_EXAMPLE = `1. Какой минимальный уклон кровли для металлочерепицы?
+- 5°
++ 14°
+- 30°
+? Пояснение для тренера (необязательно)
+
+2. Что входит в комплект водосточной системы?
++ Желоб
++ Воронка
+- Саморез по дереву`;
+
+/**
+ * «Вставить пачкой»: текст (вопрос, варианты с «+» правильный / «-» неправильный, пустая строка между вопросами)
+ * или вставка из таблицы (колонки через Tab: вопрос | варианты, правильные со «*»). Сначала превью — что
+ * распознано и какие ошибки, потом «Добавить». Сохраняет тренер обычной кнопкой «Сохранить».
+ */
+function ImportPanel({ onImport, onCancel, room }: { onImport: (qs: TestQuestion[]) => void; onCancel: () => void; room: number }) {
+  const [text, setText] = useState('');
+  const res = text.trim() ? parseQuestionsText(text) : null;
+  const take = res ? res.questions.slice(0, Math.max(0, room)) : [];
+  const over = res ? res.questions.length - take.length : 0;
+  return (
+    <div className="flex min-w-0 flex-col gap-2 rounded-xl border border-dashed border-[var(--color-accent)] p-3">
+      <p className="text-[12.5px] text-[var(--color-text-secondary)]">
+        Вставьте вопросы текстом: вопрос, ниже варианты — «+» правильный, «-» неправильный, между вопросами пустая строка.
+        Или скопируйте строки из таблицы: колонка A — вопрос, дальше варианты, правильные начинаются со «*».
+      </p>
+      <textarea value={text} onChange={e => setText(e.target.value)} rows={8} placeholder={IMPORT_EXAMPLE}
+        className={`${INPUT} py-2 font-mono text-base sm:text-[13px]`} aria-label="Вопросы текстом" />
+      {res && (
+        <div className="flex min-w-0 flex-col gap-1 text-[12.5px]">
+          <p className={take.length ? 'text-[var(--color-positive)]' : 'text-[var(--color-text-muted)]'}>
+            Распознано вопросов: {res.questions.length}
+            {take.length ? ` (один ответ: ${take.filter(q => q.kind === 'single').length}, несколько: ${take.filter(q => q.kind === 'multi').length})` : ''}
+          </p>
+          {over > 0 && <p className="text-[var(--color-warning)]">В тесте не больше 100 вопросов — лишние {over} не добавятся.</p>}
+          {res.errors.length > 0 && (
+            <ul className="ml-4 list-disc text-[var(--color-negative)]">
+              {res.errors.slice(0, 8).map((e, i) => <li key={i} className="break-words">{e}</li>)}
+              {res.errors.length > 8 && <li>…и ещё {res.errors.length - 8}</li>}
+            </ul>
+          )}
+        </div>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <button type="button" disabled={!take.length} onClick={() => onImport(take)} className={BTN_PRIMARY}>
+          Добавить {take.length || ''} {take.length ? 'в тест' : ''}
+        </button>
+        <button type="button" onClick={onCancel} className={BTN}>Отмена</button>
       </div>
     </div>
   );

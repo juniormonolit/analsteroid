@@ -89,6 +89,8 @@ export interface TestAssignmentRow {
   /** Последняя завершённая попытка — она идёт в результаты. */
   last: TestAttemptResult | null;
   canRetake: boolean;
+  /** Задача Битрикса «Пройти тест» (миграция 309): менеджер — исполнитель, РОП — соисполнитель. */
+  taskUrl: string | null;
 }
 
 export interface TestQuestionStat { questionId: string; text: string; answered: number; wrong: number }

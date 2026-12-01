@@ -1,0 +1,153 @@
+// Назначение теста → задача Битрикса (миграция 309; просьба Будковского 01.12: «чтобы он ставился как задача,
+// и РОП соисполнителем»). По образцу задач по сделке (engine/dealTasks.ts): исполнитель — менеджер, соисполнитель —
+// его РОП (sa.org_resolved_hierarchy), постановщик — тренер занятия (или тренер из настроек Задачника), проект —
+// группа Задачника. Срок задачи = срок назначения. В описании — ссылка «Пройти тест» в ЛК.
+// Ретрай: тик тестов (testsTick) добивает назначения без задачи; задачу прошлой неудачной попытки ищем по маркеру
+// в описании, чтобы таймаут ответа Битрикса не задвоил её. Менеджер отправил тест → задача закрывается
+// (комментарий с баллом). Отмена назначения → комментарий и закрытие. Всё best effort: ошибка Битрикса не мешает
+// ни назначению, ни прохождению (пишется в task_error).
+import 'server-only';
+import { systemDb } from '@/lib/db/clients';
+import { bx } from '@/lib/bitrix/notify';
+import { ropOfManager, taskWebhook, writeOnce } from '@/features/repeat-kanban/engine/createDeal';
+import { appBaseUrl, bxDate, loadSettings } from '../../engine/config';
+
+const MAX_ATTEMPTS = 6;
+const markerOf = (assignmentId: string | number) => `TST-A${assignmentId}`;
+const missingColumn = (e: unknown) => ['42703', '42P01'].includes((e as { code?: string })?.code ?? '');
+
+interface Row {
+  id: string; manager_bitrix_user_id: string; due_at: Date; assigned_at: Date; source: string;
+  test_title: string; n: number; time_limit_min: number | null; training_title: string | null; trainer: string | null;
+  bitrix_task_id: string | null; task_attempts: number;
+}
+
+async function loadRow(assignmentId: string): Promise<Row | null> {
+  const r = await systemDb().query<Row>(
+    `SELECT a.id, a.manager_bitrix_user_id, a.due_at, a.assigned_at, a.source, a.bitrix_task_id, a.task_attempts,
+            COALESCE(v.title, t.title) AS test_title, jsonb_array_length(COALESCE(v.questions, t.questions)) AS n,
+            COALESCE(v.time_limit_min, t.time_limit_min) AS time_limit_min,
+            e.title AS training_title, e.trainer_bitrix_user_id AS trainer
+       FROM tasker_test_assignments a
+       JOIN tasker_tests t ON t.id = a.test_id
+       LEFT JOIN tasker_test_versions v ON v.id = t.current_version_id
+       LEFT JOIN tasker_training_events e ON e.id = a.training_event_id
+      WHERE a.id = $1 AND a.cancelled_at IS NULL`, [assignmentId]);
+  return r.rows[0] ?? null;
+}
+
+/** Задача прошлой попытки (ответ Битрикса потерялся) — по маркеру в описании среди задач менеджера с момента назначения. */
+async function findCreated(row: Row): Promise<number | null> {
+  const since = new Date(row.assigned_at.getTime() - 5 * 60_000).toISOString();
+  const res = await bx(taskWebhook(), 'tasks.task.list', {
+    filter: { RESPONSIBLE_ID: Number(row.manager_bitrix_user_id), '>=CREATED_DATE': since },
+    select: ['ID', 'DESCRIPTION'], order: { ID: 'desc' },
+  }) as { result?: { tasks?: { id: string; description?: string }[] } };
+  const hit = (res?.result?.tasks ?? []).find(t => (t.description ?? '').includes(markerOf(row.id)));
+  return hit ? Number(hit.id) : null;
+}
+
+/** Поставить задачу «Пройти тест» по назначению. Возвращает id задачи или null (ошибка записана в task_error). */
+export async function createAssignmentTask(assignmentId: string): Promise<number | null> {
+  const db = systemDb();
+  let row: Row | null;
+  try {
+    row = await loadRow(assignmentId);
+  } catch (e) {
+    if (missingColumn(e)) return null; // миграция 309 не накачена — назначение живёт как раньше (только бот)
+    throw e;
+  }
+  if (!row || row.bitrix_task_id) return row?.bitrix_task_id ? Number(row.bitrix_task_id) : null;
+  try {
+    let id = row.task_attempts > 0 ? await findCreated(row).catch(() => null) : null;
+    if (!id) {
+      const settings = await loadSettings();
+      const managerId = row.manager_bitrix_user_id;
+      const rop = await ropOfManager(managerId).catch(() => null);
+      const creator = row.trainer ?? settings.trainerId;
+      const accomplices = rop && rop !== managerId ? [rop] : [];
+      const link = `${appBaseUrl()}/profile/tests/${row.id}`;
+      const title = `Пройти тест «${row.test_title}»${row.training_title ? ` по обучению «${row.training_title}»` : ''}`.slice(0, 250);
+      const description = [
+        row.training_title
+          ? `Тест по материалам обучения «${row.training_title}». Пройдите его в Монолитике до срока задачи.`
+          : 'Вам назначен тест. Пройдите его в Монолитике до срока задачи.',
+        `Вопросов: ${row.n}${row.time_limit_min ? ` · на всё ${row.time_limit_min} мин.` : ''} · попытка одна.`,
+        `[URL=${link}]Пройти тест[/URL]`,
+        '',
+        accomplices.length ? 'РОП — соисполнитель: видит результат и помогает разобрать ошибки.' : '',
+        'Задача закроется сама, когда тест будет отправлен.',
+        `[COLOR=#999999]${markerOf(row.id)}[/COLOR]`,
+      ].filter((x, i, a) => x !== '' || a[i - 1] !== '').join('\n');
+      const fields: Record<string, unknown> = {
+        TITLE: title,
+        DESCRIPTION: description,
+        RESPONSIBLE_ID: Number(managerId),
+        ...(creator && creator !== managerId ? { CREATED_BY: Number(creator) } : {}),
+        ...(accomplices.length ? { ACCOMPLICES: accomplices.map(Number) } : {}),
+        ...(settings.groupId ? { GROUP_ID: settings.groupId } : {}),
+        DEADLINE: bxDate(row.due_at.toISOString()),
+        TASK_CONTROL: 'N',
+      };
+      const res = await writeOnce<{ task?: { id?: string | number } }>(taskWebhook(), 'tasks.task.add', { fields });
+      id = Number(res?.task?.id ?? 0) || null;
+      if (!id) throw new Error('Битрикс не вернул id задачи');
+    }
+    await db.query(
+      `UPDATE tasker_test_assignments SET bitrix_task_id = $2, task_error = NULL, task_attempts = task_attempts + 1 WHERE id = $1`,
+      [row.id, id]);
+    return id;
+  } catch (e) {
+    const msg = (e instanceof Error ? e.message : String(e)).slice(0, 500);
+    console.warn(`[tasker/tests] задача Битрикса по назначению ${row.id}: ${msg}`);
+    await db.query(`UPDATE tasker_test_assignments SET task_error = $2, task_attempts = task_attempts + 1 WHERE id = $1`, [row.id, msg]).catch(() => {});
+    return null;
+  }
+}
+
+/** Тик: назначения последних 30 дней без задачи (Битрикс не ответил при назначении). */
+export async function retryAssignmentTasks(limit = 20): Promise<number> {
+  const r = await systemDb().query<{ id: string }>(
+    `SELECT a.id FROM tasker_test_assignments a
+      WHERE a.bitrix_task_id IS NULL AND a.cancelled_at IS NULL AND a.task_attempts < $1
+        AND a.assigned_at > now() - interval '30 days' AND a.due_at > now()
+        AND NOT EXISTS (SELECT 1 FROM tasker_test_attempts x WHERE x.assignment_id = a.id AND x.submitted_at IS NOT NULL)
+      ORDER BY a.id LIMIT $2`, [MAX_ATTEMPTS, limit]).catch(e => { if (missingColumn(e)) return { rows: [] }; throw e; });
+  let made = 0;
+  for (const x of r.rows) if (await createAssignmentTask(x.id)) made++;
+  return made;
+}
+
+async function taskOf(assignmentId: string): Promise<number | null> {
+  const r = await systemDb().query<{ bitrix_task_id: string | null }>(
+    `SELECT bitrix_task_id FROM tasker_test_assignments WHERE id = $1`, [assignmentId]).catch(e => { if (missingColumn(e)) return { rows: [] }; throw e; });
+  return r.rows[0]?.bitrix_task_id ? Number(r.rows[0].bitrix_task_id) : null;
+}
+
+/** Комментарий в задачу + закрыть её (тест отправлен / назначение отменено). */
+export async function closeAssignmentTask(assignmentId: string, comment: string): Promise<void> {
+  try {
+    const id = await taskOf(assignmentId);
+    if (!id) return;
+    await writeOnce(taskWebhook(), 'task.commentitem.add', { TASKID: id, FIELDS: { POST_MESSAGE: comment } }).catch(() => {});
+    await writeOnce(taskWebhook(), 'tasks.task.complete', { taskId: id });
+    await systemDb().query(`UPDATE tasker_test_assignments SET task_closed_at = now() WHERE id = $1`, [assignmentId]);
+  } catch (e) {
+    console.warn(`[tasker/tests] закрыть задачу по назначению ${assignmentId}:`, e instanceof Error ? e.message : e);
+  }
+}
+
+/** Пересдача: вернуть задачу в работу с новым сроком (или поставить, если её не было). */
+export async function reopenAssignmentTask(assignmentId: string, due: Date): Promise<void> {
+  try {
+    const id = await taskOf(assignmentId);
+    if (!id) { await createAssignmentTask(assignmentId); return; }
+    await writeOnce(taskWebhook(), 'tasks.task.renew', { taskId: id }).catch(() => {});
+    await writeOnce(taskWebhook(), 'tasks.task.update', { taskId: id, fields: { DEADLINE: bxDate(due.toISOString()) } });
+    await writeOnce(taskWebhook(), 'task.commentitem.add', { TASKID: id, FIELDS: { POST_MESSAGE: `Разрешена пересдача — пройдите тест ещё раз до ${due.toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} МСК.` } }).catch(() => {});
+    await systemDb().query(`UPDATE tasker_test_assignments SET task_closed_at = NULL WHERE id = $1`, [assignmentId]);
+  } catch (e) {
+    console.warn(`[tasker/tests] пересдача, задача по назначению ${assignmentId}:`, e instanceof Error ? e.message : e);
+  }
+}
+

@@ -369,6 +369,7 @@ export async function createTasks(
     });
     for (const id of eligible) eventOf.set(id, { id: placed.eventId, start: placed.startIso, end: placed.endIso });
     if (placed.joined) warnings.push({ managerId: null, code: 'training_joined', message: 'На это время у тренера уже стоит занятие по этой теме — менеджеры добавлены в группу' });
+    if (placed.softBusy) warnings.push({ managerId: null, code: 'training_trainer_busy', message: `Занятие поставлено, но у тренера в это время в календаре: ${placed.softBusy} — он решит, что переносить` });
   } else if (kind === 'theory') {
     // п.7: «Теория» без времени — сразу в ближайший подходящий слот отдела менеджера (не раньше завтра, тренер
     // свободен, в группе есть место). Не нашёлся — в очередь тренера, как раньше.
