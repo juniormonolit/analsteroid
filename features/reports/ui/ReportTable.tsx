@@ -1296,6 +1296,18 @@ export function ReportTable({
                 >
                   {row.dimensionName}
                 </span>
+                {/* Задача на РОПа по его команде (правка владельца 01.12): та же иконка у строки
+                    команды — форма Задачника открывается со всеми менеджерами команды. */}
+                {isGroupRow && onCreateTask && row.dimensionId.startsWith('__team__') && (
+                  <button
+                    onClick={e => { e.stopPropagation(); onCreateTask(row.dimensionId, row.dimensionName); }}
+                    title="Поставить задачу РОПу по команде"
+                    aria-label={`Поставить задачу по команде «${row.dimensionName}»`}
+                    className="hover-reveal tap-target report-card-icon flex-shrink-0 self-start md:self-center inline-flex items-center justify-center text-[var(--color-text-muted)] hover:text-[var(--color-accent)] transition-colors"
+                  >
+                    <ListPlus size={18} />
+                  </button>
+                )}
                 {!isGroupRow && row.dimensionSubtitle && (
                   // Обёртка #id + иконка карточки (задача 1679, case 4В аудита): общий
                   // inline-flex, чтобы центрировать иконку по вертикали относительно СВОЕЙ
