@@ -45,6 +45,7 @@
    Сезонный слой (зима) — отдельным файлом ПОСЛЕ этих двух. */
 @import "./styles/tokens/theme-light.css";
 @import "./styles/tokens/theme-dark.css";
+@import "./styles/season-winter.css";
 
 @theme inline {
   /* ---- Алиасы на токены дизайн-системы (задача 2999) ----

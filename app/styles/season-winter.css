@@ -1,0 +1,209 @@
+/* ЗИМНИЙ СЕЗОННЫЙ СЛОЙ (решения владельца 01.12, BACKLOG «Зимнее оформление», п.1–6).
+   Живёт поверх тем «Светлая»/«Тёмная» и их токенов не правит — только читает. Включается
+   атрибутами на <html>, которые ставит features/winter/WinterProvider.tsx:
+     data-season="winter"        — статичное оформление;
+     data-season-motion="full"   — плюс движение (гирлянда мигает; снег и бег — canvas).
+   Вне сезона ни одно правило ниже не срабатывает, а .winter-only скрыт.
+
+   Иней (п.6) — «матовое ледяное стекло» по референсу владельца: морозные узоры по краям
+   (маска из public/winter/frost-*.svg, цвет — токен), холодная кромка (inset-тени),
+   лёгкая матовость (полупрозрачный градиент поверх фона). ТОЛЬКО на крупных блоках —
+   .frost-panel (сайдбар, верхняя панель) и .frost-card (KPI-карточки); таблицам класс не
+   ставить — читаемость. */
+
+/* ── Токены зимы по теме ───────────────────────────────────────────────── */
+:root[data-season="winter"] {
+  --w-flake: rgba(96, 156, 212, .8);
+  --w-frost: #8fbbe0;
+  --w-frost-op: .55;
+  --w-edge: rgba(130, 180, 225, .6);
+  --w-edge-soft: rgba(160, 200, 235, .35);
+  --w-matte: rgba(225, 238, 250, .6);
+  --w-haze: rgba(205, 228, 248, .55);
+  --w-glow: rgba(120, 180, 235, .3);
+  --w-vignette: rgba(190, 220, 245, .22);
+  /* на белом фоне белый сугроб не виден — светлая тема красит его в холодный голубой */
+  --w-drift-top: #eef5fc;
+  --w-drift-bottom: #bcd5ec;
+  --w-drift-rim: rgba(120, 175, 225, .95);
+  --w-drift-op: .85;
+}
+:root[data-season="winter"][data-theme="dark"] {
+  --w-flake: rgba(230, 240, 255, .8);
+  --w-frost: #b4dcf6;
+  --w-frost-op: .38;
+  --w-edge: rgba(160, 205, 240, .45);
+  --w-edge-soft: rgba(160, 205, 240, .16);
+  --w-matte: rgba(170, 210, 245, .07);
+  --w-haze: rgba(150, 200, 240, .1);
+  --w-glow: rgba(110, 175, 235, .22);
+  --w-vignette: rgba(120, 175, 230, .1);
+  --w-drift-top: #eef5fc;
+  --w-drift-bottom: #a9c3da;
+  --w-drift-rim: #ffffff;
+  --w-drift-op: .5;
+}
+
+/* ── Видимость сезонных элементов ──────────────────────────────────────── */
+.winter-only { display: none !important; }
+:root[data-season="winter"] .winter-only { display: block !important; }
+:root[data-season="winter"] .winter-hide { display: none !important; }
+
+/* Морозная виньетка по верхним углам экрана — body::before освобождён темами под сезон. */
+:root[data-season="winter"] body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 43;
+  background:
+    radial-gradient(ellipse 45% 30% at 0 0, var(--w-vignette), transparent 70%),
+    radial-gradient(ellipse 45% 30% at 100% 0, var(--w-vignette), transparent 70%);
+}
+
+/* ── П.1 Зимний знак: шапка и шарф поверх робота ───────────────────────── */
+.winter-gear {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+/* ── П.2 Гирлянда ──────────────────────────────────────────────────────── */
+.winter-garland {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -11px;
+  height: 22px;
+  pointer-events: none;
+  z-index: 6;
+  overflow: visible;
+}
+.winter-garland svg { display: block; overflow: visible; }
+:root[data-season-motion="full"] .winter-bulb { animation: w-bulb 3.2s ease-in-out infinite; }
+:root[data-season-motion="full"] .winter-bulb-2 { animation-delay: -1.07s; }
+:root[data-season-motion="full"] .winter-bulb-3 { animation-delay: -2.13s; }
+@keyframes w-bulb { 0%, 100% { opacity: 1; } 50% { opacity: .4; } }
+
+/* ── П.6 Иней ──────────────────────────────────────────────────────────── */
+:root[data-season="winter"] .frost-panel,
+:root[data-season="winter"] .frost-card {
+  isolation: isolate;
+  /* матовость: холодная дымка в углах (там, где растёт иней) + лёгкий блик сверху */
+  background-image:
+    radial-gradient(ellipse 70% 90% at 0 0, var(--w-haze), transparent 70%),
+    radial-gradient(ellipse 60% 80% at 100% 100%, var(--w-haze), transparent 70%),
+    linear-gradient(165deg, var(--w-matte) 0%, transparent 45%);
+  box-shadow:
+    inset 0 1px 0 var(--w-edge),
+    inset 0 0 0 1px var(--w-edge-soft),
+    0 6px 22px -14px var(--w-glow);
+}
+:root[data-season="winter"] .frost-card { position: relative; }
+:root[data-season="winter"] .frost-panel::after,
+:root[data-season="winter"] .frost-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--w-frost);
+  opacity: var(--w-frost-op);
+  -webkit-mask:
+    url(/winter/frost-tl.svg) top left / 130px auto no-repeat,
+    url(/winter/frost-br.svg) bottom right / 130px auto no-repeat;
+  mask:
+    url(/winter/frost-tl.svg) top left / 130px auto no-repeat,
+    url(/winter/frost-br.svg) bottom right / 130px auto no-repeat;
+}
+/* узор не должен лезть под подпись карточки: на телефоне карточки во всю ширину, но низкие */
+@media (max-width: 767px) {
+  :root[data-season="winter"] .frost-card::after {
+    -webkit-mask-size: 110px auto, 110px auto;
+    mask-size: 110px auto, 110px auto;
+  }
+}
+:root[data-season="winter"] .frost-panel::after {
+  -webkit-mask-size: 230px auto, 230px auto;
+  mask-size: 230px auto, 230px auto;
+}
+
+/* ── П.4 Снег, сугроб, уборка ──────────────────────────────────────────── */
+.winter-snow {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  pointer-events: none;
+  z-index: 45;
+}
+.winter-drift {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 33vh;
+  pointer-events: none;
+  z-index: 44;
+  overflow: hidden;
+}
+/* Телефон: ниже потолок и над нижним меню (BottomTabBar: 44px кнопки + отступы + граница). */
+@media (max-width: 767px) {
+  .winter-drift { height: 20vh; bottom: calc(57px + env(safe-area-inset-bottom)); }
+}
+.winter-drift-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: var(--w-drift-op);
+}
+.winter-peek {
+  position: absolute;
+  left: 72%;
+  transform: rotate(-8deg);
+}
+.winter-runner {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  will-change: transform;
+}
+.winter-runner-bob {
+  position: relative;
+  width: 52px;
+  height: 65px;
+  animation: w-bob .22s ease-in-out infinite alternate;
+}
+.winter-runner-gear {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+@keyframes w-bob { from { transform: translateY(0); } to { transform: translateY(-4px); } }
+
+.winter-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(90px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 60;
+  max-width: calc(100vw - 32px);
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: var(--color-tooltip-bg, #1f2937);
+  color: var(--color-tooltip-text, #fff);
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow: 0 10px 30px -10px rgba(0, 0, 0, .4);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .winter-bulb, .winter-runner-bob { animation: none !important; }
+}

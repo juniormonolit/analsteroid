@@ -15,6 +15,7 @@ import { MyFeedbackLog } from './MyFeedbackLog';
 import { PinSettingsCard } from './PinSettingsCard';
 import { DirectAccessCard } from './DirectAccessCard';
 import { AppearanceSettings } from './AppearanceSettings';
+import { WinterSettingsCard } from '@/features/winter/WinterSettingsCard';
 
 // Личные настройки (задача 3045, §1: `/profile/settings?tab=personal|notifications`,
 // модалка пароля — `?modal=password`). Раньше это была вся страница `/profile` с
@@ -243,6 +244,9 @@ export function ProfileSettingsPage() {
                     <p className="mt-2 text-xs text-[var(--color-negative)]">{themeError}</p>
                   )}
                 </div>
+
+                {/* Зимнее оформление: полностью / без анимации / выкл (только в сезон) */}
+                <WinterSettingsCard className={cardCls} />
 
                 {/* Пин-код на денежные операции (задача #2995) */}
                 <PinSettingsCard ssoAccount={/^bx\d+$/.test(me?.user.login ?? '')} />

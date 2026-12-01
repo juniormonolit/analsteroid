@@ -33,6 +33,9 @@ import { canViewBigBrother } from '@/lib/activity/access';
 import { ActivityTracker } from '@/components/activity/ActivityTracker';
 import { MARKETING_PRESETS } from '@/lib/marketing/presets';
 import { BottomTabBar } from '@/components/layout/BottomTabBar';
+import { WinterProvider } from '@/features/winter/WinterProvider';
+import { SnowLayer } from '@/features/winter/SnowLayer';
+import { WinterGarland } from '@/features/winter/WinterDecor';
 import { useNavFavorites } from '@/components/layout/navFavorites';
 
 // Ширина развёрнутого сайдбара (задача 1575, полировка шапки/меню): было 260 —
@@ -1131,6 +1134,10 @@ export function AppShell({ children, user, initialCollapsed = false }: { childre
   return (
     <QueryProvider>
       <TooltipProvider>
+      {/* Зимний сезонный слой (BACKLOG «Зимнее оформление»): атрибуты на <html>, снег,
+          сугроб, уборка. Сам решает, включён ли (флаг админа, даты, ЛК, режим запуска). */}
+      <WinterProvider>
+      <SnowLayer />
       <ThemeSync />
       <ActivityTracker />
       {/* Иконка валюты MLT (задача 2747): defs регистрируются один раз на весь
@@ -1146,7 +1153,7 @@ export function AppShell({ children, user, initialCollapsed = false }: { childre
             наведении на сайдбар, на таче видна всегда — правило CLAUDE.md №5). */}
         {!embedded && (
         <aside
-          className="group relative hidden md:flex flex-col shrink-0 bg-[var(--color-sidebar-bg)] border-r border-[var(--color-sidebar-border)] transition-all duration-200 [backdrop-filter:var(--glass-blur)]"
+          className="frost-panel group relative hidden md:flex flex-col shrink-0 bg-[var(--color-sidebar-bg)] border-r border-[var(--color-sidebar-border)] transition-all duration-200 [backdrop-filter:var(--glass-blur)]"
           style={{ width: collapsed ? SIDEBAR_WIDTH_COLLAPSED : SIDEBAR_WIDTH_EXPANDED }}
         >
           <button
@@ -1174,8 +1181,8 @@ export function AppShell({ children, user, initialCollapsed = false }: { childre
           <div
             className={
               collapsed
-                ? 'flex flex-col items-center justify-center gap-1.5 py-2.5 min-h-14 border-b border-[var(--color-sidebar-border)]'
-                : 'flex flex-col border-b border-[var(--color-sidebar-border)]'
+                ? 'relative flex flex-col items-center justify-center gap-1.5 py-2.5 min-h-14 border-b border-[var(--color-sidebar-border)]'
+                : 'relative flex flex-col border-b border-[var(--color-sidebar-border)]'
             }
           >
             {collapsed ? (
@@ -1195,6 +1202,8 @@ export function AppShell({ children, user, initialCollapsed = false }: { childre
                 </Link>
               </>
             )}
+            {/* Гирлянда по нижней кромке шапки сайдбара — только зимой (CSS .winter-only). */}
+            {!collapsed && <WinterGarland />}
           </div>
           <SidebarBody
             collapsed={collapsed} pathname={pathname} user={user}
@@ -1242,11 +1251,12 @@ export function AppShell({ children, user, initialCollapsed = false }: { childre
           {/* Mobile topbar — гамбургер убран (задача 2764): его роль теперь
               у «Ещё» в нижнем таб-баре (BottomTabBar ниже), два разных
               контрола на одно и то же действие — лишний хром на 375px. */}
-          <div className={`${embedded ? 'hidden' : 'md:hidden'} flex items-center gap-1.5 h-12 px-3 bg-[var(--color-sidebar-bg)] border-b border-[var(--color-sidebar-border)] shrink-0 [backdrop-filter:var(--glass-blur)]`}>
+          <div className={`${embedded ? 'hidden' : 'md:hidden'} frost-panel relative flex items-center gap-1.5 h-12 px-3 bg-[var(--color-sidebar-bg)] border-b border-[var(--color-sidebar-border)] shrink-0 [backdrop-filter:var(--glass-blur)]`}>
             <Link href="/home" className="flex items-center gap-1.5 min-w-0" title="На главную">
               <KulikovHead size={30} className="flex" />
               <span className="text-[var(--color-sidebar-text)] font-semibold text-sm tracking-wide truncate">Монолитика</span>
             </Link>
+            <WinterGarland />
           </div>
           <main className="flex-1 overflow-hidden flex flex-col">
             {children}
@@ -1270,6 +1280,7 @@ export function AppShell({ children, user, initialCollapsed = false }: { childre
         />
       )}
       {ideasOpen && <IdeasPanel onClose={() => setIdeasOpen(false)} />}
+      </WinterProvider>
       </TooltipProvider>
     </QueryProvider>
   );

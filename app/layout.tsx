@@ -57,6 +57,9 @@ export const viewport: Viewport = {
 // prefers-color-scheme сознательно НЕ используется: у каждого пользователя тема
 // сохранена в БД явно, и на чужом устройстве системная тема перекрасила бы экран
 // логина, а после входа его перекрасило бы обратно (обоснование — WORKLOG 01.12).
+// Второй блок — зимний слой (features/winter/season.ts): data-season ставится до отрисовки,
+// иначе шапка/иней появлялись бы после гидрации. Правила — копия seasonEnabled()/normalizePref()
+// (импорт сюда невозможен); WinterProvider дальше уточняет и снимает атрибут при необходимости.
 const THEME_ANTI_FLASH_SCRIPT = `
 try {
   var t = localStorage.getItem('theme');
@@ -64,6 +67,14 @@ try {
 } catch (e) {
   document.documentElement.setAttribute('data-theme', 'light');
 }
+try {
+  var d = new Date(), m = d.getMonth(), f = localStorage.getItem('winter.flag'), p = localStorage.getItem('winter.pref');
+  var on = f === 'true' || (f !== 'false' && (m === 11 || (m === 0 && d.getDate() <= 15)));
+  if (on && p !== 'off') {
+    document.documentElement.setAttribute('data-season', 'winter');
+    document.documentElement.setAttribute('data-season-motion', p === 'static' || matchMedia('(prefers-reduced-motion: reduce)').matches || window.self !== window.top ? 'static' : 'full');
+  }
+} catch (e) {}
 `;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
