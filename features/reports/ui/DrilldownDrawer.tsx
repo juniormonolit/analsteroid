@@ -1525,3 +1525,52 @@ export function DrilldownDrawer(props: Props) {
     </div>
   );
 }
+
+// ── Дрилл-даун по ЯВНОМУ списку сделок (вне отчётов: «Висяки по РОПам», 01.12) ──
+// Та же оболочка, что у DrilldownDrawer (полоса-подложка 10% на sm+, на мобиле — весь экран, язычок закрытия, Esc,
+// шапка с названием и бейджем метрики, карточка сделки по клику), а тело — плоский список сделок (DealsListBody,
+// как «Группировка: Нет» в отчётах) по id из fetchOverride. Период/фильтры/мини-отчёт отчёта здесь неприменимы:
+// населённость ячейки уже посчитана экраном. Отчёты этот компонент не используют — их поведение не меняется.
+export function ExplicitDealsDrawer({ name, metricName, subtitle, fetchKey, fetchDeals, dealFields, onClose, emptyLabel }: {
+  name: string;
+  metricName?: string;
+  subtitle?: string;
+  fetchKey: unknown[];
+  fetchDeals: () => Promise<{ deals: Deal[]; total_count: number; total_amount: number }>;
+  dealFields?: string[];
+  onClose: () => void;
+  emptyLabel?: string;
+}) {
+  const [openDealId, setOpenDealId] = useState<number | null>(null);
+  const { closing, requestClose } = useSlideClose(onClose);
+  useEscapeClose(requestClose);
+  return (
+    <div className="fixed inset-0 z-50 flex">
+      <div
+        className={`hidden sm:block w-[10%] shrink-0 ${SLIDE_BACKDROP_BG} cursor-pointer slide-backdrop-fade ${closing ? 'opacity-0' : 'opacity-100'}`}
+        onClick={requestClose}
+      />
+      <PanelCloseTab onClick={requestClose} style={{ left: '10%', transform: 'translateX(-100%)' }} />
+      <div className={`flex-1 min-w-0 bg-[var(--color-bg)] flex flex-col shadow-2xl overflow-hidden ${closing ? 'slide-panel-out-right' : 'slide-panel-in-right'}`}>
+        <div className="flex items-center justify-between gap-2 px-3 sm:px-6 py-3 sm:py-4 border-b border-[var(--color-border)] bg-[var(--color-bg-surface)] shrink-0">
+          <div className="min-w-0 flex-1">
+            <h2 className="font-semibold text-[var(--color-text)] text-base truncate">
+              {name}
+              {metricName && (
+                <span className="ml-2 align-middle inline-block px-2 py-0.5 text-[11px] font-normal rounded-full bg-[color-mix(in_srgb,var(--color-accent)_12%,transparent)] text-[var(--color-accent)]">
+                  {metricName}
+                </span>
+              )}
+            </h2>
+            {subtitle && <p className="text-xs text-[var(--color-text-muted)] mt-0.5 truncate">{subtitle}</p>}
+          </div>
+          <button type="button" onClick={requestClose} aria-label="Закрыть" className="tap-target sm:hidden p-2 hover:bg-[var(--color-bg-hover)] rounded-lg transition-colors"><X size={18} /></button>
+        </div>
+        <div className="flex-1 overflow-hidden">
+          <DealsListBody fetchOverride={{ key: fetchKey, fn: fetchDeals }} dealFields={dealFields} onDealOpen={setOpenDealId} emptyLabel={emptyLabel} />
+        </div>
+      </div>
+      {openDealId !== null && <DealCard dealId={openDealId} onClose={() => setOpenDealId(null)} />}
+    </div>
+  );
+}

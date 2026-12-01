@@ -15,7 +15,8 @@ export interface Col {
   /** percent: числитель и знаменатель — id колонок этой же таблицы. */
   pct?: [string, string];
 }
-export interface DrillTarget { title: string; cell: Cell }
+/** Клик по цифре: строка (менеджер/отдел/филиал/итог), колонка и её ячейка. */
+export interface DrillTarget { title: string; rowName: string; colName: string; cell: Cell }
 
 function metric(c: Col): Metric {
   return {

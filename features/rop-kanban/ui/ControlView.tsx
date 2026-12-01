@@ -28,7 +28,7 @@ const ddmm = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}`;
 const RED = 'var(--color-negative)';
 
 type Drill = { title: string; calls?: { out: boolean }; items?: RItem[] } | null;
-type DealsDrill = { title: string; ids: number[] } | null;
+type DealsDrill = { name: string; metric?: string; ids: number[] } | null;
 
 const ids = (l: CDeal[]) => l.map(d => d.id);
 /** Сгруппировать сделки по менеджеру один раз (ячейки таблиц считаются по этому индексу). */
@@ -94,7 +94,7 @@ export function ControlView({ headerExtra, canSettings }: { headerExtra?: React.
   const keep = useCallback((mid: string) => (!rop || people[mid]?.ropId === rop) && (selSet.size === 0 || selSet.has(mid)), [rop, selSet, people]);
   const scopeIds = useMemo(() => Object.keys(people).filter(keep), [people, keep]);
   const onDrill = useCallback((t: DrillTarget) => {
-    if (t.cell.ids) setDealsDrill({ title: t.title, ids: t.cell.ids });
+    if (t.cell.ids) setDealsDrill({ name: t.rowName, metric: t.colName, ids: t.cell.ids });
     else if (t.cell.items) setDrill({ title: t.title, items: t.cell.items });
   }, []);
 
@@ -122,7 +122,7 @@ export function ControlView({ headerExtra, canSettings }: { headerExtra?: React.
   const name = (mid: string) => people[mid]?.name ?? `#${mid}`;
   const scopeLabel = rop ? `РОП: ${Object.values(people).find(p => p.ropId === rop)?.ropName ?? rop}`
     : sel.length ? `Выбрано менеджеров: ${sel.length}` : 'Вся компания';
-  const dealsTile = (title: string, l: CDeal[]) => () => setDealsDrill({ title, ids: ids(l) });
+  const dealsTile = (title: string, l: CDeal[]) => () => setDealsDrill({ name: scopeLabel, metric: title, ids: ids(l) });
 
   return (
     <div className="h-full min-w-0 overflow-y-auto overflow-x-hidden">
@@ -198,7 +198,7 @@ export function ControlView({ headerExtra, canSettings }: { headerExtra?: React.
         )}
       </div>
       <DrillModal drill={drill} onClose={() => setDrill(null)} name={name} managerIds={sel.length || rop ? scopeIds : []} />
-      {dealsDrill && <DealsPanel title={dealsDrill.title} ids={dealsDrill.ids} onClose={() => setDealsDrill(null)} />}
+      {dealsDrill && <DealsPanel name={dealsDrill.name} metricName={dealsDrill.metric} ids={dealsDrill.ids} onClose={() => setDealsDrill(null)} />}
     </div>
   );
 }
