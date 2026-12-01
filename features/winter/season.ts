@@ -77,6 +77,8 @@ export interface WinterWeather {
   /** Интенсивность снегопада, см/ч (Open-Meteo current.snowfall). */
   snowfallCmH: number;
   temperature: number | null;
+  /** Ветер, км/ч (метель — снег вбок). */
+  windKmh?: number;
   /** Когда сервер взял данные у Open-Meteo, ISO. */
   fetchedAt: string;
 }

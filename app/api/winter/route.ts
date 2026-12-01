@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { systemDb } from '@/lib/db/clients';
 import { WEATHER_CITIES, type WeatherCity } from '@/lib/weather/openMeteo';
-import { WINTER_FLAG_KEY, type WinterWeather } from '@/features/winter/season';
+import type { WinterWeather } from '@/features/winter/season';
+import { readWinterFlag } from '@/features/winter/flagStore';
 
 // Зимнее оформление (BACKLOG «Зимнее оформление», п.4): флаг админа + погода «за окном».
 //
@@ -14,27 +14,8 @@ import { WINTER_FLAG_KEY, type WinterWeather } from '@/features/winter/season';
 
 const TTL_MS = 30 * 60_000;
 const cache = new Map<WeatherCity, { at: number; data: WinterWeather | null }>();
-let flagCache: { at: number; value: boolean | null } | null = null;
-
 // Коды WMO «снег»: 71/73/75 — снег, 77 — снежные зёрна, 85/86 — снежные ливни.
 const SNOW_CODES = new Set([71, 73, 75, 77, 85, 86]);
-
-async function readFlag(): Promise<boolean | null> {
-  if (flagCache && Date.now() - flagCache.at < 60_000) return flagCache.value;
-  let value: boolean | null = null;
-  try {
-    // Флаг — не повод держать страницу: недоступная БД не должна тормозить снег.
-    const res = await Promise.race([
-      systemDb().query<{ enabled: boolean }>(`SELECT enabled FROM feature_flags WHERE key = $1`, [WINTER_FLAG_KEY]),
-      new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), 3_000)),
-    ]);
-    value = res.rows[0] ? res.rows[0].enabled === true : null;
-  } catch {
-    /* БД недоступна или таблицы нет — авто по датам */
-  }
-  flagCache = { at: Date.now(), value };
-  return value;
-}
 
 async function readWeather(city: WeatherCity): Promise<WinterWeather | null> {
   const hit = cache.get(city);
@@ -42,12 +23,12 @@ async function readWeather(city: WeatherCity): Promise<WinterWeather | null> {
   const c = WEATHER_CITIES[city];
   const url = 'https://api.open-meteo.com/v1/forecast'
     + `?latitude=${c.lat}&longitude=${c.lon}`
-    + '&current=temperature_2m,snowfall,weather_code&timezone=Europe%2FMoscow';
+    + '&current=temperature_2m,snowfall,weather_code,wind_speed_10m&timezone=Europe%2FMoscow';
   let data: WinterWeather | null = null;
   try {
     const res = await fetch(url, { signal: AbortSignal.timeout(8_000), cache: 'no-store' });
     if (res.ok) {
-      const j = await res.json() as { current?: { temperature_2m?: number; snowfall?: number; weather_code?: number } };
+      const j = await res.json() as { current?: { temperature_2m?: number; snowfall?: number; weather_code?: number; wind_speed_10m?: number } };
       const snowfall = Number(j.current?.snowfall ?? 0) || 0;
       const code = Number(j.current?.weather_code ?? -1);
       data = {
@@ -55,6 +36,7 @@ async function readWeather(city: WeatherCity): Promise<WinterWeather | null> {
         snowing: snowfall > 0 || SNOW_CODES.has(code),
         snowfallCmH: snowfall,
         temperature: typeof j.current?.temperature_2m === 'number' ? j.current.temperature_2m : null,
+        windKmh: typeof j.current?.wind_speed_10m === 'number' ? j.current.wind_speed_10m : undefined,
         fetchedAt: new Date().toISOString(),
       };
     }
@@ -69,6 +51,6 @@ async function readWeather(city: WeatherCity): Promise<WinterWeather | null> {
 export async function GET(req: NextRequest) {
   const raw = req.nextUrl.searchParams.get('city');
   const city: WeatherCity = raw === 'spb' || raw === 'krd' ? raw : 'msk';
-  const [flag, weather] = await Promise.all([readFlag(), readWeather(city)]);
-  return NextResponse.json({ flag, weather }, { headers: { 'Cache-Control': 'private, max-age=300' } });
+  const [flag, weather] = await Promise.all([readWinterFlag(), readWeather(city)]);
+  return NextResponse.json({ flag, weather }, { headers: { 'Cache-Control': 'private, no-store' } });
 }

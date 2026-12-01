@@ -43,9 +43,6 @@ const PUBLIC = [
   // Робот Битрикса «Исходящий вебхук» на стадиях запроса логисту (S2, 19.11): сессии нет, доступ — секретом
   // в URL, fail-closed (app/api/logist-requests/trigger). API и так проходит гейт, строка — явная пометка.
   '/api/logist-requests/trigger',
-  // ВРЕМЕННО (01.12, витрина зимнего оформления для владельца, локально без БД) — убрать
-  // перед вливанием вместе с app/winter-demo.
-  '/winter-demo',
 ];
 
 function isPublic(pathname: string): boolean {

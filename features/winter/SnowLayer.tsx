@@ -43,6 +43,8 @@ export function SnowLayer() {
   const on = !!w?.active && !w.embedded;
   const moving = on && w?.motion === 'full';
   const intensity = w?.intensity ?? 0;
+  // Ветер: от 30 км/ч снег заметно несёт вбок, в метель (≥ 50) — почти горизонтально.
+  const wind = Math.min(1, Math.max(0, ((w?.weather?.windKmh ?? 0) - 15) / 40));
   const level = w?.level ?? 0;
 
   // ---------- падающий снег ----------
@@ -53,7 +55,7 @@ export function SnowLayer() {
     if (!ctx) return;
     let W = 0, H = 0, raf = 0, last = 0;
     const small = innerWidth < 768;
-    const count = Math.round((small ? 28 : 64) * (0.35 + intensity));
+    const count = Math.round((small ? 28 : 64) * (0.35 + intensity) * (1 + wind));
     const mk = (top: boolean) => ({
       x: Math.random() * W, y: top ? -8 : Math.random() * H,
       r: 0.8 + Math.random() * 1.9, v: 0.35 + Math.random() * 0.7 + intensity * 0.4, p: Math.random() * 6.28,
@@ -75,8 +77,9 @@ export function SnowLayer() {
       ctx.clearRect(0, 0, W, H);
       ctx.fillStyle = color;
       for (const f of flakes) {
-        f.y += f.v * 1.6; f.p += 0.02; f.x += Math.sin(f.p) * 0.35;
+        f.y += f.v * 1.6; f.p += 0.02; f.x += Math.sin(f.p) * 0.35 + wind * f.v * 3.2;
         if (f.y > H + 5) Object.assign(f, mk(true));
+        else if (f.x > W + 8) { f.x = -8; f.y = Math.random() * H; }
         ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, 6.283); ctx.fill();
       }
     };
@@ -91,7 +94,7 @@ export function SnowLayer() {
       document.removeEventListener('visibilitychange', onVis);
       ctx.clearRect(0, 0, W, H);
     };
-  }, [moving, intensity]);
+  }, [moving, intensity, wind]);
 
   // ---------- сугроб: отрисовка ----------
   useEffect(() => {

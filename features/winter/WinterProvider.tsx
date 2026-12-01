@@ -5,6 +5,7 @@
 // (app/styles/season-winter.css). Правила включения — features/winter/season.ts.
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import Link from 'next/link';
 import { useAppMode } from '@/lib/hooks/useAppMode';
 import { FrostGrower } from './FrostGrower';
 import { frostStep } from './frost';
@@ -14,14 +15,26 @@ import {
   type WinterMotion, type WinterPref, type WinterWeather,
 } from './season';
 
-/** Переопределения для витрины /winter-demo (в приложении не используются). */
-export interface WinterDemo {
-  /** Включить зиму независимо от флага и дат. */
-  enabled?: boolean;
-  /** Подменить погоду: снегопад / ясно; undefined — настоящая. */
-  weather?: 'snow' | 'clear';
-  /** Подменить температуру за окном (ползунок витрины), °C. */
+/** Личные демо-переопределения админа («Настройки → Зима — песочница»). Живут только в
+ *  localStorage его браузера — остальные пользователи их не видят и не получают. */
+export interface WinterSandbox {
+  /** Подменить погоду; undefined — настоящая. */
+  weather?: 'snow' | 'blizzard' | 'clear';
+  /** Подменить температуру за окном (для инея), °C; undefined — настоящая. */
   temperature?: number;
+}
+const LS_SANDBOX = 'winter.sandbox';
+
+function normSandbox(v: WinterSandbox | null): WinterSandbox | null {
+  if (!v || (v.weather === undefined && v.temperature === undefined)) return null;
+  return { weather: v.weather, temperature: v.temperature };
+}
+function readSandbox(): WinterSandbox | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(LS_SANDBOX) ?? 'null') as WinterSandbox | null;
+    if (!v || (v.weather === undefined && v.temperature === undefined)) return null;
+    return v;
+  } catch { return null; }
 }
 
 interface WinterCtx {
@@ -50,6 +63,15 @@ interface WinterCtx {
   cleanSeq: number;
   requestClean: () => void;
   finishClean: () => void;
+  /** Флаг админа winter_decor (true/false) или null — авто по датам. */
+  flag: boolean | null;
+  /** Перечитать флаг и погоду с сервера (после смены флага в песочнице). */
+  refresh: () => void;
+  /** Личные демо-переопределения (null — нет). */
+  sandbox: WinterSandbox | null;
+  setSandbox: (s: WinterSandbox | null) => void;
+  /** Поменять часть переопределений (поверх последнего состояния). */
+  patchSandbox: (p: Partial<WinterSandbox>) => void;
 }
 
 const Ctx = createContext<WinterCtx | null>(null);
@@ -84,7 +106,7 @@ const DRIFT_TICK_MS = 60_000;
  *  (погоду знаем только текущую — экстраполировать её на неделю нечестно). */
 const AWAY_CAP_H = 12;
 
-export function WinterProvider({ children, demo }: { children: ReactNode; demo?: WinterDemo }) {
+export function WinterProvider({ children }: { children: ReactNode }) {
   const { isBitrixIframe } = useAppMode();
   const reducedMotion = useReducedMotion();
 
@@ -97,6 +119,32 @@ export function WinterProvider({ children, demo }: { children: ReactNode; demo?:
   const [cleanSeq, setCleanSeq] = useState(0);
   const lastAt = useRef<number | null>(null);
   const [ready, setReady] = useState(false);
+  const [sandbox, setSandboxState] = useState<WinterSandbox | null>(null);
+  const [reloadSeq, setReloadSeq] = useState(0);
+
+  // Песочница: читаем при старте и ловим изменения из других вкладок (storage).
+  // Готовность — состояние, а не ref (та же ловушка, что у сугроба выше): иначе первый
+  // проход записи стёр бы сохранённое значение стартовым null.
+  const [sandboxReady, setSandboxReady] = useState(false);
+  useEffect(() => {
+    setSandboxState(readSandbox());
+    setSandboxReady(true);
+    const onStorage = (e: StorageEvent) => { if (e.key === LS_SANDBOX) setSandboxState(readSandbox()); };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+  // Запись — эффектом от состояния: обновления функциональные, два быстрых изменения
+  // подряд (погода, потом температура) не затирают друг друга.
+  useEffect(() => {
+    if (!sandboxReady) return;
+    try {
+      if (sandbox) localStorage.setItem(LS_SANDBOX, JSON.stringify(sandbox));
+      else localStorage.removeItem(LS_SANDBOX);
+    } catch { /* приватный режим — переопределение проживёт до перезагрузки */ }
+  }, [sandbox, sandboxReady]);
+  const setSandbox = useCallback((v: WinterSandbox | null) => setSandboxState(normSandbox(v)), []);
+  const patchSandbox = useCallback((p: Partial<WinterSandbox>) => setSandboxState(prev => normSandbox({ ...prev, ...p })), []);
+  const refresh = useCallback(() => setReloadSeq(n => n + 1), []);
 
   // Сохранение сугроба (перезагрузка его не чистит). Объявлено ДО загрузки: эффекты
   // монтирования идут по порядку, и иначе первый проход записал бы стартовый 0 поверх
@@ -132,7 +180,7 @@ export function WinterProvider({ children, demo }: { children: ReactNode; demo?:
     let dead = false;
     const load = async () => {
       try {
-        const r = await fetch(`/api/winter?city=${city}`);
+        const r = await fetch(`/api/winter?city=${city}`, { cache: 'no-store' });
         if (!r.ok) return;
         const j = await r.json() as { flag: boolean | null; weather: WinterWeather | null };
         if (dead) return;
@@ -144,21 +192,26 @@ export function WinterProvider({ children, demo }: { children: ReactNode; demo?:
     void load();
     const t = setInterval(load, WEATHER_REFRESH_MS);
     return () => { dead = true; clearInterval(t); };
-  }, [city]);
+  }, [city, reloadSeq]);
 
   const weather: WinterWeather | null = useMemo(() => {
-    if (!demo?.weather) return realWeather;
+    const sw = sandbox?.weather;
+    if (!sw) return realWeather;
     return {
-      city, snowing: demo.weather === 'snow', snowfallCmH: demo.weather === 'snow' ? 0.8 : 0,
-      temperature: demo.weather === 'snow' ? -6 : -11, fetchedAt: new Date().toISOString(),
+      city,
+      snowing: sw !== 'clear',
+      snowfallCmH: sw === 'blizzard' ? 3 : sw === 'snow' ? 0.8 : 0,
+      windKmh: sw === 'blizzard' ? 55 : 8,
+      temperature: realWeather?.temperature ?? (sw === 'clear' ? -11 : -6),
+      fetchedAt: new Date().toISOString(),
     };
-  }, [demo?.weather, realWeather, city]);
+  }, [sandbox?.weather, realWeather, city]);
 
-  const seasonOn = demo?.enabled ?? seasonEnabled(flag);
+  const seasonOn = seasonEnabled(flag);
   const active = seasonOn && pref !== 'off';
   const motion: WinterMotion = pref === 'static' || reducedMotion || isBitrixIframe ? 'static' : 'full';
   const intensity = active ? snowIntensity(weather) : 0;
-  const temperature = demo?.temperature ?? weather?.temperature ?? null;
+  const temperature = sandbox?.temperature ?? weather?.temperature ?? null;
   const frost = active ? frostStep(temperature) : 0;
 
   // Атрибуты на <html>.
@@ -217,14 +270,26 @@ export function WinterProvider({ children, demo }: { children: ReactNode; demo?:
 
   const value = useMemo<WinterCtx>(() => ({
     active, motion, embedded: isBitrixIframe, pref, setPref, city, setCity, weather, intensity, temperature, frost,
-    level, addSnow, cleans, cleanSeq, requestClean, finishClean,
-  }), [active, motion, isBitrixIframe, pref, setPref, city, setCity, weather, intensity, temperature, frost, level, addSnow, cleans, cleanSeq, requestClean, finishClean]);
+    level, addSnow, cleans, cleanSeq, requestClean, finishClean, flag, refresh, sandbox, setSandbox, patchSandbox,
+  }), [active, motion, isBitrixIframe, pref, setPref, city, setCity, weather, intensity, temperature, frost, level, addSnow, cleans, cleanSeq, requestClean, finishClean, flag, refresh, sandbox, setSandbox, patchSandbox]);
 
   return (
     <Ctx.Provider value={value}>
       {children}
       {/* Иней по морозу за окном (п.6): рисунок у каждого блока свой, растёт по градусам */}
       <FrostGrower step={frost} animate={motion === 'full'} />
+      {sandbox && active && !isBitrixIframe && <SandboxBadge onReset={() => setSandbox(null)} />}
     </Ctx.Provider>
+  );
+}
+
+/** Плашка-напоминание админу: в его браузере включены демо-переопределения зимы. */
+function SandboxBadge({ onReset }: { onReset: () => void }) {
+  return (
+    <div className="winter-sandbox-badge" role="status">
+      <Link href="/settings/winter" className="underline-offset-2 hover:underline">Включены демо-переопределения зимы</Link>
+      <span aria-hidden="true">·</span>
+      <button type="button" onClick={onReset} className="tap-target font-semibold underline underline-offset-2">сбросить</button>
+    </div>
   );
 }

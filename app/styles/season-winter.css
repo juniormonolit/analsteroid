@@ -192,6 +192,28 @@
   box-shadow: 0 10px 30px -10px rgba(0, 0, 0, .4);
 }
 
+/* Напоминание админу: в его браузере включены демо-переопределения («Зима — песочница»). */
+.winter-sandbox-badge {
+  position: fixed;
+  top: 8px;
+  right: 8px;
+  z-index: 61;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100vw - 16px);
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--color-warning, #b45f06);
+  color: var(--color-text-inverse, #fff);
+  font-size: 12px;
+  box-shadow: 0 6px 18px -8px rgba(0, 0, 0, .45);
+}
+@media (max-width: 767px) {
+  /* на телефоне — под мобильной шапкой, не поверх лого */
+  .winter-sandbox-badge { top: 54px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .winter-bulb, .winter-runner-bob { animation: none !important; }
 }
