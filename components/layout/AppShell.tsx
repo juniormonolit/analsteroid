@@ -19,7 +19,6 @@ import { Avatar } from '@/components/ui/Avatar';
 import { Tooltip, TooltipProvider } from '@/components/ui/Tooltip';
 import { Popover } from '@/components/ui/Popover';
 import { QueryProvider } from '@/components/providers/QueryProvider';
-import { BrandLogo } from '@/components/ui/BrandLogo';
 import { KulikovLockup, KulikovHead } from '@/components/ui/KulikovBrand';
 import { MltCoinDefs } from '@/components/icons/MltCoin';
 import type { SavedReport, TrashedReport } from '@/lib/saved-reports/types';
@@ -34,6 +33,9 @@ import { canViewBigBrother } from '@/lib/activity/access';
 import { ActivityTracker } from '@/components/activity/ActivityTracker';
 import { MARKETING_PRESETS } from '@/lib/marketing/presets';
 import { BottomTabBar } from '@/components/layout/BottomTabBar';
+import { WinterProvider } from '@/features/winter/WinterProvider';
+import { SnowLayer } from '@/features/winter/SnowLayer';
+import { WinterGarland } from '@/features/winter/WinterDecor';
 import { useNavFavorites } from '@/components/layout/navFavorites';
 
 // Ширина развёрнутого сайдбара (задача 1575, полировка шапки/меню): было 260 —
@@ -91,27 +93,6 @@ function RailTooltip({ collapsed, label, children }: { collapsed: boolean; label
   );
 }
 
-// Подпись под лочапом «знак + Монолитика» (бриф ребрендинга): та же ширина
-// лочапа, что у строки с названием — маленький приглушённый кегль, разрядка.
-// Только в развёрнутых состояниях (сайдбар/мобильный drawer) — в свёрнутой
-// рельсе показывается только знак, без текста.
-//
-// Правка задачи 1575: раньше `truncate` резал слоган («...ДЛЯ МОНОЛИТИ…») —
-// владелец попросил помещать целиком, не резать. С уширением сайдбара до
-// SIDEBAR_WIDTH_EXPANDED слоган уже влезает при исходном кегле/трекинге, но
-// кегль (10px→9.5px) и трекинг (0.1em→0.04em) всё равно чуть уменьшены —
-// вторая линия защиты на случай узких десктопных вьюпортов (owner: «если
-// всё равно тесно — уменьшить кегль/трекинг, не резать»). `whitespace-nowrap`
-// вместо `truncate` — при нехватке места слоган должен остаться читаемым
-// целиком, а не обрезаться многоточием.
-//
-// Правка Иосифа 16.07: слоган по ЛЕВОМУ краю (отменяет правое выравнивание 1599) —
-// раньше был прижат к левому краю/растянут на всю ширину (`block` без
-// text-align). Текст «...для монолитика» исправлен на «...для монолита»
-// (опечатка в брифе ребрендинга).
-const BRAND_TAGLINE_CLS =
-  'block whitespace-nowrap text-left text-[9.5px] font-medium uppercase tracking-[0.04em] text-[var(--color-sidebar-text-muted)]';
-const BRAND_TAGLINE_TEXT = '— аналитика для монолита'.toUpperCase();
 
 // Тумблер «Про/Лайт» из сайдбара убран целиком (правка Иосифа 16.07) — остался
 // только в ЛК (ProfilePage). Ниже ThemeSync: досинхронизация зеркала
@@ -1153,6 +1134,10 @@ export function AppShell({ children, user, initialCollapsed = false }: { childre
   return (
     <QueryProvider>
       <TooltipProvider>
+      {/* Зимний сезонный слой (BACKLOG «Зимнее оформление»): атрибуты на <html>, снег,
+          сугроб, уборка. Сам решает, включён ли (флаг админа, даты, ЛК, режим запуска). */}
+      <WinterProvider>
+      <SnowLayer />
       <ThemeSync />
       <ActivityTracker />
       {/* Иконка валюты MLT (задача 2747): defs регистрируются один раз на весь
@@ -1168,7 +1153,7 @@ export function AppShell({ children, user, initialCollapsed = false }: { childre
             наведении на сайдбар, на таче видна всегда — правило CLAUDE.md №5). */}
         {!embedded && (
         <aside
-          className="group relative hidden md:flex flex-col shrink-0 bg-[var(--color-sidebar-bg)] border-r border-[var(--color-sidebar-border)] transition-all duration-200 [backdrop-filter:var(--glass-blur)]"
+          className="frost-panel group relative hidden md:flex flex-col shrink-0 bg-[var(--color-sidebar-bg)] border-r border-[var(--color-sidebar-border)] transition-all duration-200 [backdrop-filter:var(--glass-blur)]"
           style={{ width: collapsed ? SIDEBAR_WIDTH_COLLAPSED : SIDEBAR_WIDTH_EXPANDED }}
         >
           <button
@@ -1196,16 +1181,13 @@ export function AppShell({ children, user, initialCollapsed = false }: { childre
           <div
             className={
               collapsed
-                ? 'flex flex-col items-center justify-center gap-1.5 py-2.5 min-h-14 border-b border-[var(--color-sidebar-border)]'
-                : 'flex flex-col border-b border-[var(--color-sidebar-border)]'
+                ? 'relative flex flex-col items-center justify-center gap-1.5 py-2.5 min-h-14 border-b border-[var(--color-sidebar-border)]'
+                : 'relative flex flex-col border-b border-[var(--color-sidebar-border)]'
             }
           >
             {collapsed ? (
               <Link href="/home" title="Монолитика — на главную">
-                {/* Два варианта знака; какой виден — решает CSS по data-theme
-                    (классы brand-default / brand-kulikov, tokens/theme-kulikov.css). */}
-                <BrandLogo size={18} className="brand-default" />
-                <KulikovHead size={36} className="brand-kulikov" />
+                <KulikovHead size={36} className="flex" />
               </Link>
             ) : (
               <>
@@ -1213,22 +1195,15 @@ export function AppShell({ children, user, initialCollapsed = false }: { childre
                     пунктов меню (правка Иосифа 16.07): x иконки «Продажи» =
                     px-2 нава (8) + mx-1 пункта (4) + px-2.5 пункта (10) = 22px.
                     Кнопки сворачивания в шапке больше нет — ручка на кромке. */}
-                <div className="brand-default flex items-center gap-2 pl-[22px] pr-3 pt-3 pb-1 min-w-0">
-                  <Link href="/home" className="flex items-center gap-2 min-w-0" title="На главную">
-                    <BrandLogo size={22} className="shrink-0" />
-                    <span className="text-[var(--color-sidebar-text)] font-semibold text-sm leading-none tracking-wide truncate">Монолитика</span>
-                  </Link>
-                </div>
-                <span className={`brand-default pl-[22px] pr-3 pb-2.5 ${BRAND_TAGLINE_CLS}`}>{BRAND_TAGLINE_TEXT}</span>
-                {/* Тема «Дизайн Куликова» (#8857): вместо знака со слоганом — робот
-                    Монолитик, черта и «МОНОЛИТИКА / аналитика». В остальных темах
-                    скрыт (brand-kulikov), а прежний лочап и слоган выше — наоборот
-                    (brand-default). Переключение — CSS, см. tokens/theme-kulikov.css. */}
-                <Link href="/home" className="brand-kulikov items-center pl-[22px] pr-3 pt-4 pb-3.5 min-w-0" title="На главную">
+                {/* Робот Монолитик, черта и «МОНОЛИТИКА / аналитика» (дизайн Куликова,
+                    #8857) — в обеих темах (01.12 остались только светлая и тёмная). */}
+                <Link href="/home" className="flex items-center pl-[22px] pr-3 pt-4 pb-3.5 min-w-0" title="На главную">
                   <KulikovLockup />
                 </Link>
               </>
             )}
+            {/* Гирлянда по нижней кромке шапки сайдбара — только зимой (CSS .winter-only). */}
+            {!collapsed && <WinterGarland />}
           </div>
           <SidebarBody
             collapsed={collapsed} pathname={pathname} user={user}
@@ -1249,12 +1224,8 @@ export function AppShell({ children, user, initialCollapsed = false }: { childre
                   Лайт/Про убран и здесь (правка Иосифа 16.07, остался в ЛК). */}
               <div className="flex flex-col border-b border-[var(--color-sidebar-border)] shrink-0">
                 <div className="flex items-center justify-between gap-2 pl-[22px] pr-3 pt-3 pb-1">
-                  <Link href="/home" className="brand-default flex items-center gap-2 min-w-0" title="На главную">
-                    <BrandLogo size={22} className="shrink-0" />
-                    <span className="text-[var(--color-sidebar-text)] font-semibold text-sm leading-none tracking-wide truncate">Монолитика</span>
-                  </Link>
-                  {/* Тема «Дизайн Куликова» — тот же лочап с роботом, что в десктопном сайдбаре */}
-                  <Link href="/home" className="brand-kulikov items-center min-w-0 pb-2" title="На главную">
+                  {/* Тот же лочап с роботом, что в десктопном сайдбаре */}
+                  <Link href="/home" className="flex items-center min-w-0 pb-2" title="На главную">
                     <KulikovLockup compact />
                   </Link>
                   <button
@@ -1264,7 +1235,6 @@ export function AppShell({ children, user, initialCollapsed = false }: { childre
                     <X size={18} />
                   </button>
                 </div>
-                <span className={`brand-default pl-[22px] pr-3 pb-2.5 ${BRAND_TAGLINE_CLS}`}>{BRAND_TAGLINE_TEXT}</span>
               </div>
               <SidebarBody
                 collapsed={false} pathname={pathname} user={user}
@@ -1281,12 +1251,12 @@ export function AppShell({ children, user, initialCollapsed = false }: { childre
           {/* Mobile topbar — гамбургер убран (задача 2764): его роль теперь
               у «Ещё» в нижнем таб-баре (BottomTabBar ниже), два разных
               контрола на одно и то же действие — лишний хром на 375px. */}
-          <div className={`${embedded ? 'hidden' : 'md:hidden'} flex items-center gap-1.5 h-12 px-3 bg-[var(--color-sidebar-bg)] border-b border-[var(--color-sidebar-border)] shrink-0 [backdrop-filter:var(--glass-blur)]`}>
+          <div className={`${embedded ? 'hidden' : 'md:hidden'} frost-panel relative flex items-center gap-1.5 h-12 px-3 bg-[var(--color-sidebar-bg)] border-b border-[var(--color-sidebar-border)] shrink-0 [backdrop-filter:var(--glass-blur)]`}>
             <Link href="/home" className="flex items-center gap-1.5 min-w-0" title="На главную">
-              <BrandLogo size={20} className="brand-default shrink-0" />
-              <KulikovHead size={30} className="brand-kulikov" />
+              <KulikovHead size={30} className="flex" />
               <span className="text-[var(--color-sidebar-text)] font-semibold text-sm tracking-wide truncate">Монолитика</span>
             </Link>
+            <WinterGarland />
           </div>
           <main className="flex-1 overflow-hidden flex flex-col">
             {children}
@@ -1310,6 +1280,7 @@ export function AppShell({ children, user, initialCollapsed = false }: { childre
         />
       )}
       {ideasOpen && <IdeasPanel onClose={() => setIdeasOpen(false)} />}
+      </WinterProvider>
       </TooltipProvider>
     </QueryProvider>
   );

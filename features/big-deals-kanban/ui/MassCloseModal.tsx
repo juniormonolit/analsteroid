@@ -11,7 +11,7 @@ import type { BigFilters, BigMassCloseJob, BigTaskCard } from '../engine/types';
 import { STATE_META, fmtD, plural, shortName } from './format';
 
 const btn = 'inline-flex min-h-11 items-center justify-center rounded-md border border-[var(--color-border)] px-3 text-[13px] hover:bg-[var(--color-bg-hover)] disabled:opacity-50';
-const danger = 'inline-flex min-h-11 items-center justify-center rounded-md bg-[var(--color-negative)] px-4 text-[13px] font-medium text-white disabled:opacity-50';
+const danger = 'inline-flex min-h-11 items-center justify-center rounded-md bg-[var(--color-negative)] px-4 text-[13px] font-medium text-[var(--color-text-inverse)] disabled:opacity-50';
 const input = 'w-full min-w-0 rounded-md border border-[var(--color-border)] bg-transparent px-2.5 py-2 text-base sm:text-sm';
 
 const tasksWord = (n: number) => plural(n, 'задача', 'задачи', 'задач');

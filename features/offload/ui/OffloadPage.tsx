@@ -265,7 +265,7 @@ export function OffloadPage() {
             <button
               onClick={() => setConfirmOpen(true)}
               disabled={closing !== null}
-              className="px-3 py-1.5 text-sm rounded-lg bg-[var(--color-negative)] text-white hover:opacity-90 disabled:opacity-40 transition-opacity"
+              className="px-3 py-1.5 text-sm rounded-lg bg-[var(--color-negative)] text-[var(--color-text-inverse)] hover:opacity-90 disabled:opacity-40 transition-opacity"
             >
               Закрыть выбранное…
             </button>
@@ -328,7 +328,7 @@ function ConfirmCloseModal({ stats, sample, onCancel, onConfirm }: {
         </p>
         <div className="flex justify-end gap-2">
           <button onClick={onCancel} className="px-3 py-1.5 text-sm rounded-lg border border-[var(--color-border)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]">Отмена</button>
-          <button onClick={onConfirm} className="px-3 py-1.5 text-sm rounded-lg bg-[var(--color-negative)] text-white hover:opacity-90">Закрыть {stats.count.toLocaleString('ru-RU')}</button>
+          <button onClick={onConfirm} className="px-3 py-1.5 text-sm rounded-lg bg-[var(--color-negative)] text-[var(--color-text-inverse)] hover:opacity-90">Закрыть {stats.count.toLocaleString('ru-RU')}</button>
         </div>
       </div>
     </div>

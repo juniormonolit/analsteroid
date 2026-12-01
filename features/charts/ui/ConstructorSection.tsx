@@ -377,7 +377,7 @@ export function ConstructorSection({ period, dealScope, clientType, departmentId
               type="button"
               onClick={() => void saveChart()}
               disabled={!saveName.trim() || saving}
-              className="min-h-11 sm:min-h-0 rounded-md bg-[var(--color-accent)] text-white text-sm py-1.5 disabled:opacity-50"
+              className="min-h-11 sm:min-h-0 rounded-md bg-[var(--color-accent)] text-[var(--color-text-inverse)] text-sm py-1.5 disabled:opacity-50"
             >
               {saving ? 'Сохраняю…' : 'Сохранить'}
             </button>

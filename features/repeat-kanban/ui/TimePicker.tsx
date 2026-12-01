@@ -15,7 +15,7 @@ for (let h = 7; h <= 22; h++) for (const m of ['00', '15', '30', '45']) {
 
 const CHIP = 'inline-flex min-h-11 items-center justify-center rounded-lg border px-2 text-sm tabular-nums';
 const IDLE = `${CHIP} border-[var(--color-border)] bg-[var(--color-bg-surface)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]`;
-const ACTIVE = `${CHIP} border-[var(--color-accent)] bg-[var(--color-accent)] text-white`;
+const ACTIVE = `${CHIP} border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)]`;
 
 /** Сегодня по МСК, если время ещё не прошло (с запасом 15 мин), иначе завтра — дата для времени, выбранного без даты. */
 export function dateForTime(time: string): string {
@@ -36,7 +36,7 @@ export function TimePicker({ value, onChange, label = 'Время (МСК)' }: {
         ))}
         <SearchSelect ariaLabel="Другое время" value={custom ? value : ''} onChange={v => v && onChange(v)} options={ALL} searchable
           placeholder="Другое" searchPlaceholder="16:30"
-          className={`col-span-3 min-h-11 w-full justify-center sm:col-span-1 ${custom ? '!border-[var(--color-accent)] !bg-[var(--color-accent)] !text-white' : ''}`} />
+          className={`col-span-3 min-h-11 w-full justify-center sm:col-span-1 ${custom ? '!border-[var(--color-accent)] !bg-[var(--color-accent)] !text-[var(--color-text-inverse)]' : ''}`} />
       </div>
     </div>
   );

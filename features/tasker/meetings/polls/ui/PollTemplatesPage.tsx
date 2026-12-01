@@ -153,7 +153,7 @@ function TemplateEditor({ initial, pending, error, onSave, onCancel }: {
       <div className="flex min-w-0 flex-wrap justify-end gap-2">
         <button type="button" onClick={onCancel} className={BTN}>Отмена</button>
         <button type="submit" disabled={pending || problems.length > 0}
-          className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-white hover:bg-[var(--color-accent-hover)] disabled:opacity-50">
+          className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-[var(--color-text-inverse)] hover:bg-[var(--color-accent-hover)] disabled:opacity-50">
           {pending ? 'Сохраняю…' : 'Сохранить шаблон'}
         </button>
       </div>
@@ -225,7 +225,7 @@ export function PollTemplatesPage() {
           <h1 className="text-xl font-semibold text-[var(--color-text)]">Задачник</h1>
           {q.data?.ready && editing === null && (
             <button type="button" onClick={() => { setErr(null); setEditing('new'); }}
-              className="ml-auto inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-white hover:bg-[var(--color-accent-hover)]">
+              className="ml-auto inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-[var(--color-text-inverse)] hover:bg-[var(--color-accent-hover)]">
               <Plus size={16} aria-hidden /> Новый шаблон
             </button>
           )}

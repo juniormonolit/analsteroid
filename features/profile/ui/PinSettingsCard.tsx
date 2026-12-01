@@ -111,7 +111,7 @@ export function PinSettingsCard({ ssoAccount }: { ssoAccount: boolean }) {
             всегда, вне зависимости от суммы.
           </p>
           <button type="button" onClick={() => setSetupOpen(true)}
-            className="rounded-lg bg-[var(--color-accent)] px-4 py-1.5 text-xs font-semibold text-white">
+            className="rounded-lg bg-[var(--color-accent)] px-4 py-1.5 text-xs font-semibold text-[var(--color-text-inverse)]">
             Установить пин
           </button>
         </>

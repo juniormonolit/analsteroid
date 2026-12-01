@@ -383,7 +383,7 @@ export function ThreadComposer({ onSend, placeholder, mentions = [], people, par
           onKeyDown={e => { if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return; e.preventDefault(); void send(); }}
           className="min-h-9 w-full min-w-0 flex-1 resize-none bg-transparent px-1.5 py-1.5 text-base outline-none sm:text-sm" />
         <button type="button" onClick={() => void send()} disabled={!can} aria-label="Отправить" title="Отправить (Enter)"
-          className="inline-flex h-9 min-w-9 shrink-0 items-center justify-center gap-1 rounded-lg bg-[var(--color-accent)] px-2.5 text-white disabled:opacity-40">
+          className="inline-flex h-9 min-w-9 shrink-0 items-center justify-center gap-1 rounded-lg bg-[var(--color-accent)] px-2.5 text-[var(--color-text-inverse)] disabled:opacity-40">
           {busy ? <span className="text-[12px]">…</span> : <Send size={15} />}
         </button>
       </div>

@@ -42,7 +42,7 @@ export default function ClientCardSettingsPage() {
             <input id="active-days" type="number" min={7} max={730} value={days} onChange={e => setDays(e.target.value)}
               className="h-11 w-28 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 text-base sm:text-sm" />
             <button type="button" onClick={() => void save()} disabled={busy || !available || !days || Number(days) === saved}
-              className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-white disabled:opacity-40">Сохранить</button>
+              className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-[var(--color-text-inverse)] disabled:opacity-40">Сохранить</button>
           </div>
           {!available && <p className="mt-2 text-[12px] text-[var(--color-text-muted)]">Пока действует значение по умолчанию (90). Изменить можно после миграции sa_org/006.</p>}
           {msg && <p className="mt-2 text-[12px]">{msg}</p>}

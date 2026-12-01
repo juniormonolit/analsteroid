@@ -73,7 +73,7 @@ export function MyRequestsPage() {
   const count = (g: Group) => (d ? (g === 'all' ? d.cards.length : g === 'attention' ? d.counts.attention : g === 'waiting' ? d.cards.filter(c => inGroup(c, 'waiting')).length : g === 'draft' ? d.counts.draft : d.counts.closed) : 0);
   const open = (c: RequestCard) => (c.status === 'draft' ? setDraftId(c.id) : setReqId(c.id));
   const chip = (on: boolean) => `inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 text-sm ${on ? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] font-medium text-[var(--color-accent)]' : 'border-[var(--color-border)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`;
-  const tabCls = (on: boolean) => `inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-sm ${on ? 'bg-[var(--color-accent)] text-white' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`;
+  const tabCls = (on: boolean) => `inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-sm ${on ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`;
   const hint = d?.cards.find(c => c.id === reqId) ?? null;
 
   return (
@@ -83,7 +83,7 @@ export function MyRequestsPage() {
         {q.isFetching && !!d && <RefreshCw size={14} className="animate-spin text-[var(--color-text-muted)]" aria-label="обновляется" />}
         <span className="flex flex-wrap gap-1.5 sm:ml-auto">
           <button type="button" onClick={() => setNewOpen(true)}
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-3 text-sm font-medium text-white">
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-3 text-sm font-medium text-[var(--color-text-inverse)]">
             <Plus size={16} aria-hidden /> Новый запрос
           </button>
           <Link href="/profile/logist-requests/guide" className={BTN_IDLE} aria-label="Как работать?">
@@ -111,7 +111,7 @@ export function MyRequestsPage() {
             {GROUPS.map(g => (
               <button key={g} type="button" aria-pressed={group === g} onClick={() => setGroup(g)} title={GROUP_HINT[g]} className={chip(group === g)}>
                 {GROUP_LABEL[g]}
-                <span className={`tabular-nums ${g === 'attention' && count(g) ? 'rounded-full bg-[var(--color-positive)] px-1.5 text-[11px] font-bold text-white' : 'opacity-70'}`}>{count(g)}</span>
+                <span className={`tabular-nums ${g === 'attention' && count(g) ? 'rounded-full bg-[var(--color-positive)] px-1.5 text-[11px] font-bold text-[var(--color-text-inverse)]' : 'opacity-70'}`}>{count(g)}</span>
               </button>
             ))}
           </div>
@@ -180,7 +180,7 @@ function NewRequestDialog({ open, onOpenChange, onDone }: { open: boolean; onOpe
         <p className="text-[12px] text-[var(--color-text-muted)]">
           Шапку и товары сделки форма подтянет из Битрикса — останется добавить то, чего нет в 1С, адрес, дату и комментарий.
         </p>
-        <button type="submit" disabled={!parsed} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-white disabled:opacity-50">
+        <button type="submit" disabled={!parsed} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-[var(--color-text-inverse)] disabled:opacity-50">
           Дальше
         </button>
       </form>

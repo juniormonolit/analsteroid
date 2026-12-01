@@ -125,7 +125,7 @@ export function CustomColumnModal({ initial, groups, productGroups, onSave, onDe
             <button type="button" onClick={onClose} className="min-h-11 rounded-lg px-4 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">Отмена</button>
             <button type="button" disabled={busy || empty || name.trim().length < 2}
               onClick={() => run(() => onSave({ id: initial?.id, name: name.trim(), filters: cleanFilters(f) }))}
-              className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-white disabled:opacity-50">{busy ? 'Сохраняю…' : 'Сохранить'}</button>
+              className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[var(--color-text-inverse)] disabled:opacity-50">{busy ? 'Сохраняю…' : 'Сохранить'}</button>
           </span>
         </div>
       </div>

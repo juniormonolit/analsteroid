@@ -179,7 +179,7 @@ export function AcceptTaskModal({ card, name, note, checkState, renderReassign, 
               {([['Сегодня', 0], ['Завтра', 1], ['+3 дня', 3], ['+7 дней', 7]] as const).map(([l, n]) => {
                 const v = mskYmd(n);
                 return <button key={l} type="button" aria-pressed={deadline === v} onClick={() => setDeadline(v)}
-                  className={`min-h-11 rounded-lg border px-2 text-sm ${deadline === v ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-white' : 'border-[var(--color-border)] bg-[var(--color-bg-surface)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
+                  className={`min-h-11 rounded-lg border px-2 text-sm ${deadline === v ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'border-[var(--color-border)] bg-[var(--color-bg-surface)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
                   {l} <span className="opacity-75">· {v.slice(8, 10)}.{v.slice(5, 7)}</span></button>;
               })}
             </div>
@@ -207,7 +207,7 @@ export function AcceptTaskModal({ card, name, note, checkState, renderReassign, 
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="min-h-11 rounded-lg px-4 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">Отмена</button>
           <button type="button" disabled={busy || !ready} onClick={submit}
-            className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-white disabled:opacity-50">
+            className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[var(--color-text-inverse)] disabled:opacity-50">
             {busy ? 'Сохраняю…' : MODES.find(m => m.key === mode)?.title}
           </button>
         </div>

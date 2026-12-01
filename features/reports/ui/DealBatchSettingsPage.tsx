@@ -8,7 +8,7 @@ import { Loader2, Save } from 'lucide-react';
 import type { DealBatchSettings, ZombieRule } from '@/lib/reports/dealBatchSettings';
 
 const INPUT = 'w-24 border border-[var(--color-border)] rounded-lg px-3 py-2 text-base sm:text-sm bg-[var(--color-bg)] text-[var(--color-text)] outline-none focus:border-[var(--color-accent)]';
-const BTN = 'inline-flex items-center justify-center gap-1.5 min-h-11 sm:min-h-9 px-3 rounded-lg bg-[var(--color-accent)] text-white text-sm font-medium hover:bg-[var(--color-accent-hover)] disabled:opacity-50';
+const BTN = 'inline-flex items-center justify-center gap-1.5 min-h-11 sm:min-h-9 px-3 rounded-lg bg-[var(--color-accent)] text-[var(--color-text-inverse)] text-sm font-medium hover:bg-[var(--color-accent-hover)] disabled:opacity-50';
 
 function Rule({ title, hint, rule, onChange }: {
   title: string; hint: string; rule: ZombieRule; onChange: (r: ZombieRule) => void;

@@ -72,7 +72,7 @@ function RequestBlock({ qs, params, req }: { qs: string; params: Record<string, 
         className="min-h-11 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 text-base text-[var(--color-text)] sm:text-sm" />
       {err && <p className="text-[var(--color-negative)]">{err}</p>}
       <button type="button" onClick={send} disabled={busy}
-        className="inline-flex min-h-11 items-center gap-1.5 self-start rounded-lg bg-[var(--color-accent)] px-4 font-semibold text-white disabled:opacity-60">
+        className="inline-flex min-h-11 items-center gap-1.5 self-start rounded-lg bg-[var(--color-accent)] px-4 font-semibold text-[var(--color-text-inverse)] disabled:opacity-60">
         <Sparkles size={14} /> {busy ? 'Отправляю…' : 'Запросить разбор'}
       </button>
     </div>

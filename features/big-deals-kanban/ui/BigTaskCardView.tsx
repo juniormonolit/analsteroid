@@ -57,7 +57,7 @@ export function BigTaskCardView({ card, onOpen, draggable, onDragStart, onDragEn
       {/* Что и на сколько */}
       <div className="flex min-w-0 items-start justify-between gap-2">
         {selecting && (
-          <span aria-hidden className={`mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border ${selected ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-white' : 'border-[var(--color-border-strong)] bg-[var(--color-bg)]'}`}>
+          <span aria-hidden className={`mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border ${selected ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'border-[var(--color-border-strong)] bg-[var(--color-bg)]'}`}>
             {selected && <Check size={12} strokeWidth={3} />}
           </span>
         )}
@@ -140,7 +140,7 @@ function FreshChip({ fresh }: { fresh: BigFresh }) {
     stage: { I: ArrowUpRight, label: 'стадия', title: 'Сменилась стадия сделки' },
   }[k];
   return (
-    <span className="inline-flex items-center gap-0.5 rounded bg-[var(--color-accent)] px-1.5 py-0.5 font-semibold text-white" title={`${meta.title}${more} — с вашего прошлого открытия (${since})`}>
+    <span className="inline-flex items-center gap-0.5 rounded bg-[var(--color-accent)] px-1.5 py-0.5 font-semibold text-[var(--color-text-inverse)]" title={`${meta.title}${more} — с вашего прошлого открытия (${since})`}>
       <meta.I size={11} aria-hidden />{meta.label}
     </span>
   );

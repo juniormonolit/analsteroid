@@ -210,7 +210,7 @@ export function TrainingForm({
         <button type="button" onClick={onCancel} disabled={pending}
           className="min-h-11 rounded-lg border border-[var(--color-border)] px-4 hover:bg-[var(--color-bg-hover)]">Отмена</button>
         <button type="submit" disabled={pending}
-          className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 font-medium text-white disabled:opacity-50">
+          className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 font-medium text-[var(--color-text-inverse)] disabled:opacity-50">
           {pending ? 'Сохраняю…' : initial ? 'Сохранить' : 'Создать обучение'}
         </button>
       </div>

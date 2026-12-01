@@ -29,7 +29,7 @@ const LAYOUTS = ['days', 'status'] as const;
 const LAYOUT_LABELS: Record<BoardLayout, string> = { days: 'По дням', status: 'По статусам' };
 const VIEW_LABELS: Record<TaskerView, string> = { board: 'Доска', week: 'Неделя', today: 'Сегодня' };
 const TASKER_STICKY = ['rop', 'manager', 'metric', 'mine'] as const;
-const tabCls = (on: boolean) => `inline-flex min-h-10 items-center gap-1 rounded-md px-3 text-sm ${on ? 'bg-[var(--color-accent)] text-white' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`;
+const tabCls = (on: boolean) => `inline-flex min-h-10 items-center gap-1 rounded-md px-3 text-sm ${on ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`;
 const BTN = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-3 text-sm text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]';
 
 /**
@@ -138,7 +138,7 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
           {mock && <span className="rounded bg-[var(--color-warning)]/15 px-1.5 py-0.5 text-xs text-[var(--color-warning)]">моковые данные (dev)</span>}
           {canAssign && (
             <button type="button" onClick={() => setCreateOpen(true)}
-              className="ml-auto inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-white hover:bg-[var(--color-accent-hover)]">
+              className="ml-auto inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-[var(--color-text-inverse)] hover:bg-[var(--color-accent-hover)]">
               <Plus size={16} aria-hidden /> Новая задача
             </button>
           )}
@@ -203,7 +203,7 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
       )}
 
       {toast && (
-        <div role="alert" className="fixed bottom-4 left-1/2 z-50 w-max max-w-[calc(100vw-32px)] -translate-x-1/2 rounded-lg bg-[var(--color-negative)] px-4 py-3 text-sm text-white shadow-lg">
+        <div role="alert" className="fixed bottom-4 left-1/2 z-50 w-max max-w-[calc(100vw-32px)] -translate-x-1/2 rounded-lg bg-[var(--color-negative)] px-4 py-3 text-sm text-[var(--color-text-inverse)] shadow-lg">
           {toast}
         </div>
       )}

@@ -90,7 +90,7 @@ function RemoveForm({ item, onDone }: { item: TrainingQueueItem; onDone: () => v
       {err && <p className="text-[13px] text-[var(--color-negative)]">{err}</p>}
       <div className="flex flex-wrap justify-end gap-2">
         <button type="button" onClick={onDone} className="min-h-11 rounded-lg border border-[var(--color-border)] px-4 hover:bg-[var(--color-bg-hover)]">Отмена</button>
-        <button type="submit" disabled={mut.isPending} className="min-h-11 rounded-lg bg-[var(--color-negative)] px-4 font-medium text-white disabled:opacity-60">
+        <button type="submit" disabled={mut.isPending} className="min-h-11 rounded-lg bg-[var(--color-negative)] px-4 font-medium text-[var(--color-text-inverse)] disabled:opacity-60">
           {mut.isPending ? 'Убираю…' : 'Убрать из очереди'}
         </button>
       </div>
@@ -219,7 +219,7 @@ function QueueGroup({ g, metric, settings, canManage, onAssemble, onOpenEvent, o
           {picked.size > 0 && <span className="text-[12.5px] text-[var(--color-text-muted)]">отмечено {picked.size} из {g.max}</span>}
           <button type="button"
             onClick={() => onAssemble(picked.size ? waiting.filter(i => picked.has(i.taskId)) : waiting.slice(0, take), suggestion)}
-            className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-white">
+            className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-[var(--color-text-inverse)]">
             Собрать занятие{picked.size ? '' : ` (первые ${Math.min(waiting.length, take)})`}
           </button>
         </div>
@@ -281,7 +281,7 @@ function AssembleForm({ group, items, suggestion, settings, onDone, onCancel }: 
       <div className="flex min-w-0 flex-col gap-3 text-sm">
         <p>Занятие создано, но не всех удалось записать:</p>
         <ul className="list-disc pl-5">{failed.map(f => <li key={f.taskId}>{name.get(f.taskId) ?? `задача ${f.taskId}`}: {f.reason}</li>)}</ul>
-        <button type="button" onClick={() => onDone(mut.data!.event.id)} className="min-h-11 self-end rounded-lg bg-[var(--color-accent)] px-4 font-medium text-white">Открыть занятие</button>
+        <button type="button" onClick={() => onDone(mut.data!.event.id)} className="min-h-11 self-end rounded-lg bg-[var(--color-accent)] px-4 font-medium text-[var(--color-text-inverse)]">Открыть занятие</button>
       </div>
     );
   }
@@ -341,7 +341,7 @@ function AssembleForm({ group, items, suggestion, settings, onDone, onCancel }: 
       {err && <p className="text-[13px] text-[var(--color-negative)]">{err}</p>}
       <div className="flex flex-wrap justify-end gap-2 pt-1">
         <button type="button" onClick={onCancel} disabled={mut.isPending} className="min-h-11 rounded-lg border border-[var(--color-border)] px-4 hover:bg-[var(--color-bg-hover)]">Отмена</button>
-        <button type="submit" disabled={mut.isPending} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 font-medium text-white disabled:opacity-50">
+        <button type="submit" disabled={mut.isPending} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 font-medium text-[var(--color-text-inverse)] disabled:opacity-50">
           {mut.isPending ? 'Собираю…' : 'Создать занятие'}
         </button>
       </div>

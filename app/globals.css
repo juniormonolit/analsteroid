@@ -1,10 +1,7 @@
-/* Google Fonts — Inter (кириллица подхватывается автоматически CSS2-API по
-   unicode-range, отдельный subset указывать не нужно). ДОЛЖЕН быть самой первой
-   строкой файла — правило CSS: @import обязаны идти раньше любых других правил. */
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
-/* Montserrat — шрифт темы «Дизайн Куликова» (tokens/theme-kulikov.css), он же на
-   monolit.shop. Начертания 400/500/700 — как в макетах. Остальные темы его не
-   используют: браузер скачивает файлы шрифта только когда тот реально применён. */
+/* Google Fonts — Montserrat, шрифт обеих тем (дизайн Куликова, tokens/theme-light.css),
+   он же на monolit.shop. Начертания 400/500/700 — как в макетах; кириллица
+   подхватывается CSS2-API по unicode-range. Inter (шрифт стеклянных тем) удалён вместе
+   с ними 01.12. @import ДОЛЖЕН быть первой строкой файла — правило CSS. */
 @import url('https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;700&display=swap');
 @import "tailwindcss";
 
@@ -42,22 +39,20 @@
 @import "./styles/tokens/typography.css";
 @import "./styles/tokens/spacing.css";
 @import "./styles/tokens/effects.css";
+/* Две темы (01.12): «Светлая» — база на голом :root, перекрывает токены пакета выше
+   (одинаковая специфичность → побеждает порядок, поэтому ПОСЛЕ них); «Тёмная» — только
+   цвета под :root[data-theme="dark"]. Устройство — шапка theme-light.css.
+   Сезонный слой (зима) — отдельным файлом ПОСЛЕ этих двух. */
 @import "./styles/tokens/theme-light.css";
 @import "./styles/tokens/theme-dark.css";
-@import "./styles/tokens/theme-mono.css";
-/* Классическая — ПОСЛЕДНЯЯ: переопределяет --color-* напрямую, поэтому должна идти
-   после всех стеклянных тем (одинаковая специфичность → побеждает порядок). */
-@import "./styles/tokens/theme-classic.css";
-/* «Дизайн Куликова» — тоже плоская и тоже переопределяет прикладные токены напрямую.
-   Селекторы у неё свои (data-theme="kulikov"), с классической не пересекаются. */
-@import "./styles/tokens/theme-kulikov.css";
+@import "./styles/season-winter.css";
 
 @theme inline {
   /* ---- Алиасы на токены дизайн-системы (задача 2999) ----
      Ключи ниже — старые имена, на которые уже завязан ВЕСЬ существующий Tailwind-код
      приложения (`bg-[var(--color-bg)]` и т.п., 187+ мест). Меняем только ПРАВУЮ часть —
-     теперь она указывает на токены Монолитики Glass (colors.css/theme-*.css выше), которые
-     сами переопределяются под [data-theme="dark"]/[data-theme="mono"]. Это и есть механизм
+     теперь она указывает на токены Монолитики Glass (colors.css выше). С 01.12 обе темы
+     (theme-light.css/theme-dark.css) перекрывают и сами --color-* напрямую. Это и есть механизм
      «весь существующий код перекрасится сам» из readme пакета: раз --color-bg — это
      var(--surface-app), а --surface-app меняется по теме, то и --color-bg меняется по теме
      без единой правки в компонентах. */
@@ -103,8 +98,7 @@
 
   /* Цифры таблицы отчёта / heatmap-подмес (ReportTable.tsx, DrilldownDrawer.tsx) —
      механизм специфичен для ЭТОГО приложения, в пакете дизайн-системы аналога нет.
-     --color-highlight-pct переопределяется ниже под [data-theme="dark"/"mono"]
-     (тот же приём, что был в прежнем :root[data-theme="dark"] блоке). */
+     --color-highlight-pct и --color-mix-base задают обе темы (theme-light/theme-dark.css). */
   --color-num: var(--text-primary);
   --color-mix-base: var(--surface-app);
   --color-highlight-pct: 68%;
@@ -133,26 +127,6 @@
   --shadow-2xl: var(--shadow-modal);
 }
 
-/* Тёмная/моно тема: единственный токен приложения без аналога в пакете (см. комментарий
-   у --color-highlight-pct выше) — доля пастельного подмеса меньше на тёмной базе. */
-:root[data-theme="dark"],
-:root[data-theme="mono"] {
-  --color-highlight-pct: 32%;
-}
-
-/* Баг найден живьём на деве (задача 2999, Виктор) — скролл отчёта «По товарным группам»,
-   169+ строк: итоговая строка (position:sticky, низ таблицы) в mono почти прозрачно
-   просвечивала строку, скроллящуюся под ней (виден наплыв текста). Причина: --blue-50/
-   -100/-200 в mono ТРАНСЛУЦЕНТНЫ по спеке пакета (rgba, задуманы как лёгкий тинт для
-   ховера/выделения НАД непрозрачным фоном), а в light/dark та же шкала — сплошной hex.
-   --color-totals-bg (и --color-table-row-hover, тем же путём) в общем алиасе выше
-   ссылаются на --blue-100/--blue-50 — верно для light/dark, но для sticky-строки итогов
-   в mono нужен НЕПРОЗРАЧНЫЙ цвет (иначе «дырка» в стекле над плотной таблицей, читаемость
-   страдает — ровно то, о чём предупреждает гайд: «строки/итог без стекла внутри
-   стеклянного контейнера»). Пересобираем тот же оттенок, но заведомо opaque. */
-:root[data-theme="mono"] {
-  --color-totals-bg: color-mix(in srgb, var(--interactive) 22%, var(--surface-app) 78%);
-}
 
 :root {
   /* Шрифт дизайн-системы (пакет Glass2). Здесь БЫЛ старый системный стек, а
@@ -188,45 +162,14 @@
   button:not(:disabled), [role="button"]:not([aria-disabled="true"]) { cursor: pointer; }
 }
 
-/* Фон приложения — «liquid glass» (задача 2999): градиент --bg-app (тёмно-синий TDM
-   в тёмной/моно теме, воздушный голубой в светлой) + мягкие амбиент-пятна радиальными
-   градиентами (1:1 из ui_kits/monolitika/index.html пакета). background-attachment:fixed —
-   пятна не едут при скролле страницы, остаются декором позади стеклянных карточек. */
+/* Фон приложения: --bg-app — в обеих темах плоский цвет --color-bg (theme-light.css).
+   Амбиент-пятна «стекла» (body::before) удалены вместе со стеклянными темами 01.12:
+   body::before свободен — например, для сезонного слоя. */
 body {
   background: var(--bg-app);
   background-attachment: fixed;
   color: var(--color-text);
   margin: 0;
-}
-
-/* Амбиент-пятна — часть «стекла». В классике их не было, гасим (задача 04.08:
-   классическая тема = вид до редизайна, плоский фон без декора). */
-:root[data-theme="classic"] body::before { display: none; }
-
-body::before {
-  content: '';
-  position: fixed;
-  inset: -10%;
-  pointer-events: none;
-  /* Отрицательный z-index (а не 0!) — по CSS stacking order позиционированные
-     потомки с z-index:0 красятся ПОВЕРХ обычного статичного контента (in-flow,
-     non-positioned), а с отрицательным — ПОД ним. У body/html нет своего
-     stacking context (нет position/transform/filter), поэтому это работает
-     глобально без единой правки в компонентах (не нужен аналог #root{z-index:1}
-     из throwaway-демки пакета — там React рендерился в site-wide #root, тут
-     Next.js App Router рендерит children прямо в <body> без обёртки). */
-  z-index: -1;
-  background:
-    radial-gradient(700px 460px at 14% 12%, rgba(127,185,232,.4), transparent 62%),
-    radial-gradient(640px 440px at 86% 24%, rgba(70,189,198,.22), transparent 60%),
-    radial-gradient(760px 560px at 70% 88%, rgba(27,127,212,.28), transparent 65%),
-    radial-gradient(520px 400px at 8% 82%, rgba(185,199,242,.35), transparent 60%);
-}
-[data-theme="dark"] body::before,
-[data-theme="mono"] body::before {
-  background:
-    radial-gradient(700px 480px at 82% 12%, rgba(43,141,224,.16), transparent 60%),
-    radial-gradient(820px 620px at 12% 88%, rgba(146,66,133,.12), transparent 65%);
 }
 
 /* Стеклянная поверхность (задача 2999, tokens/effects.css) — карточкам/панелям, которые

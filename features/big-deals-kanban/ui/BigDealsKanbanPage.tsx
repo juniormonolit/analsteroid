@@ -243,7 +243,7 @@ export function BigDealsKanbanPage() {
     f.setGroupSel(f.groupSel.includes(s) ? f.groupSel.filter(x => x !== s) : [...f.groupSel, s]);
   };
   const todayCount = useMemo(() => new Set((data?.today ?? []).filter(s => !s.custom).flatMap(s => s.cards.map(c => c.id))).size, [data]);
-  const tabCls = (on: boolean) => `inline-flex min-h-10 items-center gap-1 rounded-md px-3 text-sm ${on ? 'bg-[var(--color-accent)] text-white' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`;
+  const tabCls = (on: boolean) => `inline-flex min-h-10 items-center gap-1 rounded-md px-3 text-sm ${on ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`;
 
   return (
     <div className="flex h-full min-w-0 flex-col overflow-y-auto overflow-x-hidden sm:overflow-hidden">
@@ -289,11 +289,11 @@ export function BigDealsKanbanPage() {
             <span className="flex min-w-0 max-w-full items-stretch">
               <SearchSelect ariaLabel="Менеджер" value={f.manager} onChange={f.setManager} allLabel="Все менеджеры" searchable
                 searchPlaceholder="Поиск менеджера"
-                className={f.manager ? 'min-w-0 max-w-full rounded-r-none border-[var(--color-accent)] bg-[var(--color-accent)] font-semibold text-white hover:bg-[var(--color-accent)] hover:opacity-90 [&_svg]:text-white' : 'min-w-0 max-w-full'}
+                className={f.manager ? 'min-w-0 max-w-full rounded-r-none border-[var(--color-accent)] bg-[var(--color-accent)] font-semibold text-[var(--color-text-inverse)] hover:bg-[var(--color-accent)] hover:opacity-90 [&_svg]:text-[var(--color-text-inverse)]' : 'min-w-0 max-w-full'}
                 options={(data?.managers ?? []).map(m => ({ value: m.id, label: m.name }))} />
               {f.manager && (
                 <button type="button" onClick={() => f.setManager('')} aria-label="Сбросить фильтр по менеджеру" title="Все менеджеры"
-                  className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-r-lg border border-l-0 border-[var(--color-accent)] bg-[var(--color-accent)] text-white hover:opacity-90">
+                  className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-r-lg border border-l-0 border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)] hover:opacity-90">
                   <X size={16} />
                 </button>
               )}
@@ -315,7 +315,7 @@ export function BigDealsKanbanPage() {
             // «Новое» (владелец 25.11): только карточки, где что-то случилось с вашего прошлого открытия; ?fresh=1.
             <button type="button" onClick={() => f.setFresh(!f.fresh)} aria-pressed={f.fresh}
               className={f.fresh ? BTN_ACTIVE : BTN_IDLE} title={f.fresh ? 'Показать все задачи' : 'Только карточки, где есть новое с вашего прошлого открытия: сообщение, ответ логиста, контроль, стадия сделки'}>
-              <span aria-hidden className={`h-2 w-2 rounded-full ${f.fresh ? 'bg-white' : 'bg-[var(--color-accent)]'}`} /> Новое{freshCount != null && <span className="tabular-nums opacity-80">{freshCount}</span>}
+              <span aria-hidden className={`h-2 w-2 rounded-full ${f.fresh ? 'bg-[var(--color-text-inverse)]' : 'bg-[var(--color-accent)]'}`} /> Новое{freshCount != null && <span className="tabular-nums opacity-80">{freshCount}</span>}
             </button>
           )}
           {activeView !== 'analytics' && (
@@ -341,7 +341,7 @@ export function BigDealsKanbanPage() {
           // Проектов шесть — переносом строки, без горизонтальной ленты (CLAUDE.md, правило 12, вариант flex-wrap).
           <div className="flex min-w-0 flex-wrap items-center gap-1.5" role="group" aria-label="Проекты">
             <button type="button" onClick={() => f.setGroupSel([])} aria-pressed={f.groupSel.length === 0}
-              className={`inline-flex min-h-11 items-center rounded-full border px-3 text-sm ${f.groupSel.length === 0 ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-white' : 'border-[var(--color-border)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
+              className={`inline-flex min-h-11 items-center rounded-full border px-3 text-sm ${f.groupSel.length === 0 ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'border-[var(--color-border)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
               Все проекты
             </button>
             {groupOptions.map(g => {
@@ -383,7 +383,7 @@ export function BigDealsKanbanPage() {
           className="fixed bottom-4 left-1/2 z-40 flex w-max max-w-[calc(100vw-32px)] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-sm shadow-lg">
           <span className="font-medium tabular-nums text-[var(--color-text)]">Выбрано {selected.size}</span>
           <button type="button" disabled={!selected.size} onClick={() => setMass({ taskIds: [...selected.keys()] })}
-            className="min-h-11 rounded-lg bg-[var(--color-negative)] px-4 text-white disabled:opacity-50">Закрыть</button>
+            className="min-h-11 rounded-lg bg-[var(--color-negative)] px-4 text-[var(--color-text-inverse)] disabled:opacity-50">Закрыть</button>
           {selected.size > 0 && (
             <button type="button" onClick={() => setSelected(new Map())} className="min-h-11 rounded-lg px-3 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">Снять</button>
           )}
@@ -418,7 +418,7 @@ export function BigDealsKanbanPage() {
       )}
 
       {toast && (
-        <div role="alert" className="fixed bottom-4 left-1/2 z-50 w-max max-w-[calc(100vw-32px)] -translate-x-1/2 rounded-lg bg-[var(--color-negative)] px-4 py-3 text-sm text-white shadow-lg">
+        <div role="alert" className="fixed bottom-4 left-1/2 z-50 w-max max-w-[calc(100vw-32px)] -translate-x-1/2 rounded-lg bg-[var(--color-negative)] px-4 py-3 text-sm text-[var(--color-text-inverse)] shadow-lg">
           {toast}
         </div>
       )}

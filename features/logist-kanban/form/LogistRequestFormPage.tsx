@@ -33,7 +33,7 @@ export function LogistRequestFormPage({ requestId }: { requestId: number }) {
           </div>
         )}
         <button type="button" onClick={() => setOpen(true)}
-          className="inline-flex min-h-11 items-center justify-center gap-1.5 self-start rounded-md bg-[var(--color-accent)] px-4 text-sm font-medium text-white hover:opacity-90">
+          className="inline-flex min-h-11 items-center justify-center gap-1.5 self-start rounded-md bg-[var(--color-accent)] px-4 text-sm font-medium text-[var(--color-text-inverse)] hover:opacity-90">
           <Send size={15} aria-hidden /> {r?.status === 'draft' ? 'Заполнить и отправить' : 'Открыть форму'}
         </button>
       </div>

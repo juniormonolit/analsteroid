@@ -69,7 +69,7 @@ export function QuestionnaireEditor({ group, title, initial, copySources, onClos
           <div className="flex gap-1 rounded-lg border border-[var(--color-border)] p-0.5" role="tablist" aria-label="Режим">
             {(['edit', 'preview'] as const).map(m => (
               <button key={m} type="button" role="tab" aria-selected={mode === m} onClick={() => setMode(m)}
-                className={`min-h-10 rounded-md px-3 text-sm ${mode === m ? 'bg-[var(--color-accent)] text-white' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
+                className={`min-h-10 rounded-md px-3 text-sm ${mode === m ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
                 {m === 'edit' ? 'Вопросы' : 'Как увидит менеджер'}
               </button>
             ))}
@@ -171,7 +171,7 @@ export function QuestionnaireEditor({ group, title, initial, copySources, onClos
         <div className="sticky bottom-0 -mx-4 flex justify-end gap-2 border-t border-[var(--color-border)] bg-[var(--color-bg-overlay)] px-4 py-2">
           <button type="button" onClick={close} className="min-h-11 rounded-lg px-4 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">Отмена</button>
           <button type="button" disabled={busy || !dirty} onClick={save}
-            className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-white disabled:opacity-50">{busy ? 'Сохраняю…' : 'Сохранить'}</button>
+            className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[var(--color-text-inverse)] disabled:opacity-50">{busy ? 'Сохраняю…' : 'Сохранить'}</button>
         </div>
       </div>
     </Modal>

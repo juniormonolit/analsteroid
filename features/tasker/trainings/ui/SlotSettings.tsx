@@ -162,7 +162,7 @@ function SlotEditor({ data }: { data: TrainingSlotsResponse }) {
       <div className="sticky bottom-0 flex flex-wrap items-center justify-end gap-3 bg-[var(--color-bg)] py-2">
         {msg && <span className={`text-[13px] ${msg.ok ? 'text-[var(--color-positive)]' : 'text-[var(--color-negative)]'}`}>{msg.text}</span>}
         <button type="button" onClick={() => mut.mutate()} disabled={mut.isPending}
-          className="min-h-11 rounded-lg bg-[var(--color-accent)] px-5 text-sm font-medium text-white disabled:opacity-50">
+          className="min-h-11 rounded-lg bg-[var(--color-accent)] px-5 text-sm font-medium text-[var(--color-text-inverse)] disabled:opacity-50">
           {mut.isPending ? 'Сохраняю…' : 'Сохранить сетку'}
         </button>
       </div>
@@ -198,7 +198,7 @@ function SlotEditor({ data }: { data: TrainingSlotsResponse }) {
                 <button type="button" onClick={() => applyToRow(editing)} className="min-h-11 rounded-lg border border-[var(--color-border)] px-3 hover:bg-[var(--color-bg-hover)]">
                   Так же во все дни в {editing.startTime}
                 </button>
-                <button type="button" onClick={() => setEditKey(null)} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 font-medium text-white">Готово</button>
+                <button type="button" onClick={() => setEditKey(null)} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 font-medium text-[var(--color-text-inverse)]">Готово</button>
               </div>
             </div>
             <p className="text-[12px] text-[var(--color-text-muted)]">Изменения применятся после «Сохранить сетку».</p>

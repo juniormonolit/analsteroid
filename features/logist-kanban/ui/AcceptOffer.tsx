@@ -81,7 +81,7 @@ export function AcceptOfferDialog({ d, offer: o, busy, onCancel, onConfirm }: {
         <div className="flex flex-wrap justify-end gap-2">
           <button type="button" onClick={onCancel} className="min-h-11 rounded-lg px-3 text-sm hover:bg-[var(--color-bg-hover)]">Отмена</button>
           <button type="button" disabled={busy || (!!d.deal && pv.isLoading)} onClick={() => onConfirm(willWrite ? p!.hash : null)}
-            className="min-h-11 rounded-lg bg-[var(--color-positive)] px-4 text-sm font-medium text-white disabled:opacity-50">
+            className="min-h-11 rounded-lg bg-[var(--color-positive)] px-4 text-sm font-medium text-[var(--color-text-inverse)] disabled:opacity-50">
             {willWrite ? 'Принять и переписать товары' : 'Принять'}
           </button>
         </div>

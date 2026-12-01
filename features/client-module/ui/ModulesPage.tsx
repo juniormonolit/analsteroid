@@ -61,7 +61,7 @@ export function ModulesPage() {
                 placeholder={kind === 'company' ? 'ID компании в Битриксе' : 'ID контакта в Битриксе'}
                 className="h-11 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] pl-8 pr-3 text-base outline-none focus:border-[var(--color-accent)] sm:text-sm" />
             </div>
-            <button type="submit" disabled={!clean} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-white disabled:opacity-40">
+            <button type="submit" disabled={!clean} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-[var(--color-text-inverse)] disabled:opacity-40">
               Открыть
             </button>
           </form>

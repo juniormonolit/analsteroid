@@ -21,7 +21,7 @@ const QK = ['repeat-kanban-settings'] as const;
 const fieldCls = 'w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-base text-[var(--color-text)] sm:text-sm';
 const BTN = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border px-3 text-sm transition-colors disabled:opacity-50';
 const BTN_IDLE = `${BTN} border-[var(--color-border)] bg-[var(--color-bg-surface)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]`;
-const BTN_PRIMARY = `${BTN} border-[var(--color-accent)] bg-[var(--color-accent)] text-white hover:opacity-90`;
+const BTN_PRIMARY = `${BTN} border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)] hover:opacity-90`;
 const BTN_DANGER = `${BTN} border-[var(--color-border)] bg-[var(--color-bg-surface)] text-[var(--color-negative)] hover:bg-[var(--color-bg-hover)]`;
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
@@ -77,7 +77,7 @@ function SettingsPanel({ state }: { state: SettingsState }) {
       <div className="flex flex-wrap gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-1" role="tablist">
         {TABS.map(t => (
           <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)}
-            className={`inline-flex min-h-11 flex-1 items-center justify-center rounded-md px-3 text-sm ${tab === t.key ? 'bg-[var(--color-accent)] text-white' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
+            className={`inline-flex min-h-11 flex-1 items-center justify-center rounded-md px-3 text-sm ${tab === t.key ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
             {t.label}
           </button>
         ))}
@@ -228,7 +228,7 @@ function TemplatesTab({ templates }: { templates: MessageTemplate[] }) {
             className={`flex min-h-11 min-w-0 items-center gap-2 rounded-lg border px-3 py-2 text-left ${draft.id === t.id ? 'border-[var(--color-accent)] bg-[var(--color-bg-hover)]' : 'border-[var(--color-border)] bg-[var(--color-bg-surface)] hover:bg-[var(--color-bg-hover)]'}`}>
             <span className="min-w-0 flex-1 truncate">{t.name}</span>
             {t.isDefault && (
-              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--color-accent)] px-2 py-0.5 text-xs text-white">
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--color-accent)] px-2 py-0.5 text-xs text-[var(--color-text-inverse)]">
                 <Star size={11} /> по умолчанию
               </span>
             )}

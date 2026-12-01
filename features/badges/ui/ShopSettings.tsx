@@ -438,7 +438,7 @@ function ItemEditor({ item, currencyName, mltRate, onClose, onSaved }: {
           <button type="button" onClick={onClose}
             className="rounded-lg border border-[var(--color-border)] px-3 py-1.5 hover:bg-[var(--color-bg-hover)]">Отмена</button>
           <button type="button" disabled={save.isPending || !name.trim()} onClick={() => { setError(null); save.mutate(); }}
-            className="rounded-lg bg-[var(--color-accent)] px-4 py-1.5 font-semibold text-white disabled:opacity-50">
+            className="rounded-lg bg-[var(--color-accent)] px-4 py-1.5 font-semibold text-[var(--color-text-inverse)] disabled:opacity-50">
             {save.isPending ? 'Сохранение…' : 'Сохранить'}
           </button>
         </div>
@@ -654,7 +654,7 @@ export function ShopSettingsBlock({ currencyName }: { currencyName: string }) {
             onCommit={v => saveTransfer.mutate({ dailyLimit: v })} w="w-16" />
         </label>
         <button type="button" onClick={() => editModal.open('new')}
-          className="rounded-lg bg-[var(--color-accent)] px-3 py-1 text-xs font-semibold text-white">
+          className="rounded-lg bg-[var(--color-accent)] px-3 py-1 text-xs font-semibold text-[var(--color-text-inverse)]">
           + Добавить товар / буст
         </button>
         <span className="ml-auto inline-flex items-center gap-2">
@@ -775,7 +775,7 @@ export function ShopSettingsBlock({ currencyName }: { currencyName: string }) {
         {releaseAmountError && <div className="mt-1.5 text-xs text-[var(--color-negative,#e03131)]">{releaseAmountError}</div>}
         <div className="mt-3 flex justify-end gap-2">
           <button type="button" onClick={() => setReleaseStep(null)} className="rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-xs hover:bg-[var(--color-bg-hover)]">Отмена</button>
-          <button type="button" onClick={submitReleaseAmount} className="rounded-lg bg-[var(--color-negative,#e03131)] px-4 py-1.5 text-xs font-semibold text-white">Далее</button>
+          <button type="button" onClick={submitReleaseAmount} className="rounded-lg bg-[var(--color-negative,#e03131)] px-4 py-1.5 text-xs font-semibold text-[var(--color-text-inverse)]">Далее</button>
         </div>
       </Modal>
 
@@ -798,7 +798,7 @@ export function ShopSettingsBlock({ currencyName }: { currencyName: string }) {
         <div className="mt-3 flex justify-end gap-2">
           <button type="button" onClick={() => setReleaseStep(null)} className="rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-xs hover:bg-[var(--color-bg-hover)]">Отмена</button>
           <button type="button" disabled={releaseStart.isPending} onClick={submitReleaseConfirm}
-            className="rounded-lg bg-[var(--color-negative,#e03131)] px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
+            className="rounded-lg bg-[var(--color-negative,#e03131)] px-4 py-1.5 text-xs font-semibold text-[var(--color-text-inverse)] disabled:opacity-50">
             {releaseStart.isPending ? 'Подождите…' : 'Подтвердить'}
           </button>
         </div>

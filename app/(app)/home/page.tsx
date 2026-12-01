@@ -1,9 +1,10 @@
 import { redirect } from 'next/navigation';
-import { Sparkles } from 'lucide-react';
+import { Sparkles, Snowflake } from 'lucide-react';
 import { getSession } from '@/lib/auth/session';
 import { hasPerm } from '@/lib/auth/perms';
 import { firstNameOf, greetingForNow } from '@/lib/home/greeting';
 import { HomeReportColumns } from '@/features/home/ui/HomeReportColumns';
+import { NewYearCountdown } from '@/features/winter/WinterDecor';
 
 // Главная (утверждённый макет analsteroid-home-mock.html): целевая страница
 // после логина и корня «/» (см. lib/auth/perms.ts firstAllowedPath). Сессия
@@ -35,7 +36,13 @@ export default async function HomePage() {
             <div className="relative inline-flex">
               <Sparkles
                 size={30}
-                className="absolute right-full top-1/2 -translate-y-1/2 mr-3 text-[var(--color-accent)] shrink-0"
+                className="winter-hide absolute right-full top-1/2 -translate-y-1/2 mr-3 text-[var(--color-accent)] shrink-0"
+                aria-hidden="true"
+              />
+              {/* Зимой искру сменяет снежинка (features/winter, п.1) */}
+              <Snowflake
+                size={30}
+                className="winter-only absolute right-full top-1/2 -translate-y-1/2 mr-3 text-[var(--color-accent)] shrink-0"
                 aria-hidden="true"
               />
               <h1 className="text-[28px] sm:text-[32px] lg:text-[38px] font-semibold tracking-tight text-[var(--color-text)] text-center">
@@ -46,6 +53,9 @@ export default async function HomePage() {
           <p className="text-base sm:text-lg text-[var(--color-text-muted)] mb-10 sm:mb-14 text-center">
             Какой отчёт будем смотреть сегодня?
           </p>
+          {/* Зимой — счётчик до Нового года (п.5). Остаток плана декабря сюда пока не
+              подведён (нужен источник плана на Главной) — показываются только дни. */}
+          <div className="w-full max-w-[560px] mb-8 empty:hidden"><NewYearCountdown /></div>
           <HomeReportColumns canSales={canSales} userLogin={session.login} />
         </div>
       </div>

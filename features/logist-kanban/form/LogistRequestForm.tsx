@@ -307,7 +307,7 @@ function Editor(p: {
           {busy === 'save' ? 'Сохраняю…' : 'Сохранить черновик'}
         </button>
         <button type="submit" disabled={!!busy || problems.length > 0}
-          className={`${btn} bg-[var(--color-accent)] text-white hover:opacity-90`}>
+          className={`${btn} bg-[var(--color-accent)] text-[var(--color-text-inverse)] hover:opacity-90`}>
           <Send size={15} aria-hidden />{busy === 'send' ? 'Отправляю…' : 'Отправить логистам'}
         </button>
       </div>
@@ -461,7 +461,7 @@ function Supplement({ request: r, onDone, close }: { request: RequestDetails; on
       <div className="sticky bottom-0 -mx-4 -mb-4 flex flex-col-reverse gap-2 border-t border-[var(--color-border)] bg-[var(--color-bg-overlay)] px-4 py-3 sm:flex-row sm:justify-end">
         <button type="button" onClick={close} className={`${btn} border border-[var(--color-border)] hover:bg-[var(--color-bg-hover)]`}>Закрыть</button>
         <button type="button" onClick={() => void submit()} disabled={busy || (!(canAdd && fresh.length) && !note.trim())}
-          className={`${btn} bg-[var(--color-accent)] text-white hover:opacity-90`}>
+          className={`${btn} bg-[var(--color-accent)] text-[var(--color-text-inverse)] hover:opacity-90`}>
           <Send size={15} aria-hidden />{busy ? 'Отправляю…' : 'Дополнить запрос'}
         </button>
       </div>

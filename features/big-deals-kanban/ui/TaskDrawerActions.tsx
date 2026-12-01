@@ -25,7 +25,7 @@ type PendingClose = null | { type: 'move'; column: BigColumnKey } | { type: 'com
 // Кнопки действий заметнее (собрание 26.11: «кнопочки выделить» — серые рамки терялись на фоне описания):
 // второстепенные — акцентная рамка и мягкая заливка, первичное — сплошная заливка с тенью.
 const btn = 'inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--color-accent)] bg-[var(--color-accent-soft)] px-3.5 text-[13px] font-medium text-[var(--color-accent)] hover:brightness-95 disabled:opacity-50';
-const primary = 'inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--color-accent)] px-4 text-[13px] font-semibold text-white shadow-sm hover:brightness-110 disabled:opacity-50';
+const primary = 'inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--color-accent)] px-4 text-[13px] font-semibold text-[var(--color-text-inverse)] shadow-sm hover:brightness-110 disabled:opacity-50';
 type Draft = { mode: Mode; manager: string; tz: string; comment: string; deadline: string };
 const EMPTY_DRAFT: Draft = { mode: null, manager: '', tz: '', comment: '', deadline: '' };
 /** Пусто — нечего хранить: ни текста, ни срока. Открытая форма без текста и выбранный менеджер — не черновик. */

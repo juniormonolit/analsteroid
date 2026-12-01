@@ -45,7 +45,7 @@ export function EffectivenessView({ canPickManager, initialManager }: { canPickM
         <div className="inline-flex rounded-lg border border-[var(--color-border)] p-0.5" role="group" aria-label="Период">
           {PERIODS.map(d => (
             <button key={d} type="button" aria-pressed={days === d} onClick={() => setDays(d)}
-              className={`min-h-10 rounded-md px-3 text-sm tabular-nums ${days === d ? 'bg-[var(--color-accent)] text-white' : 'hover:bg-[var(--color-bg-hover)]'}`}>
+              className={`min-h-10 rounded-md px-3 text-sm tabular-nums ${days === d ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'hover:bg-[var(--color-bg-hover)]'}`}>
               {d} дн.
             </button>
           ))}

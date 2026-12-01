@@ -20,5 +20,5 @@ export const fmtScore = (x: number | null | undefined) => (x == null ? '—' : `
 export const pctOf = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : '—');
 
 export const BTN = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 text-sm font-medium hover:bg-[var(--color-bg-hover)] disabled:opacity-50';
-export const BTN_PRIMARY = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-white hover:bg-[var(--color-accent-hover)] disabled:opacity-50';
+export const BTN_PRIMARY = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-[var(--color-text-inverse)] hover:bg-[var(--color-accent-hover)] disabled:opacity-50';
 export const INPUT = 'min-h-11 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 text-base sm:text-sm';

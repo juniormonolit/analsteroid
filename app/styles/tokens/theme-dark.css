@@ -1,41 +1,141 @@
-/* Тёмная тема — по утверждённому макету из кодовой базы (globals.css [data-theme="dark"],
-   owners-inbox/analsteroid-dark-theme-mock.html). Включение: <html data-theme="dark">.
-   Поверхности и приглушённые пастельные статусы — 1:1 из макета; акценты — TDM-синий
-   редизайна, осветлённый для тёмного фона (вместо #3b82f6 старого UI). */
-/* Селектор без :root — тема работает и на <html data-theme>, и на любом контейнере (панели-примеры) */
-[data-theme="dark"]{
-/* Серые: перевёрнутая шкала под тёмные поверхности макета */
---gray-50:#1d2129;--gray-100:#262b38;--gray-200:#2c313c;--gray-300:#3a4152;--gray-400:#6b7480;--gray-500:#9aa1ad;--gray-600:#b6bcc6;--gray-700:#ccd1d9;--gray-800:#dde0e6;--gray-900:#e6e8ec;
-/* Синие светлые ступени → тёмные тинты (selected/hover-подложки) */
---blue-50:#1c2c46;--blue-100:#274067;--blue-200:#2f4f80;
-/* Семантические алиасы */
---surface-app:#0E1A2C;--surface-card:rgba(21,34,56,.6);--surface-sunken:rgba(255,255,255,.05);--surface-selected:rgba(74,156,222,.16);--bg-app:linear-gradient(160deg,#0F2136 0%,#0C1B30 38%,#0A2E56 72%,#003563 100%);
---border-default:rgba(255,255,255,.09);--border-strong:rgba(255,255,255,.18);--border-focus:#4A9CDE;
-/* text-secondary — задача 3029: было #9aa1ad, реальный рендер (glass-блюр карточек/чипов
-   подмешивает окружающие светлые пиксели) давал контраст ниже расчётного, вплоть до
-   2.47:1 на id-чипе «Метрик» (порог 4.5:1). Осветлено с запасом под непредсказуемость
-   blur-компоузинга, а не впритык к минимуму. */
---text-primary:#e6e8ec;--text-secondary:#B0B6C0;--text-tertiary:#8791A0;--text-on-brand:#eaf1ff;--text-link:#6cb2e8;--text-brand:#7FB9E8;
---brand:#7FB9E8;--interactive:#4A9CDE;--interactive-hover:#6cb2e8;--interactive-active:#7FB9E8;
-/* Статусы — приглушённый пастель на тёмной базе (как в макете: «та же доля подмеса
-   на тёмной базе давала бы слишком яркий результат») */
---success:#7fd9a8;--success-bg:#1d3227;--success-text:#7fd9a8;
---danger:#f0a3ab;--danger-bg:#3a2024;--danger-text:#f0a3ab;--danger-fill:#C62F38;
---warning:#eece8a;--warning-bg:#3a331d;--warning-text:#eece8a;
---info:#8ab8f8;--info-bg:#1c2c46;--info-text:#8ab8f8;
-/* Тени глубже, фокус-кольцо полупрозрачным синим */
---shadow-card:0 1px 2px rgba(0,0,0,.45);/* переопределено ниже liquid-glass блоком */
---shadow-hover:0 4px 12px rgba(0,0,0,.5);
---shadow-modal:0 12px 32px rgba(0,0,0,.6);
---shadow-toast:0 6px 20px rgba(0,0,0,.55);
---focus-ring:0 0 0 3px rgba(74,156,222,.35);
---shadow-card:inset 0 1px 0 rgba(255,255,255,.08),0 8px 24px rgba(0,0,0,.4);
---shadow-hover:inset 0 1px 0 rgba(255,255,255,.1),0 16px 40px rgba(0,0,0,.5);
---shadow-modal:inset 0 1px 0 rgba(255,255,255,.08),0 24px 64px rgba(0,0,0,.6);
---shadow-toast:inset 0 1px 0 rgba(255,255,255,.08),0 12px 32px rgba(0,0,0,.5);
---glass-border:rgba(255,255,255,.14);--glass-side:rgba(13,24,42,.55);
---text-on-app:#e6e8ec;--text-on-app-secondary:rgba(230,232,236,.7);
-/* Задача #2999-регресс (Виктор, 04.08) — см. комментарий в theme-light.css:
-   отдельный плотный токен под всплывающие поверхности, не трогает --surface-card. */
---surface-overlay:rgba(21,34,56,.94);
+/* «ТЁМНАЯ ТЕМА» (id: dark) — тёмная пара «Светлой» (theme-light.css), тот же визуальный
+   язык monolit.shop: шрифт, радиусы, тени-шкала, маскот и логотип — общие и живут в
+   theme-light.css. Здесь ТОЛЬКО цвета (решение владельца 01.12).
+
+   Эталон палитры — блок :root[data-theme="dark"] макета
+   docs/design/monolitika-redesign-monolitshop-20261006/00-stil.html (им же уже
+   красятся ТВ-экраны, features/tv/ui/tvSkin.ts). Справа — имя токена макета (c-).
+   Где значение отличается от макета — объяснено рядом: подбиралось под контраст
+   WCAG AA (4,5:1 текст) на всех трёх подложках приложения — фон страницы #141B24,
+   карточка #1F2937, шапка таблицы и ховер #273343. Замеры — в WORKLOG 01.12.
+
+   ГЛАВНОЕ ОТЛИЧИЕ ОТ СВЕТЛОЙ: текст на цветной заливке (кнопка-акцент, зелёная/красная
+   плашка) — ТЁМНЫЙ (--color-text-inverse), как в макете (c-on-primary). Белый на
+   светло-синем #4C9BE0 даёт 2,97:1, а синий, на котором белый читается, становится
+   нечитаемым как ссылка на тёмной карточке — одним токеном оба случая не закрыть.
+   Поэтому в разметке на заливках токенов пишется text-[var(--color-text-inverse)], а не
+   text-white (в светлой теме это тот же белый).
+
+   Сезонный слой (зима и т.п.) этот файл не правит: он читает токены отсюда. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* ── Поверхности и текст ─────────────────────────────────────────────── */
+  --color-bg: #141B24;                 /* c-bg */
+  --color-bg-surface: #1F2937;         /* c-surface */
+  --color-bg-hover: #273343;           /* c-muted-bg */
+  --color-border: #2E3A4A;             /* c-border */
+  --color-border-strong: #3D4A5C;      /* c-border-strong */
+  --color-border-focus: #5AA6E8;
+  --color-text: #E7ECEF;               /* c-text — 12,3:1 на карточке */
+  --color-text-muted: #A3ABB8;         /* c-text-muted — 6,3:1 на карточке, 5,5:1 на шапке */
+  --color-text-secondary: var(--color-text-muted);
+  --color-text-inverse: #0B1420;       /* c-on-primary: текст на цветной заливке */
+  --color-num: #E7ECEF;
+  /* Подмес для подсветки процентов/heatmap (ReportTable.tsx, DealCard.tsx и др.):
+     основа — карточка, доля цвета меньше, чем в светлой (иначе «кислотно»). */
+  --color-mix-base: #1F2937;
+  --color-highlight-pct: 32%;
+
+  /* ── Акцент: синий бренда, осветлённый под тёмный фон ───────────────── */
+  /* Макет: #4C9BE0. Чуть светлее, чтобы ссылка/активный текст держали 4,5:1 и на
+     шапке таблицы #273343 (у #4C9BE0 там 4,3:1). */
+  --color-accent: #5AA6E8;             /* ≈ c-primary */
+  --color-accent-hover: #79B4E8;       /* c-primary-hover */
+  --color-accent-soft: #16314A;        /* c-primary-soft */
+
+  /* ── Статусы (текстом и заливкой с тёмным текстом поверх) ──────────── */
+  --color-positive: #4CD068;           /* c-success-text — 7,4:1 */
+  --color-negative: #FF6B6B;           /* c-error #FF5A5A, чуть светлее: 4,5:1 и на #273343 */
+  --color-negative-soft: #3A1E22;      /* c-error-bg */
+  --color-warning: #E0B45A;            /* c-accent-hover — 7,6:1 */
+  --color-error: #FF6B6B;
+
+  /* ── Сайдбар ─────────────────────────────────────────────────────────── */
+  --color-sidebar-bg: #1F2937;         /* c-surface */
+  --color-sidebar-guide: #2E3A4A;
+
+  /* ── Таблицы ─────────────────────────────────────────────────────────── */
+  --color-table-header: #273343;       /* c-th */
+  --color-totals-bg: #273343;          /* непрозрачный — строка итогов sticky */
+  --color-table-row-hover: #16314A;    /* c-primary-soft */
+  --color-table-stripe: #1A2330;       /* между c-bg и c-surface: зебра без шума */
+  --color-table-row-border: #2E3A4A;
+  --color-report-zebra: #1A2330;
+
+  /* ── Прочие прикладные ───────────────────────────────────────────────── */
+  --color-top1-border: #F2CC7F;        /* c-accent: золото лидера */
+  --color-top1-glow: #F2CC7F33;
+  --color-top1-bg: #3A3222;            /* c-accent-soft */
+  --color-top1-text: #F2CC7F;
+  --color-swatch-border: rgba(255, 255, 255, .22);
+  /* Тултип — светлый бабл на тёмном (как c-ink макета): тёмный на тёмном не виден */
+  --color-tooltip-bg: #E7ECEF;
+  --color-tooltip-text: #141B24;
+  --color-brand-ink: #E7ECEF;          /* c-ink */
+  --color-brand-tile: #2B3747;         /* .emb>rect макета */
+
+  /* ── Тени: на тёмном фоне глубже ─────────────────────────────────────── */
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, .45);
+  --shadow-hover: 0 4px 12px rgba(0, 0, 0, .5);
+  --shadow-modal: 0 8px 24px rgba(0, 0, 0, .6);
+  --shadow-toast: 0 4px 12px rgba(0, 0, 0, .5);
+  --focus-ring: 0 0 0 2px #5AA6E8;
+
+  /* ── Токены дизайн-системы, которые компоненты читают напрямую ─────────
+     (--surface-*, --text-*, --border-*, --interactive берут значения из
+     color-токенов выше через var() в theme-light.css — их не повторяем) */
+  --text-tertiary: #8A93A1;            /* c-text-light — 4,7:1 на карточке */
+  --brand: #5AA6E8;
+  --interactive-active: #79B4E8;
+  --glass-border: var(--color-border);
+
+  /* Серая и синяя шкалы — перевёрнуты: «50» самая близкая к фону. Их читают
+     напрямую несколько компонентов (var(--gray-50), var(--blue-50) и т.п.). */
+  --gray-50: #1A2330;  --gray-100: #273343; --gray-200: #2E3A4A; --gray-300: #3D4A5C;
+  --gray-400: #6B7584; --gray-500: #8A93A1; --gray-600: #A3ABB8; --gray-700: #C9D1DB;
+  --gray-800: #DCE2E7; --gray-900: #E7ECEF;
+  --blue-50: #16314A;  --blue-100: #1B3A57; --blue-200: #2F5E8A; --blue-300: #3F79B0;
+  --blue-400: #4C9BE0; --blue-500: #5AA6E8; --blue-600: #79B4E8; --blue-700: #9CCBF2;
+  --blue-800: #C2DEF6; --blue-900: #E0EEFA;
+
+  --success: #2FBF4F;       --success-bg: #173322;  --success-text: #4CD068;
+  --danger: #FF5A5A;        --danger-bg: #3A1E22;   --danger-text: #FF6B6B;  --danger-fill: #E5484D;
+  --warning: #E0B45A;       --warning-bg: #3A3222;  --warning-text: #E0B45A;
+  --info: #5A9BFF;          --info-bg: #1B2C47;     --info-text: #7DB0FF;
+
+  /* Стадии сделок и тиры — те же оттенки, но светлее (на тёмном фоне исходные
+     #3b82f6/#ef4444/#22c55e тусклые) */
+  --entity-sales: #5A9BFF; --entity-refusals: #FF6B6B; --entity-shipments: #4CD068;
+  --quest-white: #A3ABB8; --quest-green: #4CD068; --quest-blue: #5AA6E8; --quest-epic: #C77DDB; --quest-legendary: #FF8A3D;
+
+  /* Серии графиков макета (ch-*): синий факт, светло-серый план, серое сравнение */
+  --chart-1: #4C9BE0;  --chart-2: #C9D1DB;  --chart-3: #8A93A1;
+  --chart-4: #9CCBF2;  --chart-5: #2F5E8A;  --chart-6: #3D4A5C;
 }
+
+/* Робот на логотипе — тёмный «каменный» PNG; на тёмной плашке сайдбара его силуэт
+   растворяется. Тонкая светлая кромка — тот же приём, что у SVG-маскота
+   (components/mascot/monolitik.css, --mlk-rim). */
+:root[data-theme="dark"] .brand-robot { filter: drop-shadow(0 0 1px rgba(231, 236, 239, .45)); }
+
+/* ── Адаптер «Основной палитры» (Google Sheets) для тёмного фона ───────────────
+   Канбаны (повторные, логистика) местами красят текст и плашки прямыми hex-классами
+   палитры владельца: тёмно-красный #990000, тёмно-зелёный #38761d, коричневый
+   #b45f06/#7f6000 и пастельные подложки к ним. На светлой теме это эталон (не трогаем),
+   на тёмной тёмный текст сливается с карточкой (#990000 на #1F2937 — 1,6:1).
+   Здесь — только тёмная тема: тёмные «текстовые» оттенки → статусные цвета темы,
+   пастельные подложки → их тёмные пары. Насыщенные заливки (#cc0000, #38761d с белым
+   текстом) читаются и так. Плашки с цветом из inline-style (style={{ background }})
+   остаются светлыми «стикерами» — пара фон/текст у них внутри AA и на тёмном фоне.
+   Новый код пусть пишет токены (--color-negative и т.п.), а не hex. */
+:root[data-theme="dark"] :is(.text-\[\#990000\], .text-\[\#660000\]) { color: var(--color-negative); }
+:root[data-theme="dark"] :is(.text-\[\#38761d\], .text-\[\#274e13\]) { color: var(--color-positive); }
+:root[data-theme="dark"] :is(.text-\[\#b45f06\], .text-\[\#783f04\], .text-\[\#7f6000\]) { color: var(--color-warning); }
+:root[data-theme="dark"] .text-\[\#1155cc\] { color: var(--color-accent); }
+:root[data-theme="dark"] .border-\[\#990000\] { border-color: var(--color-negative); }
+:root[data-theme="dark"] .border-\[\#1155cc\] { border-color: var(--color-accent); }
+:root[data-theme="dark"] .bg-\[\#f4cccc\] { background-color: var(--color-negative-soft); }
+:root[data-theme="dark"] .bg-\[\#fff2cc\] { background-color: var(--warning-bg); }
+:root[data-theme="dark"] .bg-\[\#d9ead3\] { background-color: var(--success-bg); }
+:root[data-theme="dark"] .bg-\[\#fce5cd\] { background-color: #3A2A1C; }

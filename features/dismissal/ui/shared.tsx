@@ -103,7 +103,7 @@ export function recipientOptions(users: DismissalUser[] | undefined, sourceBitri
     .map(u => ({ value: String(u.bitrixId), label: u.name, hint: userHint(u) }));
 }
 
-export const btnPrimary = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-white hover:bg-[var(--color-accent-hover)] disabled:opacity-50 disabled:hover:bg-[var(--color-accent)]';
+export const btnPrimary = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-[var(--color-text-inverse)] hover:bg-[var(--color-accent-hover)] disabled:opacity-50 disabled:hover:bg-[var(--color-accent)]';
 export const btnSecondary = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-3 text-sm text-[var(--color-text)] hover:bg-[var(--color-bg-hover)] disabled:opacity-50';
 export const btnDanger = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-[var(--color-negative)]/50 px-3 text-sm text-[var(--color-negative)] hover:bg-[var(--color-negative)]/10 disabled:opacity-50';
 export const card = 'rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-surface)]';

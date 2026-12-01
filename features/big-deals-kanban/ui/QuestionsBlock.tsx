@@ -59,7 +59,7 @@ export function QuestionsBlock({ questions, onInsert, mock = false, rop, deal, t
           return (
             <button key={tp.id} type="button" onClick={() => onInsert(templateText(tp.questions))}
               title={`${isBest ? `Подходит стадии сделки «${deal?.stageName}»\n\n` : ''}${templateText(tp.questions)}`}
-              className={`${chip} border-[var(--color-accent)] ${isBest ? 'bg-[var(--color-accent)] font-semibold text-white' : 'text-[var(--color-accent)] hover:bg-[var(--color-accent-soft)]'}`}>
+              className={`${chip} border-[var(--color-accent)] ${isBest ? 'bg-[var(--color-accent)] font-semibold text-[var(--color-text-inverse)]' : 'text-[var(--color-accent)] hover:bg-[var(--color-accent-soft)]'}`}>
               {isBest && <span className="mr-1 text-[10.5px] font-normal uppercase opacity-80">по стадии</span>}
               {tp.name} <span className="opacity-60 tabular-nums">· {tp.questions.length}</span>
             </button>
@@ -151,7 +151,7 @@ function TemplatesEditor({ initial, mock, onClose }: { initial: BigQuestionTempl
           <button type="button" onClick={onClose} className="inline-flex min-h-11 items-center rounded-md border border-[var(--color-border)] px-3 hover:bg-[var(--color-bg-hover)]">Отмена</button>
           <button type="button" onClick={() => setList(DEFAULT_TEMPLATES.map(t => ({ id: t.id, name: t.name, text: t.questions.join('\n') })))}
             className="inline-flex min-h-11 items-center rounded-md px-3 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">Набор РОПа (лист «Для Джуниора»)</button>
-          <button type="button" disabled={busy} onClick={save} className="inline-flex min-h-11 items-center rounded-md bg-[var(--color-accent)] px-4 font-medium text-white disabled:opacity-50">{busy ? 'Сохраняю…' : 'Сохранить'}</button>
+          <button type="button" disabled={busy} onClick={save} className="inline-flex min-h-11 items-center rounded-md bg-[var(--color-accent)] px-4 font-medium text-[var(--color-text-inverse)] disabled:opacity-50">{busy ? 'Сохраняю…' : 'Сохранить'}</button>
         </div>
       </div>
     </Modal>

@@ -190,7 +190,7 @@ export function MeetingForm({ initial, options, pending, error, onSubmit, onCanc
         <div className="flex min-w-0 flex-wrap gap-1.5" role="group" aria-label="Дни недели">
           {[1, 2, 3, 4, 5, 6, 7].map(d => (
             <button key={d} type="button" aria-pressed={days.includes(d)} onClick={() => toggleDay(d)}
-              className={`min-h-11 min-w-11 rounded-lg border px-2 text-sm ${days.includes(d) ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-white' : 'border-[var(--color-border)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
+              className={`min-h-11 min-w-11 rounded-lg border px-2 text-sm ${days.includes(d) ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'border-[var(--color-border)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
               {DOW_SHORT[d]}
             </button>
           ))}
@@ -271,7 +271,7 @@ export function MeetingForm({ initial, options, pending, error, onSubmit, onCanc
       <div className="flex min-w-0 flex-wrap justify-end gap-2">
         <button type="button" onClick={onCancel} className="min-h-11 rounded-lg border border-[var(--color-border)] px-4 text-sm hover:bg-[var(--color-bg-hover)]">Отмена</button>
         <button type="submit" disabled={pending || problems.length > 0}
-          className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-white hover:bg-[var(--color-accent-hover)] disabled:opacity-50">
+          className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-[var(--color-text-inverse)] hover:bg-[var(--color-accent-hover)] disabled:opacity-50">
           {pending ? 'Сохраняю…' : initial ? 'Сохранить серию' : 'Создать собрание'}
         </button>
       </div>

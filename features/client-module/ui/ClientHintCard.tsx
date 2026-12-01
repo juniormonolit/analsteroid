@@ -67,7 +67,7 @@ export function ClientHintCard({ data, params, onEditClient }: {
         {current !== null && current !== h.type && (
           <span className="ml-auto flex shrink-0 gap-1.5">
             <button type="button" onClick={accept} disabled={saving}
-              className="min-h-9 rounded-lg bg-[var(--color-accent)] px-3 text-[12.5px] font-semibold text-white disabled:opacity-60">
+              className="min-h-9 rounded-lg bg-[var(--color-accent)] px-3 text-[12.5px] font-semibold text-[var(--color-text-inverse)] disabled:opacity-60">
               {saving ? 'Сохраняем…' : 'Сменить'}
             </button>
             <button type="button" onClick={onEditClient} className="min-h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-3 text-[12.5px]">Оставить</button>

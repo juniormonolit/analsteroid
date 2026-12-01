@@ -76,7 +76,7 @@ export function DigestSettingsBlock() {
       <div className="flex min-w-0 flex-wrap gap-2">
         {data?.canEdit && (
           <button type="button" disabled={!dirty || save.isPending} onClick={() => draft && save.mutate(draft)}
-            className={`${btn} bg-[var(--color-accent)] text-white`}>{save.isPending ? 'Сохраняю…' : 'Сохранить'}</button>
+            className={`${btn} bg-[var(--color-accent)] text-[var(--color-text-inverse)]`}>{save.isPending ? 'Сохраняю…' : 'Сохранить'}</button>
         )}
         <button type="button" disabled={digest.isPending} onClick={() => digest.mutate('preview')}
           className={`${btn} border border-[var(--color-border)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]`}>Показать текст</button>

@@ -548,8 +548,8 @@ export function ReportTable({
   }
   function colorizeBar(m: Metric) {
     if (!colorizeMetrics || !m.color) return null;
-    // metric-color-strip — класс-якорь без собственных стилей: тема «Дизайн Куликова»
-    // прячет по нему полоску, там шапка таблицы нейтральная (tokens/theme-kulikov.css).
+    // metric-color-strip — класс-якорь без собственных стилей: обе темы (дизайн Куликова)
+    // прячут по нему полоску, шапка таблицы нейтральная (tokens/theme-light.css).
     return <span className="metric-color-strip absolute top-0 left-0 right-0 h-[3px] pointer-events-none" style={{ backgroundColor: m.color }} />;
   }
 

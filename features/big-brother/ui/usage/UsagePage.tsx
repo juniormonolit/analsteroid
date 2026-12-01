@@ -110,7 +110,7 @@ function ReportsBlock({ data }: { data: UsageDto }) {
       <div className="flex flex-wrap gap-1.5">
         {FILTERS.map((f) => (
           <button key={f.key} type="button" onClick={() => setFilter(f.key)}
-            className={`min-h-11 rounded-md px-3 text-sm sm:min-h-9 ${filter === f.key ? 'bg-[var(--color-accent)] text-white' : 'border border-[var(--color-border)] text-[var(--color-text)]'}`}>
+            className={`min-h-11 rounded-md px-3 text-sm sm:min-h-9 ${filter === f.key ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'border border-[var(--color-border)] text-[var(--color-text)]'}`}>
             {f.label}
           </button>
         ))}

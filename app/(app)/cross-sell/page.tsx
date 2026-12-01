@@ -89,7 +89,7 @@ export default function CrossSellPrioritiesPage() {
         <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Раздел">
           {[{ key: 'priorities', label: 'Ручные приоритеты' }, { key: 'forms', label: 'Анкеты по группам' }].map(t => (
             <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)}
-              className={`min-h-11 rounded-lg px-3 text-sm ${tab === t.key ? 'bg-[var(--color-accent)] text-white' : 'border border-[var(--color-border)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
+              className={`min-h-11 rounded-lg px-3 text-sm ${tab === t.key ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'border border-[var(--color-border)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
               {t.label}
             </button>
           ))}

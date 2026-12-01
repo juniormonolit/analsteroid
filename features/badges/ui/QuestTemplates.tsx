@@ -446,7 +446,7 @@ function TemplateForm({ value, metrics, onChange, onCancel, onSave, saving, erro
         </button>
         <button
           type="button" onClick={onSave} disabled={saving}
-          className="min-h-11 rounded-lg bg-[var(--color-accent)] px-3 text-sm font-medium text-white disabled:opacity-50 sm:min-h-9"
+          className="min-h-11 rounded-lg bg-[var(--color-accent)] px-3 text-sm font-medium text-[var(--color-text-inverse)] disabled:opacity-50 sm:min-h-9"
         >
           {saving ? 'Сохраняю…' : 'Сохранить'}
         </button>

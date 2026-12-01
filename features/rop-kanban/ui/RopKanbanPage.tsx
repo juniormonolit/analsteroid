@@ -103,7 +103,7 @@ export function RopKanbanPage() {
             return (
               <button
                 key={t.key} type="button" role="tab" aria-selected={active} title={t.title} onClick={() => setCycle(t.key)}
-                className={`min-h-11 rounded-lg px-3 text-sm ${active ? 'bg-[var(--color-accent)] text-white' : 'bg-[var(--color-bg-surface)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}
+                className={`min-h-11 rounded-lg px-3 text-sm ${active ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'bg-[var(--color-bg-surface)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}
               >
                 {t.label} <span className={active ? 'opacity-80' : 'text-[var(--color-text-muted)]'}>· {n}</span>
               </button>
@@ -297,7 +297,7 @@ function CycleSettings({ open, onOpenChange }: { open: boolean; onOpenChange: (v
                       return (
                         <td key={c.key} className="px-2 py-1 text-center">
                           <button type="button" role="checkbox" aria-checked={on} aria-label={`${m.name}: ${c.short}`} onClick={() => toggle(m.id, c.key)}
-                            className={`tap-target mx-auto flex h-6 w-6 items-center justify-center rounded ${on ? 'bg-[var(--color-accent)] text-white' : 'bg-[var(--color-bg-surface)] text-transparent'}`}>
+                            className={`tap-target mx-auto flex h-6 w-6 items-center justify-center rounded ${on ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'bg-[var(--color-bg-surface)] text-transparent'}`}>
                             <Check size={14} />
                           </button>
                         </td>

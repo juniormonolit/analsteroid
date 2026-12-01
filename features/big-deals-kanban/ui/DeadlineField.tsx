@@ -43,7 +43,7 @@ const QUICK_TIMES = ['10:00', '12:00', '14:00', '16:00', '17:50'];
 const SLOTS = Array.from({ length: (20 - 8) * 2 + 1 }, (_, i) => hm(8 * 60 + i * 30));
 
 const chip = (on: boolean) => `inline-flex min-h-11 items-center gap-1 rounded-full border px-3 text-[12.5px] sm:min-h-8 ${on
-  ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-white'
+  ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)]'
   : 'border-[var(--color-border)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`;
 
 /** «чт, 20.11 в 16:00» — по Москве. */

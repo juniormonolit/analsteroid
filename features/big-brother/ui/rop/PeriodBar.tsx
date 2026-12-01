@@ -41,7 +41,7 @@ export function PeriodBar({ children }: { children?: ReactNode }) {
           const on = f === '' ? !p.custom : p.from === f && p.to === t;
           return (
             <button key={label} type="button" aria-pressed={on} onClick={() => p.set(f, t)}
-              className={`min-h-11 rounded-md px-3 text-sm ${on ? 'bg-[var(--color-accent)] text-white' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>{label}</button>
+              className={`min-h-11 rounded-md px-3 text-sm ${on ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>{label}</button>
           );
         })}
       </div>

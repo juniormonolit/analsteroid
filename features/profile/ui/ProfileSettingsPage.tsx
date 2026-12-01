@@ -15,6 +15,7 @@ import { MyFeedbackLog } from './MyFeedbackLog';
 import { PinSettingsCard } from './PinSettingsCard';
 import { DirectAccessCard } from './DirectAccessCard';
 import { AppearanceSettings } from './AppearanceSettings';
+import { WinterSettingsCard } from '@/features/winter/WinterSettingsCard';
 
 // Личные настройки (задача 3045, §1: `/profile/settings?tab=personal|notifications`,
 // модалка пароля — `?modal=password`). Раньше это была вся страница `/profile` с
@@ -66,9 +67,8 @@ export function ProfileSettingsPage() {
   // Про/Лайт живёт в ЛК (переехало сюда из «настроек отчёта», см. WORKLOG задачи —
   // там раньше был локальный, непер­систентный «Размер шрифта» на localStorage).
   const { tableScalePct, setTableScale } = useTableScale();
-  // Тёмная тема (макет owners-inbox/analsteroid-dark-theme-mock.html, утверждён
-  // владельцем) — тот же серверный паттерн, что и масштаб таблиц (users.theme,
-  // migration 070). Анти-вспышка при загрузке — инлайн-скрипт в app/layout.tsx.
+  // Тема «Светлая»/«Тёмная» (lib/theme.ts) — тот же серверный паттерн, что и масштаб
+  // таблиц (users.theme). Анти-вспышка при загрузке — инлайн-скрипт в app/layout.tsx.
   const { theme, setTheme, error: themeError } = useTheme();
 
   const { data: me, isLoading: meLoading } = useQuery<Me>({
@@ -209,15 +209,9 @@ export function ProfileSettingsPage() {
                   </div>
                 </div>
 
-                {/* Тема оформления. ЧЕТЫРЕ положения (04.08, решение владельца):
-                    «Классическая» — вид приложения до редизайна, она же по умолчанию
-                    у всех; три стеклянные темы дизайн-системы «Монолитика Glass»
-                    (задача 2999) — светлая, тёмно-синяя и серая, у серой палитра
-                    графиков сворачивается в серую шкалу, но статусы и тиры остаются
-                    цветными. Значения в БД прежние (classic/light/dark/mono), в
-                    интерфейсе — названия владельца, см. THEME_LABEL.
-                    Плитками с переносом, а не сегментированной полосой: четыре
-                    длинных названия в одну строку на 375px не влезают (CLAUDE.md,
+                {/* Тема оформления: «Светлая» и «Тёмная» (01.12, решение владельца) — обе в
+                    дизайне Куликова; значения и перевод старых — lib/theme.ts.
+                    Плитками с переносом, а не сегментированной полосой (CLAUDE.md,
                     правило 12 — flex-wrap вместо горизонтального скролла). */}
                 <div className={cardCls}>
                   <div className="flex items-center gap-2 mb-2">
@@ -250,6 +244,9 @@ export function ProfileSettingsPage() {
                     <p className="mt-2 text-xs text-[var(--color-negative)]">{themeError}</p>
                   )}
                 </div>
+
+                {/* Зимнее оформление: полностью / без анимации / выкл (только в сезон) */}
+                <WinterSettingsCard className={cardCls} />
 
                 {/* Пин-код на денежные операции (задача #2995) */}
                 <PinSettingsCard ssoAccount={/^bx\d+$/.test(me?.user.login ?? '')} />

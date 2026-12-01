@@ -90,7 +90,7 @@ export function BigAnalyticsView({ filters, mock }: { filters: BigFilters; mock:
           {([['responsible', 'По исполнителю'], ['creator', 'По постановщику'], ['assigner', 'Кто назначил']] as const).map(([k, label]) => (
             <button key={k} type="button" aria-pressed={by === k} onClick={() => setBy(k === 'responsible' ? '' : k)}
               title={k === 'creator' ? 'Кто ставит задачи и чем они заканчиваются' : k === 'assigner' ? 'Кто назначил исполнителя (по истории задачи; без переназначения — постановщик)' : 'Кто выполняет задачи и чем они заканчиваются'}
-              className={`min-h-11 rounded-md px-3 text-sm ${by === k ? 'bg-[var(--color-accent)] text-white' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>{label}</button>
+              className={`min-h-11 rounded-md px-3 text-sm ${by === k ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>{label}</button>
           ))}
         </div>
         <label className="flex min-w-0 flex-col gap-1 text-xs text-[var(--color-text-muted)]">Создана с

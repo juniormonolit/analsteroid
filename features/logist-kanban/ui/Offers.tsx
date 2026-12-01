@@ -108,7 +108,7 @@ export function OfferCard({ offer: o, details: d, canAccept, canWithdraw, busy, 
       {(canAccept || canWithdraw) && o.status === 'active' && (
         <div className="flex flex-wrap gap-2">
           {canAccept && (
-            <button type="button" disabled={busy} onClick={() => onAccept(o)} className="min-h-11 rounded-lg bg-[var(--color-positive)] px-4 text-sm font-medium text-white disabled:opacity-50">
+            <button type="button" disabled={busy} onClick={() => onAccept(o)} className="min-h-11 rounded-lg bg-[var(--color-positive)] px-4 text-sm font-medium text-[var(--color-text-inverse)] disabled:opacity-50">
               Принять этот вариант
             </button>
           )}
@@ -258,7 +258,7 @@ export function OfferForm({ details: d, busy, onSubmit, onCancel }: {
       {err && <div role="alert" className="text-sm text-[var(--color-negative)]">{err}</div>}
       <div className="flex flex-wrap justify-end gap-2">
         <button type="button" onClick={onCancel} className="min-h-11 rounded-lg px-3 text-sm hover:bg-[var(--color-bg-hover)]">Отмена</button>
-        <button type="button" disabled={busy} onClick={submit} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-white disabled:opacity-50">
+        <button type="button" disabled={busy} onClick={submit} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-[var(--color-text-inverse)] disabled:opacity-50">
           Отправить вариант менеджеру
         </button>
       </div>

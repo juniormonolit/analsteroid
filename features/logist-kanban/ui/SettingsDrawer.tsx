@@ -148,7 +148,7 @@ function SettingsForm({ initial, onSaved }: { initial: LogistSettings; onSaved: 
         </div>
       </details>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <button type="button" disabled={!dirty || busy} onClick={save} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-white disabled:opacity-50">{busy ? 'Сохраняю…' : 'Сохранить'}</button>
+        <button type="button" disabled={!dirty || busy} onClick={save} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-[var(--color-text-inverse)] disabled:opacity-50">{busy ? 'Сохраняю…' : 'Сохранить'}</button>
         {dirty && <button type="button" onClick={() => setDraft({})} className="min-h-11 rounded-lg px-3 text-sm hover:bg-[var(--color-bg-hover)]">Отменить правки</button>}
         {msg && <span role={msg.bad ? 'alert' : 'status'} className={`text-[12.5px] ${msg.bad ? 'text-[var(--color-negative)]' : 'text-[var(--color-positive)]'}`}>{msg.text}</span>}
       </div>
@@ -202,7 +202,7 @@ function NotifyForm({ notify, queues, onSaved }: { notify: NotifyRecipientsSetti
           Слова в должности (через запятую; пусто — логисты все участники, кроме исключённых)
           <input value={text} onChange={e => setText(e.target.value)} placeholder="логист, снабж" className={INPUT} />
         </label>
-        {dirty && <button type="button" disabled={busy} onClick={save} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-white disabled:opacity-50">{busy ? 'Сохраняю…' : 'Сохранить'}</button>}
+        {dirty && <button type="button" disabled={busy} onClick={save} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-[var(--color-text-inverse)] disabled:opacity-50">{busy ? 'Сохраняю…' : 'Сохранить'}</button>}
       </div>
       {(notify.includeBitrixIds.length > 0 || notify.excludeBitrixIds.length > 0) && (
         <p className="text-[12px] text-[var(--color-text-secondary)]">Вручную: включено {notify.includeBitrixIds.length}, исключено {notify.excludeBitrixIds.length}.</p>
@@ -287,7 +287,7 @@ function QueueRow({ queue: q, defaultSla, notify, onSaved }: { queue: LogistQueu
             </label>
             {slaDirty && (
               <button type="button" disabled={busy} onClick={() => void save({ slaHours: sla.trim() ? numOr(sla, defaultSla) : null })}
-                className="min-h-11 rounded-lg bg-[var(--color-accent)] px-3 text-sm text-white disabled:opacity-50">Сохранить SLA</button>
+                className="min-h-11 rounded-lg bg-[var(--color-accent)] px-3 text-sm text-[var(--color-text-inverse)] disabled:opacity-50">Сохранить SLA</button>
             )}
             <button type="button" disabled={busy} onClick={() => void save({ active: !q.active })}
               className="min-h-11 rounded-lg border border-[var(--color-border)] px-3 text-sm hover:bg-[var(--color-bg-hover)] disabled:opacity-50">

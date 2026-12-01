@@ -68,7 +68,7 @@ export function ProfileMobileNav({ mode, canManageRequests = false, restricted =
             уведомлений пропал бы вместе со старой полосой. Пункт «Уведомления»
             свой счётчик показывает и внутри шторки. */}
         {unread > 0 && !current?.badge && (
-          <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[var(--color-positive)] px-1 text-[10px] font-bold text-white tabular-nums">
+          <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[var(--color-positive)] px-1 text-[10px] font-bold text-[var(--color-text-inverse)] tabular-nums">
             {unread > 99 ? '99+' : unread}
           </span>
         )}
@@ -98,7 +98,7 @@ export function ProfileMobileNav({ mode, canManageRequests = false, restricted =
               <Icon size={18} className="shrink-0" />
               <span className="min-w-0 flex-1 truncate">{label}</span>
               {badge ? (
-                <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[var(--color-positive)] px-1 text-[10px] font-bold text-white tabular-nums">
+                <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[var(--color-positive)] px-1 text-[10px] font-bold text-[var(--color-text-inverse)] tabular-nums">
                   {badge > 99 ? '99+' : badge}
                 </span>
               ) : null}

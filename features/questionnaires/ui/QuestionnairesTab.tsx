@@ -56,7 +56,7 @@ export function QuestionnairesTab({ groups }: { groups: string[] }) {
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Готовность анкеты">
           {([['all', `Все · ${list.length}`], ['done', `Готовы · ${filled}`], ['todo', `Без анкеты · ${list.length - filled}`]] as const).map(([k, label]) => (
             <button key={k} type="button" aria-pressed={status === k} onClick={() => setStatus(k)}
-              className={`min-h-11 rounded-lg px-3 text-sm ${status === k ? 'bg-[var(--color-accent)] text-white' : 'border border-[var(--color-border)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
+              className={`min-h-11 rounded-lg px-3 text-sm ${status === k ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'border border-[var(--color-border)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
               {label}
             </button>
           ))}

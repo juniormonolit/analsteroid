@@ -18,7 +18,7 @@ const BAR: Record<StepState, string> = {
 function Circle({ n, state, active }: { n: number; state: StepState; active: boolean }) {
   const cls = state === 'warn' ? 'bg-[var(--color-warning)]/15 text-[var(--color-warning)]'
     : state === 'done' ? 'bg-[var(--color-positive)]/15 text-[var(--color-positive)]'
-    : active ? 'bg-[var(--color-accent)] text-white' : 'bg-[var(--color-bg-hover)] text-[var(--color-text-muted)]';
+    : active ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'bg-[var(--color-bg-hover)] text-[var(--color-text-muted)]';
   return (
     <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${cls}`}>
       {state === 'warn' ? <AlertTriangle size={12} /> : state === 'done' ? <Check size={13} /> : n}
