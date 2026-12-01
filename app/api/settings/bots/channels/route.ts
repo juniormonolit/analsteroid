@@ -58,7 +58,9 @@ export async function PATCH(req: Request) {
       if (!Number.isInteger(h) || h < 0 || h > 23) return NextResponse.json({ error: 'Час — целое от 0 до 23' }, { status: 400 });
       cfg.hour = h;
     }
-    params.push(JSON.stringify(cfg)); sets.push(`config = $${params.length}::jsonb`);
+    // Слияние, а не замена: у функций бывают свои ключи config (mode/previewTo у дайджестов) — правка получателей
+    // на этой странице не должна их стирать.
+    params.push(JSON.stringify(cfg)); sets.push(`config = coalesce(config, '{}'::jsonb) || $${params.length}::jsonb`);
   }
   if (sets.length === 2) return NextResponse.json({ error: 'Нечего менять' }, { status: 400 });
 

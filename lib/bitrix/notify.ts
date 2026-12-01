@@ -141,6 +141,9 @@ export const BOT_FUNCTION_KEYS = [
   // Задачник: опрос участников-менеджеров после планёрки (ТЗ 30.11 п.8, решение владельца 01.12). Миграция 307, ВЫКЛЮЧЕНО —
   // включает владелец после проверки; организатору не пишет.
   'tasker_meeting_polls',
+  // «Висяки» канбана РОПа (контроль циклов, 01.12): директору — отчёт по РОПам 12:15/16:15/17:45. Миграция 310, ВЫКЛЮЧЕНО;
+  // config { recipients, mode: preview|live, previewTo } — preview уходит только владельцу.
+  'rop_cycles',
 ] as const;
 export type BotChannel = (typeof BOT_FUNCTION_KEYS)[number];
 

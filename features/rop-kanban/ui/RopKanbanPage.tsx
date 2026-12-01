@@ -28,7 +28,7 @@ const NEUTRAL = '#6b7280';
 
 class ApiError extends Error { constructor(public status: number, message: string) { super(message); } }
 
-export function RopKanbanPage() {
+export function RopKanbanPage({ headerExtra }: { headerExtra?: React.ReactNode } = {}) {
   const [defaultCycle] = useState<CycleParam>(() => currentCycleByTime());
   const [cycle, setCycle] = useUrlState<CycleParam>('cycle', { ...enumParam(CYCLE_PARAMS, defaultCycle), mode: 'push' });
   const [manager, setManager] = useUrlState('manager', stringParam(''));
@@ -64,6 +64,7 @@ export function RopKanbanPage() {
               <h1 className="text-xl font-semibold text-[var(--color-text)]">Канбан РОПа</h1>
               <span className="rounded-full bg-[var(--color-accent-soft)] px-2 py-0.5 text-xs text-[var(--color-accent)]">пилот · только чтение</span>
             </div>
+            {headerExtra}
             <p className="mt-1 text-sm text-[var(--color-text-muted)]">
               Данные Монолитики (sa), без записи в Битрикс.
               {data ? ` Обновлено в ${fmtTime(data.generatedAt)} МСК.` : ''}

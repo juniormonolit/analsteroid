@@ -91,6 +91,7 @@ export async function register() {
     if (allow.has('idleWatch')) scheduleIdleWatch();
     if (allow.has('activityDaily')) scheduleActivityDaily();
     if (allow.has('bigBrotherDigest')) scheduleBigBrotherDigest();
+    if (allow.has('ropCycles')) scheduleRopCycles();
     console.log(`[jobs] DISABLE_BACKGROUND_JOBS=1 — фоновые джобы не запущены${allow.size ? `, кроме: ${[...allow].join(', ')}` : ''}`);
     return;
   }
@@ -1111,6 +1112,28 @@ function scheduleBigBrotherDigest() {
     }
   };
   setInterval(() => { void tick(); }, 10 * 60 * 1000);
+}
+
+// «Висяки» канбана РОПа (lib/jobs/ropCycles.ts): отчёт директору по РОПам, рабочие дни, проверки 12:00/16:00/17:30 МСК,
+// отправка с 15-минутной задержкой (звонки доезжают из Roan). Тик раз в 2 мин; повтор отправки исключён снимком
+// rop_cycle_checks (UNIQUE day+check). Включение/получатели/режим — bot_channels.rop_cycles. Ключ ropCycles.
+// Нет миграции 310 — 'disabled'/42P01, молчит.
+function scheduleRopCycles() {
+  let running = false;
+  const tick = async () => {
+    if (running) return;
+    running = true;
+    try {
+      const { runRopCyclesTick } = await import('./lib/jobs/ropCycles');
+      const r = await runRopCyclesTick();
+      if (r !== 'not-due' && r !== 'disabled' && r !== 'already') console.log(`[ropCycles] ${r}`);
+    } catch (err) {
+      if ((err as { code?: string }).code !== '42P01') console.error('[ropCycles] не удалось:', err instanceof Error ? err.message : err);
+    } finally {
+      running = false;
+    }
+  };
+  setInterval(() => { void tick(); }, 2 * 60 * 1000);
 }
 
 function scheduleLogistBxSync() {

@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { useAppMode } from '@/lib/hooks/useAppMode';
 import type { SessionUser } from '@/lib/auth/session';
-import { hasPerm, hasRopKanbanPilot, isReportAdmin, type PermKey } from '@/lib/auth/perms';
+import { hasPerm, hasRopKanbanPilot, hasRopStale, isReportAdmin, type PermKey } from '@/lib/auth/perms';
 import { Avatar } from '@/components/ui/Avatar';
 import { Tooltip, TooltipProvider } from '@/components/ui/Tooltip';
 import { Popover } from '@/components/ui/Popover';
@@ -521,7 +521,8 @@ function SidebarBody({
     { href: '/screens', label: 'Телевизоры', icon: <Tv size={18} />, ok: canMore('section.tv') },
     // «Канбан РОПа» (пилот, задача #9625) — скрытый раздел только на чтение; пункт виден
     // ТОЛЬКО при личном ключе (hasRopKanbanPilot), админ/супер-админ без него — не видят.
-    { href: '/rop-kanban', label: 'Канбан РОПа (пилот)', icon: <LayoutGrid size={18} />, ok: hasRopKanbanPilot(user) },
+    // С 01.12 пункт открывает и ключ «Висяков» (hasRopStale: section.rop_stale или супер-админ) — директорам/владельцу.
+    { href: '/rop-kanban', label: hasRopKanbanPilot(user) ? 'Канбан РОПа (пилот)' : 'Висяки по РОПам', icon: <LayoutGrid size={18} />, ok: hasRopKanbanPilot(user) || hasRopStale(user) },
     { href: '/summary', label: 'Сводная', icon: <Gauge size={18} />, ok: canMore('section.summary') },
     { href: '/plans', label: 'Планы', icon: <ClipboardList size={18} />, ok: canMore('section.plans') },
     { href: '/decomposition', label: 'Декомпозиция', icon: <Network size={18} />, ok: canMore('section.decomposition') },

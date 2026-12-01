@@ -55,6 +55,10 @@ export const PERM_SECTIONS = [
   // hasPerm() — ни джокер section.*, ни супер-админ его не открывают (иначе раздел увидели
   // бы все админы). Роли ключ тоже можно выдать (шаг 8 плана — «дать роли РОП»), но только явно.
   { key: 'section.rop_kanban_pilot', label: 'Канбан РОПа (пилот, только персонально)' },
+  // «Висяки» канбана РОПа (контроль циклов, ТЗ tz/2026-12-01_rop-cycles-control.md): отчёт по РОПам всей компании —
+  // какие сделки в колонках циклов висят без звонка. Для директоров по продажам и владельца. Как и пилот —
+  // проверяется явным ключом (hasRopStale), джокер section.* не открывает; супер-админ видит.
+  { key: 'section.rop_stale', label: 'Канбан РОПа: висяки (директора, владелец)' },
   // Пункты меню «Ещё», не имевшие собственного ключа (задача Иосифа 10.09:
   // «в матрице прав отдельно разрешать доступ роли к пунктам из „Ещё“»).
   // До этого их закрывал только жёсткий гейт аудита 09.09 «только админ»;
@@ -252,6 +256,12 @@ export function sanitizeSectionOverrides(raw: unknown): SectionKey[] {
 // (AppShell), поэтому без обращения к БД.
 export function hasRopKanbanPilot(session: Pick<SessionUser, 'permissions'> | null): boolean {
   return !!session && session.permissions.includes('section.rop_kanban_pilot');
+}
+
+// «Висяки» канбана РОПа: явный ключ section.rop_stale или супер-админ (владелец). Джокер section.* роли
+// «Администратор» не открывает — отчёт по всей компании, раздаётся лично директорам.
+export function hasRopStale(session: Pick<SessionUser, 'permissions' | 'isSuperadmin'> | null): boolean {
+  return !!session && (session.isSuperadmin || session.permissions.includes('section.rop_stale'));
 }
 
 export function hasPerm(session: SessionUser | null, key: PermKey): boolean {
