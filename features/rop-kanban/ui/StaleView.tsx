@@ -25,6 +25,9 @@ const fmtDT = (iso: string) => new Date(iso).toLocaleString('ru-RU', { day: '2-d
 class ApiError extends Error { constructor(public status: number, message: string) { super(message); } }
 
 const cnt = (c: Record<StaleGroup, number>, g: GroupFilter) => (g === 'all' ? STALE_GROUPS.reduce((s, x) => s + c[x.key], 0) : c[g]);
+/** Есть что показать по фильтру: висяки групп или (для «все»/«необработанные») главная цифра. */
+const visibleN = (x: { counts: Record<StaleGroup, number>; unprocessedAll: number }, g: GroupFilter) =>
+  cnt(x.counts, g) + (g === 'all' || g === 'unprocessed' ? x.unprocessedAll : 0);
 
 export function StaleView({ headerExtra, canSettings }: { headerExtra?: React.ReactNode; canSettings: boolean }) {
   const [rop, setRop] = useUrlState('rop', stringParam(''));
@@ -55,8 +58,8 @@ export function StaleView({ headerExtra, canSettings }: { headerExtra?: React.Re
   });
 
   const rops = useMemo(() => {
-    const list = (data?.rops ?? []).filter(r => (!rop || r.id === rop) && cnt(r.counts, group) > 0);
-    return list.sort((a, b) => cnt(b.counts, group) - cnt(a.counts, group));
+    const list = (data?.rops ?? []).filter(r => (!rop || r.id === rop) && visibleN(r, group) > 0);
+    return list.sort((a, b) => b.unprocessedAll - a.unprocessedAll || cnt(b.counts, group) - cnt(a.counts, group));
   }, [data, rop, group]);
 
   if (error?.status === 403) return <AccessDenied reason="«Висяки по РОПам» — доступ выдаётся лично (директорам по продажам)." />;
@@ -95,13 +98,24 @@ export function StaleView({ headerExtra, canSettings }: { headerExtra?: React.Re
         )}
         {canSettings && <SettingsCard />}
 
+        <section className="rounded-xl bg-[var(--color-bg-surface)] px-4 py-3" aria-label="Необработанные больше часа">
+          <div className="text-sm text-[var(--color-text-muted)]">Необработанных &gt; 1 ч без звонка</div>
+          <div className="mt-1 flex flex-wrap items-baseline gap-x-3">
+            <span className="text-4xl font-semibold tabular-nums text-[#b22222]">{isLoading ? '—' : data?.totals.unprocessedAll ?? 0}</span>
+            <span className="text-sm text-[var(--color-text-muted)]">
+              из них свежих (сегодня и прошлый рабочий день): <b className="tabular-nums text-[var(--color-text)]">{isLoading ? '—' : data?.totals.unprocessed ?? 0}</b>
+            </span>
+          </div>
+          <div className="mt-1 text-xs text-[var(--color-text-muted)]">Все «Срочно обработать» (ЧЛ+ЮЛ), висящие в стадии больше рабочего часа без звонка по сделке или контакту.</div>
+        </section>
+
         <section className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Висяки по колонкам">
           {STALE_GROUPS.map(g => {
             const active = group === g.key;
             return (
               <button key={g.key} type="button" aria-pressed={active} onClick={() => setGroup(active ? 'all' : g.key)} title={g.title}
                 className={`min-h-11 min-w-0 rounded-xl px-3 py-2 text-left ${active ? 'ring-2 ring-[var(--color-accent)]' : ''} bg-[var(--color-bg-surface)] hover:bg-[var(--color-bg-hover)]`}>
-                <div className="truncate text-xs text-[var(--color-text-muted)]">{g.short}</div>
+                <div className="truncate text-xs text-[var(--color-text-muted)]">{g.key === 'unprocessed' ? 'Необраб. свежие' : g.short}</div>
                 <div className="text-2xl font-semibold tabular-nums" style={{ color: GROUP_COLOR[g.key] }}>{isLoading ? '—' : data?.totals[g.key] ?? 0}</div>
               </button>
             );
@@ -114,7 +128,7 @@ export function StaleView({ headerExtra, canSettings }: { headerExtra?: React.Re
 
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <SearchSelect ariaLabel="РОП" allLabel="Все РОПы" searchPlaceholder="Поиск РОПа"
-            options={(data?.rops ?? []).map(r => ({ value: r.id, label: `${r.name} · ${r.total}` }))}
+            options={(data?.rops ?? []).map(r => ({ value: r.id, label: `${r.name} · необраб. ${r.unprocessedAll}` }))}
             value={rop} onChange={setRop} className="w-full max-w-xs sm:w-72" />
           {group !== 'all' && (
             <button type="button" onClick={() => setGroup('all')} className="min-h-11 rounded-lg px-3 text-sm text-[var(--color-accent)] hover:bg-[var(--color-bg-hover)]">
@@ -137,10 +151,10 @@ export function StaleView({ headerExtra, canSettings }: { headerExtra?: React.Re
   );
 }
 
-function Counts({ c, group }: { c: Record<StaleGroup, number>; group: GroupFilter }) {
+function Counts({ c, group, skipUnprocessed }: { c: Record<StaleGroup, number>; group: GroupFilter; skipUnprocessed?: boolean }) {
   return (
     <span className="flex min-w-0 flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums">
-      {STALE_GROUPS.filter(g => (group === 'all' || group === g.key) && c[g.key] > 0).map(g => (
+      {STALE_GROUPS.filter(g => (group === 'all' || group === g.key) && c[g.key] > 0 && !(skipUnprocessed && g.key === 'unprocessed')).map(g => (
         <span key={g.key} style={{ color: GROUP_COLOR[g.key] }}>{g.short} {c[g.key]}</span>
       ))}
     </span>
@@ -149,14 +163,19 @@ function Counts({ c, group }: { c: Record<StaleGroup, number>; group: GroupFilte
 
 function RopCard({ rop, idx, group }: { rop: StaleRop; idx: number; group: GroupFilter }) {
   const nd = rop.notDistributed;
-  const managers = rop.managers.filter(m => cnt(m.counts, group) > 0);
+  const managers = rop.managers.filter(m => visibleN(m, group) > 0);
   return (
     <section className="min-w-0 rounded-xl bg-[var(--color-bg-surface)] p-3 sm:p-4">
       <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-2">
         <h2 className="min-w-0 text-base font-semibold text-[var(--color-text)]">
-          {idx}. {rop.name} <span className="tabular-nums text-[var(--color-text-muted)]">· {cnt(rop.counts, group)}</span>
+          {idx}. {rop.name}
         </h2>
-        <Counts c={rop.counts} group={group} />
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+          <span className="text-sm tabular-nums text-[#b22222]">
+            необраб. &gt; 1 ч: <b>{rop.unprocessedAll}</b>{rop.unprocessedAll ? ` (свежих ${rop.counts.unprocessed})` : ''}
+          </span>
+          <Counts c={rop.counts} group={group} skipUnprocessed />
+        </span>
       </div>
       {nd.deals.length > 0 && (group === 'all' || group === 'unprocessed') && (
         <div className="mt-2 rounded-lg border border-[#b22222]/40 p-2 text-sm">
@@ -190,7 +209,12 @@ function ManagerRow({ m, group }: { m: StaleManager; group: GroupFilter }) {
           <span className="truncate text-sm text-[var(--color-text)]">{m.name}</span>
           {badge && <span className="shrink-0 rounded-full bg-[#b22222]/10 px-2 py-0.5 text-[11px] text-[#b22222]">{badge}</span>}
         </span>
-        <Counts c={m.counts} group={group} />
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-3">
+          {m.unprocessedAll > 0 && (group === 'all' || group === 'unprocessed') && (
+            <span className="text-xs tabular-nums text-[#b22222]">необраб. {m.unprocessedAll}{m.counts.unprocessed ? ` (свеж. ${m.counts.unprocessed})` : ''}</span>
+          )}
+          <Counts c={m.counts} group={group} skipUnprocessed />
+        </span>
       </button>
       {open && <div className="pb-2 pl-6"><DealList deals={deals} /></div>}
     </li>

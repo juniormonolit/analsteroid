@@ -10,11 +10,12 @@ import { getAllRopAndDirectorIds } from '@/lib/org/callControlScope';
 import { fetchSignals } from '@/lib/bots/idleWatch';
 import { dealUrl } from './config';
 import {
-  CEMETERY_DAYS, STALE_ALL_STAGES, STALE_GROUP_KEYS, groupOfStage, isStale, callBaseMs, workingMinutes,
+  CEMETERY_DAYS, STALE_ALL_STAGES, STALE_GROUPS, isUnprocessedOverdue, STALE_GROUP_KEYS, groupOfStage, isStale, callBaseMs, workingMinutes,
   mskAtMinutes, mskDateOf, type StaleGroup,
 } from './staleRules';
 
 const CALLS_MARGIN_MS = 15 * 60_000;
+const UNPROCESSED_STAGE_IDS = STALE_GROUPS.find(g => g.key === 'unprocessed')!.stages;
 const CALLS_STALE_MS = 60 * 60_000;
 
 export type Holder = 'manager' | 'leader' | 'inactive';
@@ -43,6 +44,8 @@ export interface StaleManager {
   idleToday: boolean;
   counts: GroupCounts;
   total: number;
+  /** Все «Срочно обработать» > 1 рабочего часа без звонка, без окна давности (главная цифра). */
+  unprocessedAll: number;
   deals: StaleDeal[];
 }
 
@@ -52,6 +55,8 @@ export interface StaleRop {
   name: string;
   counts: GroupCounts;
   total: number;
+  /** Главная цифра: все «Срочно обработать» > 1 рабочего часа без звонка (свежие — counts.unprocessed). */
+  unprocessedAll: number;
   /** «Не раскидано» (Р13): необработанные на РОПе/руководителе, на неактивных аккаунтах, на менеджерах без действий сегодня. */
   notDistributed: { onLeader: number; onInactive: number; onIdle: number; deals: StaleDeal[]; idleNames: string[] };
   managers: StaleManager[];
@@ -64,7 +69,7 @@ export interface StaleReport {
   callsFrontier: string | null;
   /** Звонки стоят > 1 ч — отчёт неполный (ложные «нет звонка»). */
   callsStale: boolean;
-  totals: GroupCounts & { all: number };
+  totals: GroupCounts & { all: number; unprocessedAll: number };
   rops: StaleRop[];
 }
 
@@ -109,13 +114,14 @@ async function loadDeals(evalMs: number): Promise<DealRow[]> {
      SELECT dd.deal_id, dd.deal_name, dd.amount::text AS amount, dd.stage_id, s.name AS stage_name, dd.manager_id, dd.since,
             (SELECT max(c.called_at) FROM va.calls c
               WHERE c.failed_at_stage IS NULL
-                AND c.called_at >= now() - interval '30 days' AND c.called_at <= $2::timestamptz
+                AND c.called_at >= dd.since AND c.called_at <= $2::timestamptz
                 AND (c.direction::text = 'outbound' OR coalesce(c.result::text, '') <> 'missed')
                 AND (c.deal_id = dd.deal_id::bigint
                      OR (coalesce(dd.contact_id, 0) <> 0 AND c.contact_id = dd.contact_id))) AS last_call
        FROM dd LEFT JOIN sa.stages s ON s.id = dd.stage_id
-      WHERE dd.since >= now() - interval '15 days'`,
-    [[...STALE_ALL_STAGES], new Date(evalMs).toISOString()],
+      -- окна групп — в JS; «Срочно обработать» берём целиком (главная цифра — без окна давности)
+      WHERE dd.since >= now() - interval '15 days' OR dd.stage_id = ANY($3::text[])`,
+    [[...STALE_ALL_STAGES], new Date(evalMs).toISOString(), [...UNPROCESSED_STAGE_IDS]],
   );
   return r.rows;
 }
@@ -162,11 +168,17 @@ export async function buildStaleReport(now = Date.now()): Promise<StaleReport> {
   // Висяки
   type Hit = StaleDeal & { managerId: string };
   const hits: Hit[] = [];
+  // Главная цифра: все «Срочно обработать» > 1 рабочего часа без звонка (менеджер → штук), без окна давности.
+  const overdueAll = new Map<string, number>();
   for (const r of rows) {
     const group = groupOfStage(r.stage_id);
     if (!group) continue;
     const sinceMs = new Date(r.since).getTime();
     const callMs = r.last_call ? new Date(r.last_call).getTime() : null;
+    if (group === 'unprocessed' && isUnprocessedOverdue(sinceMs, callMs, evalMs)) {
+      const mid = r.manager_id ?? '';
+      overdueAll.set(mid, (overdueAll.get(mid) ?? 0) + 1);
+    }
     if (!isStale(group, sinceMs, callMs, evalMs)) continue;
     const amount = Number(r.amount);
     hits.push({
@@ -194,25 +206,35 @@ export async function buildStaleReport(now = Date.now()): Promise<StaleReport> {
   }
 
   const rops = new Map<string, StaleRop>();
-  const mgrs = new Map<string, StaleManager & { ropId: string }>();
-  for (const h of hits) {
-    const { ropId, ropName } = ropOf(h.managerId, org, leaders.ropIds);
+  const mgrs = new Map<string, StaleManager>();
+  const getRop = (managerId: string): StaleRop => {
+    const { ropId, ropName } = ropOf(managerId, org, leaders.ropIds);
     let rop = rops.get(ropId);
     if (!rop) {
-      rop = { id: ropId, name: ropName, counts: zero(), total: 0, notDistributed: { onLeader: 0, onInactive: 0, onIdle: 0, deals: [], idleNames: [] }, managers: [] };
+      rop = { id: ropId, name: ropName, counts: zero(), total: 0, unprocessedAll: 0, notDistributed: { onLeader: 0, onInactive: 0, onIdle: 0, deals: [], idleNames: [] }, managers: [] };
       rops.set(ropId, rop);
     }
-    const key = `${ropId}|${h.managerId}`;
+    return rop;
+  };
+  const getMgr = (managerId: string): StaleManager => {
+    const rop = getRop(managerId);
+    const key = `${rop.id}|${managerId}`;
     let m = mgrs.get(key);
     if (!m) {
-      const holder = holderOf(h.managerId);
+      const holder = holderOf(managerId);
       m = {
-        ropId, id: h.managerId, name: org.get(h.managerId)?.name ?? (h.managerId ? `#${h.managerId}` : 'без ответственного'),
-        holder, idleToday: holder === 'manager' && idle.has(h.managerId), counts: zero(), total: 0, deals: [],
+        id: managerId, name: org.get(managerId)?.name ?? (managerId ? `#${managerId}` : 'без ответственного'),
+        holder, idleToday: holder === 'manager' && idle.has(managerId), counts: zero(), total: 0, unprocessedAll: 0, deals: [],
       };
       mgrs.set(key, m);
       rop.managers.push(m);
     }
+    return m;
+  };
+
+  for (const h of hits) {
+    const rop = getRop(h.managerId);
+    const m = getMgr(h.managerId);
     const { managerId: _mid, ...deal } = h;
     void _mid;
     m.counts[h.group]++; m.total++; m.deals.push(deal);
@@ -224,18 +246,24 @@ export async function buildStaleReport(now = Date.now()): Promise<StaleReport> {
       else if (m.idleToday) { nd.onIdle++; nd.deals.push(deal); if (!nd.idleNames.includes(m.name)) nd.idleNames.push(m.name); }
     }
   }
+  let unprocessedAll = 0;
+  for (const [mid, n] of overdueAll) {
+    getMgr(mid).unprocessedAll += n;
+    getRop(mid).unprocessedAll += n;
+    unprocessedAll += n;
+  }
   for (const rop of rops.values()) {
-    rop.managers.sort((a, b) => b.counts.unprocessed - a.counts.unprocessed || b.total - a.total || a.name.localeCompare(b.name, 'ru'));
+    rop.managers.sort((a, b) => b.unprocessedAll - a.unprocessedAll || b.counts.unprocessed - a.counts.unprocessed || b.total - a.total || a.name.localeCompare(b.name, 'ru'));
     for (const m of rop.managers) m.deals.sort((a, b) => STALE_GROUP_KEYS.indexOf(a.group) - STALE_GROUP_KEYS.indexOf(b.group) || b.waitMin - a.waitMin);
   }
-  const totals = { ...zero(), all: hits.length };
+  const totals = { ...zero(), all: hits.length, unprocessedAll };
   for (const h of hits) totals[h.group]++;
 
   return {
     generatedAt: new Date(now).toISOString(), evalAt: new Date(evalMs).toISOString(),
     callsFrontier: frontier != null ? new Date(frontier).toISOString() : null, callsStale, totals,
-    // Худшие сверху: по числу висяков, при равенстве — у кого больше «не раскидано».
+    // Худшие сверху: главная цифра — необработанные > 1 ч, затем остальные висяки и «не раскидано».
     rops: [...rops.values()].sort((a, b) =>
-      b.total - a.total || b.notDistributed.deals.length - a.notDistributed.deals.length || a.name.localeCompare(b.name, 'ru')),
+      b.unprocessedAll - a.unprocessedAll || b.total - a.total || b.notDistributed.deals.length - a.notDistributed.deals.length || a.name.localeCompare(b.name, 'ru')),
   };
 }

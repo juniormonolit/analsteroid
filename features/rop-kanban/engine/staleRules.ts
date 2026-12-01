@@ -123,6 +123,17 @@ export function isStale(group: StaleGroup, sinceMs: number, lastCallMs: number |
   return workingMinutes(base, evalMs) > STALE_AFTER_WORK_MIN;
 }
 
+/**
+ * Главная цифра (уточнение владельца 01.12: «сколько необработанных не обработано больше 1 часа»): ВСЕ сделки
+ * «Срочно обработать» без окна давности — висят в стадии > 1 рабочего часа, звонка с попадания в стадию нет.
+ * Свежие (сегодня + прошлый рабочий день) — подмножество, показываются в скобках, чтобы хвост не маскировал день.
+ */
+export function isUnprocessedOverdue(sinceMs: number, lastCallMs: number | null, evalMs: number): boolean {
+  if (lastCallMs != null && lastCallMs >= sinceMs) return false;
+  if (evalMs - sinceMs > 14 * DAY_MS) return true; // за 14 дней рабочий час точно набрался — не крутим календарь годами
+  return workingMinutes(sinceMs, evalMs) > STALE_AFTER_WORK_MIN;
+}
+
 /** «2 ч 40 мин» / «1 д 3 ч» (рабочих). */
 export function fmtWorkAge(min: number): string {
   if (min < 60) return `${min} мин`;
