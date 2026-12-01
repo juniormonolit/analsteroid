@@ -3,10 +3,10 @@
 // необработанные (> 1 ч: не трогали / недозвон / разговор без смены стадии), прозвон броней и доля прозвона вчерашних,
 // зависшие в «Созвонился и озвучил», необработанные повторные. Данные — /api/rop-kanban/control (один расчёт на всех
 // раз в 3 мин); фильтр по структуре — дерево отделов до менеджеров (OrgTreeChecklist), считается на клиенте.
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { ExternalLink, Filter, RefreshCw, Search, Send } from 'lucide-react';
-import { listParam, stringParam, useUrlState } from '@/lib/hooks/useUrlState';
+import { enumParam, listParam, stringParam, useUrlState } from '@/lib/hooks/useUrlState';
 import { AccessDenied } from '@/components/ui/AccessDenied';
 import { Modal } from '@/components/ui/Modal';
 import { Popover } from '@/components/ui/Popover';
@@ -16,6 +16,7 @@ import {
 } from '../engine/controlShared';
 import { fmtWorkAge } from '../engine/staleRules';
 import { SettingsCard } from './StaleSettingsCard';
+import { OUTCOME_LABEL, R_PERIODS, R_PERIOD_LABEL, countBy, type RItem, type RPeriod, type ResultsReport } from '../engine/resultsShared';
 
 class ApiError extends Error { constructor(public status: number, message: string) { super(message); } }
 const rub = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
@@ -34,13 +35,14 @@ const BUCKET_HINT: Record<Exclude<Bucket, 'fresh'>, string> = {
   talked: `был разговор дольше ${TALK_SEC} с, а сделка всё ещё в «Необработанных»`,
 };
 
-type Drill = { title: string; deals?: CDeal[]; calls?: { out: boolean } } | null;
+type Drill = { title: string; deals?: CDeal[]; calls?: { out: boolean }; items?: RItem[] } | null;
 
 export function ControlView({ headerExtra, canSettings }: { headerExtra?: React.ReactNode; canSettings: boolean }) {
   const [sel, setSel] = useUrlState('m', listParam([]));
   const [rop, setRop] = useUrlState('rop', stringParam(''));
   const [drill, setDrill] = useState<Drill>(null);
   const [sendMsg, setSendMsg] = useState<string | null>(null);
+  const [extraNames, setExtraNames] = useState<Record<string, string>>({});
 
   const { data, isLoading, error, refetch, isFetching } = useQuery<ControlReport, ApiError>({
     queryKey: ['rop-kanban-control'],
@@ -77,7 +79,7 @@ export function ControlView({ headerExtra, canSettings }: { headerExtra?: React.
   const tiles: CTiles | null = data ? tilesFor(data, keep) : null;
   const unproc = f(data?.unprocessed);
   const repeat = f(data?.repeatNew);
-  const name = (mid: string) => data?.people[mid]?.name ?? `#${mid}`;
+  const name = (mid: string) => data?.people[mid]?.name ?? extraNames[mid] ?? `#${mid}`;
   const scopeLabel = rop ? `РОП: ${data?.people[rop]?.name ?? Object.values(data?.people ?? {}).find(p => p.ropId === rop)?.ropName ?? rop}`
     : sel.length ? `Выбрано менеджеров: ${sel.length}` : 'Вся компания';
 
@@ -142,6 +144,7 @@ export function ControlView({ headerExtra, canSettings }: { headerExtra?: React.
             <ReserveBlock data={data} reservations={f(data.reservations)} share={f(data.reserveShare)} name={name} />
             <PricedBlock list={f(data.priced)} name={name} />
             <UnprocBlock title="Необработанные повторные" sub="«Сделка» B2C и B2B повторных воронок" list={repeat} name={name} data={data} />
+            <ResultsBlock sel={selSet} rop={rop} onDrill={setDrill} onNames={setExtraNames} />
           </>
         )}
       </div>
@@ -150,11 +153,12 @@ export function ControlView({ headerExtra, canSettings }: { headerExtra?: React.
   );
 }
 
-function Tile({ label, value, text, tone, onClick }: { label: string; value?: number; text?: string; tone?: string; onClick: () => void }) {
+function Tile({ label, value, text, sub, tone, onClick }: { label: string; value?: number; text?: string; sub?: string; tone?: string; onClick: () => void }) {
   return (
     <button type="button" onClick={onClick} className="min-h-11 min-w-0 rounded-xl bg-[var(--color-bg-surface)] px-3 py-2 text-left hover:bg-[var(--color-bg-hover)]">
       <div className="truncate text-xs text-[var(--color-text-muted)]">{label}</div>
       <div className="truncate text-xl font-semibold tabular-nums sm:text-2xl" style={{ color: tone ?? 'var(--color-text)' }}>{text ?? rub.format(value ?? 0)}</div>
+      {sub && <div className="truncate text-xs tabular-nums text-[var(--color-text-muted)]">{sub}</div>}
     </button>
   );
 }
@@ -375,6 +379,7 @@ function DrillModal({ drill, onClose, name, managerIds }: { drill: Drill; onClos
   });
   return (
     <Modal open={!!drill} onOpenChange={v => { if (!v) onClose(); }} title={drill?.title} desktopWidth="sm:max-w-2xl">
+      {drill?.items && (drill.items.length ? <ItemsByManager items={drill.items} name={name} /> : <p className="text-sm text-[var(--color-text-muted)]">Пусто</p>)}
       {drill?.deals && (
         drill.deals.length
           ? <DealsByManager deals={drill.deals} name={name} extra={d => `${d.stageName}`} />
@@ -442,5 +447,96 @@ function StructureFilter({ selected, onChange, label }: { selected: string[]; on
       </div>
       <p className="mt-2 text-xs text-[var(--color-text-muted)]">Пусто — вся компания (включая сделки на РОПах и неактивных аккаунтах).</p>
     </Popover>
+  );
+}
+
+// ── п.6–7: обучения и задачи с результатами за период ─────────────────────────────────────────────────────────────
+
+function ResultsBlock({ sel, rop, onDrill, onNames }: {
+  sel: Set<string>; rop: string; onDrill: (d: Drill) => void; onNames: (n: Record<string, string>) => void;
+}) {
+  const [period, setPeriod] = useUrlState<RPeriod>('p', enumParam<RPeriod>(R_PERIODS, 'day'));
+  const { data, isLoading, error } = useQuery<ResultsReport>({
+    queryKey: ['rop-kanban-control-results', period],
+    queryFn: async () => {
+      const r = await fetch(`/api/rop-kanban/control/results?period=${period}`);
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error ?? `Ошибка ${r.status}`);
+      return j as ResultsReport;
+    },
+    refetchInterval: 180_000,
+    retry: false,
+  });
+  useEffect(() => {
+    if (data) onNames(Object.fromEntries(Object.entries(data.people).map(([id, p]) => [id, p.name])));
+  }, [data, onNames]);
+  const keep = (mid: string) => (!rop || data?.people[mid]?.ropId === rop) && (sel.size === 0 || sel.has(mid));
+  const k = (l: RItem[] | undefined) => (l ?? []).filter(x => keep(x.managerId));
+  const groups: { key: keyof Pick<ResultsReport, 'trainings' | 'big' | 'repeat' | 'tests' | 'trainerTasks'>; title: string; total: string; outs: string[]; money?: boolean }[] = [
+    { key: 'trainings', title: 'Обучения', total: 'Назначено', outs: ['attended', 'missed', 'unmarked', 'upcoming'] },
+    { key: 'big', title: 'Канбан больших чеков', total: 'Поставлено задач', outs: ['sold', 'lost', 'open'], money: true },
+    { key: 'repeat', title: 'Канбан повторных', total: 'Выдано задач', outs: ['sold', 'brak', 'open'], money: true },
+    { key: 'tests', title: 'Тесты', total: 'Назначено', outs: ['passed', 'failed', 'overdue', 'open'] },
+    { key: 'trainerTasks', title: 'Задачи «Теория» / «Практика»', total: 'Поставлено', outs: ['done', 'overdue', 'open'] },
+  ];
+  const bad = new Set(['missed', 'unmarked', 'lost', 'brak', 'failed', 'overdue']);
+  return (
+    <Section title="Обучения и задачи" sub={data ? `${R_PERIOD_LABEL[period]}: ${ddmm(data.fromDate)}–${ddmm(data.toDate)}; по дате занятия / постановки` : undefined}>
+      <div className="flex min-w-0 flex-wrap gap-2">
+        {R_PERIODS.map(p => <Chip key={p} on={period === p} onClick={() => setPeriod(p)}>{R_PERIOD_LABEL[p]}</Chip>)}
+      </div>
+      {error && <p className="mt-2 text-sm text-[var(--color-negative)]">{(error as Error).message}</p>}
+      {data?.warnings.map(w => <p key={w} className="mt-2 text-sm text-[var(--color-negative)]">{w}</p>)}
+      {isLoading || !data ? <p className="mt-3 text-sm text-[var(--color-text-muted)]">Считаю…</p> : (
+        <div className="mt-3 flex min-w-0 flex-col gap-3">
+          {groups.map(g => {
+            const list = k(data[g.key]);
+            const c = countBy(list);
+            return (
+              <div key={g.key} className="min-w-0">
+                <div className="mb-1 text-sm font-medium text-[var(--color-text)]">{g.title}</div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+                  <Tile label={g.total} value={list.length} onClick={() => onDrill({ title: `${g.title}: ${g.total.toLowerCase()}`, items: list })} />
+                  {g.outs.map(o => (
+                    <Tile key={o} label={`${OUTCOME_LABEL[o][0].toUpperCase()}${OUTCOME_LABEL[o].slice(1)}`}
+                      sub={g.money && o === 'sold' && c[o]?.sum ? `${rub.format(c[o].sum)} ₽` : undefined}
+                      value={c[o]?.n ?? 0} tone={bad.has(o) && c[o]?.n ? RED : o === 'sold' || o === 'attended' || o === 'passed' || o === 'done' ? 'var(--color-positive)' : undefined}
+                      onClick={() => onDrill({ title: `${g.title}: ${OUTCOME_LABEL[o]}`, items: list.filter(x => x.outcome === o) })} />
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </Section>
+  );
+}
+
+function ItemsByManager({ items, name }: { items: RItem[]; name: (m: string) => string }) {
+  const groups = useMemo(() => {
+    const m = new Map<string, RItem[]>();
+    for (const x of items) m.set(x.managerId, [...(m.get(x.managerId) ?? []), x]);
+    return [...m].sort((a, b) => b[1].length - a[1].length);
+  }, [items]);
+  return (
+    <div className="flex min-w-0 flex-col divide-y divide-[var(--color-border)]">
+      {groups.map(([mid, list]) => (
+        <div key={mid || '-'} className="min-w-0 py-2">
+          <div className="flex items-baseline justify-between gap-2 text-sm"><span className="truncate">{name(mid)}</span><b className="tabular-nums">{list.length}</b></div>
+          <ul className="mt-1 flex min-w-0 flex-col gap-1 pl-2">
+            {list.slice(0, 100).map(x => (
+              <li key={x.id} className="min-w-0 text-sm">
+                {x.url
+                  ? <a href={x.url} target="_blank" rel="noreferrer" className="inline-flex min-h-11 max-w-full items-center gap-1 text-[var(--color-accent)] hover:underline sm:min-h-0"><span className="truncate">{x.title}</span><ExternalLink size={12} className="shrink-0" /></a>
+                  : <span className="truncate">{x.title}</span>}
+                <div className="text-xs text-[var(--color-text-muted)]">{OUTCOME_LABEL[x.outcome] ?? x.outcome} · {fmtDT(x.at)}{x.amount > 0 ? ` · ${rub.format(x.amount)} ₽` : ''}</div>
+              </li>
+            ))}
+            {list.length > 100 && <li className="text-xs text-[var(--color-text-muted)]">… и ещё {list.length - 100}</li>}
+          </ul>
+        </div>
+      ))}
+    </div>
   );
 }
