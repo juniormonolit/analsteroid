@@ -1,7 +1,8 @@
 'use client';
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { RotateCcw, X } from 'lucide-react';
+import { ExternalLink, RotateCcw, X } from 'lucide-react';
+import { useAppMode } from '@/lib/hooks/useAppMode';
 import { SearchSelect } from '@/components/ui/SearchSelect';
 import { SearchMultiSelect } from '@/components/ui/SearchMultiSelect';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
@@ -62,6 +63,9 @@ export function TestAssign({ test }: { test: TestSummary }) {
 /** Результаты теста: сводка, самые трудные вопросы, таблица назначений (тренер — все, РОП — свои). */
 export function TestResults({ testId, canManage }: { testId: number; canManage: boolean }) {
   const qc = useQueryClient();
+  // Как в карточке задачи (TaskDrawer): внутри портала ссылка на Битрикс — в нём же, иначе новой вкладкой.
+  const { isBitrixIframe } = useAppMode();
+  const linkTarget = isBitrixIframe ? '_top' : '_blank';
   const q = useQuery({
     queryKey: [...TESTS_KEY, 'results', testId],
     queryFn: () => getJson<TestResultsResponse>(`/api/tasker/tests/${testId}/results`),
@@ -128,6 +132,12 @@ export function TestResults({ testId, canManage }: { testId: number; canManage: 
                 <span className="w-12 text-right tabular-nums">{r.last ? fmtScore(r.last.scorePercent) : ''}</span>
                 {r.attempts.length > 1 && <span className="text-[12px] text-[var(--color-text-muted)]">попыток: {r.attempts.filter(a => a.submittedAt).length}</span>}
                 <span className="flex items-center gap-1">
+                  {r.taskUrl && (
+                    <a href={r.taskUrl} target={linkTarget} rel="noopener noreferrer" title="Задача в Битриксе: менеджер — исполнитель, РОП — соисполнитель"
+                      className="inline-flex min-h-11 items-center gap-1 rounded-md px-2 text-[13px] text-[var(--color-accent)] hover:bg-[var(--color-bg-hover)]">
+                      <ExternalLink size={14} aria-hidden /> Задача
+                    </a>
+                  )}
                   {r.canRetake && (
                     <button type="button" disabled={mut.isPending} onClick={() => mut.mutate(() => allowRetake(r.id))}
                       className="inline-flex min-h-11 items-center gap-1 rounded-md px-2 text-[13px] text-[var(--color-accent)] hover:bg-[var(--color-bg-hover)]">

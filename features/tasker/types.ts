@@ -393,6 +393,7 @@ export type TaskerWarningCode =
   | 'not_enough_data'
   | 'bitrix_failed'
   | 'training_joined'
+  | 'training_trainer_busy'
   | 'training_auto'
   | 'training_queue'
   | 'time_conflict'
@@ -734,6 +735,9 @@ export interface TaskerBusyInterval {
   source: TaskerBusySource;
   /** Событие на весь день (отпуск, выходной в календаре). */
   allDay?: boolean;
+  /** Куда перейти, чтобы разобраться с пересечением: событие календаря Битрикса (портал), задача Задачника,
+   *  занятие, собрание. null — источник скрыт (человек вне зоны) или ссылки нет. Абсолютный URL — портал Битрикса. */
+  url?: string | null;
 }
 
 /** POST /api/tasker/availability. Свои события при правке — в exclude (не конфликт сами с собой). */

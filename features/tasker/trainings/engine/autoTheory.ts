@@ -3,11 +3,14 @@
 // у тренера на это время (тема = тема задачи, длительность = длительность задачи, создатель — РОП) и записывает
 // туда менеджера. Есть у тренера неотменённое событие с тем же началом и той же темой — менеджер идёт в эту группу,
 // пока есть места. Событие одно на тренера (его календарь — syncTrainingCalendar), своей сессии / task_calendar у
-// задачи нет — дублей в календаре тренера не бывает. Закрытое время (299) и занятость тренера — отказ с причиной.
+// задачи нет — дублей в календаре тренера не бывает. Закрытое время (299) и занятость тренера работой Задачника
+// (другое занятие, сессия, задача со слотом) — отказ с причиной. Календарь Битрикса тренера и собрания — только
+// предупреждение (жалоба 01.12: занятие не ставилось из-за задачи Битрикса тренера «Сообщи РОПу…», хотя форма
+// обещала «сохранить можно»): тренер сам решит, переносить ли своё.
 import 'server-only';
 import type { PoolClient } from 'pg';
 import { systemDb } from '@/lib/db/clients';
-import { checkAvailability } from '../../engine/availability';
+import { checkAvailability, HARD_SOURCES } from '../../engine/availability';
 import { TaskerError } from '../../engine/config';
 import { resolveManagersForDepartments } from '@/lib/org/teamRoster';
 import { closureMessage, closuresBetween, findClosure } from './closures';
@@ -23,6 +26,8 @@ export interface TheoryPlacement {
   endIso: string;
   /** true — присоединили к уже стоящей группе. */
   joined: boolean;
+  /** Пересечение тренера, которое не запрещает (календарь Битрикса, собрание), — текст для предупреждения. */
+  softBusy?: string | null;
 }
 
 const fmt = (ms: number) => new Date(ms + 3 * 3600_000).toISOString().slice(11, 16);
@@ -58,6 +63,7 @@ export async function placeTheoryEvent(p: {
   const full = (ev: { capacity: number | null; n: string }) => new TaskerError(
     `На ${fmt(start)} у тренера уже группа по «${p.metricLabel}»: занято ${ev.n} из ${ev.capacity} — выберите другое время`, 'bad_request', 409);
 
+  let softBusy: string | null = null;
   const same = await findSameEvent(p.trainerId, startIso, p.metricId);
   if (same) {
     if (!fits(same)) throw full(same);
@@ -65,10 +71,11 @@ export async function placeTheoryEvent(p: {
     // Своё занятие — тренер должен быть свободен (Битрикс + Монолитика: обучения, сессии, задачи, собрания).
     const avail = await checkAvailability([p.trainerId], [{ start, end }], {}, () => true);
     const hit = avail.busy.find(x => String(x.id) === p.trainerId)?.conflicts ?? [];
-    if (hit.length) {
-      const what = [...new Set(hit.map(c => `${c.title} (${fmt(Date.parse(c.start))}–${fmt(Date.parse(c.end))})`))].slice(0, 3).join('; ');
-      throw new TaskerError(`Тренер в это время занят: ${what} — выберите другое время`, 'bad_request', 409);
-    }
+    const describe = (list: typeof hit) => [...new Set(list.map(c => `${c.title} (${fmt(Date.parse(c.start))}–${fmt(Date.parse(c.end))})`))].slice(0, 3).join('; ');
+    const hard = hit.filter(c => HARD_SOURCES.has(c.source));
+    if (hard.length) throw new TaskerError(`Тренер в это время занят: ${describe(hard)} — выберите другое время`, 'bad_request', 409);
+    const soft = hit.filter(c => !HARD_SOURCES.has(c.source));
+    if (soft.length) softBusy = describe(soft);
   }
 
   // Найти-или-создать под advisory-lock: два РОПа на одно время и тему не наплодят два события.
@@ -93,7 +100,7 @@ export async function placeTheoryEvent(p: {
       out = { eventId: Number(r.rows[0].id), startIso, endIso: new Date(end).toISOString(), joined: false };
     }
     await client.query('COMMIT');
-    return out;
+    return { ...out, softBusy };
   } catch (e) {
     await client.query('ROLLBACK').catch(() => {});
     throw e;
