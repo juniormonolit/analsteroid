@@ -324,6 +324,8 @@ export interface TrainingQueueItem {
   event: { id: number; title: string; startsAt: string } | null;
   /** ISO. РОП сам выбрал время (без группового занятия) — это занятие один на один, в группу не собирается. */
   ownSlot: string | null;
+  /** После постановки задачи менеджер уже был на прошедшем занятии по этой теме — задачу можно закрыть. */
+  trainedIn: { id: number; title: string; startsAt: string } | null;
 }
 
 /** Предложенный слот под группу. */

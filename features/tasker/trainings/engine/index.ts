@@ -482,7 +482,10 @@ export async function enroll(
     const e = ev.rows[0];
     if (!e) throw new TrainingError('Обучение не найдено', 404);
     if (e.cancelled_at) throw new TrainingError('Обучение отменено', 409);
-    if (e.ended) throw new TrainingError('Обучение уже прошло', 409);
+    // Прошедшее занятие: добавить участника задним числом может только тренер — сразу с отметкой «был»,
+    // без календаря Битрикса и без проверки закрытого времени/лимита (Будковский 01.12).
+    const retro = e.ended;
+    if (retro && !actor.canManage) throw new TrainingError('Обучение уже прошло — добавить участника задним числом может тренер', 409);
     const exists = await client.query(
       'SELECT 1 FROM tasker_training_enrollments WHERE event_id = $1 AND manager_bitrix_user_id = $2', [eventId, managerId],
     );
@@ -501,12 +504,12 @@ export async function enroll(
       }
     } else {
       // Тренер закрыл запись на это время (299) — новых не записываем (уже записанных не трогаем).
-      if (e.trainer_bitrix_user_id) {
+      if (e.trainer_bitrix_user_id && !retro) {
         const st = e.start_at.getTime();
         const closed = await findClosure(e.trainer_bitrix_user_id, st, st + e.duration_min * 60_000);
         if (closed) throw new TrainingError(closureMessage(closed), 409);
       }
-      if (e.capacity != null) {
+      if (e.capacity != null && !retro) {
         const c = await client.query<{ n: string }>('SELECT count(*) AS n FROM tasker_training_enrollments WHERE event_id = $1', [eventId]);
         if (Number(c.rows[0].n) >= e.capacity) throw new TrainingError('Мест больше нет', 409);
       }
@@ -518,9 +521,15 @@ export async function enroll(
         [eventId, managerId, actor.session.id, taskId, goals, note ?? task?.note ?? null, task?.metricId ?? null,
           task?.snapshot ? JSON.stringify(task.snapshot) : null],
       );
-      logged = { action: 'enroll', details: { goalMetricIds: goals, goalNote: note ?? task?.note ?? null, taskId } };
-      await client.query(`UPDATE tasker_training_events SET calendar_sync_state = 'pending' WHERE id = $1`, [eventId]);
-      changed = true;
+      logged = { action: 'enroll', details: { goalMetricIds: goals, goalNote: note ?? task?.note ?? null, taskId, ...(retro ? { retro: true } : {}) } };
+      if (retro) {
+        await client.query(
+          `UPDATE tasker_training_enrollments SET attended = true, attendance_marked_by = $3, attendance_marked_at = now()
+            WHERE event_id = $1 AND manager_bitrix_user_id = $2`, [eventId, managerId, actor.session.id]);
+      } else {
+        await client.query(`UPDATE tasker_training_events SET calendar_sync_state = 'pending' WHERE id = $1`, [eventId]);
+        changed = true;
+      }
     }
     await client.query('COMMIT');
   } catch (err) {
@@ -530,6 +539,7 @@ export async function enroll(
     client.release();
   }
   if (logged) await writeLog(systemDb(), { eventId, managerId, action: logged.action, actorUserId: actor.session.id, taskId, details: logged.details });
+  if (logged?.details.retro) await writeLog(systemDb(), { eventId, managerId, action: 'attended', actorUserId: actor.session.id });
   if (changed) await syncTrainingCalendar(eventId); // менеджер → участник события в календаре тренера
   return getEvent(actor, eventId);
 }

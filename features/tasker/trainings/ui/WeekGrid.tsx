@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Ban, ChevronLeft, ChevronRight, Lock, Plus, Users, X } from 'lucide-react';
+import { Ban, ChevronLeft, ChevronRight, History, Lock, Plus, Users, X } from 'lucide-react';
 import { Drawer } from '@/components/ui/Drawer';
 import type { TrainingEvent, TrainingQueueResponse, TrainingSlot, TrainingSlotsResponse, TrainingsResponse } from '../types';
 import { CLOSURES_KEY, QUEUE_KEY, SLOTS_KEY, TRAININGS_KEY, fetchClosures, getJson } from './api';
@@ -156,7 +156,21 @@ export function WeekGrid({ canManage, canEnroll, onOpen, onCreate, onOpenQueue, 
     }
     // Подпись, которой нет в заголовке строки, — чипом (закрепление за отделом и т.п.).
     const tag = showMeta || !grid.rowInfo.get(time)?.uniform ? (slot.departmentLabel || slot.label) : null;
-    if (past) return <span title="Слот прошёл" className="px-1 text-[12px] text-[var(--color-text-muted)]">—</span>;
+    if (past) {
+      // Прошедший слот: тренер оформляет занятие задним числом («обучение было», Будковский 01.12) —
+      // без календаря Битрикса, участники в карточке добавляются сразу с отметкой «был».
+      if (!canManage) return <span title="Слот прошёл" className="px-1 text-[12px] text-[var(--color-text-muted)]">—</span>;
+      return (
+        <button type="button" title="Занятие было, но не заведено — оформить задним числом"
+          onClick={() => onCreate({ startsAt: new Date(startMsOf(day, time)).toISOString(), durationMin: slot.durationMin, place: slot.place, slotId: slot.id, departmentLabel: slot.departmentLabel })}
+          aria-label={`Оформить прошедшее занятие: ${WEEKDAYS_SHORT[isoWeekday(day)]} ${ddmm(day)}, ${time}`}
+          className="inline-flex min-h-11 w-full min-w-0 items-center justify-center gap-1 rounded-lg px-2 text-[12px] text-[var(--color-text-muted)] outline-none hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-accent)] focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]">
+          <span className="hover-reveal inline-flex min-w-0 items-center gap-1">
+            <History size={13} className="shrink-0" /><span className="hidden truncate pointer-fine:inline">задним числом</span>
+          </span>
+        </button>
+      );
+    }
     return (
       <div className="flex min-w-0 flex-col gap-1">
         {tag && (canManage && onOpenSettings ? (

@@ -65,11 +65,16 @@ export function TrainingDetails({
   const cancelled = !!event.cancelledAt;
   const full = event.capacity != null && event.enrolledCount >= event.capacity;
   const open = !cancelled && !ended;
+  // Прошедшее занятие: тренер добавляет участников задним числом — сразу «был» (Будковский 01.12).
+  const retro = canManage && ended && !cancelled;
+  const canAdd = (canEnroll && open) || retro;
+  // Прошедшее и в Битриксе его нет (создано задним числом) — календарь не синхронизируем, это не ошибка.
+  const noCalendar = ended && !cancelled && event.calendar.state !== 'synced' && !event.calendar.eventId;
 
   const managers = useQuery({
     queryKey: ['tasker-trainings-managers'],
     queryFn: () => getJson<TrainingManagersResponse>('/api/tasker/trainings/managers'),
-    enabled: canEnroll && open,
+    enabled: canAdd,
     staleTime: 5 * 60_000,
   });
   const enrolledIds = new Set(event.attendees.map(a => a.manager.id));
@@ -122,7 +127,12 @@ export function TrainingDetails({
 
       <TrainingTestBlock eventId={event.id} canManage={canManage} cancelled={cancelled} />
 
-      {canManage && (
+      {canManage && noCalendar && (
+        <p className="flex min-w-0 items-center gap-2 rounded-lg border border-[var(--color-border)] px-3 py-2 text-[13px] text-[var(--color-text-secondary)]">
+          <CalendarX size={15} className="shrink-0" /> Прошедшее занятие — в календарь Битрикса не ставится, сообщений участникам не уходит.
+        </p>
+      )}
+      {canManage && !noCalendar && (
         <div className={`flex min-w-0 flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-[13px] ${event.calendar.state === 'failed' ? 'border-[var(--color-negative)]' : 'border-[var(--color-border)]'}`}>
           {event.calendar.state === 'synced' ? <CalendarCheck size={15} className="shrink-0 text-[var(--color-positive)]" /> : <CalendarX size={15} className="shrink-0" />}
           <span className="min-w-[12rem] flex-1 break-words">
@@ -201,8 +211,9 @@ export function TrainingDetails({
           {full && open && <span className="rounded-full bg-[var(--color-bg-hover)] px-2 py-0.5 text-[11px] font-normal">мест нет</span>}
         </h3>
 
-        {canEnroll && open && (
+        {canAdd && (
           <div className="flex min-w-0 flex-col gap-2">
+          {retro && <p className="text-[12.5px] text-[var(--color-text-muted)]">Занятие прошло. Добавьте тех, кто на нём был, — отметка «был» встанет сразу, без календаря и уведомлений.</p>}
           <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
             <SearchSelect
               options={options}
@@ -212,16 +223,16 @@ export function TrainingDetails({
               searchPlaceholder="Поиск по имени или отделу"
               searchable
               ariaLabel="Менеджер для записи"
-              disabled={full || busy || options.length === 0}
+              disabled={(full && !retro) || busy || options.length === 0}
               className="min-h-11 min-w-0 flex-1"
             />
-            <button type="button" disabled={!pick || full || busy}
+            <button type="button" disabled={!pick || (full && !retro) || busy}
               onClick={() => { onEnroll(Number(pick), goals, note); setPick(''); setNote(''); setGoals(event.metricIds); }}
               className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-4 font-medium text-[var(--color-text-inverse)] disabled:opacity-50">
-              <UserPlus size={15} /> Записать менеджера
+              <UserPlus size={15} /> {retro ? 'Добавить — был' : 'Записать менеджера'}
             </button>
           </div>
-          {pick && (
+          {pick && !retro && (
             <AvailabilityWarning req={{
               bitrixIds: [Number(pick)],
               slots: [{ start: event.startsAt, end: endOf(event.startsAt, event.durationMin).toISOString() }],
@@ -287,7 +298,7 @@ export function TrainingDetails({
                     : a.feedback && <span className="break-words rounded-md bg-[var(--color-bg-hover)] px-2 py-1 text-[12.5px] text-[var(--color-text-secondary)]">Тренер: {a.feedback}</span>}
                   <ResultLines results={a.results} metrics={metricMap} />
                 </span>
-                {a.canUnenroll && open && (
+                {a.canUnenroll && (open || retro) && (
                   <button type="button" aria-label={`Отписать ${a.manager.name}`} title="Отписать" disabled={busy}
                     onClick={() => onUnenroll(a.manager.id)}
                     className="tap-target flex min-h-9 min-w-9 shrink-0 items-center justify-center rounded-lg text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-negative)]">
