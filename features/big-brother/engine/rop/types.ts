@@ -1,5 +1,6 @@
 // «Большой брат» — рейтинг РОПов: контракт API GET /api/big-brother/rop.
 import type { BbPeriod } from './period';
+import type { MeetingPollView, PollOrganizerStats } from '@/features/tasker/meetings/polls/types';
 
 export type RopService = 'tasker' | 'big' | 'repeat';
 export const ROP_SERVICES: readonly RopService[] = ['tasker', 'big', 'repeat'];
@@ -231,6 +232,8 @@ export interface RopDayItem {
   dealId: string | null;
   /** Задача Битрикса события. */
   taskId: string | null;
+  /** Регулярное собрание Задачника: опрос менеджеров после встречи (ТЗ Задачника 30.11 п.8) — светофор, сводка, тексты. */
+  poll?: MeetingPollView | null;
 }
 
 /** Сделка в виде «по сделкам». */
@@ -278,7 +281,11 @@ export interface RopDayResponse {
   /** Все руководители за дату — для списка и выбора. */
   rops: RopDayPerson[];
   /** Выбранный руководитель (?id=) — с лентой событий. */
-  detail: { person: RopDayPerson; items: RopDayItem[]; deals: RopDayDeal[] } | null;
+  detail: {
+    person: RopDayPerson; items: RopDayItem[]; deals: RopDayDeal[];
+    /** Доля 🟢 его собраний за 7 / 30 дней (опросы менеджеров); null — опросов нет / миграция 307 не накачена. */
+    pollStats?: { week: PollOrganizerStats; month: PollOrganizerStats } | null;
+  } | null;
   /** Источники, которые не прочитались. */
   failed: string[];
   notes: string[];

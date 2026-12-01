@@ -36,7 +36,7 @@ const BTN = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg
  * Вкладки раздела. В TaskerPage виды переключаются на месте (onSelect); без onSelect (страница
  * /tasker/trainings) — ссылками на /tasker?view=….
  */
-export function TaskerTabs({ active, onSelect }: { active: TaskerView | 'trainings' | 'meetings' | 'templates'; onSelect?: (v: TaskerView) => void }) {
+export function TaskerTabs({ active, onSelect }: { active: TaskerView | 'trainings' | 'meetings' | 'templates' | 'polls'; onSelect?: (v: TaskerView) => void }) {
   const canTemplates = useCanManageTemplates();
   // Фильтр (РОП, менеджер, метрика, «мои») переживает переход в «Собрания/Обучения/Шаблоны» и обратно (правка владельца 01.12).
   const withFilters = useStickyHref('tasker', TASKER_STICKY);
@@ -53,6 +53,8 @@ export function TaskerTabs({ active, onSelect }: { active: TaskerView | 'trainin
       {tab('trainings', active === 'trainings', 'Обучения', '/tasker/trainings')}
       {/* На самой странице шаблонов вкладка видна сразу — иначе она «впрыгивала» после загрузки сессии. */}
       {(canTemplates || active === 'templates') && tab('templates', active === 'templates', 'Шаблоны', '/tasker/templates')}
+      {/* Опросы после собраний (ТЗ 30.11 п.8) — те же админы+, что и шаблоны. */}
+      {(canTemplates || active === 'polls') && tab('polls', active === 'polls', 'Опросы собраний', '/tasker/polls')}
     </TabStrip>
   );
 }

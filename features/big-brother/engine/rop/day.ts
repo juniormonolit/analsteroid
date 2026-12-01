@@ -31,6 +31,10 @@ import { ROLE_LABEL } from '../daily/types';
 import { dayBounds } from '../daily/time';
 import { loadRopTasks, loadTeams, REPEAT_ACCEPT_EVENTS, REPEAT_CREATE_EVENTS } from './sources';
 import { mergeComments, type Draft } from './merge';
+import { MEETING_SELECT, seriesOf, type MeetingRow } from '@/features/tasker/meetings/engine/store';
+import { expandDates, occurrenceStart } from '@/features/tasker/meetings/engine/recurrence';
+import { loadPollViews, organizerPollStats } from '@/features/tasker/meetings/polls/store';
+import type { MeetingPollView } from '@/features/tasker/meetings/polls/types';
 import {
   SERVICE_LABEL, type RopDayDeal, type RopDayItem, type RopDayPerson, type RopDayResponse, type RopDaySummary, type RopService,
 } from './types';
@@ -320,6 +324,29 @@ export async function buildRopDay(date: string, detailId: string | null, now = D
     });
   }
 
+  // Регулярные собрания Задачника, где он организатор (ТЗ Задачника 30.11 п.8): вхождение дня + опрос менеджеров после
+  // него (светофор, сводка «2 из 3: была, до 15 мин, полезно», тексты). Нет опроса — просто встреча.
+  const [meetingRows, polls] = await Promise.all([
+    safe('tasker_meetings', failed, [] as MeetingRow[], () => sys.query<MeetingRow>(
+      `${MEETING_SELECT} WHERE m.cancelled_at IS NULL AND m.organizer_bitrix_id = ANY($1::text[])`, [ids]).then(r => r.rows)),
+    loadPollViews({ organizerIds: ids, from: date, to: date }).catch(() => null),
+  ]);
+  const pollOf = new Map<string, MeetingPollView>((polls ?? []).map(p => [`${p.meetingId}:${p.date}`, p]));
+  for (const m of meetingRows) {
+    if (!expandDates(seriesOf(m), date, date).length || (m.cancelled_dates ?? []).includes(date)) continue;
+    const start = occurrenceStart(date, m.start_time);
+    const started = Date.parse(start) <= now;
+    const poll = pollOf.get(`${m.id}:${date}`) ?? null;
+    const key = `mtg:${m.id}:${date}`;
+    meetingMin.set(key, m.duration_min);
+    push(m.organizer_bitrix_id, {
+      key, at: start, kind: 'meeting',
+      title: `${started ? 'Собрание' : 'Собрание запланировано'}: ${m.title} · ${m.duration_min} мин`,
+      detail: poll ? `Опрос менеджеров — ${poll.summary}` : null, service: 'tasker', via: 'mono', who: null,
+      links: [{ label: 'собрание', href: `/tasker/meetings?meeting=${m.id}` }], dealId: null, taskId: null, poll,
+    });
+  }
+
   // Звонки — одна строка.
   for (const c of calls) {
     push(c.mid, {
@@ -363,6 +390,7 @@ export async function buildRopDay(date: string, detailId: string | null, now = D
   }).sort((a, b) => a.name.localeCompare(b.name, 'ru'));
 
   const detailPerson = detailId ? persons.find(p => p.id === detailId) ?? null : null;
+  const pollStats = detailPerson ? await organizerPollStats(detailPerson.id, now).catch(() => null) : null;
   const detailItems = detailPerson ? finalItems.get(detailPerson.id) ?? [] : [];
   const dealIds = [...new Set(detailItems.map(i => i.dealId).filter((v): v is string => !!v && /^\d+$/.test(v)))];
   const deals = dealIds.length
@@ -381,7 +409,7 @@ export async function buildRopDay(date: string, detailId: string | null, now = D
   return {
     date, generatedAt: new Date(now).toISOString(),
     rops: persons,
-    detail: detailPerson ? { person: detailPerson, items: detailItems, deals } : null,
+    detail: detailPerson ? { person: detailPerson, items: detailItems, deals, pollStats: pollStats && pollStats.month.total ? pollStats : null } : null,
     failed,
     notes: [
       'Время — МСК. «Поставил» — те же задачи, что в рейтинге РОПов: Задачник, канбан повторки (засчитывается нажавшему) и задачи, созданные прямо в Битриксе в проектах трёх сервисов, плюс «назначил исполнителя» в канбане больших чеков и раздача карточки из «Новых» / нераспределённых с назначением исполнителя (один раз на задачу за день). Раздача переносом карточки считается с 01.12: у более ранних переносов в журнале нет, откуда перенесли. Задачи вне этих проектов здесь не показываются.',
@@ -389,7 +417,7 @@ export async function buildRopDay(date: string, detailId: string | null, now = D
       '«Прочие действия в канбанах» — всё, что не вошло в «поставил / проверил / вернул» и не склеилось с ними: переносы карточек, сроки, участники, отдельные комментарии, очередь и отказы повторки.',
       'Правки сделок без задач (смена стадии, даты) не показываются: в копии сделок нет автора правки — только ответственный.',
       '«Проверил» — закрыл задачу, которую ставил сам (исполнитель другой), или принял её в канбане повторки / больших. «Закрыл» — прочие закрытия, где он закрывающий (в т.ч. свои «Практики» — с 279 их исполнитель РОП).',
-      'Разбор — сессия Задачника или «Практика» один на один по слоту в календаре; «отмечен «Провёл»» — РОП нажал кнопку. Собрания Задачника (повторяющиеся) пока не показываются.',
+      'Разбор — сессия Задачника или «Практика» один на один по слоту в календаре; «отмечен «Провёл»» — РОП нажал кнопку. Собрание — регулярное собрание Задачника, где он организатор; светофор — опрос 2–3 участников-менеджеров после встречи (🟢 от 75 %, 🟡 40–75 % или ответы расходятся, 🔴 ниже 40 % или «не было», ⚫ никто не ответил).',
       'Возвраты на доработку прямо в Битриксе (без канбана) не видны: в копии Битрикса у перехода статуса нет автора.',
       'Звонки — без пропущенных входящих и служебных строк обработчика.',
     ],

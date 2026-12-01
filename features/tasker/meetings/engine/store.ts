@@ -16,6 +16,8 @@ import type {
 } from '../../types';
 import { TaskerError, mskToday } from '../../engine/config';
 import { expandDates, nextDates, normalizeRecurrence, occurrenceStart, recurrenceLabel, toBitrixRrule } from './recurrence';
+import { canManageTemplates } from '../../engine/templates';
+import { canViewMeetingPolls } from '../polls/store';
 
 export interface MeetingRow {
   id: string; title: string; agenda: string; organizer_bitrix_id: string; start_date: string; start_time: string;
@@ -25,6 +27,8 @@ export interface MeetingRow {
   cancelled_at: Date | null; calendar_mode: 'rrule' | 'rolling'; calendar_event_id: string | null;
   calendar_owner_id: string | null; calendar_occ_date: string | null; calendar_sync_state: 'pending' | 'synced' | 'failed';
   calendar_sync_error: string | null; cancelled_dates: string[] | null;
+  /** Миграция 307; до неё колонки нет (undefined). */
+  poll_template_id?: string | null;
 }
 
 export const MEETING_SELECT = `SELECT m.*, m.start_date::text AS start_date, to_char(m.start_time, 'HH24:MI') AS start_time,
@@ -83,7 +87,7 @@ export function canEditMeeting(session: SessionUser, scope: SessionScope, r: Pic
 
 // ── чтение ──────────────────────────────────────────────────────────────────
 
-async function mapMeeting(r: MeetingRow, participants: TaskerPerson[], canEdit: boolean): Promise<TaskerMeeting> {
+async function mapMeeting(r: MeetingRow, participants: TaskerPerson[], canEdit: boolean, showPoll = false, pollsVisible = false): Promise<TaskerMeeting> {
   const [{ byId }, dir] = await Promise.all([loadDepartments(), getEmployeeDirectory()]);
   const rec = recurrenceOf(r);
   const cancelled = new Set(r.cancelled_dates ?? []);
@@ -114,6 +118,9 @@ async function mapMeeting(r: MeetingRow, participants: TaskerPerson[], canEdit: 
     },
     canEdit,
     createdBy: r.created_by_name,
+    // Шаблон опроса — только админам+ (РОПу об опросе не сообщаем, ТЗ 30.11 п.8).
+    ...(showPoll && r.poll_template_id !== undefined ? { pollTemplateId: r.poll_template_id ? Number(r.poll_template_id) : null } : {}),
+    ...(pollsVisible && r.poll_template_id !== undefined ? { pollsVisible: true } : {}),
   };
 }
 
@@ -133,7 +140,9 @@ export async function listMeetings(
     if (opts.ropId && String(opts.ropId) !== row.organizer_bitrix_id && !participants.some(p => p.id === opts.ropId)) continue;
     visible.push({ row, participants });
   }
-  const meetings = await Promise.all(visible.map(v => mapMeeting(v.row, v.participants, canEditMeeting(session, scope, v.row))));
+  const showPoll = canManageTemplates(session);
+  const meetings = await Promise.all(visible.map(v => mapMeeting(v.row, v.participants, canEditMeeting(session, scope, v.row), showPoll,
+    canViewMeetingPolls(session, v.row.organizer_bitrix_id))));
   const occurrences: TaskerMeetingOccurrence[] = [];
   if (opts.from && opts.to) {
     for (const [i, v] of visible.entries()) {
@@ -163,7 +172,8 @@ export async function getMeeting(session: SessionUser, scope: SessionScope, id: 
   if (!row) throw new TaskerError('Собрание не найдено', 'forbidden', 404);
   const participants = await participantsOf(row);
   if (!canSeeMeeting(session, scope, row, participants)) throw new TaskerError('Собрание не найдено', 'forbidden', 404);
-  return mapMeeting(row, participants, canEditMeeting(session, scope, row));
+  return mapMeeting(row, participants, canEditMeeting(session, scope, row), canManageTemplates(session),
+    canViewMeetingPolls(session, row.organizer_bitrix_id));
 }
 
 // ── запись ──────────────────────────────────────────────────────────────────

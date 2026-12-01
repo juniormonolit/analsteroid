@@ -7,6 +7,7 @@ import { cancelMeeting, canEditMeeting, getMeeting, getMeetingRow, updateMeeting
 import { syncMeetingCalendar, syncMeetingCalendarSoon } from '@/features/tasker/meetings/engine/calendar';
 import type { TaskerMeetingResponse } from '@/features/tasker/types';
 import { logTaskerMeeting } from '@/lib/activity/services';
+import { setMeetingPollTemplate } from '@/features/tasker/meetings/polls/store';
 
 export const dynamic = 'force-dynamic';
 type Ctx = { params: Promise<{ id: string }> };
@@ -31,8 +32,10 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
   if (auth instanceof Response) return auth;
   try {
     const id = await idOf(ctx);
-    await updateMeeting(auth.session, auth.scope, id, await req.json().catch(() => null));
+    const body = await req.json().catch(() => null);
+    await updateMeeting(auth.session, auth.scope, id, body);
     void logTaskerMeeting(auth.session, id, 'update');
+    await setMeetingPollTemplate(auth.session, id, (body as { pollTemplateId?: unknown } | null)?.pollTemplateId);
     await syncMeetingCalendarSoon(id);
     const out: TaskerMeetingResponse = { meeting: await getMeeting(auth.session, auth.scope, id) };
     return NextResponse.json(out);

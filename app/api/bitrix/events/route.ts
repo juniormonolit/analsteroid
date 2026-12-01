@@ -159,6 +159,17 @@ export async function POST(req: NextRequest) {
         && str('data[PARAMS][SYSTEM]') !== 'Y'
         && str('data[PARAMS][FROM_USER_ID]') !== botId) {
       const replyIdRaw = str('data[PARAMS][PARAMS][REPLY_ID]');
+      // Опрос после планёрки (ТЗ Задачника 30.11 п.8): текст забирается, ТОЛЬКО если человеку сейчас задан текстовый
+      // вопрос опроса — проверка до чатов по сделкам; иначе сообщение идёт по старой цепочке.
+      const { handlePollText } = await import('@/features/tasker/meetings/polls/bot');
+      if (await handlePollText(str('data[PARAMS][FROM_USER_ID]'), str('data[PARAMS][MESSAGE]'))) {
+        await logInbound({
+          bitrixId: str('data[PARAMS][FROM_USER_ID]'), event, text: str('data[PARAMS][MESSAGE]'),
+          dialogId: str('data[PARAMS][DIALOG_ID]'), messageId: str('data[PARAMS][MESSAGE_ID]'),
+          replyTo: replyIdRaw || null, handledBy: 'meeting_poll',
+        });
+        return NextResponse.json({});
+      }
       const handledByDealChats = await handleIncomingBotMessage({
         fromUserId: str('data[PARAMS][FROM_USER_ID]'),
         text: str('data[PARAMS][MESSAGE]'),
@@ -214,6 +225,20 @@ export async function POST(req: NextRequest) {
         await logInbound({
           bitrixId: str('data[PARAMS][FROM_USER_ID]'), event, text: `кнопка: детали «Как дела?» (${params})${ok ? '' : ' — не отправлено'}`,
           dialogId: str('data[PARAMS][DIALOG_ID]'), messageId: str('data[PARAMS][MESSAGE_ID]'), replyTo: null, handledBy: 'how_are_we',
+        });
+      }
+
+      // Кнопки опроса после планёрки (ТЗ Задачника 30.11 п.8): COMMAND_PARAMS «респондент:вопрос:вариант».
+      const pollKey = Object.keys(data).find(
+        k => /^data\[COMMAND\]\[\d+\]\[COMMAND\]$/.test(k) && data[k] === 'meeting_poll',
+      );
+      if (pollKey) {
+        const params = str(pollKey.replace(/\[COMMAND\]$/, '[COMMAND_PARAMS]'));
+        const { handlePollClick } = await import('@/features/tasker/meetings/polls/bot');
+        const note = await handlePollClick({ fromUserId: str('data[PARAMS][FROM_USER_ID]'), params, messageId: str('data[PARAMS][MESSAGE_ID]') });
+        await logInbound({
+          bitrixId: str('data[PARAMS][FROM_USER_ID]'), event, text: `кнопка: ${note}`,
+          dialogId: str('data[PARAMS][DIALOG_ID]'), messageId: str('data[PARAMS][MESSAGE_ID]'), replyTo: null, handledBy: 'meeting_poll',
         });
       }
 

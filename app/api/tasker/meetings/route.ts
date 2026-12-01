@@ -6,6 +6,7 @@ import { createMeeting, getMeeting, listMeetings } from '@/features/tasker/meeti
 import { syncMeetingCalendarSoon } from '@/features/tasker/meetings/engine/calendar';
 import type { TaskerMeetingResponse, TaskerMeetingsResponse } from '@/features/tasker/types';
 import { logTaskerMeeting } from '@/lib/activity/services';
+import { setMeetingPollTemplate } from '@/features/tasker/meetings/polls/store';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,8 +29,11 @@ export async function POST(req: NextRequest) {
   const auth = await taskerAuth();
   if (auth instanceof Response) return auth;
   try {
-    const id = await createMeeting(auth.session, auth.scope, await req.json().catch(() => null));
+    const body = await req.json().catch(() => null);
+    const id = await createMeeting(auth.session, auth.scope, body);
     void logTaskerMeeting(auth.session, id, 'create');
+    // Шаблон опроса (админы+); без миграции 307 и без поля — ничего.
+    await setMeetingPollTemplate(auth.session, id, (body as { pollTemplateId?: unknown } | null)?.pollTemplateId);
     await syncMeetingCalendarSoon(id); // не бросает: сбой календаря — состояние «не синхронизировано», повтор фоном
     const out: TaskerMeetingResponse = { meeting: await getMeeting(auth.session, auth.scope, id) };
     return NextResponse.json(out);

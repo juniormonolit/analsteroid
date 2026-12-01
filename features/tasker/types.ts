@@ -625,6 +625,11 @@ export interface TaskerMeeting {
   /** Текущий пользователь может править/отменять. */
   canEdit: boolean;
   createdBy: string | null;
+  /** Шаблон опроса после вхождения (ТЗ 30.11 п.8, миграция 307). Отдаётся только админам+ (РОПу об опросе не сообщаем):
+   *  undefined — поле не видно этому пользователю, null — опроса нет. */
+  pollTemplateId?: number | null;
+  /** Текущему пользователю видны опросы этого собрания (админы+ и директор, не организатор). */
+  pollsVisible?: boolean;
 }
 
 /** Одно вхождение собрания — для «Недели»/«Сегодня». */
@@ -656,6 +661,8 @@ export interface TaskerMeetingInput {
   place?: string | null;
   departmentIds?: string[];
   personIds?: number[];
+  /** Шаблон опроса (только админы+); null — без опроса; не передан — не трогать. */
+  pollTemplateId?: number | null;
 }
 
 /** GET /api/tasker/meetings?from&to — серии (видимые) + вхождения в окне. */
@@ -690,6 +697,8 @@ export interface TaskerMeetingOptionsResponse {
   canPickOrganizer: boolean;
   /** Bitrix ID текущего пользователя (организатор по умолчанию). */
   selfBitrixId: number | null;
+  /** Активные шаблоны опроса — только админам+ (поле «Шаблон опроса»); нет поля — не показывать. */
+  pollTemplates?: { id: number; title: string }[];
 }
 
 /** GET /api/tasker/creators?managerIds=1,2 — кого можно указать постановщиком. */

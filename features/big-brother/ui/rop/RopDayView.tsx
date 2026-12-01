@@ -16,6 +16,8 @@ import { fmtMoney } from './format';
 import { DateBar } from '../people/DateBar';
 import { DayTimeline } from '../people/DayTimeline';
 import { CARD, callsOf, dealsOf, fmtDateLong, fmtMin, fmtTime, tasksOf, todayMsk } from '../people/shared';
+import { LightBadge, PollDetails } from '@/features/tasker/meetings/polls/ui/MeetingPollsBlock';
+import type { PollOrganizerStats } from '@/features/tasker/meetings/polls/types';
 
 async function getJson<T>(url: string): Promise<T> {
   const r = await fetch(url);
@@ -85,7 +87,7 @@ export function RopDayView() {
         <p className="text-xs text-[var(--color-negative)]">Не прочитались: {d.failed.join(', ')} — картина дня неполная.</p>
       )}
       {d && (rop
-        ? (d.detail ? <RopDetail person={d.detail.person} items={d.detail.items} deals={d.detail.deals ?? []} date={date} notes={d.notes} /> : q.isFetching
+        ? (d.detail ? <RopDetail person={d.detail.person} items={d.detail.items} deals={d.detail.deals ?? []} date={date} notes={d.notes} pollStats={d.detail.pollStats ?? null} /> : q.isFetching
           ? <div className={`${CARD} p-4 text-sm text-[var(--color-text-muted)]`}>Собираю день…</div>
           : <div className={`${CARD} p-4 text-sm text-[var(--color-text-muted)]`}>Руководитель не найден.</div>)
         : <RopList rops={d.rops} date={date} onOpen={setRop} />)}
@@ -140,8 +142,9 @@ function kanbanHint(s: RopDaySummary): string | null {
 
 type EvView = 'time' | 'deals';
 
-function RopDetail({ person, items, deals, date, notes }: {
+function RopDetail({ person, items, deals, date, notes, pollStats }: {
   person: RopDayPerson; items: RopDayItem[]; deals: RopDayDeal[]; date: string; notes: string[];
+  pollStats: { week: PollOrganizerStats; month: PollOrganizerStats } | null;
 }) {
   const [only, setOnly] = useState<RopDayKind | null>(null);
   const [evRaw, setEv] = useUrlState('ev', stringParam(''));
@@ -161,6 +164,11 @@ function RopDetail({ person, items, deals, date, notes }: {
         <p className="text-xs text-[var(--color-text-muted)]">
           {fmtDateLong(date)}{person.firstAt ? ` · первое действие ${fmtTime(person.firstAt)}, последнее ${fmtTime(person.lastAt)}` : ''}
         </p>
+        {pollStats && (
+          <p className="text-xs text-[var(--color-text-secondary)]" title="Опросы менеджеров после его регулярных собраний: доля 🟢 среди встреч, где кто-то ответил">
+            Планёрки по опросам: {pollLine(pollStats.week, 'за неделю')} · {pollLine(pollStats.month, 'за месяц')}
+          </p>
+        )}
       </div>
 
       <div className={`${CARD} min-w-0 p-3`}>
@@ -236,6 +244,11 @@ function RopDetail({ person, items, deals, date, notes }: {
   );
 }
 
+function pollLine(s: PollOrganizerStats, label: string): string {
+  if (!s.total) return `${label} опросов нет`;
+  return `${label} 🟢 ${s.green} из ${s.total - s.none}${s.greenPct != null ? ` (${s.greenPct} %)` : ''}${s.none ? `, без ответов ${s.none}` : ''}`;
+}
+
 /** Строка события: время, точка вида, что сделал → кому, подробности, ссылки. */
 function EventRow({ it, nowIso }: { it: RopDayItem; nowIso: string }) {
   return (
@@ -244,9 +257,21 @@ function EventRow({ it, nowIso }: { it: RopDayItem; nowIso: string }) {
       <span aria-hidden className={`mt-2 inline-block h-2 w-2 shrink-0 rounded-full ${KIND_DOT[it.kind]}`} />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="text-sm text-[var(--color-text)]">
+          {it.poll && <><LightBadge v={it.poll} compact />{' '}</>}
           {it.title}{it.who && <span className="text-[var(--color-text-secondary)]"> → {it.who}</span>}
         </span>
         {it.detail && <span className="break-words text-xs text-[var(--color-text-muted)]">{it.detail}</span>}
+        {it.poll && (
+          <>
+            {it.poll.texts.map((t, i) => (
+              <span key={i} className="break-words text-xs text-[var(--color-text-secondary)]">«{t.text}» — {t.name.split(/\s+/).slice(0, 2).join(' ')}</span>
+            ))}
+            <details className="min-w-0">
+              <summary className="inline-flex min-h-11 cursor-pointer items-center text-xs text-[var(--color-accent)] sm:min-h-0 sm:py-0.5">кого спросили и что ответили</summary>
+              <div className="pt-1"><PollDetails p={it.poll} /></div>
+            </details>
+          </>
+        )}
         {it.links.length > 0 && (
           <span className="flex flex-wrap gap-x-3">
             {it.links.map(l => {
