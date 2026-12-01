@@ -9,6 +9,8 @@ export interface DealFieldDef {
 
 export const DEAL_FIELDS: DealFieldDef[] = [
   { key: 'deal_name',           label: 'Название',        kind: 'text' },
+  // Имя заказчика (компания сделки, иначе контакт) — идея Смекалова 28.09, кэш client_names.
+  { key: 'client_name',         label: 'Заказчик',        kind: 'text' },
   { key: 'stage_name',          label: 'Стадия',          kind: 'text' },
   { key: 'funnel_name',         label: 'Воронка',         kind: 'text' },
   { key: 'manager_name',        label: 'Менеджер',        kind: 'text' },
@@ -30,7 +32,7 @@ export const DEAL_FIELDS: DealFieldDef[] = [
 
 // Дефолтный набор колонок — компактный (остальные добавляются в «Метрики → Сделки»)
 export const DEFAULT_DEAL_FIELDS = [
-  'deal_name', 'stage_name', 'funnel_name', 'amount',
+  'deal_name', 'client_name', 'stage_name', 'funnel_name', 'amount',
   'created_at', 'logist_request_at', 'cheaper_price_at',
   'reserved_at', 'confirmed_at', 'sold_at', 'delivered_at', 'lost_at',
 ];

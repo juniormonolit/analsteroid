@@ -120,6 +120,10 @@ async function dealEnumTexts(): Promise<Record<string, Record<string, string>>> 
 }
 
 const rubFmt = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
+const plural = (n: number, one: string, few: string, many: string) => {
+  const m10 = n % 10, m100 = n % 100;
+  return m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? few : many;
+};
 
 /** Отгрузок в описании задачи: больше — скролл на телефоне до сути; остальное — итоговой строкой. */
 const SHIPPED_IN_TASK = 5;
@@ -142,9 +146,9 @@ export async function buildDescription(clientKey: string, comment: string, memoB
   // разные пространства, сверяем каждое со своим полем.
   const contactIds = members.filter(k => !k.startsWith('k')).map(k => Number(k.slice(1)));
   const companyIds = members.filter(k => k.startsWith('k')).map(k => Number(k.slice(1)));
-  const shipped = await analyticsDb().query<{ deal_id: number; head_group_name: string | null; deal_name: string | null; amount: string | null; delivered_at: Date; n: number; total: string }>(
+  const shipped = await analyticsDb().query<{ deal_id: number; head_group_name: string | null; deal_name: string | null; amount: string | null; delivered_at: Date; n: number; total: string; first_at: Date }>(
     `SELECT deal_id, head_group_name, deal_name, amount, delivered_at,
-            count(*) OVER ()::int AS n, sum(amount) OVER ()::text AS total
+            count(*) OVER ()::int AS n, sum(amount) OVER ()::text AS total, min(delivered_at) OVER () AS first_at
        FROM sa.deals d
       WHERE d.funnel_id IN (0,1,2,3) AND d.delivered_at IS NOT NULL
         AND (d.contact_id = ANY($1::bigint[]) OR d.company_id = ANY($2::bigint[]))
@@ -152,6 +156,13 @@ export async function buildDescription(clientKey: string, comment: string, memoB
     [contactIds, companyIds],
   );
   const lines: string[] = [];
+  // Первой строкой — сколько заказчик взял у нас за всё время (идея Смекалова 18.11: «клиент брал на 8 млн,
+  // а последняя сделка — доборные планки на 3 тыщи»: без LTV менеджер судит о клиенте по последней мелочи).
+  const ltvRow = shipped.rows[0];
+  if (ltvRow) {
+    const total = rubFmt.format(Math.round(Number(ltvRow.total ?? 0)));
+    lines.push(`[B]Заказчик взял у нас на ${total} ₽[/B] — ${ltvRow.n} ${plural(ltvRow.n, 'отгрузка', 'отгрузки', 'отгрузок')} с ${ddmmyyyy(ltvRow.first_at)}`, '');
+  }
   if (memoBb) lines.push(memoBb, '');
   // Обычными строками (владелец 09.11: «эти скобочки убрать» — цитата «>>» в ОПИСАНИИ задачи Битрикс не рисует, видно «>>»).
   if (comment.trim()) lines.push('[B]От РОПа:[/B]', ...comment.trim().split('\n'), '');
@@ -164,7 +175,7 @@ export async function buildDescription(clientKey: string, comment: string, memoB
       const label = r.head_group_name || r.deal_name || `Сделка #${r.deal_id}`;
       lines.push(`• ${ddmmyyyy(r.delivered_at)} — [url=/crm/deal/details/${r.deal_id}/]${label}[/url] — ${rubFmt.format(Math.round(Number(r.amount ?? 0)))} ₽`);
     }
-    if (n > 1) lines.push(`[COLOR=#999999]Всего отгрузок: ${n} на ${rubFmt.format(Math.round(Number(rows[0].total ?? 0)))} ₽[/COLOR]`);
+    // Итог («всего N на X ₽») — теперь первой строкой описания (LTV, 18.11).
   }
 
   const last = rows[0];

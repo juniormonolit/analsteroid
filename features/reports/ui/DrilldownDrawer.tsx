@@ -53,6 +53,8 @@ export interface Deal {
   expected_close_date: string | null;
   source_id: string | null;
   source_name: string | null;
+  /** Заказчик сделки — компания, иначе контакт (кэш client_names; промах — null). */
+  client_name?: string | null;
   reserved_at: string | null;
   confirmed_at: string | null;
   manager_id: string;
@@ -369,6 +371,7 @@ function dealCell(deal: Deal, key: string) {
   }
   if (def?.kind === 'money') return fmtMoney(v);
   if (def?.kind === 'date') return fmt(v);
+  if (key === 'client_name' && v) return <span className="block max-w-[260px] truncate" title={v}>{v}</span>;
   return v ?? '—';
 }
 
