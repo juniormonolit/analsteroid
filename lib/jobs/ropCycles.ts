@@ -6,10 +6,11 @@
 // Сообщения РОПам и менеджерам не шлются (решение владельца 01.12).
 import { systemDb } from '@/lib/db/clients';
 import { sendBitrixBotMessage, sendBitrixBotMessageWithImage } from '@/lib/bitrix/notify';
-import { buildStaleReport, callsFrontier, getStaleReportCached, loadCemetery, type GroupCounts, type StaleReport, type StaleRop } from '@/features/rop-kanban/engine/stale';
+import { callsFrontier, loadCemetery } from '@/features/rop-kanban/engine/stale';
+import { buildControlReport, getControlCached } from '@/features/rop-kanban/engine/control';
+import { summarizeUnproc, type CDeal, type ControlReport, type CUnprocDeal } from '@/features/rop-kanban/engine/controlShared';
 import {
-  CHECKS, CEMETERY_DAYS, STALE_GROUPS, fmtWorkAge, isWorkingDate, mskAtMinutes, mskDateOf, mskMinuteOfDay,
-  type CheckDef, type StaleGroup,
+  CHECKS, CEMETERY_DAYS, isWorkingDate, mskAtMinutes, mskDateOf, mskMinuteOfDay, type CheckDef,
 } from '@/features/rop-kanban/engine/staleRules';
 import { ROP_CYCLES_CHANNEL, loadRopCyclesSettings } from '@/features/rop-kanban/engine/staleSettings';
 
@@ -25,67 +26,84 @@ const attempts = new Map<string, { n: number; at: number }>();
 const MAX_MANAGERS = 5;
 const MAX_DEAL_LINKS = 6;
 const MSG_CHUNK = 3800;
+/** «Зависшие» в «Озвучил» для бота — дольше стольких дней в стадии. */
+export const PRICED_STUCK_DAYS = 7;
 
-const SHORT: Record<StaleGroup, string> = Object.fromEntries(STALE_GROUPS.map(g => [g.key, g.short.toLowerCase()])) as Record<StaleGroup, string>;
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' });
 const ddmm = (date: string) => `${date.slice(8, 10)}.${date.slice(5, 7)}`;
 const plural = (n: number, one: string, few: string, many: string) => {
   const a = n % 10, b = n % 100;
   return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 10 || b >= 20) ? few : many;
 };
-
-function sumOf(c: GroupCounts, groups: StaleGroup[]): number { return groups.reduce((s, g) => s + c[g], 0); }
-function countsLine(c: GroupCounts, groups: StaleGroup[]): string {
-  return groups.filter(g => c[g] > 0).map(g => `${SHORT[g]} ${c[g]}`).join(', ');
-}
 const screenUrl = (ropId?: string) => `${ORIGIN}/rop-kanban?view=stale${ropId ? `&rop=${ropId}` : ''}`;
 const dealLink = (d: { id: number; url: string }) => `[URL=${d.url}]#${d.id}[/URL]`;
 
-/** «необраб. > 1 ч 7 (свежих 2)» — главная цифра (уточнение владельца 01.12). */
-const mainFig = (all: number, fresh: number) => `необраб. > 1 ч: [B]${all}[/B]${all ? ` (свежих ${fresh})` : ''}`;
+/** Блоки отчёта по проверкам (итерация 2): необработанные — всегда; брони — 12:00 и 17:30; «Озвучил» — 16:00 и 17:30;
+ *  повторные — 17:30. */
+const BLOCKS: Record<CheckDef['key'], { reserve: boolean; priced: boolean; repeat: boolean }> = {
+  c12: { reserve: true, priced: false, repeat: false },
+  c16: { reserve: false, priced: true, repeat: false },
+  c1730: { reserve: true, priced: true, repeat: true },
+};
 
-/** Блок одного РОПа: главная цифра, прочие висяки цикла, «не раскидано», менеджеры, ссылки на свежие необработанные. */
-function ropBlock(rop: StaleRop, idx: number, others: StaleGroup[], prevMain: number | undefined): string[] {
-  const who = rop.id ? `[USER=${rop.id}]${rop.name}[/USER]` : rop.name;
-  const main = rop.unprocessedAll;
+interface RopAgg {
+  id: string; name: string;
+  un: CUnprocDeal[]; rep: CUnprocDeal[]; share: CDeal[]; stuck: CDeal[];
+  /** «Не раскидано»: необработанные > 1 ч без разговора на РОПе/руководителе, неактивном, не работающем сегодня. */
+  nd: CUnprocDeal[];
+}
+
+function byRop(r: ControlReport): RopAgg[] {
+  const m = new Map<string, RopAgg>();
+  const get = (mid: string) => {
+    const p = r.people[mid];
+    const id = p?.ropId ?? '';
+    let a = m.get(id);
+    if (!a) { a = { id, name: p?.ropName ?? 'Без РОПа', un: [], rep: [], share: [], stuck: [], nd: [] }; m.set(id, a); }
+    return a;
+  };
+  for (const d of r.unprocessed) {
+    if (d.bucket === 'fresh') continue;
+    const a = get(d.managerId); a.un.push(d);
+    const p = r.people[d.managerId];
+    if (d.bucket !== 'talked' && (!p || p.holder !== 'manager' || p.idleToday)) a.nd.push(d);
+  }
+  for (const d of r.repeatNew) if (d.bucket !== 'fresh') get(d.managerId).rep.push(d);
+  for (const d of r.reserveShare) get(d.managerId).share.push(d);
+  for (const d of r.priced) if (d.days > PRICED_STUCK_DAYS) get(d.managerId).stuck.push(d);
+  return [...m.values()];
+}
+
+const unLine = (l: CUnprocDeal[]) => {
+  const s = summarizeUnproc(l);
+  return `не трогали ${s.untouched}, недозвон ${s.noAnswer}${s.talked ? `, разговор без смены стадии ${s.talked}` : ''}`;
+};
+const pct = (l: CDeal[]) => (l.length ? `${Math.round((l.filter(d => d.calledToday).length / l.length) * 100)}% (${l.filter(d => d.calledToday).length} из ${l.length})` : '—');
+
+function ropBlock(a: RopAgg, idx: number, r: ControlReport, b: typeof BLOCKS['c12'], prevMain: number | undefined): string[] {
+  const who = a.id ? `[USER=${a.id}]${a.name}[/USER]` : a.name;
+  const main = a.un.length;
   const delta = prevMain == null ? '' : main > prevMain ? ` ↑ +${main - prevMain}` : main < prevMain ? ` ↓ −${prevMain - main}` : '';
-  const rest = sumOf(rop.counts, others);
-  const lines = [
-    `[B]${idx}. ${who}[/B] — ${mainFig(main, rop.counts.unprocessed)}${delta}`
-    + `${rest ? ` · прочих висяков ${rest} (${countsLine(rop.counts, others)})` : ''} → [URL=${screenUrl(rop.id)}]экран[/URL]`,
-  ];
-
-  const nd = rop.notDistributed;
-  if (nd.deals.length) {
-    const parts = [
-      nd.onLeader ? `на РОПе/руководителе ${nd.onLeader}` : '',
-      nd.onInactive ? `на уволенных/неактивных ${nd.onInactive}` : '',
-      nd.onIdle ? `у не работающих сегодня ${nd.onIdle} (${nd.idleNames.slice(0, 3).join(', ')}${nd.idleNames.length > 3 ? '…' : ''})` : '',
-    ].filter(Boolean).join(', ');
-    const links = nd.deals.slice(0, MAX_DEAL_LINKS).map(dealLink).join(' ');
-    lines.push(`[COLOR=#b22222]Не раскидано свежих необработанных ${nd.deals.length}: ${parts}[/COLOR] ${links}${nd.deals.length > MAX_DEAL_LINKS ? ' …' : ''}`);
+  const parts = [`необраб. > 1 ч: [B]${main}[/B]${main ? ` (${unLine(a.un)})` : ''}${delta}`];
+  if (b.reserve && a.share.length) parts.push(`прозвон броней ${pct(a.share)}`);
+  if (b.priced && a.stuck.length) parts.push(`«Озвучил» > ${PRICED_STUCK_DAYS} дн.: ${a.stuck.length}`);
+  if (b.repeat && a.rep.length) parts.push(`повт. > 1 ч: ${a.rep.length}`);
+  const lines = [`[B]${idx}. ${who}[/B] — ${parts.join(' · ')} → [URL=${screenUrl(a.id)}]экран[/URL]`];
+  if (a.nd.length) {
+    lines.push(`[COLOR=#b22222]Не раскидано ${a.nd.length}[/COLOR] (на РОПе / уволенных / не работающих сегодня): `
+      + `${a.nd.slice(0, MAX_DEAL_LINKS).map(dealLink).join(' ')}${a.nd.length > MAX_DEAL_LINKS ? ' …' : ''}`);
   }
-
-  const mgrs = rop.managers
-    .map(m => ({ m, n: m.unprocessedAll + sumOf(m.counts, others) }))
-    .filter(x => x.n > 0 && x.m.holder === 'manager')
-    .sort((a, b) => b.m.unprocessedAll - a.m.unprocessedAll || b.n - a.n);
-  if (mgrs.length) {
-    const shown = mgrs.slice(0, MAX_MANAGERS).map(({ m }) => {
-      const parts = [m.unprocessedAll ? `необраб. ${m.unprocessedAll}${m.counts.unprocessed ? ` (свеж. ${m.counts.unprocessed})` : ''}` : '', countsLine(m.counts, others)].filter(Boolean);
-      return `${m.name}${m.idleToday ? ' (сегодня без действий)' : ''} — ${parts.join(', ')}`;
+  const mm = new Map<string, CUnprocDeal[]>();
+  for (const d of a.un) if (r.people[d.managerId]?.holder === 'manager') mm.set(d.managerId, [...(mm.get(d.managerId) ?? []), d]);
+  const ms = [...mm].sort((x, y) => y[1].length - x[1].length);
+  if (ms.length) {
+    const shown = ms.slice(0, MAX_MANAGERS).map(([mid, l]) => {
+      const s = summarizeUnproc(l);
+      return `${r.people[mid]?.name ?? mid}${r.people[mid]?.idleToday ? ' (сегодня без действий)' : ''} — ${l.length} (не трог. ${s.untouched}, недозв. ${s.noAnswer})`;
     });
-    const restM = mgrs.slice(MAX_MANAGERS);
-    const restDeals = restM.reduce((s, x) => s + x.n, 0);
-    lines.push(`• ${shown.join(' · ')}${restM.length ? ` · ещё ${restM.length} ${plural(restM.length, 'менеджер', 'менеджера', 'менеджеров')}, ${restDeals} ${plural(restDeals, 'сделка', 'сделки', 'сделок')}` : ''}`);
-  }
-
-  // Свежие необработанные у работающих менеджеров — их единицы, ссылками (не раскиданные уже выше).
-  const own = rop.managers.filter(m => m.holder === 'manager' && !m.idleToday)
-    .flatMap(m => m.deals.filter(d => d.group === 'unprocessed').map(d => ({ d, m })))
-    .sort((a, b) => b.d.waitMin - a.d.waitMin);
-  if (own.length) {
-    lines.push(`• Свежие необработанные без звонка: ${own.slice(0, MAX_DEAL_LINKS).map(({ d, m }) => `${dealLink(d)} ${m.name} ${fmtWorkAge(d.waitMin)}`).join(', ')}${own.length > MAX_DEAL_LINKS ? ` … ещё ${own.length - MAX_DEAL_LINKS}` : ''}`);
+    const rest = ms.slice(MAX_MANAGERS);
+    const restN = rest.reduce((t, [, l]) => t + l.length, 0);
+    lines.push(`• ${shown.join(' · ')}${rest.length ? ` · ещё ${rest.length} ${plural(rest.length, 'менеджер', 'менеджера', 'менеджеров')}, ${restN}` : ''}`);
   }
   return lines;
 }
@@ -93,43 +111,41 @@ function ropBlock(rop: StaleRop, idx: number, others: StaleGroup[], prevMain: nu
 export interface CycleText { text: string; byRop: Record<string, number>; total: number; unprocessedAll: number }
 
 export function buildCycleText(
-  report: StaleReport, check: CheckDef, day: string,
+  r: ControlReport, check: CheckDef, day: string,
   prev: Record<string, number> | null, cemetery: Map<string, { name: string; count: number }> | null,
 ): CycleText {
-  const groups = check.groups;
-  // Необработанные — главная цифра каждой проверки; остальные группы — какие положены этому циклу.
-  const others = groups.filter(g => g !== 'unprocessed');
-  const rops = report.rops
-    .map(r => ({ r, n: sumOf(r.counts, others) }))
-    .filter(x => x.r.unprocessedAll > 0 || x.n > 0)
-    .sort((a, b) => b.r.unprocessedAll - a.r.unprocessedAll || b.n - a.n || b.r.notDistributed.deals.length - a.r.notDistributed.deals.length);
-  // Снимок для «Δ к прошлой проверке» — по главной цифре.
-  const byRop: Record<string, number> = Object.fromEntries(rops.filter(x => x.r.unprocessedAll > 0).map(x => [x.r.id || '-', x.r.unprocessedAll]));
-  const unprocessedAll = report.totals.unprocessedAll;
-  const fresh = report.totals.unprocessed;
-  const totals = { unprocessed: 0, priced: 0, repeatNew: 0, sold: 0 } as GroupCounts;
-  for (const x of rops) for (const g of others) totals[g] += x.r.counts[g];
-  const restTotal = sumOf(totals, others);
+  const b = BLOCKS[check.key];
+  const un = summarizeUnproc(r.unprocessed);
+  const rep = summarizeUnproc(r.repeatNew);
+  const rops = byRop(r)
+    .filter(a => a.un.length || (b.reserve && a.share.length) || (b.priced && a.stuck.length) || (b.repeat && a.rep.length))
+    .sort((x, y) => y.un.length - x.un.length || y.nd.length - x.nd.length || y.stuck.length - x.stuck.length);
+  const ndAll = rops.reduce((t, a) => t + a.nd.length, 0);
+  const stuck = r.priced.filter(d => d.days > PRICED_STUCK_DAYS).length;
 
   const head = [
-    `[B]Висяки · ${check.title} · ${ddmm(day)}[/B] · звонки учтены по ${hhmm(report.evalAt)}`,
-    `[B]Необработанных > 1 ч без звонка: ${unprocessedAll}[/B] (свежих — сегодня и прошлый рабочий день: ${fresh})`,
+    `[B]Висяки · ${check.title} · ${ddmm(day)}[/B] · звонки учтены по ${hhmm(r.evalAt)}`,
+    `[B]Необработанных > 1 ч: ${un.over1h}[/B] из ${un.total} — ${unLine(r.unprocessed.filter(d => d.bucket !== 'fresh'))}${ndAll ? `; [COLOR=#b22222]не раскидано ${ndAll}[/COLOR]` : ''}`,
   ];
-  if (others.length) head.push(restTotal ? `Прочих висяков цикла: ${restTotal} (${countsLine(totals, others)})` : 'Прочие колонки цикла прозвонены ✅');
-  head.push(`[URL=${screenUrl()}]Все висяки на экране[/URL]`);
-  if (report.callsStale) head.push('[COLOR=#b22222]Звонки доезжают с опозданием — часть «без звонка» может быть ложной.[/COLOR]');
-  const blocks = rops.map((x, i) => ropBlock(x.r, i + 1, others, prev ? (prev[x.r.id || '-'] ?? 0) : undefined).join('\n'));
-  const fixed = prev ? Object.keys(prev).filter(id => prev[id] > 0 && !rops.some(x => (x.r.id || '-') === id)).length : 0;
+  if (b.reserve) head.push(`Прозвон броней за ${ddmm(r.reserveDay)}: ${pct(r.reserveShare)}`);
+  if (b.priced) head.push(`Зависших в «Озвучил» > ${PRICED_STUCK_DAYS} дн.: ${stuck} из ${r.priced.length}`);
+  if (b.repeat) head.push(`Повторных необработанных > 1 ч: ${rep.over1h} из ${rep.total} — ${unLine(r.repeatNew.filter(d => d.bucket !== 'fresh'))}`);
+  head.push(`[URL=${screenUrl()}]Все списки на экране[/URL]`);
+  if (r.callsStale) head.push('[COLOR=#b22222]Звонки доезжают с опозданием — часть «без звонка» может быть ложной.[/COLOR]');
+
+  const byRopMain: Record<string, number> = Object.fromEntries(rops.filter(a => a.un.length).map(a => [a.id || '-', a.un.length]));
+  const blocks = rops.map((a, i) => ropBlock(a, i + 1, r, b, prev ? (prev[a.id || '-'] ?? 0) : undefined).join('\n'));
+  const fixed = prev ? Object.keys(prev).filter(id => prev[id] > 0 && !byRopMain[id]).length : 0;
   const tail: string[] = [];
   if (fixed) tail.push(`✅ Ещё ${fixed} ${plural(fixed, 'РОП', 'РОПа', 'РОПов')} с необработанными в прошлый раз — сейчас 0.`);
   if (cemetery && cemetery.size) {
-    const all = [...cemetery.values()].reduce((s, x) => s + x.count, 0);
-    const top = [...cemetery.values()].sort((a, b) => b.count - a.count).slice(0, 4).map(x => `${x.name} ${x.count}`).join(', ');
-    tail.push(`🪦 Кладбище (раз в неделю): ${all} сделок стоят в этих колонках > ${CEMETERY_DAYS} дн. — ${top}`);
+    const all = [...cemetery.values()].reduce((t, x) => t + x.count, 0);
+    const top = [...cemetery.values()].sort((x, y) => y.count - x.count).slice(0, 4).map(x => `${x.name} ${x.count}`).join(', ');
+    tail.push(`🪦 Кладбище (раз в неделю): ${all} сделок стоят в колонках > ${CEMETERY_DAYS} дн. — ${top}`);
   }
-  tail.push('[I]Необработанные — все «Срочно обработать» (ЧЛ+ЮЛ), висящие в стадии > 1 рабочего часа без звонка по сделке или контакту; свежие — пришли сегодня или в прошлый рабочий день. РОПам и менеджерам не отправлялось.[/I]');
+  tail.push('[I]Недозвон — исходящие были, разговора > 20 с нет; не трогали — ни одного исходящего с попадания в стадию. Звонок — по сделке или контакту. РОПам и менеджерам не отправлялось.[/I]');
   const text = [head.join('\n'), ...blocks, tail.join('\n')].join('\n\n');
-  return { text, byRop, total: restTotal + unprocessedAll, unprocessedAll };
+  return { text, byRop: byRopMain, total: un.over1h + (b.repeat ? rep.over1h : 0) + (b.priced ? stuck : 0), unprocessedAll: un.over1h };
 }
 
 /** Длинный отчёт — несколькими сообщениями по границам блоков РОПов. */
@@ -154,9 +170,9 @@ async function prevSnapshot(check: CheckDef, day: string): Promise<Record<string
 const isMonday = (day: string) => new Date(`${day}T00:00:00Z`).getUTCDay() === 1;
 
 /** Текст проверки (для отправки и «прислать мне»). report не передан — расчёт на момент checkMs. */
-export async function composeCycle(check: CheckDef, checkMs: number, ready?: StaleReport): Promise<{ report: StaleReport; day: string } & CycleText> {
+export async function composeCycle(check: CheckDef, checkMs: number, ready?: ControlReport): Promise<{ report: ControlReport; day: string } & CycleText> {
   const day = mskDateOf(checkMs);
-  const report = ready ?? await buildStaleReport(checkMs);
+  const report = ready ?? await buildControlReport(checkMs);
   const prev = await prevSnapshot(check, day);
   const cemetery = !ready && check.key === 'c12' && isMonday(day) ? await loadCemetery().catch(() => null) : null;
   return { report, day, ...buildCycleText(report, check, day, prev, cemetery) };
@@ -201,7 +217,7 @@ export async function runRopCyclesTick(now = Date.now()): Promise<string> {
     `INSERT INTO rop_cycle_checks (day, check_key, mode, eval_at, totals, by_rop, recipients)
      VALUES ($1::date, $2, $3, $4::timestamptz, $5::jsonb, $6::jsonb, $7::text[])
      ON CONFLICT (day, check_key) DO NOTHING RETURNING id::text`,
-    [day, check.key, s.mode, c.report.evalAt, JSON.stringify(c.report.totals), JSON.stringify(c.byRop), to],
+    [day, check.key, s.mode, c.report.evalAt, JSON.stringify({ unprocessed: summarizeUnproc(c.report.unprocessed), repeatNew: summarizeUnproc(c.report.repeatNew), reserveShare: c.report.reserveShare.length, priced: c.report.priced.length }), JSON.stringify(c.byRop), to],
   );
   if (!claim.rowCount) return 'already';
 
@@ -229,7 +245,7 @@ export function latestCheck(now = Date.now()): { check: CheckDef; checkMs: numbe
  *  расчёта на каждое нажатие), только нажавшему, без снимка. */
 export async function sendRopCyclesToMe(bitrixUserId: string, now = Date.now()): Promise<{ sent: boolean; text: string }> {
   const { check, checkMs } = latestCheck(now);
-  const c = await composeCycle(check, checkMs, await getStaleReportCached());
+  const c = await composeCycle(check, checkMs, await getControlCached());
   let ok = true;
   for (const part of chunkText(c.text)) ok = (await sendBitrixBotMessageWithImage(bitrixUserId, part, '', ROP_CYCLES_CHANNEL, { test: true })) > 0 && ok;
   return { sent: ok, text: c.text };

@@ -3,7 +3,7 @@
 // Кому доступна одна вкладка — показываем её без переключателя. URL: ?view=stale.
 import { enumParam, useUrlState } from '@/lib/hooks/useUrlState';
 import { RopKanbanPage } from './RopKanbanPage';
-import { StaleView } from './StaleView';
+import { ControlView } from './ControlView';
 
 type View = 'board' | 'stale';
 
@@ -24,6 +24,6 @@ export function RopKanbanRoot({ canBoard, canStale, canSettings }: { canBoard: b
   ) : null;
 
   return view === 'stale'
-    ? <StaleView headerExtra={switcher} canSettings={canSettings} />
+    ? <ControlView headerExtra={switcher} canSettings={canSettings} />
     : <RopKanbanPage headerExtra={switcher} />;
 }

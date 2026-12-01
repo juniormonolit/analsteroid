@@ -5,6 +5,7 @@ import {
   callBaseMs, inWindow, isStale, isUnprocessedOverdue, mskAtMinutes, prevWorkingDate, workingMinutes,
 } from '../features/rop-kanban/engine/staleRules.ts';
 import { buildCycleText, chunkText, dueCheck } from '../lib/jobs/ropCycles.ts';
+import { bucketOf, summarizeUnproc } from '../features/rop-kanban/engine/controlShared.ts';
 
 const at = (date: string, hh: number, mm = 0) => mskAtMinutes(date, hh * 60 + mm);
 let n = 0;
@@ -57,38 +58,47 @@ ok('расписание: 12:10 — не пора, 12:16 — c12, 12:31 — ок
   assert.equal(dueCheck(at('2026-11-28', 12, 16)), null);
 });
 
-ok('текст отчёта: РОПы по убыванию, «не раскидано», Δ, только группы проверки', () => {
-  const deal = (id: number, group: 'unprocessed' | 'priced', waitMin = 90) => ({
-    id, title: `Сделка ${id}`, amount: 0, stageName: 's', group, since: '2026-12-01T07:00:00Z', waitMin, lastCall: null, url: `https://x/${id}`,
+ok('корзины необработанных: свежая / разговор / недозвон / не трогали', () => {
+  assert.equal(bucketOf(50, undefined), 'fresh');
+  assert.equal(bucketOf(61, undefined), 'untouched');
+  assert.equal(bucketOf(61, { outSince: true, talkSince: false }), 'noAnswer');
+  assert.equal(bucketOf(61, { outSince: true, talkSince: true }), 'talked');
+  const s = summarizeUnproc([{ bucket: 'fresh' }, { bucket: 'untouched' }, { bucket: 'noAnswer' }, { bucket: 'untouched' }] as never);
+  assert.deepEqual(s, { total: 4, over1h: 3, untouched: 2, noAnswer: 1, talked: 0 });
+});
+
+ok('текст отчёта v2: главная цифра, РОПы по убыванию, «не раскидано», Δ, блоки по проверке', () => {
+  const deal = (id: number, mid: string, extra: Record<string, unknown> = {}) => ({
+    id, title: `Сделка ${id}`, amount: 0, stageId: 'NEW', stageName: 's', managerId: mid, since: '2026-12-01T07:00:00Z',
+    workMin: 200, days: 0, lastCall: null, calledToday: false, url: `https://x/${id}`, ...extra,
   });
-  const z = { unprocessed: 0, priced: 0, repeatNew: 0, sold: 0 };
-  const report = {
-    generatedAt: '', evalAt: '2026-12-01T13:00:00Z', callsFrontier: null, callsStale: false,
-    totals: { ...z, unprocessed: 2, priced: 3, all: 5, unprocessedAll: 40 },
-    rops: [
-      { id: '10', name: 'Малый', counts: { ...z, priced: 1 }, total: 1, unprocessedAll: 0, notDistributed: { onLeader: 0, onInactive: 0, onIdle: 0, deals: [], idleNames: [] },
-        managers: [{ id: '11', name: 'Иванов', holder: 'manager' as const, idleToday: false, counts: { ...z, priced: 1 }, total: 1, unprocessedAll: 0, deals: [deal(1, 'priced')] }] },
-      { id: '20', name: 'Большой', counts: { ...z, unprocessed: 2, priced: 2, sold: 5 }, total: 9, unprocessedAll: 40,
-        notDistributed: { onLeader: 0, onInactive: 1, onIdle: 0, deals: [deal(2, 'unprocessed')], idleNames: [] },
-        managers: [
-          { id: '21', name: 'Петров', holder: 'manager' as const, idleToday: false, counts: { ...z, unprocessed: 1, priced: 2 }, total: 3, unprocessedAll: 30, deals: [deal(3, 'unprocessed', 200), deal(4, 'priced')] },
-          { id: '22', name: 'Уволенный', holder: 'inactive' as const, idleToday: false, counts: { ...z, unprocessed: 1 }, total: 1, unprocessedAll: 10, deals: [deal(2, 'unprocessed')] },
-        ] },
-    ],
+  const people = {
+    '11': { name: 'Иванов', ropId: '10', ropName: 'Малый', holder: 'manager', idleToday: false },
+    '21': { name: 'Петров', ropId: '20', ropName: 'Большой', holder: 'manager', idleToday: false },
+    '22': { name: 'Уволенный', ropId: '20', ropName: 'Большой', holder: 'inactive', idleToday: false },
   };
-  const check = { key: 'c16' as const, title: 'Цикл 2 (до 16:00)', minutes: 960, groups: ['unprocessed', 'priced'] as ('unprocessed' | 'priced')[] };
-  const t = buildCycleText(report, check, '2026-12-01', { '20': 38, '30': 4 }, null);
-  assert.equal(t.unprocessedAll, 40);
-  assert.ok(t.text.split('\n')[1].includes('Необработанных > 1 ч без звонка: 40[/B] (свежих — сегодня и прошлый рабочий день: 2)'), 'главная цифра второй строкой');
-  assert.ok(t.text.includes('необраб. > 1 ч: [B]40[/B] (свежих 2) ↑ +2'), 'главная цифра первой у РОПа, Δ по ней');
-  assert.ok(t.text.includes('Петров — необраб. 30 (свеж. 1), озвучил 2'));
-  assert.ok(t.text.indexOf('Большой') < t.text.indexOf('Малый'), 'худший РОП первым');
-  assert.ok(t.text.includes('[USER=20]Большой[/USER]'));
-  assert.ok(t.text.includes('на уволенных/неактивных 1'));
-  assert.ok(t.text.includes('[URL=https://x/3]#3[/URL] Петров 3 ч 20 мин'));
-  assert.ok(!t.text.includes('продано'), 'группы не этой проверки не показываются');
-  assert.ok(t.text.includes('Ещё 1 РОП'), 'РОП, у которого были необработанные, а теперь 0');
-  assert.ok(!t.text.includes('Уволенный —'), 'неактивный — в «не раскидано», не в строке менеджеров');
+  const r = {
+    generatedAt: '', evalAt: '2026-12-01T13:00:00Z', callsFrontier: null, callsStale: false, reserveDay: '2026-11-30', people,
+    unprocessed: [deal(1, '21', { bucket: 'untouched' }), deal(2, '21', { bucket: 'noAnswer' }), deal(3, '22', { bucket: 'untouched' }),
+      deal(4, '11', { bucket: 'untouched' }), deal(5, '11', { bucket: 'fresh', workMin: 10 })],
+    repeatNew: [deal(6, '11', { bucket: 'untouched' })],
+    reservations: [], reserveShare: [deal(7, '21', { calledToday: true }), deal(8, '21')],
+    priced: [deal(9, '11', { days: 10 }), deal(10, '11', { days: 2 })],
+    betterPrice: [], logistRequest: [], salesToday: [], resToday: [], callsByManager: {},
+  };
+  const c16 = buildCycleText(r as never, { key: 'c16', title: 'Цикл 2 (до 16:00)', minutes: 960, groups: [] }, '2026-12-01', { '20': 1, '30': 4 }, null);
+  assert.equal(c16.unprocessedAll, 4);
+  assert.ok(c16.text.split('\n')[1].includes('Необработанных > 1 ч: 4[/B] из 5 — не трогали 3, недозвон 1'), 'главная цифра второй строкой');
+  assert.ok(c16.text.includes('Зависших в «Озвучил» > 7 дн.: 1 из 2'));
+  assert.ok(!c16.text.includes('Прозвон броней'), 'брони — не в 16:00');
+  assert.ok(c16.text.indexOf('Большой') < c16.text.indexOf('Малый'), 'худший РОП первым');
+  assert.ok(c16.text.includes('[USER=20]Большой[/USER][/B] — необраб. > 1 ч: [B]3[/B] (не трогали 2, недозвон 1) ↑ +2'));
+  assert.ok(c16.text.includes('Не раскидано 1'), 'на неактивном — не раскидано');
+  assert.ok(c16.text.includes('Петров — 2 (не трог. 1, недозв. 1)'));
+  assert.ok(c16.text.includes('Ещё 1 РОП'), 'РОП 30 был, теперь 0');
+  const c1730 = buildCycleText(r as never, { key: 'c1730', title: 'Цикл 3', minutes: 1050, groups: [] }, '2026-12-01', null, null);
+  assert.ok(c1730.text.includes('Прозвон броней за 30.11: 50% (1 из 2)'));
+  assert.ok(c1730.text.includes('Повторных необработанных > 1 ч: 1 из 1'));
   assert.equal(chunkText('a'.repeat(3000) + '\n\n' + 'b'.repeat(3000)).length, 2);
 });
 
