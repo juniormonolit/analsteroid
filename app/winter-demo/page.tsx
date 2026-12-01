@@ -41,10 +41,11 @@ const KANBAN: [string, [string, string, string][]][] = [
   ['Отгрузка', [['ЖСК «Северный»', 'кладочная смесь, 4 т', '61 тыс. ₽'], ['Анна, Химки', 'утеплитель 150 мм', '128 тыс. ₽']]],
 ];
 const rub = (v: number) => v.toLocaleString('ru-RU');
+const fmtTemp = (t: number) => (t > 0 ? `+${t}` : t < 0 ? `−${-t}` : '0') + ' °C';
 
 export default function WinterDemoPage() {
   const [theme, setTheme] = useState<Theme>('dark');
-  const [demo, setDemo] = useState<WinterDemo>({ enabled: true, weather: 'snow' });
+  const [demo, setDemo] = useState<WinterDemo>({ enabled: true, weather: 'snow', temperature: -8 });
   useEffect(() => {
     const q = new URLSearchParams(location.search).get('theme');
     if (q === 'light') setTheme('light');
@@ -126,6 +127,20 @@ function DemoShell({ theme, setTheme, demo, setDemo }: {
                   <Seg value={demo.enabled ? 'on' : 'off'} options={[['on', 'Вкл'], ['off', 'Выкл']]} onChange={v => setDemo({ ...demo, enabled: v === 'on' })} /></label>
                 <label className="flex flex-col gap-1 text-sm"><span className="text-[var(--color-text-muted)]">Погода за окном</span>
                   <Seg value={demo.weather ?? 'real'} options={[['snow', 'Снегопад'], ['clear', 'Ясно'], ['real', 'Настоящая']]} onChange={v => setDemo({ ...demo, weather: v === 'real' ? undefined : v })} /></label>
+                <label className="flex flex-col gap-1 text-sm sm:col-span-2">
+                  <span className="text-[var(--color-text-muted)]">
+                    Температура за окном: <b className="text-[var(--color-text)] tabular-nums">{fmtTemp(demo.temperature ?? 0)}</b>
+                    {' '}· иней {w?.frost ?? 0} из 15
+                  </span>
+                  <input
+                    type="range" min={-20} max={5} step={1}
+                    value={demo.temperature ?? 0}
+                    onChange={e => setDemo({ ...demo, temperature: Number(e.target.value) })}
+                    className="w-full min-h-11 accent-[var(--color-accent)]"
+                    aria-label="Температура за окном"
+                  />
+                  <span className="flex justify-between text-xs text-[var(--color-text-muted)]"><span>−20 °C</span><span>+5 °C</span></span>
+                </label>
                 <div className="flex flex-col gap-1 text-sm"><span className="text-[var(--color-text-muted)]">Сугроб: {Math.round((w?.level ?? 0) * 100)}% потолка · уборок {w?.cleans ?? 0}</span>
                   <div className="flex flex-wrap gap-1.5">
                     <button onClick={() => w?.addSnow(0.25)} className="min-h-11 rounded-lg border border-[var(--color-border)] px-3 text-sm hover:bg-[var(--color-bg-hover)]">Насыпать сугроб быстро</button>

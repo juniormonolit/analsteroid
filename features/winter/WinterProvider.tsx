@@ -6,6 +6,8 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAppMode } from '@/lib/hooks/useAppMode';
+import { FrostGrower } from './FrostGrower';
+import { frostStep } from './frost';
 import type { WeatherCity } from '@/lib/weather/openMeteo';
 import {
   LS_CITY, LS_CLEANS, LS_DRIFT, LS_FLAG, LS_PREF, driftGrowthPerHour, normalizePref, seasonEnabled, snowIntensity,
@@ -18,6 +20,8 @@ export interface WinterDemo {
   enabled?: boolean;
   /** Подменить погоду: снегопад / ясно; undefined — настоящая. */
   weather?: 'snow' | 'clear';
+  /** Подменить температуру за окном (ползунок витрины), °C. */
+  temperature?: number;
 }
 
 interface WinterCtx {
@@ -33,6 +37,10 @@ interface WinterCtx {
   weather: WinterWeather | null;
   /** 0..1 — сила снегопада за окном. */
   intensity: number;
+  /** Температура за окном, °C (null — неизвестна). */
+  temperature: number | null;
+  /** Ступень инея 0..15 (0 °C и теплее — 0, −15 и холоднее — 15). */
+  frost: number;
   /** 0..1 — высота сугроба в долях потолка. */
   level: number;
   addSnow: (delta: number) => void;
@@ -150,6 +158,8 @@ export function WinterProvider({ children, demo }: { children: ReactNode; demo?:
   const active = seasonOn && pref !== 'off';
   const motion: WinterMotion = pref === 'static' || reducedMotion || isBitrixIframe ? 'static' : 'full';
   const intensity = active ? snowIntensity(weather) : 0;
+  const temperature = demo?.temperature ?? weather?.temperature ?? null;
+  const frost = active ? frostStep(temperature) : 0;
 
   // Атрибуты на <html>.
   useEffect(() => {
@@ -206,9 +216,15 @@ export function WinterProvider({ children, demo }: { children: ReactNode; demo?:
   }, [active, isBitrixIframe, requestClean]);
 
   const value = useMemo<WinterCtx>(() => ({
-    active, motion, embedded: isBitrixIframe, pref, setPref, city, setCity, weather, intensity,
+    active, motion, embedded: isBitrixIframe, pref, setPref, city, setCity, weather, intensity, temperature, frost,
     level, addSnow, cleans, cleanSeq, requestClean, finishClean,
-  }), [active, motion, isBitrixIframe, pref, setPref, city, setCity, weather, intensity, level, addSnow, cleans, cleanSeq, requestClean, finishClean]);
+  }), [active, motion, isBitrixIframe, pref, setPref, city, setCity, weather, intensity, temperature, frost, level, addSnow, cleans, cleanSeq, requestClean, finishClean]);
 
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+  return (
+    <Ctx.Provider value={value}>
+      {children}
+      {/* Иней по морозу за окном (п.6): рисунок у каждого блока свой, растёт по градусам */}
+      <FrostGrower step={frost} animate={motion === 'full'} />
+    </Ctx.Provider>
+  );
 }

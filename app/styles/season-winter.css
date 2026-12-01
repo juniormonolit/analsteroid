@@ -6,8 +6,8 @@
    Вне сезона ни одно правило ниже не срабатывает, а .winter-only скрыт.
 
    Иней (п.6) — «матовое ледяное стекло» по референсу владельца: морозные узоры по краям
-   (маска из public/winter/frost-*.svg, цвет — токен), холодная кромка (inset-тени),
-   лёгкая матовость (полупрозрачный градиент поверх фона). ТОЛЬКО на крупных блоках —
+   (процедурные, у каждого блока свои, растут по градусам мороза — FrostGrower.tsx; цвет —
+   токен), холодная кромка (inset-тени), лёгкая матовость (полупрозрачный градиент). ТОЛЬКО на крупных блоках —
    .frost-panel (сайдбар, верхняя панель) и .frost-card (KPI-карточки); таблицам класс не
    ставить — читаемость. */
 
@@ -15,11 +15,10 @@
 :root[data-season="winter"] {
   --w-flake: rgba(96, 156, 212, .8);
   --w-frost: #8fbbe0;
-  --w-frost-op: .55;
+  --w-frost-op: .7;
   --w-edge: rgba(130, 180, 225, .6);
   --w-edge-soft: rgba(160, 200, 235, .35);
   --w-matte: rgba(225, 238, 250, .6);
-  --w-haze: rgba(205, 228, 248, .55);
   --w-glow: rgba(120, 180, 235, .3);
   --w-vignette: rgba(190, 220, 245, .22);
   /* на белом фоне белый сугроб не виден — светлая тема красит его в холодный голубой */
@@ -31,11 +30,10 @@
 :root[data-season="winter"][data-theme="dark"] {
   --w-flake: rgba(230, 240, 255, .8);
   --w-frost: #b4dcf6;
-  --w-frost-op: .38;
+  --w-frost-op: .62;
   --w-edge: rgba(160, 205, 240, .45);
   --w-edge-soft: rgba(160, 205, 240, .16);
   --w-matte: rgba(170, 210, 245, .07);
-  --w-haze: rgba(150, 200, 240, .1);
   --w-glow: rgba(110, 175, 235, .22);
   --w-vignette: rgba(120, 175, 230, .1);
   --w-drift-top: #eef5fc;
@@ -89,18 +87,22 @@
 @keyframes w-bulb { 0%, 100% { opacity: 1; } 50% { opacity: .4; } }
 
 /* ── П.6 Иней ──────────────────────────────────────────────────────────── */
+/* Рисунок у каждого блока свой и растёт с морозом за окном: его генерирует
+   features/winter/FrostGrower.tsx (процедурно, сид — id/позиция блока) и кладёт маской в
+   --frost-img; --frost-k (0..1) — ступень мороза (0 °C и теплее — 0, −15 и ниже — 1).
+   Здесь только цвета и «стекло»: кромка и матовость тоже растут вместе с --frost-k. */
 :root[data-season="winter"] .frost-panel,
 :root[data-season="winter"] .frost-card {
   isolation: isolate;
-  /* матовость: холодная дымка в углах (там, где растёт иней) + лёгкий блик сверху */
-  background-image:
-    radial-gradient(ellipse 70% 90% at 0 0, var(--w-haze), transparent 70%),
-    radial-gradient(ellipse 60% 80% at 100% 100%, var(--w-haze), transparent 70%),
-    linear-gradient(165deg, var(--w-matte) 0%, transparent 45%);
+  background-image: linear-gradient(
+    165deg,
+    color-mix(in srgb, var(--w-matte) calc(var(--frost-k, 0) * 100%), transparent) 0%,
+    transparent 45%
+  );
   box-shadow:
-    inset 0 1px 0 var(--w-edge),
-    inset 0 0 0 1px var(--w-edge-soft),
-    0 6px 22px -14px var(--w-glow);
+    inset 0 1px 0 color-mix(in srgb, var(--w-edge) calc(var(--frost-k, 0) * 100%), transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--w-edge-soft) calc(var(--frost-k, 0) * 100%), transparent),
+    0 6px 22px -14px color-mix(in srgb, var(--w-glow) calc(var(--frost-k, 0) * 100%), transparent);
 }
 :root[data-season="winter"] .frost-card { position: relative; }
 :root[data-season="winter"] .frost-panel::after,
@@ -113,23 +115,9 @@
   border-radius: inherit;
   background: var(--w-frost);
   opacity: var(--w-frost-op);
-  -webkit-mask:
-    url(/winter/frost-tl.svg) top left / 130px auto no-repeat,
-    url(/winter/frost-br.svg) bottom right / 130px auto no-repeat;
-  mask:
-    url(/winter/frost-tl.svg) top left / 130px auto no-repeat,
-    url(/winter/frost-br.svg) bottom right / 130px auto no-repeat;
-}
-/* узор не должен лезть под подпись карточки: на телефоне карточки во всю ширину, но низкие */
-@media (max-width: 767px) {
-  :root[data-season="winter"] .frost-card::after {
-    -webkit-mask-size: 110px auto, 110px auto;
-    mask-size: 110px auto, 110px auto;
-  }
-}
-:root[data-season="winter"] .frost-panel::after {
-  -webkit-mask-size: 230px auto, 230px auto;
-  mask-size: 230px auto, 230px auto;
+  /* без рисунка (тепло, ещё не посчитан) маска прозрачная — инея нет */
+  -webkit-mask: var(--frost-img, linear-gradient(transparent, transparent)) 0 0 / 100% 100% no-repeat;
+  mask: var(--frost-img, linear-gradient(transparent, transparent)) 0 0 / 100% 100% no-repeat;
 }
 
 /* ── П.4 Снег, сугроб, уборка ──────────────────────────────────────────── */
