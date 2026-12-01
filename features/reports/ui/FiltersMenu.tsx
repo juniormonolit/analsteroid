@@ -3,16 +3,22 @@ import { Filter } from 'lucide-react';
 import { Popover } from '@/components/ui/Popover';
 import type { DealScope, ClientType, ProductGroupMode, AccountType, CreatedTimeFilter, FirstTouchFilter, Grouping, ComparisonDisplay } from '@/lib/metrics/types';
 
-export function Seg<T extends string>({ options, value, onChange, labels }: {
+export function Seg<T extends string>({ options, value, onChange, labels, tall = false, disabled = false }: {
   options: T[]; value: T; onChange: (v: T) => void; labels: Record<T, string>;
+  /** Полноразмерный вариант для экранов вне меню фильтров: высота 44px (правило 6 адаптивности), текст 14px. */
+  tall?: boolean;
+  disabled?: boolean;
 }) {
   return (
-    <div className="flex border border-[var(--color-border)] rounded-lg overflow-hidden text-xs">
+    <div className={`flex border border-[var(--color-border)] rounded-lg overflow-hidden ${tall ? 'text-sm' : 'text-xs'}`}>
       {options.map(o => (
         <button
           key={o}
+          type="button"
+          disabled={disabled}
+          aria-pressed={value === o}
           onClick={() => onChange(o)}
-          className={`flex-1 px-2 py-1.5 transition-colors whitespace-nowrap ${value === o ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}
+          className={`flex-1 transition-colors whitespace-nowrap disabled:opacity-60 ${tall ? 'min-h-11 px-3' : 'px-2 py-1.5'} ${value === o ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}
         >
           {labels[o]}
         </button>

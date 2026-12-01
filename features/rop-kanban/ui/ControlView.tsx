@@ -15,6 +15,7 @@ import { OrgNodeRow, nodeMatches, subtreeManagerIds, type OrgTreeNode } from '@/
 import { TALK_SEC, tilesFor, type CCall, type CDeal, type CPerson, type ControlReport, type CTiles } from '../engine/controlShared';
 import { OUTCOME_LABEL, R_PERIODS, R_PERIOD_LABEL, type RItem, type RPeriod, type ResultsReport } from '../engine/resultsShared';
 import { SettingsCard } from './StaleSettingsCard';
+import { Seg } from '@/features/reports/ui/FiltersMenu';
 import { DealsPanel, HierTable, type Cell, type Col, type DrillTarget } from './HierTable';
 
 class ApiError extends Error { constructor(public status: number, message: string) { super(message); } }
@@ -23,7 +24,8 @@ const fmtDT = (iso: string) => new Date(iso).toLocaleString('ru-RU', { day: '2-d
 const fmtT = (iso: string) => new Date(iso).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' });
 const fmtDur = (sec: number) => { const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60); return h ? `${h} ч ${m} мин` : `${m} мин`; };
 const ddmm = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}`;
-const RED = '#b22222';
+/** Только токены темы (владелец 01.12: «тёмная тема тут уёбищная») — никаких hex. */
+const RED = 'var(--color-negative)';
 
 type Drill = { title: string; calls?: { out: boolean }; items?: RItem[] } | null;
 type DealsDrill = { title: string; ids: number[] } | null;
@@ -221,16 +223,6 @@ function Section({ title, sub, children }: { title: string; sub?: string; childr
   );
 }
 
-function Chip({ on, onClick, children, tone }: { on: boolean; onClick: () => void; children: React.ReactNode; tone?: string }) {
-  return (
-    <button type="button" onClick={onClick} aria-pressed={on}
-      className={`min-h-11 rounded-lg px-3 text-sm ${on ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'bg-[var(--color-bg)] hover:bg-[var(--color-bg-hover)]'}`}
-      style={!on && tone ? { color: tone } : undefined}>
-      {children}
-    </button>
-  );
-}
-
 function DrillModal({ drill, onClose, name, managerIds }: { drill: Drill; onClose: () => void; name: (m: string) => string; managerIds: string[] }) {
   const calls = useQuery<{ calls: CCall[] }>({
     queryKey: ['rop-kanban-control-calls', drill?.calls?.out, managerIds.join(',')],
@@ -381,7 +373,7 @@ function ResultsBlock({ scopeOf, onDrill, onPeople }: {
       ) : (
         <>
           <div className="flex min-w-0 flex-wrap gap-2">
-            {R_PERIODS.map(p => <Chip key={p} on={period === p} onClick={() => setPeriod(p)}>{R_PERIOD_LABEL[p]}</Chip>)}
+            <Seg tall options={[...R_PERIODS]} labels={R_PERIOD_LABEL} value={period} onChange={setPeriod} />
           </div>
           {error && <p className="mt-2 text-sm text-[var(--color-negative)]">{(error as Error).message}</p>}
           {data?.warnings.map(w => <p key={w} className="mt-2 text-sm text-[var(--color-negative)]">{w}</p>)}

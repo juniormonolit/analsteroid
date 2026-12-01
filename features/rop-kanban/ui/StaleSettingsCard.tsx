@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { Seg } from '@/features/reports/ui/FiltersMenu';
 
 interface SettingsDto { installed: boolean; enabled: boolean; mode: 'preview' | 'live'; recipients: string[]; previewTo: string; names: Record<string, string> }
 
@@ -25,20 +26,14 @@ export function SettingsCard() {
   if (!data) return null;
   if (!data.installed) return <div className="rounded-lg bg-[var(--color-bg-surface)] p-3 text-sm text-[var(--color-text-muted)]">Рассылка не установлена: нужна миграция 310.</div>;
   const nm = (id: string) => data.names[id] ?? `#${id}`;
-  const btn = (active: boolean) => `min-h-11 rounded-lg px-3 text-sm ${active ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'bg-[var(--color-bg)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`;
   return (
     <section className="rounded-xl bg-[var(--color-bg-surface)] p-3 text-sm" aria-label="Рассылка директору">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <span className="font-medium text-[var(--color-text)]">Рассылка ботом:</span>
-        <button type="button" className={btn(data.enabled)} disabled={save.isPending} onClick={() => save.mutate({ enabled: !data.enabled })}>
-          {data.enabled ? 'Включена' : 'Выключена'}
-        </button>
-        <button type="button" className={btn(data.mode === 'preview')} disabled={save.isPending} onClick={() => save.mutate({ mode: 'preview' })}>
-          Предпросмотр
-        </button>
-        <button type="button" className={btn(data.mode === 'live')} disabled={save.isPending} onClick={() => data.mode !== 'live' && setConfirmLive(true)}>
-          Боевой
-        </button>
+        <Seg tall disabled={save.isPending} options={['off', 'on'] as ('off' | 'on')[]} labels={{ off: 'Выключена', on: 'Включена' }}
+          value={data.enabled ? 'on' : 'off'} onChange={v => save.mutate({ enabled: v === 'on' })} />
+        <Seg tall disabled={save.isPending} options={['preview', 'live'] as ('preview' | 'live')[]} labels={{ preview: 'Предпросмотр', live: 'Боевой' }}
+          value={data.mode} onChange={v => (v === 'live' ? data.mode !== 'live' && setConfirmLive(true) : save.mutate({ mode: 'preview' }))} />
       </div>
       <p className="mt-2 text-xs text-[var(--color-text-muted)]">
         {data.mode === 'preview'
