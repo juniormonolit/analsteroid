@@ -47,10 +47,12 @@ ok('главная цифра: старая необработанная без 
   assert.equal(isUnprocessedOverdue(at('2026-09-01', 10), at('2026-10-01', 10), at('2026-12-01', 12)), false);
   assert.equal(isUnprocessedOverdue(at('2026-12-01', 11, 30), null, at('2026-12-01', 12)), false);
 });
-ok('расписание: 12:10 — не пора, 12:16 — c12, 13:05 — окно прошло, суббота — нет', () => {
+ok('расписание: 12:10 — не пора, 12:16 — c12, 12:31 — окно прошло (без догона), суббота — нет', () => {
   assert.equal(dueCheck(at('2026-12-01', 12, 10)), null);
   assert.equal(dueCheck(at('2026-12-01', 12, 16))?.check.key, 'c12');
   assert.equal(dueCheck(at('2026-12-01', 13, 5)), null);
+  assert.equal(dueCheck(at('2026-12-01', 12, 31)), null, 'догона позже +30 мин нет');
+  assert.equal(dueCheck(at('2026-12-01', 12, 29))?.check.key, 'c12');
   assert.equal(dueCheck(at('2026-12-01', 17, 46))?.check.key, 'c1730');
   assert.equal(dueCheck(at('2026-11-28', 12, 16)), null);
 });

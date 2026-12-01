@@ -6,7 +6,7 @@
 // Сообщения РОПам и менеджерам не шлются (решение владельца 01.12).
 import { systemDb } from '@/lib/db/clients';
 import { sendBitrixBotMessage, sendBitrixBotMessageWithImage } from '@/lib/bitrix/notify';
-import { buildStaleReport, loadCemetery, type GroupCounts, type StaleReport, type StaleRop } from '@/features/rop-kanban/engine/stale';
+import { buildStaleReport, callsFrontier, getStaleReportCached, loadCemetery, type GroupCounts, type StaleReport, type StaleRop } from '@/features/rop-kanban/engine/stale';
 import {
   CHECKS, CEMETERY_DAYS, STALE_GROUPS, fmtWorkAge, isWorkingDate, mskAtMinutes, mskDateOf, mskMinuteOfDay,
   type CheckDef, type StaleGroup,
@@ -16,7 +16,12 @@ import { ROP_CYCLES_CHANNEL, loadRopCyclesSettings } from '@/features/rop-kanban
 const ORIGIN = (process.env.APP_BASE_URL || 'https://monolitika.mlt-it.ru').replace(/\/$/, '');
 /** Задержка отправки после момента проверки (лаг va.calls p90 ~11 мин + запас) и длина окна ретраев. */
 export const SEND_DELAY_MIN = 15;
-export const SEND_WINDOW_MIN = 60;
+/** Окно отправки: позже «момент + 30 мин» пропущенную проверку не догоняем (инцидент 01.12 — догон c16 в нагрузку). */
+export const SEND_WINDOW_MIN = 30;
+/** Не больше двух расчётов на проверку и не чаще раза в 10 мин — ошибка не превращается в долбёжку БД каждые 2 мин. */
+const MAX_ATTEMPTS = 2;
+const RETRY_AFTER_MS = 10 * 60_000;
+const attempts = new Map<string, { n: number; at: number }>();
 const MAX_MANAGERS = 5;
 const MAX_DEAL_LINKS = 6;
 const MSG_CHUNK = 3800;
@@ -148,18 +153,16 @@ async function prevSnapshot(check: CheckDef, day: string): Promise<Record<string
 
 const isMonday = (day: string) => new Date(`${day}T00:00:00Z`).getUTCDay() === 1;
 
-/** Текст проверки на момент checkMs (для отправки и «прислать мне»). */
-export async function composeCycle(check: CheckDef, checkMs: number): Promise<{ report: StaleReport; day: string } & CycleText> {
+/** Текст проверки (для отправки и «прислать мне»). report не передан — расчёт на момент checkMs. */
+export async function composeCycle(check: CheckDef, checkMs: number, ready?: StaleReport): Promise<{ report: StaleReport; day: string } & CycleText> {
   const day = mskDateOf(checkMs);
-  const report = await buildStaleReport(checkMs);
-  const [prev, cemetery] = await Promise.all([
-    prevSnapshot(check, day),
-    check.key === 'c12' && isMonday(day) ? loadCemetery().catch(() => null) : Promise.resolve(null),
-  ]);
+  const report = ready ?? await buildStaleReport(checkMs);
+  const prev = await prevSnapshot(check, day);
+  const cemetery = !ready && check.key === 'c12' && isMonday(day) ? await loadCemetery().catch(() => null) : null;
   return { report, day, ...buildCycleText(report, check, day, prev, cemetery) };
 }
 
-/** Какая проверка «должна уйти» сейчас: рабочий день, [момент + 15 мин, момент + 60 мин). */
+/** Какая проверка «должна уйти» сейчас: рабочий день, [момент + 15 мин, момент + 30 мин). */
 export function dueCheck(now = Date.now()): { check: CheckDef; checkMs: number; day: string } | null {
   const day = mskDateOf(now);
   if (!isWorkingDate(day)) return null;
@@ -178,12 +181,20 @@ export async function runRopCyclesTick(now = Date.now()): Promise<string> {
   if (!s.installed || !s.enabled) return 'disabled';
   const { check, checkMs, day } = due;
 
+  const key = `${day}:${check.key}`;
+  const att = attempts.get(key);
+  if (att && (att.n >= MAX_ATTEMPTS || now - att.at < RETRY_AFTER_MS)) return 'already';
+
   const done = await systemDb().query(`SELECT 1 FROM rop_cycle_checks WHERE day = $1::date AND check_key = $2`, [day, check.key]);
   if (done.rowCount) return 'already';
 
+  // Звонки стоят > 1 ч — дешёвая проверка ДО расчёта; ждём, в последние 5 минут окна шлём с пометкой.
+  const frontier = await callsFrontier().catch(() => null);
+  if ((frontier == null || now - frontier > 60 * 60_000) && mskMinuteOfDay(now) < check.minutes + SEND_WINDOW_MIN - 5) return 'calls-stale';
+
+  for (const [k] of attempts) if (!k.startsWith(day)) attempts.delete(k);
+  attempts.set(key, { n: (att?.n ?? 0) + 1, at: now });
   const c = await composeCycle(check, checkMs);
-  // Звонки стоят > 1 ч — ждём до конца окна ретраев, в последние 5 минут окна шлём с пометкой.
-  if (c.report.callsStale && mskMinuteOfDay(now) < check.minutes + SEND_WINDOW_MIN - 5) return 'calls-stale';
 
   const to = s.mode === 'live' ? s.recipients : [s.previewTo];
   const claim = await systemDb().query<{ id: string }>(
@@ -214,10 +225,11 @@ export function latestCheck(now = Date.now()): { check: CheckDef; checkMs: numbe
   return { check: c, checkMs: mskAtMinutes(day, c.minutes) };
 }
 
-/** «Прислать мне»: отчёт последней прошедшей проверки (на сейчас — до 12:00) только нажавшему, без снимка. */
+/** «Прислать мне»: текст в разрезе последней прошедшей проверки на ТЕКУЩИХ данных (общий кэш экрана — без нового
+ *  расчёта на каждое нажатие), только нажавшему, без снимка. */
 export async function sendRopCyclesToMe(bitrixUserId: string, now = Date.now()): Promise<{ sent: boolean; text: string }> {
   const { check, checkMs } = latestCheck(now);
-  const c = await composeCycle(check, checkMs);
+  const c = await composeCycle(check, checkMs, await getStaleReportCached());
   let ok = true;
   for (const part of chunkText(c.text)) ok = (await sendBitrixBotMessageWithImage(bitrixUserId, part, '', ROP_CYCLES_CHANNEL, { test: true })) > 0 && ok;
   return { sent: ok, text: c.text };

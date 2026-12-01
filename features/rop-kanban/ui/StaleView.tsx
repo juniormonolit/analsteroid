@@ -42,7 +42,7 @@ export function StaleView({ headerExtra, canSettings }: { headerExtra?: React.Re
       if (!r.ok) throw new ApiError(r.status, j.error ?? `Ошибка ${r.status}`);
       return j as StaleReport;
     },
-    refetchInterval: 120_000,
+    refetchInterval: 180_000, // сервер считает раз в 3 мин на всех — чаще спрашивать незачем
     retry: false,
   });
 
