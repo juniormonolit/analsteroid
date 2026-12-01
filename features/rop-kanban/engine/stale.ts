@@ -160,10 +160,15 @@ export const CALLS_BY_DEAL_SQL = `SELECT c.deal_id::text AS k, max(c.called_at) 
        FROM va.calls c
       WHERE c.deal_id = ANY($1::bigint[]) AND c.called_at <= $2::timestamptz AND ${CALL_OK}
       GROUP BY 1`;
-/** Последний звонок по контакту за CONTACT_CALLS_DAYS (звонок, привязанный n8n к соседней сделке клиента). */
+/**
+ * Последний звонок по контакту за CONTACT_CALLS_DAYS (звонок, привязанный n8n к соседней сделке клиента).
+ * Индекса по va.calls(contact_id) нет; `contact_id = ANY(массив ~3 тыс.)` перебирал массив на каждой из ~220 тыс.
+ * строк окна (EXPLAIN прода 01.12: 4,5–13 с). Join с unnest — хэш-соединение, массив проверяется за O(1).
+ */
 export const CALLS_BY_CONTACT_SQL = `SELECT c.contact_id::text AS k, max(c.called_at) AS last
        FROM va.calls c
-      WHERE c.contact_id = ANY($1::int[]) AND c.called_at >= now() - make_interval(days => $3)
+       JOIN (SELECT DISTINCT unnest($1::int[]) AS cid) k ON k.cid = c.contact_id
+      WHERE c.called_at >= now() - make_interval(days => $3)
         AND c.called_at <= $2::timestamptz AND ${CALL_OK}
       GROUP BY 1`;
 const CONTACT_CALLS_DAYS = 120;
@@ -179,11 +184,18 @@ async function loadDeals(db: Q, evalMs: number): Promise<DealRow[]> {
     DEALS_SQL, [[...STALE_ALL_STAGES], [...UNPROCESSED_STAGE_IDS]],
   );
   const dealIds = deals.rows.map(r => r.deal_id);
-  const contactIds = [...new Set(deals.rows.map(r => r.contact_id).filter((c): c is number => !!c))];
   const byDeal = dealIds.length ? await db.query<{ k: string; last: string }>(CALLS_BY_DEAL_SQL, [dealIds, evalIso]) : { rows: [] };
+  const dealLast = new Map(byDeal.rows.map(r => [r.k, new Date(r.last).getTime()]));
+  // Контакт нужен только сделкам, где звонка по самой сделке после базы звонка нет (база ≥ попадания в стадию).
+  const contactIds = [...new Set(deals.rows
+    .filter(r => {
+      const g = groupOfStage(r.stage_id);
+      const base = g ? callBaseMs(g, new Date(r.since).getTime(), evalMs) : new Date(r.since).getTime();
+      return !((dealLast.get(String(r.deal_id)) ?? -Infinity) >= base);
+    })
+    .map(r => r.contact_id).filter((c): c is number => !!c))];
   const byContact = contactIds.length
     ? await db.query<{ k: string; last: string }>(CALLS_BY_CONTACT_SQL, [contactIds, evalIso, CONTACT_CALLS_DAYS]) : { rows: [] };
-  const dealLast = new Map(byDeal.rows.map(r => [r.k, new Date(r.last).getTime()]));
   const contactLast = new Map(byContact.rows.map(r => [r.k, new Date(r.last).getTime()]));
   return deals.rows.map(r => {
     const a = dealLast.get(String(r.deal_id));
