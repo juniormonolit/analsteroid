@@ -38,7 +38,7 @@ export function LogistDealTabBlock() {
           : <>Сейчас: {data.bound ? 'встроена' : 'не встроена'}</>}
       </div>
       <div className="mt-2 flex flex-wrap gap-2">
-        <button type="button" className={`${btn} !border-transparent bg-[var(--color-accent)] text-white`} disabled={call.isPending || !data?.hasToken}
+        <button type="button" className={`${btn} !border-transparent bg-[var(--color-accent)] text-[var(--color-text-inverse)]`} disabled={call.isPending || !data?.hasToken}
           onClick={() => call.mutate('POST')}>{data?.bound ? 'Привязать заново' : 'Встроить вкладку'}</button>
         {data?.bound && <button type="button" className={btn} disabled={call.isPending} onClick={() => call.mutate('DELETE')}>Убрать вкладку</button>}
       </div>

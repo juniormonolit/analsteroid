@@ -2,42 +2,17 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
-export type Theme = 'classic' | 'light' | 'dark' | 'mono' | 'kulikov';
-const STORAGE_KEY = 'theme';
-// Порядок и НАЗВАНИЯ — формулировки владельца (04.08): классическая первая, она же
-// значение по умолчанию; стеклянные — по желанию. «Синее стекло» — это прежняя dark
-// (она тёмно-синяя, см. --bg-app в theme-dark.css), «Серое стекло» — прежняя mono.
-// Значения в БД НЕ переименованы намеренно: 'light'/'dark'/'mono' уже лежат в
-// users.theme у 33 пользователей и в CHECK-ограничении, переименование потребовало бы
-// миграции данных без всякой пользы — меняется только подпись в интерфейсе.
-//
-// Пятая тема — 'kulikov', «Дизайн Куликова» (06.10, задача #8857): визуальный язык
-// monolit.shop по макетам docs/design/monolitika-redesign-monolitshop-20261006/,
-// токены — tokens/theme-kulikov.css. Дефолт с 10.10 — 'kulikov' (решение владельца, миграция 225); пользователю
-// с логином kulikov тему один раз включает миграция 224 — и только если у него стоит
-// дефолтная 'classic', то есть сам он тему не выбирал.
-// Список значений продублирован ещё в трёх местах, менять вместе: ALLOWED
-// (app/api/me/theme/route.ts), анти-вспышечный скрипт (app/layout.tsx) и
-// CHECK users_theme_check (миграция 224).
-export const THEME_ORDER: Theme[] = ['classic', 'light', 'dark', 'mono', 'kulikov'];
-export const THEME_LABEL: Record<Theme, string> = {
-  classic: 'Классическая',
-  light: 'Светлое стекло',
-  dark: 'Синее стекло',
-  mono: 'Серое стекло',
-  kulikov: 'Дизайн Куликова',
-};
-export const DEFAULT_THEME: Theme = 'kulikov';
+import { type Theme, DEFAULT_THEME, THEME_ORDER, normalizeTheme } from '@/lib/theme';
 
-// Тёмная тема (задача Николая, макет owners-inbox/analsteroid-dark-theme-mock.html),
-// расширено до трёх тем (задача 2999, дизайн-система «Монолитика Glass» — light/dark/mono,
-// mono сворачивает палитру графиков в серую, но статусы/тиры остаются цветными, см.
-// tokens/theme-mono.css) и до ЧЕТЫРЁХ (04.08, решение владельца: редизайн выехал на прод
-// как безальтернативный, вернули прежний плоский вид отдельной темой 'classic' —
-// tokens/theme-classic.css — и сделали его дефолтом; стекло теперь опция).
+export { type Theme, THEME_ORDER, THEME_LABEL, DEFAULT_THEME } from '@/lib/theme';
+
+const STORAGE_KEY = 'theme';
+
+// Две темы — «Светлая» и «Тёмная» (01.12, решение владельца; идентификаторы и
+// маппинг старых значений — lib/theme.ts). До этого было пять: classic, стеклянные
+// light/dark/mono и kulikov («Дизайн Куликова», ставшая «Светлой»).
 // Механика: серверное состояние per-user (users.theme), общий queryKey ['theme'] — тот же
-// паттерн, что useTableScale/useUiMode. Переключатель — в ProfilePage, рядом с
-// «Масштаб таблиц».
+// паттерн, что useTableScale/useUiMode. Переключатель — в ЛК (ProfileSettingsPage).
 //
 // Анти-вспышка: инлайн-скрипт в app/layout.tsx применяет data-theme из зеркала
 // localStorage.theme ДО первой отрисовки (страница логина в т.ч. — она не может
@@ -47,11 +22,8 @@ export const DEFAULT_THEME: Theme = 'kulikov';
 // переключении в ЛК.
 function applyTheme(theme: Theme) {
   if (typeof document === 'undefined') return;
-  // data-theme ставится ЯВНО для всех значений (в т.ч. 'light') — раньше при
-  // light атрибут просто снимался, т.к. :root-дефолты и так были светлыми; теперь
-  // и 'mono', и 'classic' обязаны перекрыть те же токены, поэтому атрибут нужен
-  // всегда одним и тем же способом (см. tokens/theme-light.css — есть и явный
-  // [data-theme="light"] блок для симметрии).
+  // data-theme ставится явно и для 'light' (светлые токены живут на голом :root,
+  // атрибут им не нужен, но по нему удобно ориентироваться сезонному слою и отладке).
   document.documentElement.setAttribute('data-theme', theme);
   try { localStorage.setItem(STORAGE_KEY, theme); } catch { /* приватный режим и т.п. — не критично */ }
 }
@@ -64,7 +36,8 @@ export function useTheme() {
     queryFn: async () => {
       const res = await fetch('/api/me/theme');
       if (!res.ok) throw new Error('failed');
-      return res.json();
+      const body = await res.json();
+      return { theme: normalizeTheme(body?.theme) };
     },
     staleTime: 60_000,
   });

@@ -48,7 +48,7 @@ function ShortNoteConfirm({ len, min, busy, onSend, onEdit }: { len: number; min
       </p>
       <div className="flex min-w-0 flex-wrap gap-2">
         <button type="button" autoFocus disabled={busy} onClick={onEdit}
-          className="inline-flex min-h-11 items-center rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-white disabled:opacity-50">Допишу</button>
+          className="inline-flex min-h-11 items-center rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-[var(--color-text-inverse)] disabled:opacity-50">Допишу</button>
         <button type="button" disabled={busy} onClick={onSend}
           className="inline-flex min-h-11 items-center rounded-lg border border-[var(--color-border)] px-4 text-sm hover:bg-[var(--color-bg-hover)] disabled:opacity-50">Отправить как есть</button>
       </div>
@@ -134,7 +134,7 @@ function PlanBlock({ t, mock }: { t: TaskerTask; mock: boolean }) {
           {err && <p role="alert" className="text-xs text-[var(--color-negative)]">{err}</p>}
           <div className="flex min-w-0 flex-wrap gap-2">
             <button type="button" disabled={busy || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(val)} onClick={() => save({ start: `${val}:00+03:00` })}
-              className="inline-flex min-h-11 items-center rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-white disabled:opacity-50">
+              className="inline-flex min-h-11 items-center rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-[var(--color-text-inverse)] disabled:opacity-50">
               {busy ? 'Сохраняю…' : 'Сохранить'}
             </button>
             {t.slotStart && (
@@ -326,7 +326,7 @@ export function TaskDrawer({ task: t, mock, onClose, onStatus, busy }: {
             </p>
             {canReport && !reporting && (
               <button type="button" onClick={() => setReporting(true)}
-                className="inline-flex min-h-11 self-start items-center rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-white">Написать отчёт</button>
+                className="inline-flex min-h-11 self-start items-center rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-[var(--color-text-inverse)]">Написать отчёт</button>
             )}
             {reporting && (
               <div className="flex min-w-0 flex-col gap-2">
@@ -336,7 +336,7 @@ export function TaskDrawer({ task: t, mock, onClose, onStatus, busy }: {
                 {reportErr && <p role="alert" className="text-xs text-[var(--color-negative)]">{reportErr}</p>}
                 <div className="flex min-w-0 flex-wrap gap-2">
                   <button type="button" disabled={reportBusy || !reportNote.trim() || shortAsk === 'report'} onClick={() => submitReport()}
-                    className="inline-flex min-h-11 items-center rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-white disabled:opacity-50">
+                    className="inline-flex min-h-11 items-center rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-[var(--color-text-inverse)] disabled:opacity-50">
                     {reportBusy ? 'Сохраняю…' : 'Сохранить отчёт'}
                   </button>
                   <button type="button" disabled={reportBusy} onClick={() => { setReporting(false); setReportNote(''); setShortAsk(null); }}
@@ -417,7 +417,7 @@ export function TaskDrawer({ task: t, mock, onClose, onStatus, busy }: {
                 </p>
                 <div className="flex min-w-0 flex-wrap gap-2">
                   <button type="button" disabled={busy || !noteLen || shortAsk === 'done'} onClick={() => submitDone()}
-                    className="inline-flex min-h-11 items-center rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-white disabled:opacity-50">
+                    className="inline-flex min-h-11 items-center rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-[var(--color-text-inverse)] disabled:opacity-50">
                     {busy ? 'Завершаю…' : 'Завершить'}
                   </button>
                   <button type="button" disabled={busy} onClick={() => { setCompleting(false); setNote(''); setShortAsk(null); }}
@@ -436,7 +436,7 @@ export function TaskDrawer({ task: t, mock, onClose, onStatus, busy }: {
 
         {t.bitrixUrl && (
           <a href={t.bitrixUrl} target={linkTarget} rel="noreferrer"
-            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-white hover:bg-[var(--color-accent-hover)]">
+            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-[var(--color-text-inverse)] hover:bg-[var(--color-accent-hover)]">
             <ExternalLink size={16} aria-hidden /> Открыть в Битриксе
           </a>
         )}

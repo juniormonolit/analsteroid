@@ -73,7 +73,7 @@ export function ClosureForm({ initialDate, onDone }: { initialDate?: string; onD
       {mut.isError && <p className="text-[13px] text-[var(--color-negative)]">{(mut.error as Error).message}</p>}
       <div className="flex justify-end">
         <button type="submit" disabled={mut.isPending}
-          className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-4 font-medium text-white disabled:opacity-50">
+          className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-4 font-medium text-[var(--color-text-inverse)] disabled:opacity-50">
           <Ban size={15} /> {mut.isPending ? 'Закрываю…' : 'Закрыть запись'}
         </button>
       </div>

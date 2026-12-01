@@ -45,7 +45,7 @@ export function RequestChat({ messages, events, me, canPost, busy, onSend, queue
           return (
             <div key={r.key} className={`flex max-w-[85%] min-w-0 flex-col gap-0.5 ${mine ? 'self-end items-end' : 'self-start'}`}>
               {!mine && <span className="px-1 text-[11px] font-medium text-[var(--color-text-secondary)]">{m.author?.name ?? m.authorLogin ?? '—'}</span>}
-              <div className={`whitespace-pre-wrap break-words rounded-xl px-3 py-1.5 text-[13px] ${mine ? 'bg-[var(--color-accent)] text-white' : 'bg-[var(--color-bg)] text-[var(--color-text)]'}`}>
+              <div className={`whitespace-pre-wrap break-words rounded-xl px-3 py-1.5 text-[13px] ${mine ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'bg-[var(--color-bg)] text-[var(--color-text)]'}`}>
                 {m.body}
               </div>
               <span className="px-1 text-[10.5px] text-[var(--color-text-muted)]" title={fmtDT(m.createdAt)}>{fmtTime(m.createdAt)}{m.editedAt ? ' · изм.' : ''}</span>
@@ -60,7 +60,7 @@ export function RequestChat({ messages, events, me, canPost, busy, onSend, queue
             onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(); } }}
             className="min-h-11 min-w-0 flex-1 resize-y rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-base text-[var(--color-text)] outline-none focus:border-[var(--color-border-focus)] sm:text-sm" />
           <button type="button" onClick={() => void send()} disabled={busy || !text.trim()} aria-label="Отправить"
-            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg bg-[var(--color-accent)] text-white disabled:opacity-50"><Send size={16} /></button>
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg bg-[var(--color-accent)] text-[var(--color-text-inverse)] disabled:opacity-50"><Send size={16} /></button>
         </div>
       )}
     </div>

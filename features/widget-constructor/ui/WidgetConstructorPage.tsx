@@ -223,7 +223,7 @@ export function WidgetConstructorPage() {
           <div className="flex gap-2">
             {WIDGET_FAMILIES.map(f => (
               <button key={f} onClick={() => setFamily(f)}
-                className={`flex-1 py-2 rounded-lg text-sm border ${family === f ? 'bg-[var(--color-accent)] text-white border-transparent' : 'border-[var(--color-border)] text-[var(--color-text)]'}`}>
+                className={`flex-1 py-2 rounded-lg text-sm border ${family === f ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)] border-transparent' : 'border-[var(--color-border)] text-[var(--color-text)]'}`}>
                 {FAMILY_LABELS[f]}
               </button>
             ))}
@@ -262,7 +262,7 @@ export function WidgetConstructorPage() {
           <div className="flex gap-2 mb-2">
             {(['russia', 'branch', 'department'] as WidgetScopeKind[]).map(sk => (
               <button key={sk} onClick={() => setCfg({ scope_kind: sk, scope_id: sk === 'russia' ? null : (sk === 'branch' ? catalog?.scopes.branches[0]?.id ?? null : catalog?.scopes.departments[0]?.id ?? null) })}
-                className={`flex-1 py-2 rounded-lg text-sm border ${cfg.scope_kind === sk ? 'bg-[var(--color-accent)] text-white border-transparent' : 'border-[var(--color-border)] text-[var(--color-text)]'}`}>
+                className={`flex-1 py-2 rounded-lg text-sm border ${cfg.scope_kind === sk ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)] border-transparent' : 'border-[var(--color-border)] text-[var(--color-text)]'}`}>
                 {sk === 'russia' ? 'Россия' : sk === 'branch' ? 'Филиал' : 'Отдел'}
               </button>
             ))}
@@ -282,7 +282,7 @@ export function WidgetConstructorPage() {
           <div className="flex gap-2 mb-3">
             {(['dark', 'light'] as WidgetTheme[]).map(t => (
               <button key={t} onClick={() => setCfg({ colors: { ...cfg.colors, theme: t } })}
-                className={`flex-1 py-2 rounded-lg text-sm border ${cfg.colors.theme === t ? 'bg-[var(--color-accent)] text-white border-transparent' : 'border-[var(--color-border)] text-[var(--color-text)]'}`}>
+                className={`flex-1 py-2 rounded-lg text-sm border ${cfg.colors.theme === t ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)] border-transparent' : 'border-[var(--color-border)] text-[var(--color-text)]'}`}>
                 {t === 'dark' ? 'Тёмная' : 'Светлая'}
               </button>
             ))}
@@ -311,7 +311,7 @@ export function WidgetConstructorPage() {
         {/* Действия */}
         <div className="flex flex-col gap-2 pt-1">
           <button onClick={save} disabled={saving}
-            className="w-full py-2.5 rounded-lg bg-[var(--color-accent)] text-white text-sm font-medium disabled:opacity-50">
+            className="w-full py-2.5 rounded-lg bg-[var(--color-accent)] text-[var(--color-text-inverse)] text-sm font-medium disabled:opacity-50">
             {saving ? 'Сохранение…' : `Сохранить (${FAMILY_LABELS[family]})`}
           </button>
           {savedMsg && <p className="text-xs text-center text-[var(--color-text-muted)]">{savedMsg}</p>}

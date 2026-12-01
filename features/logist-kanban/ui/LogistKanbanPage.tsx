@@ -74,7 +74,7 @@ export function LogistKanbanPage() {
   const toggleType = (t: (typeof REQUEST_TYPES)[number] | null) => f.set('types', t ? [t] : undefined);
   const typeSel = filters.types?.length === 1 ? filters.types[0] : null;
   const chip = (on: boolean) => `inline-flex min-h-11 items-center gap-1 rounded-full border px-3 text-sm ${on ? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] font-medium text-[var(--color-accent)]' : 'border-[var(--color-border)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`;
-  const tabCls = (on: boolean) => `inline-flex min-h-10 items-center gap-1 rounded-md px-3 text-sm ${on ? 'bg-[var(--color-accent)] text-white' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`;
+  const tabCls = (on: boolean) => `inline-flex min-h-10 items-center gap-1 rounded-md px-3 text-sm ${on ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`;
 
   return (
     <div className="flex h-full min-w-0 flex-col overflow-y-auto overflow-x-hidden">

@@ -165,7 +165,7 @@ export function ClientQuestionnaire({ params, shippedGroups, offeredGroups }: {
         <div className="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center justify-end gap-2 border-t border-[var(--color-border)] bg-[var(--color-bg)] px-1 py-2">
           {err && <span className="mr-auto text-sm text-[var(--color-negative)]">{err}</span>}
           <button type="button" onClick={() => { setDraft({}); setErr(null); }} className="min-h-11 rounded-lg px-3 text-sm text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">Отменить</button>
-          <button type="button" disabled={busy || !dirty.length} onClick={save} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm text-white disabled:opacity-50">
+          <button type="button" disabled={busy || !dirty.length} onClick={save} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm text-[var(--color-text-inverse)] disabled:opacity-50">
             {busy ? 'Сохраняю…' : `Сохранить ответы · ${dirty.length}`}
           </button>
         </div>

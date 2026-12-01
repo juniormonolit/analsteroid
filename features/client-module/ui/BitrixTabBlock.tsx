@@ -41,7 +41,7 @@ export function BitrixTabBlock() {
           : <>Сейчас встроено: {bound.length ? bound.map(b => LABEL[b] ?? b).join(', ') : 'никуда'}</>}
       </div>
       <div className="mt-2 flex flex-wrap gap-2">
-        <button type="button" className={`${btn} !border-transparent bg-[var(--color-accent)] text-white`} disabled={call.isPending || !data?.hasToken}
+        <button type="button" className={`${btn} !border-transparent bg-[var(--color-accent)] text-[var(--color-text-inverse)]`} disabled={call.isPending || !data?.hasToken}
           onClick={() => call.mutate('POST')}>{bound.length === 3 ? 'Привязать заново' : bound.length > 0 ? 'Встроить во все карточки' : 'Встроить вкладку'}</button>
         {bound.length > 0 && <button type="button" className={btn} disabled={call.isPending} onClick={() => call.mutate('DELETE')}>Убрать вкладку</button>}
       </div>

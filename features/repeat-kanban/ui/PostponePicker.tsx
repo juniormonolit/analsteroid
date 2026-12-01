@@ -14,7 +14,7 @@ export function PostponePicker({ value, onChange }: { value: string; onChange: (
       <div className="flex flex-wrap gap-1.5">
         {presets.map(p => (
           <button key={p.label} type="button" onClick={() => onChange(p.value)} aria-pressed={value === p.value}
-            className={`min-h-11 rounded-lg border px-3 text-[13px] ${value === p.value ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-white' : 'border-[var(--color-border)] hover:bg-[var(--color-bg-hover)]'}`}>
+            className={`min-h-11 rounded-lg border px-3 text-[13px] ${value === p.value ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'border-[var(--color-border)] hover:bg-[var(--color-bg-hover)]'}`}>
             {p.label}
           </button>
         ))}

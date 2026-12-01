@@ -133,8 +133,8 @@ function MasterPanel() {
             <Bot size={20} className={killed ? 'text-[var(--color-negative)]' : 'text-[var(--color-accent)]'} />
             <h1 className="text-lg font-semibold text-[var(--color-text)]">Бот «Аналитик»</h1>
             <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${killed
-              ? 'bg-[var(--color-negative)] text-white'
-              : on > 0 ? 'bg-[var(--color-positive)] text-white' : 'bg-[var(--color-bg-hover)] text-[var(--color-text-muted)]'}`}>
+              ? 'bg-[var(--color-negative)] text-[var(--color-text-inverse)]'
+              : on > 0 ? 'bg-[var(--color-positive)] text-[var(--color-text-inverse)]' : 'bg-[var(--color-bg-hover)] text-[var(--color-text-muted)]'}`}>
               {killed ? 'ВЫРУБЛЕН' : on > 0 ? `работает · ${on} из ${total}` : `молчит · 0 из ${total}`}
             </span>
           </div>
@@ -158,13 +158,13 @@ function MasterPanel() {
         <div className="shrink-0">
           {killed ? (
             <button onClick={() => patch.mutate({ killed: false })} disabled={patch.isPending}
-              className="min-h-11 inline-flex items-center gap-2 rounded-xl bg-[var(--color-positive)] px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-40">
+              className="min-h-11 inline-flex items-center gap-2 rounded-xl bg-[var(--color-positive)] px-4 py-2 text-sm font-semibold text-[var(--color-text-inverse)] hover:opacity-90 disabled:opacity-40">
               <Power size={16} /> Включить бота
             </button>
           ) : (
             <button onClick={() => { if (confirm('Вырубить бота? Остановятся ВСЕ отправки «Аналитика» — отчёты, дайджесты, приглашения, всё. Функции и расписания сохранятся.')) patch.mutate({ killed: true }); }}
               disabled={patch.isPending}
-              className="min-h-11 inline-flex items-center gap-2 rounded-xl bg-[var(--color-negative)] px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-40">
+              className="min-h-11 inline-flex items-center gap-2 rounded-xl bg-[var(--color-negative)] px-4 py-2 text-sm font-semibold text-[var(--color-text-inverse)] hover:opacity-90 disabled:opacity-40">
               <Power size={16} /> Вырубить бота
             </button>
           )}

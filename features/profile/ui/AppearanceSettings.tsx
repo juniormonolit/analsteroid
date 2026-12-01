@@ -257,7 +257,7 @@ export function AppearanceSettings({ name, avatarUrl }: { name: string; avatarUr
               disabled={!availability.dirty || availability.blockers.length > 0 || busy || totalPrice > balance}
               onClick={() => apply.mutate(undefined)}
               title={totalPrice > balance ? 'Не хватает MLT' : undefined}
-              className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-white disabled:opacity-40"
+              className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-[var(--color-text-inverse)] disabled:opacity-40"
             >
               {apply.isPending
                 ? (toBuy.length > 0 ? 'Покупаю…' : 'Применяю…')
@@ -302,7 +302,7 @@ export function AppearanceSettings({ name, avatarUrl }: { name: string; avatarUr
               type="button"
               disabled={!pin.trim() || busy}
               onClick={() => (pinFor === 'apply' ? apply.mutate(pin.trim()) : buy.mutate({ id: pinFor, pinCode: pin.trim() }))}
-              className="min-h-11 rounded-lg bg-[var(--color-accent)] px-3 text-sm font-medium text-white disabled:opacity-50"
+              className="min-h-11 rounded-lg bg-[var(--color-accent)] px-3 text-sm font-medium text-[var(--color-text-inverse)] disabled:opacity-50"
             >
               Подтвердить
             </button>
@@ -325,7 +325,7 @@ export function AppearanceSettings({ name, avatarUrl }: { name: string; avatarUr
             onClick={() => setTab(t.key)}
             className={`min-h-11 flex-1 text-sm transition-colors ${
               tab === t.key
-                ? 'bg-[var(--color-accent)] font-medium text-white'
+                ? 'bg-[var(--color-accent)] font-medium text-[var(--color-text-inverse)]'
                 : 'bg-[var(--color-bg-surface)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
             }`}
           >
@@ -413,7 +413,7 @@ export function AppearanceSettings({ name, avatarUrl }: { name: string; avatarUr
                       disabled={busy || balance < item.price}
                       onClick={() => buy.mutate({ id: item.id })}
                       title={balance >= item.price ? `Купить за ${item.price}` : 'Не хватает MLT'}
-                      className="min-h-11 inline-flex items-center justify-center gap-1 rounded-lg bg-[var(--color-accent)] text-[12px] font-medium text-white disabled:opacity-40"
+                      className="min-h-11 inline-flex items-center justify-center gap-1 rounded-lg bg-[var(--color-accent)] text-[12px] font-medium text-[var(--color-text-inverse)] disabled:opacity-40"
                     >
                       <Coins size={12} /> {item.price}
                     </button>

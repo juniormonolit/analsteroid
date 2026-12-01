@@ -482,7 +482,7 @@ export function MyReportPage() {
             type="button"
             onClick={build}
             disabled={loading || assembly.running || metricIds.length === 0}
-            className="min-h-11 inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-white disabled:opacity-50"
+            className="min-h-11 inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-[var(--color-text-inverse)] disabled:opacity-50"
           >
             <Play size={15} />
             {assembly.running ? 'Собирается…' : loading ? 'Считаю…' : 'Собрать отчёт'}
@@ -577,7 +577,7 @@ function TemplateBar({ templates, storageReady, activeId, onApply, onSave, onDel
               key={t.id}
               className={`inline-flex items-center gap-1 rounded-full border pl-2.5 pr-1 py-1 text-sm ${
                 active
-                  ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-white'
+                  ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)]'
                   : 'border-[var(--color-border)] bg-[var(--color-bg)]'
               }`}
             >
@@ -590,7 +590,7 @@ function TemplateBar({ templates, storageReady, activeId, onApply, onSave, onDel
                   type="button"
                   onClick={() => onDelete(t.id)}
                   aria-label={`Удалить шаблон ${t.name}`}
-                  className={`tap-target ${active ? 'text-white/70 hover:text-white' : 'text-[var(--color-text-muted)] hover:text-[var(--color-negative)]'}`}
+                  className={`tap-target ${active ? 'text-[var(--color-text-inverse)] opacity-70 hover:opacity-100' : 'text-[var(--color-text-muted)] hover:text-[var(--color-negative)]'}`}
                 >
                   <Trash2 size={12} />
                 </button>
@@ -629,7 +629,7 @@ function TemplateBar({ templates, storageReady, activeId, onApply, onSave, onDel
               type="button"
               onClick={submit}
               disabled={saving || !name.trim()}
-              className="min-h-11 rounded-lg bg-[var(--color-accent)] px-3 text-sm font-medium text-white disabled:opacity-50"
+              className="min-h-11 rounded-lg bg-[var(--color-accent)] px-3 text-sm font-medium text-[var(--color-text-inverse)] disabled:opacity-50"
             >
               {saving ? 'Сохраняю…' : 'Сохранить'}
             </button>
@@ -690,7 +690,7 @@ function MetricPicker({ metrics, selected, onToggle }: {
                 className="min-h-11 w-full flex items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-[var(--color-bg-hover)]"
               >
                 <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
-                  on ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-white' : 'border-[var(--color-border)]'
+                  on ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'border-[var(--color-border)]'
                 }`}>
                   {on && <Check size={11} />}
                 </span>

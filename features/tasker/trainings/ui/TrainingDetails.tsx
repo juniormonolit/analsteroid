@@ -148,7 +148,7 @@ export function TrainingDetails({
               : <>Тема и состав готовы? Утвердите — каждому записанному придёт сообщение бота с темой и временем. Тему меняйте кнопкой «Изменить» (поле «Тема»).</>}
           </span>
           <button type="button" onClick={onApprove} disabled={busy}
-            className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-3 font-medium text-white disabled:opacity-50">
+            className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-3 font-medium text-[var(--color-text-inverse)] disabled:opacity-50">
             <BadgeCheck size={15} /> {event.approvedAt ? 'Разослать ещё раз' : 'Утвердить состав и тему'}
           </button>
         </div>
@@ -190,7 +190,7 @@ export function TrainingDetails({
             <button type="button" onClick={() => setRepeatOpen(false)} className="min-h-11 rounded-lg border border-[var(--color-border)] px-3 hover:bg-[var(--color-bg)]">Отмена</button>
             <button type="button" disabled={busy || !repeatAt || repeatWho.length === 0}
               onClick={() => { onRepeat(new Date(repeatAt).toISOString(), repeatWho.map(Number)); setRepeatOpen(false); }}
-              className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 font-medium text-white disabled:opacity-50">Поставить повтор</button>
+              className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 font-medium text-[var(--color-text-inverse)] disabled:opacity-50">Поставить повтор</button>
           </div>
         </div>
       )}
@@ -217,7 +217,7 @@ export function TrainingDetails({
             />
             <button type="button" disabled={!pick || full || busy}
               onClick={() => { onEnroll(Number(pick), goals, note); setPick(''); setNote(''); setGoals(event.metricIds); }}
-              className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-4 font-medium text-white disabled:opacity-50">
+              className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-4 font-medium text-[var(--color-text-inverse)] disabled:opacity-50">
               <UserPlus size={15} /> Записать менеджера
             </button>
           </div>
@@ -274,7 +274,7 @@ export function TrainingDetails({
                         <button key={String(v)} type="button" disabled={busy} aria-pressed={a.attended === v}
                           onClick={() => onAttendance(a.manager.id, a.attended === v ? null : v)}
                           className={`min-h-11 rounded-lg border px-3 text-[13px] ${a.attended === v
-                            ? v ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-white' : 'border-[var(--color-negative)] text-[var(--color-negative)]'
+                            ? v ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'border-[var(--color-negative)] text-[var(--color-negative)]'
                             : 'border-[var(--color-border)] hover:bg-[var(--color-bg-hover)]'}`}>
                           {v ? 'Был' : 'Не был'}
                         </button>
@@ -332,7 +332,7 @@ function FeedbackEditor({ name, value, busy, onSave }: { name: string; value: st
         className="min-h-11 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-base outline-none focus:border-[var(--color-accent)] sm:text-sm" />
       <span className="flex flex-wrap gap-1.5">
         <button type="button" disabled={busy} onClick={() => { onSave(text.trim()); setEditing(false); }}
-          className="min-h-11 rounded-lg bg-[var(--color-accent)] px-3 text-[13px] font-medium text-white disabled:opacity-60">Сохранить</button>
+          className="min-h-11 rounded-lg bg-[var(--color-accent)] px-3 text-[13px] font-medium text-[var(--color-text-inverse)] disabled:opacity-60">Сохранить</button>
         <button type="button" onClick={() => { setText(value ?? ''); setEditing(false); }}
           className="min-h-11 rounded-lg border border-[var(--color-border)] px-3 text-[13px] hover:bg-[var(--color-bg-hover)]">Отмена</button>
         {value && (

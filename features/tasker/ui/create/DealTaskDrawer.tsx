@@ -230,7 +230,7 @@ function DealTaskForm({ onClose, dealIds, onCreated }: DealTaskDrawerProps) {
             Отмена
           </button>
           <button type="button" disabled={!canSubmit} onClick={() => mutation.mutate()}
-            className="min-h-11 flex-1 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-white disabled:opacity-50 sm:flex-none">
+            className="min-h-11 flex-1 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-[var(--color-text-inverse)] disabled:opacity-50 sm:flex-none">
             {mutation.isPending ? 'Ставлю…' : ok.length > 1 ? `Поставить задачи (${ok.length})` : 'Поставить задачу'}
           </button>
         </div>
@@ -272,7 +272,7 @@ function DealResultView({ result, onClose }: { result: TaskerCreateResponse; onC
       )}
       {result.warnings.map((w, i) => <Banner key={i} tone="warn">{w.message}</Banner>)}
       <div className="flex justify-end">
-        <button type="button" onClick={onClose} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-white">Готово</button>
+        <button type="button" onClick={onClose} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-[var(--color-text-inverse)]">Готово</button>
       </div>
     </div>
   );

@@ -141,7 +141,7 @@ export function TrainingsPage() {
           )}
           {canManage && (
             <button type="button" onClick={() => openPanel({ kind: 'create' })}
-              className="inline-flex sm:ml-auto min-h-11 items-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-white hover:bg-[var(--color-accent-hover)]">
+              className="inline-flex sm:ml-auto min-h-11 items-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-[var(--color-text-inverse)] hover:bg-[var(--color-accent-hover)]">
               <CalendarPlus size={16} aria-hidden /><span className="sm:hidden">Занятие</span><span className="hidden sm:inline">Новое обучение</span>
             </button>
           )}
@@ -180,7 +180,7 @@ export function TrainingsPage() {
                 : m === 'effect' ? <><span className="sm:hidden">Эффект</span><span className="hidden sm:inline">{MODE_LABEL[m]}</span></>
                 : MODE_LABEL[m]}
               {m === 'queue' && queueCount > 0 && (
-                <span className="rounded-full bg-[var(--color-accent)] px-1.5 text-[11px] font-medium tabular-nums text-white">{queueCount}</span>
+                <span className="rounded-full bg-[var(--color-accent)] px-1.5 text-[11px] font-medium tabular-nums text-[var(--color-text-inverse)]">{queueCount}</span>
               )}
             </button>
             );
@@ -192,7 +192,7 @@ export function TrainingsPage() {
             <div className="inline-flex rounded-lg border border-[var(--color-border)] p-0.5" role="group" aria-label="Период">
               {(['upcoming', 'past'] as const).map(m => (
                 <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)}
-                  className={`min-h-10 rounded-md px-3 text-sm ${mode === m ? 'bg-[var(--color-accent)] text-white' : 'hover:bg-[var(--color-bg-hover)]'}`}>
+                  className={`min-h-10 rounded-md px-3 text-sm ${mode === m ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'hover:bg-[var(--color-bg-hover)]'}`}>
                   {m === 'upcoming' ? 'Ближайшие' : 'Прошедшие · 90 дней'}
                 </button>
               ))}

@@ -637,7 +637,7 @@ function CreateTaskForm({ onClose, managerIds: initialManagers, metricId: initia
             Отмена
           </button>
           <button type="button" disabled={!canSubmit} onClick={() => mutation.mutate(buildRequest(managerIdNums))}
-            className="min-h-11 flex-1 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-white disabled:opacity-50 sm:flex-none">
+            className="min-h-11 flex-1 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-[var(--color-text-inverse)] disabled:opacity-50 sm:flex-none">
             {mutation.isPending ? 'Ставлю…' : 'Поставить задачу'}
           </button>
         </div>
@@ -853,7 +853,7 @@ function SessionBlock({ sessions, sessionId, onSession, hasSlots, newSession, on
               {' '}— добавить туда?
             </span>
             <button type="button" onClick={() => onSession(on ? null : s.id)}
-              className={`min-h-11 shrink-0 rounded-lg px-3 text-sm font-semibold ${on ? 'bg-[var(--color-accent)] text-white' : 'border border-[var(--color-accent)] text-[var(--color-accent)]'}`}>
+              className={`min-h-11 shrink-0 rounded-lg px-3 text-sm font-semibold ${on ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'border border-[var(--color-accent)] text-[var(--color-accent)]'}`}>
               {on ? 'Добавлено ✓' : 'Добавить'}
             </button>
           </div>
@@ -921,7 +921,7 @@ function ResultView({ result, pending, error, managerName, onClose, onOverride }
             {pending ? 'Ставлю…' : `Поставить сверх лимита (${limitIds.length})`}
           </button>
         )}
-        <button type="button" onClick={onClose} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-white">
+        <button type="button" onClick={onClose} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-[var(--color-text-inverse)]">
           Готово
         </button>
       </div>

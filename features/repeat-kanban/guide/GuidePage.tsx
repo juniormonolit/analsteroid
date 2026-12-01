@@ -94,7 +94,7 @@ function Block({ b }: { b: GuideBlock }) {
       <ol className="flex flex-col gap-2">
         {b.items.map((x, i) => (
           <li key={i} className="flex gap-3 leading-relaxed text-[var(--color-text-secondary)]">
-            <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--color-accent)] text-xs font-bold text-white">{i + 1}</span>
+            <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--color-accent)] text-xs font-bold text-[var(--color-text-inverse)]">{i + 1}</span>
             <span className="min-w-0"><Rich text={x} /></span>
           </li>
         ))}
@@ -169,7 +169,7 @@ export function GuidePage({ guide, backHref = '/repeat-kanban' }: { guide: Guide
 
   const whoBtn = (w: Who, label: string) => (
     <button type="button" onClick={() => setWho(w)} aria-pressed={who === w}
-      className={`min-h-11 rounded-lg px-3 text-sm ${who === w ? 'bg-[var(--color-accent)] text-white' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>{label}</button>
+      className={`min-h-11 rounded-lg px-3 text-sm ${who === w ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>{label}</button>
   );
 
   return (
@@ -178,13 +178,13 @@ export function GuidePage({ guide, backHref = '/repeat-kanban' }: { guide: Guide
         <Link href={backHref} className="inline-flex min-h-11 items-center gap-1.5 self-start text-sm text-[var(--color-accent)] hover:underline">
           <ArrowLeft size={16} /> К канбану
         </Link>
-        <div className="flex flex-col gap-2 rounded-2xl bg-[var(--color-accent)] p-5 text-white sm:p-7">
+        <div className="flex flex-col gap-2 rounded-2xl bg-[var(--color-accent)] p-5 text-[var(--color-text-inverse)] sm:p-7">
           <div className="flex items-center gap-2 text-sm opacity-90"><BookOpen size={16} /> Инструкция</div>
           <h1 className="text-2xl font-bold leading-tight sm:text-3xl">{guide.title}</h1>
           <p className="max-w-3xl text-[15px] leading-relaxed opacity-95"><Rich text={guide.intro} /></p>
           {/* Переключатель «для кого» — только если в гиде есть разделы с audience (у гида канбана логиста их нет). */}
           {guide.sections.some(s => s.audience) && (
-            <div className="mt-1 flex flex-wrap gap-1 self-start rounded-xl bg-white/95 p-1" role="group" aria-label="Для кого">
+            <div className="mt-1 flex flex-wrap gap-1 self-start rounded-xl bg-[var(--color-bg-surface)] p-1" role="group" aria-label="Для кого">
               {whoBtn('all', 'Всё')}{whoBtn('rop', 'Я РОП')}{whoBtn('manager', 'Я менеджер')}
             </div>
           )}

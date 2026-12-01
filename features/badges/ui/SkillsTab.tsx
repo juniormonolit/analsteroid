@@ -222,7 +222,7 @@ function BranchCard({ b, isSelf, busy, onBuy }: {
           <>
             <button
               type="button" onClick={onBuy} disabled={!b.canBuy || busy}
-              className="min-h-11 flex-1 rounded-lg bg-[var(--color-accent)] px-3 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-9"
+              className="min-h-11 flex-1 rounded-lg bg-[var(--color-accent)] px-3 text-sm font-medium text-[var(--color-text-inverse)] disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-9"
             >
               {busy ? 'Покупаю…' : `Уровень ${b.nextLevel} — ${b.nextPrice} MLT`}
             </button>

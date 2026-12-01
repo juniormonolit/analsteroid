@@ -1,13 +1,12 @@
-// Логотип темы «Дизайн Куликова» (data-theme="kulikov", задача #8857) — маскот
+// Логотип приложения в дизайне Куликова (задача #8857; с 01.12 — в обеих темах) — маскот
 // Монолитик. Эталон — docs/design/monolitika-redesign-monolitshop-20261006/
 // logo-robot.html: вариант «а» (робот в полный рост, вертикальная черта,
 // «МОНОЛИТИКА / аналитика») для развёрнутого сайдбара и голова на плитке — для
 // свёрнутого. Картинки вырезаны из того же макета: public/brand/.
 //
-// Компоненты НЕ знают о теме. Их рендерят рядом с обычным BrandLogo, а показывает
-// нужный вариант CSS по классам brand-default / brand-kulikov
-// (app/styles/tokens/theme-kulikov.css) — без JS и без вспышки при загрузке.
-// Цвета — токены темы (color-brand-ink, color-brand-tile), заданы там же.
+// Компоненты НЕ знают о теме: цвета — токены color-brand-ink / color-brand-tile
+// (app/styles/tokens/theme-light.css и theme-dark.css). Сам робот — тёмный PNG; в
+// тёмной теме ему добавляется светлая кромка (класс brand-robot, theme-dark.css).
 //
 // Обычный <img>, а не next/image: это два маленьких PNG из public/, оптимизатор
 // изображений им не нужен.
@@ -24,7 +23,7 @@ export function KulikovLockup({ compact = false }: { compact?: boolean }) {
         height={compact ? 48 : 56}
         alt=""
         aria-hidden="true"
-        className="block shrink-0"
+        className="brand-robot block shrink-0"
       />
       <span aria-hidden="true" className="w-0.5 h-9 shrink-0 rounded-[1px] bg-[var(--color-brand-ink)]" />
       <span className="flex flex-col min-w-0 leading-[1.15]">

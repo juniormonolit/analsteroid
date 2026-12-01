@@ -94,7 +94,7 @@ function DoneNoteMin({ d, pending, onSave }: { d: Resp; pending: boolean; onSave
         <span className="text-xs text-[var(--color-text-muted)]">симв.</span>
         {d.canEdit && (
           <button type="button" disabled={!dirty || pending} onClick={() => onSave(n)}
-            className="ml-auto inline-flex min-h-11 items-center rounded-lg bg-[var(--color-accent)] px-3 text-sm font-medium text-white disabled:opacity-40">Сохранить</button>
+            className="ml-auto inline-flex min-h-11 items-center rounded-lg bg-[var(--color-accent)] px-3 text-sm font-medium text-[var(--color-text-inverse)] disabled:opacity-40">Сохранить</button>
         )}
       </div>
     </section>

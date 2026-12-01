@@ -106,7 +106,7 @@ export function RandomizerBlock({ onEquip }: {
             key={k.key} type="button" onClick={() => setKind(k.key)}
             className={`min-h-11 rounded-lg px-3 text-[13px] sm:min-h-8 ${
               kind === k.key
-                ? 'bg-[var(--color-accent)] text-white'
+                ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]'
                 : 'text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)]'
             }`}
           >
@@ -118,7 +118,7 @@ export function RandomizerBlock({ onEquip }: {
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <button
           type="button" onClick={() => roll.mutate()} disabled={roll.isPending || left === 0}
-          className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-3 text-sm font-medium text-white disabled:opacity-40 sm:min-h-9"
+          className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-3 text-sm font-medium text-[var(--color-text-inverse)] disabled:opacity-40 sm:min-h-9"
         >
           <Dices size={14} /> {roll.isPending ? 'Кручу…' : 'Прокрутить'}
           <span className="inline-flex items-center gap-0.5 opacity-90"><Coins size={12} />{s.rollPrice}</span>

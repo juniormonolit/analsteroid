@@ -41,7 +41,7 @@ export function ProfileRail({ mode, canManageRequests = false, restricted = fals
           <Icon size={18} className="shrink-0" />
           {label}
           {badge ? (
-            <span className="ml-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--color-positive)] px-1 text-[10px] font-bold text-white tabular-nums">
+            <span className="ml-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--color-positive)] px-1 text-[10px] font-bold text-[var(--color-text-inverse)] tabular-nums">
               {badge > 99 ? '99+' : badge}
             </span>
           ) : null}

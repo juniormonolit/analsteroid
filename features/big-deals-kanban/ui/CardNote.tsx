@@ -57,7 +57,7 @@ export function CardNoteField({ card, canEdit, onSaved, mock = false }: {
                 <button type="button" onClick={() => setText(saved)} disabled={busy}
                   className="inline-flex min-h-11 items-center rounded-md border border-[var(--color-border)] px-3 text-[13px] hover:bg-[var(--color-bg-hover)] disabled:opacity-50 sm:min-h-9">Отмена</button>
                 <button type="button" onClick={() => void save()} disabled={busy}
-                  className="inline-flex min-h-11 items-center rounded-md bg-[var(--color-accent)] px-4 text-[13px] font-medium text-white disabled:opacity-50 sm:min-h-9">
+                  className="inline-flex min-h-11 items-center rounded-md bg-[var(--color-accent)] px-4 text-[13px] font-medium text-[var(--color-text-inverse)] disabled:opacity-50 sm:min-h-9">
                   {busy ? 'Сохраняю…' : text.trim() ? 'Сохранить' : 'Удалить комментарий'}
                 </button>
               </div>

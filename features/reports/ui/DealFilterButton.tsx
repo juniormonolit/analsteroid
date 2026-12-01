@@ -75,7 +75,7 @@ export function DealFilterButton({ value, onChange }: {
       >
         <Filter size={12} /> Фильтр сделок
         {active && (
-          <span className="ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--color-accent)] px-1 text-[10px] font-bold text-white tabular-nums">
+          <span className="ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--color-accent)] px-1 text-[10px] font-bold text-[var(--color-text-inverse)] tabular-nums">
             {value.length}
           </span>
         )}

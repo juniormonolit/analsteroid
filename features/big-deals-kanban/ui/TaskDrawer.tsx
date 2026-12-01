@@ -407,7 +407,7 @@ function CallsAndAi({ card, hasClient, contactId, companyId, mock, aiCheck }: {
         <div role="tablist" aria-label="Звонки и ИИ" className="flex min-w-0 flex-wrap gap-1.5">
           {subs.map(x => (
             <button key={x.k} type="button" role="tab" aria-selected={sub === x.k} onClick={() => setSub(x.k)}
-              className={`min-h-11 rounded-full border px-3.5 text-[12.5px] sm:min-h-9 ${sub === x.k ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-white' : 'border-[var(--color-border)] hover:bg-[var(--color-bg-hover)]'}`}>{x.l}</button>
+              className={`min-h-11 rounded-full border px-3.5 text-[12.5px] sm:min-h-9 ${sub === x.k ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'border-[var(--color-border)] hover:bg-[var(--color-bg-hover)]'}`}>{x.l}</button>
           ))}
         </div>
       )}

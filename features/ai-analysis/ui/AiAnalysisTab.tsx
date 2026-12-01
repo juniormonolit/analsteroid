@@ -357,7 +357,7 @@ export function AiAnalysisTab({ qs, params, cardClientType }: {
         </div>
         {(withText > 0 || trCount > 0) && !active && (
           <button type="button" disabled={run.isPending || quotaLeft === 0} onClick={() => (trCount > 0 && !confirmTr ? setConfirmTr(true) : (setConfirmTr(false), run.mutate()))}
-            className="min-h-11 w-full rounded-lg bg-[var(--color-accent)] px-4 text-[13.5px] font-semibold text-white disabled:opacity-50 sm:w-auto">
+            className="min-h-11 w-full rounded-lg bg-[var(--color-accent)] px-4 text-[13.5px] font-semibold text-[var(--color-text-inverse)] disabled:opacity-50 sm:w-auto">
             {run.isPending ? 'Запускаю…' : trCount > 0 ? `Расшифровать ${trCount} и ${lastDone ? 'обновить' : 'запустить'} анализ` : lastDone ? 'Обновить анализ' : 'Запустить анализ'}
           </button>
         )}
@@ -371,7 +371,7 @@ export function AiAnalysisTab({ qs, params, cardClientType }: {
             </div>
             <div className="mt-2 flex flex-wrap gap-2">
               <button type="button" onClick={() => { setConfirmTr(false); run.mutate(); }}
-                className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[13px] font-semibold text-white">Да, расшифровать и запустить</button>
+                className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[13px] font-semibold text-[var(--color-text-inverse)]">Да, расшифровать и запустить</button>
               <button type="button" onClick={() => setConfirmTr(false)}
                 className="min-h-11 rounded-lg border border-[var(--color-border)] px-4 text-[13px]">Отмена</button>
             </div>

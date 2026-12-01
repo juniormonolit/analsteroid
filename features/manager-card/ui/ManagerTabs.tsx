@@ -452,7 +452,7 @@ function ManualOpsModal({ managerId, managerName, kind, ctx, onClose, onDone }: 
             <button type="button" onClick={onClose} className="rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-xs hover:bg-[var(--color-bg-hover)]">Отмена</button>
             <button type="button" disabled={submit.isPending || (kind === 'penalty' && !selType)}
               onClick={requestConfirm}
-              className={`rounded-lg px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-50 ${kind === 'bonus' ? 'bg-[var(--color-positive,#2f9e44)]' : 'bg-[var(--color-negative,#e03131)]'}`}>
+              className={`rounded-lg px-4 py-1.5 text-xs font-semibold text-[var(--color-text-inverse)] disabled:opacity-50 ${kind === 'bonus' ? 'bg-[var(--color-positive,#2f9e44)]' : 'bg-[var(--color-negative,#e03131)]'}`}>
               {submit.isPending ? 'Сохранение…' : kind === 'bonus' ? 'Поощрить' : 'Оштрафовать'}
             </button>
           </div>
@@ -680,11 +680,11 @@ export function ProfileTab({ managerId, isSelf, card, onGoRewards, forceReadOnly
                   title={manualCtx.budget && manualCtx.budget.left <= 0
                     ? `Бюджет поощрений на месяц исчерпан (${manualCtx.budget.budget}) — кнопка откроется в следующем месяце`
                     : 'Начислить поощрение'}
-                  className="rounded-lg bg-[var(--color-positive,#2f9e44)] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40">
+                  className="rounded-lg bg-[var(--color-positive,#2f9e44)] px-3 py-1.5 text-xs font-semibold text-[var(--color-text-inverse)] disabled:opacity-40">
                   Поощрить
                 </button>
                 <button type="button" onClick={() => setManualKind('penalty')}
-                  className="rounded-lg bg-[var(--color-negative,#e03131)] px-3 py-1.5 text-xs font-semibold text-white">
+                  className="rounded-lg bg-[var(--color-negative,#e03131)] px-3 py-1.5 text-xs font-semibold text-[var(--color-text-inverse)]">
                   Оштрафовать
                 </button>
               </div>
@@ -1039,7 +1039,7 @@ export function RubWalletBlock({ managerId, isSelf, extra, currencyName }: {
               Обменять на {currencyName}
             </button>
             <button type="button" onClick={() => openAmountDialog('payout')} disabled={payout.isPending || rub <= 0}
-              className="rounded-lg bg-[var(--color-positive,#2f9e44)] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40">
+              className="rounded-lg bg-[var(--color-positive,#2f9e44)] px-3 py-1.5 text-xs font-semibold text-[var(--color-text-inverse)] disabled:opacity-40">
               Вывести в ЗП
             </button>
           </div>
@@ -1089,7 +1089,7 @@ export function RubWalletBlock({ managerId, isSelf, extra, currencyName }: {
         {amountError && <div className="mt-1.5 text-xs text-[var(--color-negative,#e03131)]">{amountError}</div>}
         <div className="mt-3 flex justify-end gap-2">
           <button type="button" onClick={() => setAmountDialog(null)} className="rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-xs hover:bg-[var(--color-bg-hover)]">Отмена</button>
-          <button type="button" onClick={submitAmount} className="rounded-lg bg-[var(--color-accent)] px-4 py-1.5 text-xs font-semibold text-white">Далее</button>
+          <button type="button" onClick={submitAmount} className="rounded-lg bg-[var(--color-accent)] px-4 py-1.5 text-xs font-semibold text-[var(--color-text-inverse)]">Далее</button>
         </div>
       </Modal>
       <ConfirmDialog
@@ -1665,7 +1665,7 @@ function GiftModal({ row, meta, onClose, onDone }: {
         <div className="mt-3 flex justify-end gap-2">
           <button type="button" onClick={onClose} className="rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-xs hover:bg-[var(--color-bg-hover)]">Отмена</button>
           <button type="button" disabled={gift.isPending || to === ''} onClick={() => { setError(null); setConfirming(true); }}
-            className="rounded-lg bg-[var(--color-accent)] px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
+            className="rounded-lg bg-[var(--color-accent)] px-4 py-1.5 text-xs font-semibold text-[var(--color-text-inverse)] disabled:opacity-50">
             {gift.isPending ? 'Отправка…' : 'Подарить'}
           </button>
         </div>
@@ -1831,7 +1831,7 @@ export function InventoryTab({ managerId, isSelf }: { managerId: string; isSelf:
           <button type="button" onClick={() => setActivatingRow(null)} className="rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-xs hover:bg-[var(--color-bg-hover)]">Отмена</button>
           <button type="button" disabled={activate.isPending}
             onClick={() => { if (activatingRow) { const row = activatingRow; const comment = activateComment; setActivatingRow(null); activate.mutate({ row, comment }); } }}
-            className="rounded-lg bg-[var(--color-accent)] px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
+            className="rounded-lg bg-[var(--color-accent)] px-4 py-1.5 text-xs font-semibold text-[var(--color-text-inverse)] disabled:opacity-50">
             {activate.isPending ? 'Отправка…' : 'Отправить заявку'}
           </button>
         </div>
@@ -1968,7 +1968,7 @@ export function TransferBlock({ balance, currencyName }: { balance: number; curr
         </label>
         <button type="button" disabled={send.isPending || to === '' || !amount.trim() || balance <= 0}
           onClick={requestTransferConfirm}
-          className="rounded-lg bg-[var(--color-accent)] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40">
+          className="rounded-lg bg-[var(--color-accent)] px-4 py-2 text-xs font-semibold text-[var(--color-text-inverse)] disabled:opacity-40">
           {send.isPending ? 'Отправка…' : 'Перевести'}
         </button>
       </div>

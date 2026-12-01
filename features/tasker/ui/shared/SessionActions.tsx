@@ -121,7 +121,7 @@ export function SessionActions({ session: s }: { session: TaskerSession }) {
                 setNote([`Перенесено на ${fmtDT(res.session.slotStart)}.`, res.warning,
                   busyN ? `В это время заняты ${busyN}: ${res.availability!.busy.map(p => p.name).join(', ')}.` : null].filter(Boolean).join(' '));
               }}
-                className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-white disabled:opacity-50">
+                className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-[var(--color-text-inverse)] disabled:opacity-50">
                 {busy ? 'Переношу…' : 'Перенести'}
               </button>
             )}

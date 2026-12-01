@@ -98,7 +98,7 @@ export function SlotAssemble({ pick, onDone, onManual, onCancel }: {
       <div className="flex min-w-0 flex-col gap-3 text-sm">
         <p>Занятие создано, но не всех удалось записать:</p>
         <ul className="list-disc pl-5">{failed.map(f => <li key={f.taskId}>{name.get(f.taskId) ?? `задача ${f.taskId}`}: {f.reason}</li>)}</ul>
-        <button type="button" onClick={() => onDone(mut.data!.event.id)} className="min-h-11 self-end rounded-lg bg-[var(--color-accent)] px-4 font-medium text-white">Открыть занятие</button>
+        <button type="button" onClick={() => onDone(mut.data!.event.id)} className="min-h-11 self-end rounded-lg bg-[var(--color-accent)] px-4 font-medium text-[var(--color-text-inverse)]">Открыть занятие</button>
       </div>
     );
   }
@@ -118,7 +118,7 @@ export function SlotAssemble({ pick, onDone, onManual, onCancel }: {
             Люди попадают в очередь, когда РОП ставит менеджеру задачу с типом «Теория». Можно создать занятие и без очереди —
             тему и участников укажете сами.
           </p>
-          <button type="button" onClick={onManual} className="min-h-11 self-start rounded-lg bg-[var(--color-accent)] px-4 font-medium text-white">
+          <button type="button" onClick={onManual} className="min-h-11 self-start rounded-lg bg-[var(--color-accent)] px-4 font-medium text-[var(--color-text-inverse)]">
             Создать занятие вручную
           </button>
         </div>
@@ -168,7 +168,7 @@ export function SlotAssemble({ pick, onDone, onManual, onCancel }: {
             <div className="flex flex-wrap gap-2">
               <button type="button" onClick={onCancel} className="min-h-11 rounded-lg border border-[var(--color-border)] px-4 hover:bg-[var(--color-bg-hover)]">Отмена</button>
               <button type="submit" disabled={!picked.size || !effectiveTitle || mut.isPending}
-                className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 font-medium text-white disabled:opacity-50">
+                className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 font-medium text-[var(--color-text-inverse)] disabled:opacity-50">
                 {mut.isPending ? 'Собираю…' : picked.size ? `Собрать занятие (${picked.size})` : 'Отметьте людей'}
               </button>
             </div>

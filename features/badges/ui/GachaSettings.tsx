@@ -115,7 +115,7 @@ export function GachaSettingsBlock({ currencyName }: { currencyName: string }) {
         </span>
         <button type="button" disabled={!dirty || patch.isPending}
           onClick={() => patch.mutate({ tiers: data.pool.map(t => ({ id: t.id, chancePpm: Number(draft[t.id] ?? t.chancePpm) || 0 })) })}
-          className="rounded-lg bg-[var(--color-accent)] px-3 py-1 text-xs font-semibold text-white disabled:opacity-50">
+          className="rounded-lg bg-[var(--color-accent)] px-3 py-1 text-xs font-semibold text-[var(--color-text-inverse)] disabled:opacity-50">
           Сохранить шансы
         </button>
         {error && <span className="text-xs text-[var(--color-negative,#e03131)]">{error}</span>}

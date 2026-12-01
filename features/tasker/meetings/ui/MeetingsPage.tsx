@@ -180,7 +180,7 @@ export function MeetingsPage({ canAssign }: { canAssign: boolean }) {
           <h1 className="text-xl font-semibold text-[var(--color-text)]">Задачник</h1>
           {canAssign && (
             <button type="button" onClick={() => { setErr(null); setOpenParam(''); setCreating(true); }}
-              className="ml-auto inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-white hover:bg-[var(--color-accent-hover)]">
+              className="ml-auto inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-[var(--color-text-inverse)] hover:bg-[var(--color-accent-hover)]">
               <Plus size={16} aria-hidden /> Новое собрание
             </button>
           )}

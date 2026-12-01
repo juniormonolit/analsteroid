@@ -187,7 +187,7 @@ export function RopRatingPage() {
       <div role="tablist" aria-label="Вид" className="flex min-w-0 flex-wrap gap-1 rounded-lg bg-[var(--color-bg-surface)] p-0.5 sm:self-start">
         {VIEWS.map(v => (
           <button key={v.key} type="button" role="tab" aria-selected={cur === v.key} onClick={() => setView(v.key === 'day' ? '' : v.key)}
-            className={`min-h-11 rounded-md px-3 text-sm ${cur === v.key ? 'bg-[var(--color-accent)] text-white' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
+            className={`min-h-11 rounded-md px-3 text-sm ${cur === v.key ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
             {v.label}
           </button>
         ))}

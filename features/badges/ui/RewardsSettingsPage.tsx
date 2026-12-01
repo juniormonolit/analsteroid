@@ -388,7 +388,7 @@ function CreateBadgeModal({ currencyName, onClose, onCreated }: {
               type="button"
               onClick={() => { setError(null); create.mutate(); }}
               disabled={create.isPending}
-              className="rounded-lg bg-[var(--color-accent)] px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+              className="rounded-lg bg-[var(--color-accent)] px-4 py-1.5 text-xs font-semibold text-[var(--color-text-inverse)] disabled:opacity-50"
             >
               {create.isPending ? 'Создание…' : 'Создать'}
             </button>
@@ -528,7 +528,7 @@ function PenaltiesSettings({ currencyName }: { currencyName: string }) {
           <input value={newPrice} onChange={e => setNewPrice(e.target.value)}
             className="w-20 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-1 text-right text-xs tabular-nums" />
           <button type="button" onClick={() => create.mutate()} disabled={create.isPending || !newName.trim()}
-            className="rounded-lg bg-[var(--color-accent)] px-3 py-1 text-xs font-semibold text-white disabled:opacity-50">
+            className="rounded-lg bg-[var(--color-accent)] px-3 py-1 text-xs font-semibold text-[var(--color-text-inverse)] disabled:opacity-50">
             Добавить
           </button>
           {createError && <span className="text-xs text-red-500">{createError}</span>}
@@ -757,7 +757,7 @@ export function RewardsSettingsPage() {
             <button
               type="button"
               onClick={() => setShowCreate(true)}
-              className="flex items-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-3 py-1.5 text-xs font-semibold text-white"
+              className="flex items-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--color-text-inverse)]"
             >
               <Plus size={12} />
               Создать награду

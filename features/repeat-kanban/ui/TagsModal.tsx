@@ -96,7 +96,7 @@ export function TagsModal({ title, clientKey, managerId, column, current, defs, 
               <ColorPicker value={edit.color} onChange={color => setEdit({ ...edit, color })} />
               <div className="flex justify-end gap-2">
                 <button type="button" onClick={() => setEdit(null)} className="min-h-11 rounded-lg px-3 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">Отмена</button>
-                <button type="button" disabled={busy || !edit.name.trim()} onClick={saveEdit} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-3 text-white disabled:opacity-50">Сохранить</button>
+                <button type="button" disabled={busy || !edit.name.trim()} onClick={saveEdit} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-3 text-[var(--color-text-inverse)] disabled:opacity-50">Сохранить</button>
               </div>
             </div>
           ) : (
@@ -133,7 +133,7 @@ export function TagsModal({ title, clientKey, managerId, column, current, defs, 
         {err && <p className="text-[var(--color-negative)]">{err}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="min-h-11 rounded-lg px-4 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">Отмена</button>
-          <button type="button" disabled={busy} onClick={save} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-white disabled:opacity-50">
+          <button type="button" disabled={busy} onClick={save} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[var(--color-text-inverse)] disabled:opacity-50">
             {busy ? 'Сохраняю…' : 'Сохранить'}
           </button>
         </div>

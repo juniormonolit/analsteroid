@@ -98,7 +98,7 @@ export function RowCheck({ checked, onToggle, label }: { checked: boolean; onTog
   return (
     <button type="button" role="checkbox" aria-checked={checked} aria-label={label}
       onClick={e => { e.stopPropagation(); onToggle(e.shiftKey); }}
-      className={`tap-target flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded border ${checked ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-white' : 'border-[var(--color-border-strong)] bg-[var(--color-bg-surface)]'}`}>
+      className={`tap-target flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded border ${checked ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'border-[var(--color-border-strong)] bg-[var(--color-bg-surface)]'}`}>
       {checked && <Check size={12} />}
     </button>
   );

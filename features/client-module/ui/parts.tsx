@@ -159,7 +159,7 @@ export function SaveBar({ dirty, saving, error, savedAt, onSave, disabled, label
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2">
       <button type="button" onClick={onSave} disabled={!dirty || saving || disabled}
-        className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-white disabled:opacity-40">
+        className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-[var(--color-text-inverse)] disabled:opacity-40">
         {saving ? 'Сохраняем…' : label}
       </button>
       {error ? <span className="text-[12px]" style={{ color: 'var(--color-negative, #e03131)' }}>{error}</span>
@@ -343,7 +343,7 @@ export function ClientBar({ data, params, openSignal = 0 }: { data: ClientModule
                 <span>похоже <b>{CLIENT_TYPES.find(t => t.value === hint.type)?.label}</b>?</span>
                 <button type="button" disabled={saving} title={hint.reasons.join('\n')}
                   onClick={() => void save({ client: { clientType: hint.type, occupation: TYPES_WITH_OCCUPATION.has(hint.type) ? hint.occupation : '', note: p.note } })}
-                  className="min-h-9 rounded-md bg-[var(--color-accent)] px-2.5 text-[12.5px] font-semibold text-white disabled:opacity-60">{saving ? '…' : 'Да'}</button>
+                  className="min-h-9 rounded-md bg-[var(--color-accent)] px-2.5 text-[12.5px] font-semibold text-[var(--color-text-inverse)] disabled:opacity-60">{saving ? '…' : 'Да'}</button>
                 <button type="button" onClick={() => setEdit('type')} className="min-h-9 rounded-md px-2 text-[12.5px] text-[var(--color-text-muted)] hover:text-[var(--color-text)]">Другой</button>
               </span>
             ) : (
@@ -405,7 +405,7 @@ export function ClientBar({ data, params, openSignal = 0 }: { data: ClientModule
           </label>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <button type="button" onClick={doSave} disabled={!dirty || saving || !data.profilesAvailable}
-              className="min-h-11 rounded-lg bg-[var(--color-accent)] px-5 text-sm font-semibold text-white disabled:opacity-40">{saving ? 'Сохраняем…' : 'Сохранить'}</button>
+              className="min-h-11 rounded-lg bg-[var(--color-accent)] px-5 text-sm font-semibold text-[var(--color-text-inverse)] disabled:opacity-40">{saving ? 'Сохраняем…' : 'Сохранить'}</button>
             <button type="button" onClick={close} className="min-h-11 rounded-lg px-3 text-sm text-[var(--color-text-muted)] hover:text-[var(--color-text)]">Отмена</button>
             <span className="hidden text-[11px] text-[var(--color-text-muted)] sm:inline">Ctrl/⌘+Enter — сохранить · Esc — отмена</span>
           </div>

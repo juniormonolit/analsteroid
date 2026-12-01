@@ -101,7 +101,7 @@ function PanelBody({ s, options, onDone }: { s: LogistFilterState; options: Boar
         {s.panelActive > 0 ? (
           <button type="button" onClick={s.resetPanel} className="min-h-11 rounded-lg px-3 text-sm text-[var(--color-accent)] hover:bg-[var(--color-bg-hover)]">Сбросить фильтры</button>
         ) : <span />}
-        {onDone && <button type="button" onClick={onDone} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm text-white">Готово</button>}
+        {onDone && <button type="button" onClick={onDone} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm text-[var(--color-text-inverse)]">Готово</button>}
       </div>
     </div>
   );

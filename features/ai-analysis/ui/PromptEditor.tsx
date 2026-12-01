@@ -100,7 +100,7 @@ export function PromptEditor() {
         <input value={clientId} onChange={e => setClientId(e.target.value.replace(/\D/g, ''))} inputMode="numeric" placeholder="ID в Битриксе"
           className="min-h-11 w-40 max-w-full rounded-lg border border-[var(--color-border)] bg-transparent px-3 text-base sm:text-sm" />
         <button type="button" disabled={!clientId || test.isPending || !!running} onClick={() => test.mutate()}
-          className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[13.5px] font-semibold text-white disabled:opacity-50">
+          className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[13.5px] font-semibold text-[var(--color-text-inverse)] disabled:opacity-50">
           {running ? 'Идёт тест…' : 'Запустить тест'}
         </button>
         {test.error && <span className="basis-full text-[13px] text-[var(--color-negative)]">{test.error.message}</span>}
@@ -126,7 +126,7 @@ export function PromptEditor() {
         <input value={note} onChange={e => setNote(e.target.value)} placeholder="Что поменяли — обязательно для включения"
           className="min-h-11 min-w-0 flex-1 basis-56 rounded-lg border border-[var(--color-border)] bg-transparent px-3 text-base sm:text-sm" />
         <button type="button" disabled={!canActivate || save.isPending} onClick={() => save.mutate(true)}
-          className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[13.5px] font-semibold text-white disabled:opacity-50">Сохранить и включить</button>
+          className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[13.5px] font-semibold text-[var(--color-text-inverse)] disabled:opacity-50">Сохранить и включить</button>
         <button type="button" disabled={!dirty || missing.length > 0 || save.isPending} onClick={() => save.mutate(false)}
           className="min-h-11 rounded-lg border border-[var(--color-border)] px-3 text-[13px] disabled:opacity-50">Сохранить черновиком</button>
         <button type="button" onClick={() => setDraft(active.body)} disabled={!dirty}

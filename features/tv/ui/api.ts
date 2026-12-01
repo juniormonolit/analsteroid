@@ -68,6 +68,6 @@ export async function copyText(text: string): Promise<boolean> {
 
 export const INPUT_CLS = 'w-full border border-[var(--color-border)] rounded-lg px-3 py-2 text-base sm:text-sm bg-[var(--color-bg)] text-[var(--color-text)] outline-none focus:border-[var(--color-accent)] disabled:opacity-60';
 export const LABEL_CLS = 'text-xs font-medium text-[var(--color-text-muted)] uppercase tracking-wider';
-export const BTN_PRIMARY = 'inline-flex items-center justify-center gap-1.5 min-h-11 sm:min-h-9 px-3 rounded-lg bg-[var(--color-accent)] text-white text-sm font-medium hover:bg-[var(--color-accent-hover)] disabled:opacity-50';
+export const BTN_PRIMARY = 'inline-flex items-center justify-center gap-1.5 min-h-11 sm:min-h-9 px-3 rounded-lg bg-[var(--color-accent)] text-[var(--color-text-inverse)] text-sm font-medium hover:bg-[var(--color-accent-hover)] disabled:opacity-50';
 export const BTN_SECONDARY = 'inline-flex items-center justify-center gap-1.5 min-h-11 sm:min-h-9 px-3 rounded-lg border border-[var(--color-border)] text-sm text-[var(--color-text)] hover:bg-[var(--color-bg-hover)] disabled:opacity-50';
 export const BTN_DANGER = 'inline-flex items-center justify-center gap-1.5 min-h-11 sm:min-h-9 px-3 rounded-lg border border-[var(--color-negative)] text-sm text-[var(--color-negative)] hover:bg-[var(--color-negative-soft)] disabled:opacity-50';

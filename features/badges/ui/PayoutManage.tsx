@@ -87,7 +87,7 @@ export function PayoutManageBlock({ standalone = false }: { standalone?: boolean
             <span className="ml-auto flex gap-2">
               <button type="button"
                 onClick={() => setConfirmingPaid(r)}
-                className="rounded-lg bg-[var(--color-positive,#2f9e44)] px-3 py-1 text-xs font-semibold text-white">
+                className="rounded-lg bg-[var(--color-positive,#2f9e44)] px-3 py-1 text-xs font-semibold text-[var(--color-text-inverse)]">
                 Выплачено
               </button>
               <button type="button"
@@ -134,7 +134,7 @@ export function PayoutManageBlock({ standalone = false }: { standalone?: boolean
           <button type="button" onClick={() => setRejecting(null)} className="rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-xs hover:bg-[var(--color-bg-hover)]">Отмена</button>
           <button type="button" disabled={act.isPending || !rejectComment.trim()}
             onClick={() => { if (rejecting) { act.mutate({ row: rejecting, action: 'rejected', comment: rejectComment.trim() }); setRejecting(null); } }}
-            className="rounded-lg bg-[var(--color-negative,#e03131)] px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
+            className="rounded-lg bg-[var(--color-negative,#e03131)] px-4 py-1.5 text-xs font-semibold text-[var(--color-text-inverse)] disabled:opacity-50">
             Отклонить
           </button>
         </div>

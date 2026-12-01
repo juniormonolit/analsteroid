@@ -93,7 +93,7 @@ export function TaskCheckPanel({ taskId, state, labels, onAsk, failed = false, o
       {onAsk && res && res.items.some(it => it.done !== 'yes') && (
         <button type="button" onClick={() => onAsk(res.items.filter(it => it.done !== 'yes').map(it => it.item))}
           title="Вставить в сообщение чата задачи пункты, которых не было (красные) или было частично (жёлтые)"
-          className="inline-flex min-h-11 items-center gap-1 self-start rounded-md bg-[var(--color-accent)] px-3 text-xs font-medium text-white active:scale-[0.98]">
+          className="inline-flex min-h-11 items-center gap-1 self-start rounded-md bg-[var(--color-accent)] px-3 text-xs font-medium text-[var(--color-text-inverse)] active:scale-[0.98]">
           Спросить по красным и жёлтым ({res.items.filter(it => it.done !== 'yes').length})
         </button>
       )}

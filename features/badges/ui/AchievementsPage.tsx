@@ -145,7 +145,7 @@ export function AchievementsPage({ managerId, isSelf }: { managerId: string; isS
               key={key} type="button" onClick={() => setSplit(key)}
               className={`min-h-11 rounded-lg px-3 text-[13px] sm:min-h-9 ${
                 split === key
-                  ? 'bg-[var(--color-accent)] text-white'
+                  ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]'
                   : 'text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)]'
               }`}
             >

@@ -24,7 +24,7 @@ import {
 
 const INPUT = 'w-full min-h-11 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-3 text-base text-[var(--color-text)] outline-none focus:border-[var(--color-accent)] sm:text-sm';
 const BTN = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-3 text-sm text-[var(--color-text)] hover:bg-[var(--color-bg-hover)] disabled:opacity-50';
-const PRIMARY = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-white hover:bg-[var(--color-accent-hover)] disabled:opacity-50';
+const PRIMARY = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-[var(--color-text-inverse)] hover:bg-[var(--color-accent-hover)] disabled:opacity-50';
 const ICON = 'tap-target inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text)] disabled:opacity-30';
 
 // ── Редактор одного варианта ────────────────────────────────────────────────
@@ -91,7 +91,7 @@ function TemplateEditor({ initial, onSave, onCancel, saving, error }: {
         <div className="ml-auto flex rounded-lg border border-[var(--color-border)] p-0.5 text-sm">
           {(['Текст', 'Просмотр'] as const).map((l, i) => (
             <button key={l} type="button" onClick={() => setPreview(i === 1)} aria-pressed={preview === (i === 1)}
-              className={`min-h-10 rounded-md px-3 ${preview === (i === 1) ? 'bg-[var(--color-accent)] text-white' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>{l}</button>
+              className={`min-h-10 rounded-md px-3 ${preview === (i === 1) ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>{l}</button>
           ))}
         </div>
       </div>
@@ -181,7 +181,7 @@ function Segmented<T extends string>({ value, onChange, options, label }: {
     <div role="radiogroup" aria-label={label} className="flex w-full flex-wrap rounded-lg border border-[var(--color-border)] p-0.5 sm:w-fit">
       {options.map(o => (
         <button key={o.value} type="button" role="radio" aria-checked={value === o.value} onClick={() => onChange(o.value)}
-          className={`min-h-10 flex-1 rounded-md px-3 text-sm sm:flex-none ${value === o.value ? 'bg-[var(--color-accent)] text-white' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
+          className={`min-h-10 flex-1 rounded-md px-3 text-sm sm:flex-none ${value === o.value ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
           {o.label}
         </button>
       ))}
@@ -485,10 +485,10 @@ export function TemplatesPage() {
               const on = m.id === metricId && topicForm !== 'new';
               return (
                 <button key={m.id} type="button" onClick={() => selectTopic(m.id)} aria-current={on ? 'true' : undefined}
-                  className={`flex min-h-10 items-center gap-2 rounded-lg px-3 text-left text-sm ${on ? 'bg-[var(--color-accent)] text-white' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'} ${m.active === false ? 'opacity-60' : ''}`}>
-                  <KindIcon t={m} className={`shrink-0 ${on ? 'text-white/80' : 'text-[var(--color-text-muted)]'}`} />
+                  className={`flex min-h-10 items-center gap-2 rounded-lg px-3 text-left text-sm ${on ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'} ${m.active === false ? 'opacity-60' : ''}`}>
+                  <KindIcon t={m} className={`shrink-0 ${on ? 'text-[var(--color-text-inverse)] opacity-80' : 'text-[var(--color-text-muted)]'}`} />
                   <span className="min-w-0 flex-1 truncate">{m.label}</span>
-                  <span className={`shrink-0 text-xs ${on ? 'text-white/80' : 'text-[var(--color-text-muted)]'}`}>{m.active === false ? 'архив' : counts.get(m.id) ?? 0}</span>
+                  <span className={`shrink-0 text-xs ${on ? 'text-[var(--color-text-inverse)] opacity-80' : 'text-[var(--color-text-muted)]'}`}>{m.active === false ? 'архив' : counts.get(m.id) ?? 0}</span>
                 </button>
               );
             })}

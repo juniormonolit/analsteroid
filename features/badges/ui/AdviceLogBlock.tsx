@@ -87,7 +87,7 @@ export function AdviceLogBlock() {
             key={f.key} type="button"
             onClick={() => { setStatus(f.key); setPage(0); }}
             className={`min-h-11 rounded-lg px-2.5 text-[13px] sm:min-h-8 ${
-              status === f.key ? 'bg-[var(--color-accent)] text-white'
+              status === f.key ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]'
                 : 'text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)]'
             }`}
           >

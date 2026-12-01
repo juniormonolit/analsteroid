@@ -262,7 +262,7 @@ export default async function BigBrotherOverview({ searchParams }: { searchParam
             href={p.key === 'today' ? '/big-brother' : `/big-brother?d=${p.key}`}
             aria-current={p === period ? 'page' : undefined}
             className={`inline-flex min-h-11 items-center rounded-md px-3 text-sm ${p === period
-              ? 'bg-[var(--color-accent)] text-white'
+              ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]'
               : 'border border-[var(--color-border)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}
           >{p.label}</Link>
         ))}

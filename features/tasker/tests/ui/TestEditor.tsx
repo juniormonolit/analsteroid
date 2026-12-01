@@ -143,7 +143,7 @@ function QuestionCard({ q, n, total, onChange, onMove, onRemove, onUploadError }
           {(['single', 'multi'] as const).map(k => (
             <button key={k} type="button" aria-pressed={q.kind === k}
               onClick={() => onChange({ kind: k, options: k === 'single' ? q.options.map((o, i) => ({ ...o, correct: i === q.options.findIndex(x => x.correct) })) : q.options })}
-              className={`min-h-10 rounded-md px-2.5 text-[13px] ${q.kind === k ? 'bg-[var(--color-accent)] text-white' : 'hover:bg-[var(--color-bg-hover)]'}`}>
+              className={`min-h-10 rounded-md px-2.5 text-[13px] ${q.kind === k ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'hover:bg-[var(--color-bg-hover)]'}`}>
               {k === 'single' ? 'Один ответ' : 'Несколько'}
             </button>
           ))}

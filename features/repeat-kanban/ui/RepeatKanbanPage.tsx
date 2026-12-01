@@ -55,7 +55,7 @@ const FOCUS = 'rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-[
 const BX_LINK = `${FOCUS} text-[var(--color-accent)] hover:underline underline-offset-2`;
 const CARD_BTN = `${FOCUS} transition active:scale-[0.98]`;
 const BTN_IDLE = `${BTN} border-[var(--color-border)] bg-[var(--color-bg-surface)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]`;
-const BTN_ACTIVE = `${BTN} border-[var(--color-accent)] bg-[var(--color-accent)] text-white`;
+const BTN_ACTIVE = `${BTN} border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)]`;
 const rub = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
 const money = (n: number) => `${rub.format(n)} ₽`;
 const fmtDay = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', timeZone: 'Europe/Moscow' }) : '—');
@@ -402,15 +402,15 @@ export function RepeatKanbanPage() {
           {data?.canManage && (
             <div className="flex min-w-0 gap-1 rounded-lg border border-[var(--color-border)] p-0.5" role="tablist" aria-label="Вид">
               <button type="button" role="tab" aria-selected={view !== 'today' && view !== 'queue'} onClick={() => setView('board')}
-                className={`inline-flex min-h-10 items-center rounded-md px-3 text-sm ${view !== 'today' && view !== 'queue' ? 'bg-[var(--color-accent)] text-white' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>Доска</button>
+                className={`inline-flex min-h-10 items-center rounded-md px-3 text-sm ${view !== 'today' && view !== 'queue' ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>Доска</button>
               <button type="button" role="tab" aria-selected={view === 'today'} onClick={() => setView('today')}
                 title="Что решить сегодня: приёмка задач, просрочки, разбор, окно закрывается"
-                className={`inline-flex min-h-10 items-center gap-1 rounded-md px-3 text-sm ${view === 'today' ? 'bg-[var(--color-accent)] text-white' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
+                className={`inline-flex min-h-10 items-center gap-1 rounded-md px-3 text-sm ${view === 'today' ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
                 Сегодня{data ? <span className={view === 'today' ? 'opacity-80' : 'text-[var(--color-text-muted)]'}>· {rub.format(todayTotal)}</span> : null}
               </button>
               <button type="button" role="tab" aria-selected={view === 'queue'} onClick={() => setView('queue')}
                 title="Очередь задач: выдаются менеджерам по срочности, когда освобождается место"
-                className={`inline-flex min-h-10 items-center rounded-md px-3 text-sm ${view === 'queue' ? 'bg-[var(--color-accent)] text-white' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>Очередь</button>
+                className={`inline-flex min-h-10 items-center rounded-md px-3 text-sm ${view === 'queue' ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>Очередь</button>
             </div>
           )}
           {/* Отделы и менеджеры работают вместе: отделы сужают список менеджеров, внутри
@@ -731,7 +731,7 @@ function KanbanPrimary({ c, h }: { c: KanbanCard; h: CardHandlers }) {
   if (!h.canManage) return null;
   const btn = 'inline-flex min-h-9 items-center gap-1 rounded-md px-2.5 text-[12.5px] font-medium hover:opacity-90 active:scale-[0.98]';
   if (c.task?.state === 'control') return <button type="button" onClick={() => h.onAct('accept_task', c)} className={`${btn} bg-[#38761d] text-white`}><CheckSquare size={13} /> Принять задачу…</button>;
-  if (c.column === 'review') return <button type="button" onClick={() => h.onReview(c)} className={`${btn} bg-[var(--color-accent)] text-white`}>{c.dozvonFail ? 'Разобрать: 3 попытки' : 'Разобрать отказ'}</button>;
+  if (c.column === 'review') return <button type="button" onClick={() => h.onReview(c)} className={`${btn} bg-[var(--color-accent)] text-[var(--color-text-inverse)]`}>{c.dozvonFail ? 'Разобрать: 3 попытки' : 'Разобрать отказ'}</button>;
   if (c.column === 'hidden') return <button type="button" onClick={() => h.onAct('unhide', c)} className={`${btn} border border-[var(--color-border)] text-[var(--color-text-secondary)]`}>Вернуть в пул</button>;
   if (c.column === 'brak') return <button type="button" onClick={() => h.onUnbrak(c)} className={`${btn} border border-[var(--color-border)] text-[var(--color-text-muted)]`}>Снять брак</button>;
   if (!canTaskCol(c.column)) return null;
@@ -1023,7 +1023,7 @@ function KpiStrip({ k, activeTask, onTask, onJump }: {
           брака, — не тает от работы (владелец 20.10). */}
       <button type="button" onClick={() => onJump('pool')}
         title={`Потенциал за год, если работать с повторкой: ${moneyShort(k.totalPotential)} — сумма потенциалов всех заказчиков, кроме брака (средняя годовая выручка вернувшихся таких же заказчиков).\nВ пуле, не тронуто: ${moneyShort(k.poolPotential)}.\nПод риском: ${moneyShort(k.hotPotential)} — у ${rub.format(k.hot)} заказчиков открыто окно повторной продажи (отгрузка ≤ 22 дней назад, сделки нет), у ${rub.format(k.hotClosing)} закрывается в ближайшие 3 дня.\nНажмите — перейти к пулу.`}
-        className="brand-chevrons flex min-h-11 shrink-0 items-center justify-between gap-2 rounded-xl bg-[var(--color-accent)] px-3 py-1 text-left text-white hover:opacity-95 lg:w-[250px]">
+        className="brand-chevrons flex min-h-11 shrink-0 items-center justify-between gap-2 rounded-xl bg-[var(--color-accent)] px-3 py-1 text-left text-[var(--color-text-inverse)] hover:opacity-95 lg:w-[250px]">
         <span className="flex min-w-0 items-baseline gap-1.5 whitespace-nowrap">
           <span className="text-[12px] opacity-85">Потенциал</span>
           <span className="text-[19px] font-bold tabular-nums">{moneyShort(k.totalPotential)}</span>
@@ -1505,7 +1505,7 @@ function Card({ c, col, canManage, canMerge, onUnmerge, isOwn, selected, onSelec
           <div className="text-[var(--color-text-muted)]">{c.hideRequest.by}, {fmtDay(c.hideRequest.at)}</div>
           {canManage && (
             <div className="mt-1 grid grid-cols-2 gap-1.5">
-              <button type="button" onClick={() => onAct('accept_hide')} className={`${CARD_BTN} min-h-10 rounded-md bg-[var(--color-warning)] px-2 text-xs font-medium text-white hover:opacity-90`}>Скрыть</button>
+              <button type="button" onClick={() => onAct('accept_hide')} className={`${CARD_BTN} min-h-10 rounded-md bg-[var(--color-warning)] px-2 text-xs font-medium text-[var(--color-text-inverse)] hover:opacity-90`}>Скрыть</button>
               <button type="button" onClick={() => onAct('decline_hide')} className={`${CARD_BTN} min-h-10 rounded-md border border-[var(--color-border)] px-2 text-xs font-medium hover:bg-[var(--color-bg-hover)]`}>Отклонить</button>
             </div>
           )}
@@ -1515,8 +1515,8 @@ function Card({ c, col, canManage, canMerge, onUnmerge, isOwn, selected, onSelec
       {/* I. ОДНО действие (Fable): «Принять задачу…» важнее «+ Задача»; при открытой задаче кнопки нет («Ещё задача…» — в ⋯). */}
       {canManage && (() => {
         const btn = `${CARD_BTN} inline-flex min-h-11 w-full items-center justify-center gap-1 rounded-md px-2.5 text-xs font-medium hover:opacity-90`;
-        if (t?.state === 'control') return <button type="button" onClick={() => onAct('accept_task')} className={`${btn} bg-[var(--color-positive)] text-white`}><CheckSquare size={13} /> Принять задачу…</button>;
-        if (col === 'review') return <button type="button" onClick={onReview} className={`${btn} bg-[var(--color-accent)] text-white`}>{c.dozvonFail ? 'Разобрать: 3 попытки без дозвона' : 'Разобрать отказ'}</button>;
+        if (t?.state === 'control') return <button type="button" onClick={() => onAct('accept_task')} className={`${btn} bg-[var(--color-positive)] text-[var(--color-text-inverse)]`}><CheckSquare size={13} /> Принять задачу…</button>;
+        if (col === 'review') return <button type="button" onClick={onReview} className={`${btn} bg-[var(--color-accent)] text-[var(--color-text-inverse)]`}>{c.dozvonFail ? 'Разобрать: 3 попытки без дозвона' : 'Разобрать отказ'}</button>;
         if (col === 'hidden') return <button type="button" onClick={() => onAct('unhide')} className={`${btn} border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]`}>Вернуть в пул</button>;
         if (col === 'brak') return <button type="button" onClick={onUnbrak} className={`${btn} border border-[var(--color-border)] text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)]`}>Снять брак</button>;
         if (canTaskCol(col) && !openTask) return <button type="button" onClick={onTask} className={`${btn} bg-[var(--color-accent-soft)] text-[var(--color-accent)]`}><Plus size={13} /> {dealLabel}</button>;
@@ -1592,7 +1592,7 @@ function RescheduleModal({ card, onClose, onSaved }: { card: KanbanCard; onClose
         {err && <p className="text-[var(--color-negative)]">{err}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="min-h-11 rounded-lg px-4 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">Отмена</button>
-          <button type="button" disabled={busy || !date} onClick={submit} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-white disabled:opacity-50">{busy ? 'Сохраняю…' : 'Перенести'}</button>
+          <button type="button" disabled={busy || !date} onClick={submit} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[var(--color-text-inverse)] disabled:opacity-50">{busy ? 'Сохраняю…' : 'Перенести'}</button>
         </div>
       </div>
     </Modal>
@@ -1678,7 +1678,7 @@ function useTemplates() {
 function ModeToggle({ mode, onChange }: { mode: TaskMode; onChange: (m: TaskMode) => void }) {
   const tab = (m: TaskMode, label: string, hint: string) => (
     <button type="button" role="tab" aria-selected={mode === m} onClick={() => onChange(m)} title={hint}
-      className={`inline-flex min-h-10 flex-1 items-center justify-center rounded-md px-3 text-sm ${mode === m ? 'bg-[var(--color-accent)] text-white' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>{label}</button>
+      className={`inline-flex min-h-10 flex-1 items-center justify-center rounded-md px-3 text-sm ${mode === m ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>{label}</button>
   );
   return (
     <div className="flex gap-1 rounded-lg border border-[var(--color-border)] p-0.5" role="tablist" aria-label="Когда ставить">
@@ -1779,7 +1779,7 @@ function TaskModal({ card, load, limit, reassign, onClose, onSaved }: { card: Ka
             {queued.updated ? 'Позиция в очереди обновлена.' : 'Поставлено в очередь.'}{notBefore ? ` Не раньше ${fmtYmd(notBefore)}:` : ''} Задача выдастся {newManager ? shortName(reassign?.managers.find(m => m.id === newManager)?.name ?? '') : shortName(card.managerName)},
             когда у него активных задач станет меньше {limit}, — не больше {dailyLimit} в день, по будням с 9 до 18. Порядок — по срочности. Следить — вкладка «Очередь».
           </p>
-          <button type="button" onClick={onClose} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-white">Готово</button>
+          <button type="button" onClick={onClose} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[var(--color-text-inverse)]">Готово</button>
         </div>
       ) : result ? (
         <div className="flex flex-col gap-3 text-sm">
@@ -1792,7 +1792,7 @@ function TaskModal({ card, load, limit, reassign, onClose, onSaved }: { card: Ka
             <a href={taskUrl(result.taskId)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[var(--color-accent)] hover:underline"><ExternalLink size={13} /> Задача #{result.taskId}</a>
             <a href={dealUrl(result.dealId)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[var(--color-accent)] hover:underline"><ExternalLink size={13} /> Сделка #{result.dealId}</a>
           </div>
-          <button type="button" onClick={onClose} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-white">Готово</button>
+          <button type="button" onClick={onClose} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[var(--color-text-inverse)]">Готово</button>
         </div>
       ) : (
         <div className="flex flex-col gap-3 text-sm">
@@ -1851,7 +1851,7 @@ function TaskModal({ card, load, limit, reassign, onClose, onSaved }: { card: Ka
           <div className="flex justify-end gap-2">
             <button type="button" onClick={onClose} className="min-h-11 rounded-lg px-4 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">Отмена</button>
             <button type="button" disabled={busy} onClick={mode === 'queue' ? submitQueue : submit}
-              className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-white disabled:opacity-50">
+              className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[var(--color-text-inverse)] disabled:opacity-50">
               {busy ? 'Сохраняю…' : mode === 'queue' ? 'Поставить в очередь' : 'Поставить задачу'}
             </button>
           </div>
@@ -1930,7 +1930,7 @@ function BulkTaskModal({ cards, loadOf, limit, reassign, onClose, onDone }: {
             Задачи будут выдаваться менеджерам по срочности, пока у них активных меньше {limit}, — не больше {dailyLimit} в день каждому, по будням с 9 до 18.
             Прогноз и порядок — во вкладке «Очередь».
           </p>
-          <button type="button" onClick={() => { onDone(); onClose(); }} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-white">Готово</button>
+          <button type="button" onClick={() => { onDone(); onClose(); }} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[var(--color-text-inverse)]">Готово</button>
         </div>
       ) : (
       <div className="flex flex-col gap-3 text-sm">
@@ -1996,7 +1996,7 @@ function BulkTaskModal({ cards, loadOf, limit, reassign, onClose, onDone }: {
             <>
               <button type="button" onClick={() => { if (okCount) onDone(); onClose(); }} className="min-h-11 rounded-lg px-4 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">{finished ? 'Закрыть' : 'Отмена'}</button>
               {(!finished || okCount < cards.length) && (
-                <button type="button" onClick={run} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-white">
+                <button type="button" onClick={run} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[var(--color-text-inverse)]">
                   {finished ? 'Повторить ошибочные' : mode === 'queue' ? `В очередь · ${rub.format(cards.length)}` : `Поставить ${rub.format(cards.length)} ${plural(cards.length, 'задачу', 'задачи', 'задач')}`}
                 </button>
               )}
@@ -2055,7 +2055,7 @@ function HideModal({ card, request = false, onClose, onSaved }: { card: KanbanCa
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="min-h-11 rounded-lg px-4 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">Отмена</button>
           <button type="button" disabled={busy || comment.trim().length < 3 || !until} onClick={submit}
-            className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-white disabled:opacity-50">{busy ? 'Сохраняю…' : request ? 'Предложить' : 'Скрыть'}</button>
+            className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[var(--color-text-inverse)] disabled:opacity-50">{busy ? 'Сохраняю…' : request ? 'Предложить' : 'Скрыть'}</button>
         </div>
       </div>
     </Modal>
@@ -2137,7 +2137,7 @@ function MergeModal({ card, onClose, onSaved }: { card: KanbanCard; onClose: () 
       {done ? (
         <div className="flex flex-col gap-3 text-sm">
           <p className="text-[var(--color-text)]">Готово. Карточки станут одним заказчиком при обновлении списка — меньше минуты: отгрузки, потенциал и сделки посчитаются вместе. Разъединить — плашка «Объединено» на карточке.</p>
-          <div className="flex justify-end"><button type="button" onClick={onClose} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-white">Закрыть</button></div>
+          <div className="flex justify-end"><button type="button" onClick={onClose} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[var(--color-text-inverse)]">Закрыть</button></div>
         </div>
       ) : (
       <div className="flex flex-col gap-3 text-sm">
@@ -2178,7 +2178,7 @@ function MergeModal({ card, onClose, onSaved }: { card: KanbanCard; onClose: () 
         {err && <p className="text-[var(--color-negative)]">{err}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="min-h-11 rounded-lg px-4 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">Отмена</button>
-          <button type="button" disabled={busy || !other} onClick={submit} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-white disabled:opacity-50">{busy ? 'Объединяю…' : 'Объединить'}</button>
+          <button type="button" disabled={busy || !other} onClick={submit} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[var(--color-text-inverse)] disabled:opacity-50">{busy ? 'Объединяю…' : 'Объединить'}</button>
         </div>
       </div>
       )}
@@ -2222,7 +2222,7 @@ function BulkBrakModal({ cards: initial, onClose, onDone }: { cards: KanbanCard[
                 {errors.map((e, i) => <li key={i}><b>{e.name}</b>: <span className="text-[var(--color-negative)]">{e.error}</span></li>)}
               </ul>
             )}
-            <div className="flex justify-end"><button type="button" onClick={onClose} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-white">Закрыть</button></div>
+            <div className="flex justify-end"><button type="button" onClick={onClose} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[var(--color-text-inverse)]">Закрыть</button></div>
           </>
         ) : (
           <>
@@ -2249,7 +2249,7 @@ function BulkBrakModal({ cards: initial, onClose, onDone }: { cards: KanbanCard[
             <div className="flex justify-end gap-2">
               <button type="button" onClick={onClose} disabled={busy} className="min-h-11 rounded-lg px-4 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] disabled:opacity-50">Отмена</button>
               <button type="button" disabled={busy} onClick={submit}
-                className="min-h-11 rounded-lg bg-[var(--color-negative)] px-4 text-white disabled:opacity-50">{busy ? 'Отправляю…' : `В брак · ${cards.length}`}</button>
+                className="min-h-11 rounded-lg bg-[var(--color-negative)] px-4 text-[var(--color-text-inverse)] disabled:opacity-50">{busy ? 'Отправляю…' : `В брак · ${cards.length}`}</button>
             </div>
           </>
         )}
@@ -2308,7 +2308,7 @@ function BulkReviewModal({ cards: initial, onClose, onDone }: { cards: KanbanCar
                 {errors.map((e, i) => <li key={i}><b>{e.name}</b>: <span className="text-[var(--color-negative)]">{e.error}</span></li>)}
               </ul>
             )}
-            <div className="flex justify-end"><button type="button" onClick={onClose} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-white">Закрыть</button></div>
+            <div className="flex justify-end"><button type="button" onClick={onClose} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[var(--color-text-inverse)]">Закрыть</button></div>
           </>
         ) : (
           <>
@@ -2351,7 +2351,7 @@ function BulkReviewModal({ cards: initial, onClose, onDone }: { cards: KanbanCar
             <div className="flex justify-end gap-2">
               <button type="button" onClick={onClose} disabled={busy} className="min-h-11 rounded-lg px-4 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] disabled:opacity-50">Отмена</button>
               <button type="button" disabled={busy || !ready} onClick={submit}
-                className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-white disabled:opacity-50">{busy ? 'Сохраняю…' : `Сохранить · ${cards.length}`}</button>
+                className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[var(--color-text-inverse)] disabled:opacity-50">{busy ? 'Сохраняю…' : `Сохранить · ${cards.length}`}</button>
             </div>
           </>
         )}
@@ -2389,7 +2389,7 @@ function BrakNowModal({ card, onClose, onSaved }: { card: KanbanCard; onClose: (
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="min-h-11 rounded-lg px-4 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">Отмена</button>
           <button type="button" disabled={busy} onClick={submit}
-            className="min-h-11 rounded-lg bg-[var(--color-negative)] px-4 text-white disabled:opacity-50">{busy ? 'Сохраняю…' : 'В брак'}</button>
+            className="min-h-11 rounded-lg bg-[var(--color-negative)] px-4 text-[var(--color-text-inverse)] disabled:opacity-50">{busy ? 'Сохраняю…' : 'В брак'}</button>
         </div>
       </div>
     </Modal>
@@ -2490,7 +2490,7 @@ function ReviewModal({ card, reassign, onClose, onSaved }: { card: KanbanCard; r
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="min-h-11 rounded-lg px-4 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">Отмена</button>
           <button type="button" disabled={busy || ((needComment || decision === 'return' || decision === 'postpone') && comment.trim().length < 3) || (decision === 'postpone' && !until)} onClick={submit}
-            className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-white disabled:opacity-50">
+            className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[var(--color-text-inverse)] disabled:opacity-50">
             {busy ? 'Сохраняю…' : 'Сохранить решение'}
           </button>
         </div>

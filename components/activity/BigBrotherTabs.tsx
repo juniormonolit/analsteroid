@@ -32,7 +32,7 @@ export function BigBrotherTabs({ canRop }: { canRop: boolean }) {
             href={withFilters(t.href)}
             aria-current={on ? 'page' : undefined}
             className={`inline-flex min-h-11 items-center rounded-md px-3 text-sm ${on
-              ? 'bg-[var(--color-accent)] text-white'
+              ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]'
               : 'border border-[var(--color-border)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}
           >
             {t.label}

@@ -25,7 +25,7 @@ const money = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1).replace('.', ',
 const fmtDT = (iso: string) => new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' });
 const BTN = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border px-3 text-sm';
 const IDLE = `${BTN} border-[var(--color-border)] bg-[var(--color-bg-surface)] hover:bg-[var(--color-bg-hover)]`;
-const ON = `${BTN} border-[var(--color-accent)] bg-[var(--color-accent)] text-white`;
+const ON = `${BTN} border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)]`;
 
 /** Кнопка в заголовке колонки: шестерёнка; если правило с авто что-то скрыло — «скрыто N». */
 export function AutoBrakButton({ hidden, onClick }: { hidden: number; onClick: () => void }) {

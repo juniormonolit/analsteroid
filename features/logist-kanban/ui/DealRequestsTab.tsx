@@ -47,7 +47,7 @@ export function DealRequestsTab({ dealId, mock = false }: { dealId: number; mock
         <h1 className="min-w-0 text-base font-bold text-[var(--color-text)]">Запросы логисту</h1>
         {q.isFetching && !!d && <RefreshCw size={14} className="animate-spin text-[var(--color-text-muted)]" aria-label="обновляется" />}
         <span className="flex flex-wrap gap-1.5 sm:ml-auto">
-          <button type="button" onClick={() => setForm({})} className={`${BTN} bg-[var(--color-accent)] text-white`}>
+          <button type="button" onClick={() => setForm({})} className={`${BTN} bg-[var(--color-accent)] text-[var(--color-text-inverse)]`}>
             <Plus size={16} aria-hidden /> Новый запрос
           </button>
           {/* гид — отдельной вкладкой браузера: внутри фрейма портала у него нет «назад» */}

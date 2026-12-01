@@ -104,7 +104,7 @@ const KpiRow = ({ children }: { children: React.ReactNode }) => <div className="
 const Note = ({ children }: { children: React.ReactNode }) => <p className="text-[11.5px] leading-relaxed text-[var(--color-text-muted)]">{children}</p>;
 const Btn = ({ on, onClick, children }: { on?: boolean; onClick: () => void; children: React.ReactNode }) => (
   <button type="button" onClick={onClick} aria-pressed={on}
-    className={`min-h-11 rounded-lg border px-3 text-sm ${on ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-white' : 'border-[var(--color-border)] hover:bg-[var(--color-bg-hover)]'}`}>{children}</button>
+    className={`min-h-11 rounded-lg border px-3 text-sm ${on ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'border-[var(--color-border)] hover:bg-[var(--color-bg-hover)]'}`}>{children}</button>
 );
 
 // ── Иерархическая таблица (общая для табов) ──────────────────────────────────
@@ -380,7 +380,7 @@ export function RepeatKanbanAnalyticsPage() {
           <div className="grid w-full grid-cols-4 gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-1 sm:flex sm:w-auto" role="tablist" aria-label="Период">
             {PERIODS.map(([k, l]) => (
               <button key={k} type="button" role="tab" aria-selected={p === k} onClick={() => setPeriod(k)}
-                className={`min-h-9 whitespace-nowrap rounded-md px-2 text-sm sm:px-3 ${p === k ? 'bg-[var(--color-accent)] text-white' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>{l}</button>
+                className={`min-h-9 whitespace-nowrap rounded-md px-2 text-sm sm:px-3 ${p === k ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>{l}</button>
             ))}
           </div>
         </header>
@@ -388,7 +388,7 @@ export function RepeatKanbanAnalyticsPage() {
         <div className="flex flex-wrap gap-2 border-b border-[var(--color-border)] pb-3" role="tablist" aria-label="Раздел аналитики">
           {TABS.map(([k, l]) => (
             <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
-              className={`min-h-11 rounded-lg border px-4 text-sm font-medium ${tab === k ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-white' : 'border-[var(--color-border)] hover:bg-[var(--color-bg-hover)]'}`}>{l}</button>
+              className={`min-h-11 rounded-lg border px-4 text-sm font-medium ${tab === k ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'border-[var(--color-border)] hover:bg-[var(--color-bg-hover)]'}`}>{l}</button>
           ))}
         </div>
         {err && <div className="rounded-lg bg-[var(--color-bg-surface)] p-4 text-sm text-[var(--color-negative)]">{(err as Error).message}</div>}
@@ -722,7 +722,7 @@ function TasksTab({ model }: { model: { roots: TreeNode[]; total: TreeNode } }) 
     { key: 'inProgressT', label: 'В работе', sort: a => a.inProgressT, render: a => a.inProgressT || '—' },
     { key: 'deferred', label: 'Отложены', sort: a => a.deferred, render: a => a.deferred || '—' },
     { key: 'overdue', label: 'Просрочено', hint: 'Открытые со сроком в прошлом; красным — больше 7 дней', sort: a => a.overdue,
-      render: a => (a.overdue ? <><span style={{ color: '#990000', fontWeight: 700 }}>{a.overdue}</span>{a.overdue7 > 0 && <span className="ml-1 rounded bg-[#f4cccc] px-1 text-[11px] font-bold text-[#990000]">{a.overdue7} &gt;7 дн.</span>}</> : '—') },
+      render: a => (a.overdue ? <><span className="font-bold text-[#990000]">{a.overdue}</span>{a.overdue7 > 0 && <span className="ml-1 rounded bg-[#f4cccc] px-1 text-[11px] font-bold text-[#990000]">{a.overdue7} &gt;7 дн.</span>}</> : '—') },
     { key: 'overduePct', label: '% просрочки', hint: 'Просрочено среди открытых', sort: a => pct(a.overdue, a.openTasks), render: a => { const v = pct(a.overdue, a.openTasks); return v === null ? '—' : <Light v={100 - v} lo={50} hi={80} />; } },
     { key: 'control', label: 'Ждут приёмки', sort: a => a.control, render: a => (a.control ? <>{a.control}<span className="ml-1 text-[11px] text-[var(--color-text-muted)]">≈{hours(median(a.controlWaitH))}</span></> : '—') },
     { key: 'tasks', label: 'Поставлено', hint: 'Задачи проекта за период', sort: a => a.tasks, render: a => a.tasks || '—' },
@@ -863,7 +863,7 @@ function AiTab({ model, s }: { model: { roots: TreeNode[]; total: TreeNode }; s:
   const cols: Col[] = [
     { key: 'aiAnalyses', label: 'Разборов', hint: 'Разборы заказчиков этого менеджера (основной менеджер разбора — у кого больше разговоров)', sort: a => a.aiAnalyses, render: a => a.aiAnalyses || '—' },
     { key: 'aiScore', label: 'Балл проработки', hint: 'Средний балл по 8 критериям разбора', sort: score, render: a => <Light v={score(a)} lo={40} hi={70} /> },
-    { key: 'aiViol', label: 'Нарушений', sort: a => a.aiViolations, render: a => (a.aiViolations ? <span style={{ color: '#990000', fontWeight: 700 }}>{a.aiViolations}</span> : '—') },
+    { key: 'aiViol', label: 'Нарушений', sort: a => a.aiViolations, render: a => (a.aiViolations ? <span className="font-bold text-[#990000]">{a.aiViolations}</span> : '—') },
     { key: 'aiReq', label: 'Запросов', hint: 'Менеджер нажал «Запросить разбор»', sort: a => a.aiRequests, render: a => a.aiRequests || '—' },
     { key: 'pool', label: 'В пуле', sort: a => a.pool, render: a => rub.format(a.pool) },
     { key: 'cover', label: 'Разобрано на 100 в пуле', hint: 'Сколько разборов на 100 заказчиков пула — охват', sort: a => (a.pool ? a.aiAnalyses / a.pool : null), render: a => (a.pool ? String(Math.round((a.aiAnalyses / a.pool) * 1000) / 10).replace('.', ',') : '—') },
@@ -953,7 +953,7 @@ function Journal({ data }: { data: KanbanAnalytics }) {
         <div className="flex gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-1" role="tablist" aria-label="Источник">
           {([['all', 'Все'], ['kanban', 'Канбан'], ['bitrix', 'Битрикс']] as const).map(([k, l]) => (
             <button key={k} type="button" role="tab" aria-selected={jSource === k} onClick={() => setJSource(k)}
-              className={`min-h-9 rounded-md px-3 text-sm ${jSource === k ? 'bg-[var(--color-accent)] text-white' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>{l}</button>
+              className={`min-h-9 rounded-md px-3 text-sm ${jSource === k ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>{l}</button>
           ))}
         </div>
         <input value={jSearch} onChange={e => setJSearch(e.target.value)} placeholder="Поиск по заказчику или человеку"

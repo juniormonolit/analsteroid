@@ -157,7 +157,7 @@ export function DealsTab({ data, params, qs, initialObject }: { data: ClientModu
                   const r = await bulk.save({ deals: { dealIds: [...picked], objectKey: target === '__auto' ? '' : target } });
                   if (r) { setPicked(new Set()); setTarget(''); }
                 }}
-                className="min-h-10 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-white disabled:opacity-40">
+                className="min-h-10 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-[var(--color-text-inverse)] disabled:opacity-40">
                 {bulk.saving ? 'Привязываем…' : 'Привязать'}
               </button>
               <button type="button" onClick={() => { setPicked(new Set()); setTarget(''); }} className="min-h-10 px-1 text-[var(--color-text-muted)] hover:text-[var(--color-text)]">снять выбор</button>

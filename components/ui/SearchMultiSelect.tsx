@@ -92,7 +92,7 @@ export function SearchMultiSelect({
             return (
               <button key={o.value} type="button" role="option" aria-selected={on} onClick={() => toggle(o.value)}
                 className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-left text-sm text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]">
-                <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${on ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-white' : 'border-[var(--color-border-strong)]'}`}>
+                <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${on ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'border-[var(--color-border-strong)]'}`}>
                   {on && <Check size={12} />}
                 </span>
                 <span className="min-w-0 flex-1">

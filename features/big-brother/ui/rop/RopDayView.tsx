@@ -179,7 +179,7 @@ function RopDetail({ person, items, deals, date, notes, pollStats }: {
               <button key={k} type="button" aria-pressed={only === k} onClick={() => setOnly(o => (o === k ? null : k))}
                 title={k === 'task_set' ? SET_HINT : k === 'kanban' ? kanbanHint(s) ?? undefined : undefined}
                 className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 text-sm ${only === k
-                  ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-white'
+                  ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)]'
                   : 'border-[var(--color-border)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
                 <span aria-hidden className={`inline-block h-2 w-2 rounded-full ${KIND_DOT[k]}`} />{text}
               </button>
@@ -221,7 +221,7 @@ function RopDetail({ person, items, deals, date, notes, pollStats }: {
               {([['time', 'по времени'], ['deals', 'по сделкам']] as const).map(([k, label]) => (
                 <button key={k} type="button" aria-pressed={ev === k} onClick={() => setEv(k === 'time' ? '' : k)}
                   className={`min-h-11 rounded-md px-3 text-sm sm:min-h-9 ${ev === k
-                    ? 'bg-[var(--color-accent)] text-white' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
+                    ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
                   {label}
                 </button>
               ))}

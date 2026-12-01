@@ -121,7 +121,7 @@ export function TaskBriefSection({ brief, dealProducts, dealAmount, loading, err
                   <div role="tablist" aria-label="Какие товары показать" className="ml-auto inline-flex rounded-md border border-[var(--color-border)] p-0.5 text-[12px]">
                     {([['compare', 'Сравнение'], ['task', 'Задача'], ['deal', 'Сделка']] as [View, string][]).map(([k, l]) => (
                       <button key={k} type="button" role="tab" aria-selected={view === k} onClick={() => setView(k)}
-                        className={`min-h-9 rounded px-2.5 sm:min-h-7 ${view === k ? 'bg-[var(--color-accent)] text-white' : 'hover:bg-[var(--color-bg-hover)]'}`}>{l}</button>
+                        className={`min-h-9 rounded px-2.5 sm:min-h-7 ${view === k ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'hover:bg-[var(--color-bg-hover)]'}`}>{l}</button>
                     ))}
                   </div>
                 )}

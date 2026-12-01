@@ -32,7 +32,7 @@ type Dialog =
 
 const linkBtn = 'inline-flex min-h-11 items-center gap-1 rounded-md border border-[var(--color-border)] px-3 text-xs hover:bg-[var(--color-bg-hover)] sm:min-h-8';
 const BTN = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-3 text-sm font-medium disabled:opacity-50';
-const BTN_PRIMARY = `${BTN} bg-[var(--color-accent)] text-white`;
+const BTN_PRIMARY = `${BTN} bg-[var(--color-accent)] text-[var(--color-text-inverse)]`;
 const BTN_PLAIN = `${BTN} border border-[var(--color-border)] font-normal text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]`;
 const BTN_DANGER = `${BTN} border border-[var(--color-border)] font-normal text-[var(--color-negative)] hover:bg-[var(--color-negative-soft)]`;
 
@@ -160,7 +160,7 @@ export function RequestDrawer({ id, hint, queues, me, onClose, onChanged }: {
 
       {toast && (
         <div role={toast.bad ? 'alert' : 'status'}
-          className={`fixed bottom-4 left-1/2 z-[60] w-max max-w-[calc(100vw-32px)] -translate-x-1/2 rounded-lg px-4 py-3 text-sm text-white shadow-lg ${toast.bad ? 'bg-[var(--color-negative)]' : 'bg-[var(--color-positive)]'}`}>
+          className={`fixed bottom-4 left-1/2 z-[60] w-max max-w-[calc(100vw-32px)] -translate-x-1/2 rounded-lg px-4 py-3 text-sm text-[var(--color-text-inverse)] shadow-lg ${toast.bad ? 'bg-[var(--color-negative)]' : 'bg-[var(--color-positive)]'}`}>
           {toast.text}
         </div>
       )}
@@ -421,7 +421,7 @@ function ActionDialog({ d, dialog, queues, busy, onClose, act }: {
         <div className="flex flex-wrap justify-end gap-2">
           <button type="button" onClick={onClose} className="min-h-11 rounded-lg px-3 text-sm hover:bg-[var(--color-bg-hover)]">Отмена</button>
           <button type="button" disabled={busy || !ready} onClick={submit}
-            className={`min-h-11 rounded-lg px-4 text-sm font-medium text-white disabled:opacity-50 ${dialog.kind === 'cancel' ? 'bg-[var(--color-negative)]' : 'bg-[var(--color-accent)]'}`}>{cfg.btn}</button>
+            className={`min-h-11 rounded-lg px-4 text-sm font-medium text-[var(--color-text-inverse)] disabled:opacity-50 ${dialog.kind === 'cancel' ? 'bg-[var(--color-negative)]' : 'bg-[var(--color-accent)]'}`}>{cfg.btn}</button>
         </div>
       </div>
     </Modal>
@@ -458,7 +458,7 @@ function ReassignDialog({ d, busy, onClose, run }: {
         <div className="flex flex-wrap justify-end gap-2">
           <button type="button" onClick={onClose} className="min-h-11 rounded-lg px-3 text-sm hover:bg-[var(--color-bg-hover)]">Отмена</button>
           <button type="button" disabled={busy || !pick} onClick={() => void run({ action: 'reassign', logistBitrixId: pick, logistName: name, comment: text.trim() || undefined }, `Запрос у ${name ?? 'логиста'}`)}
-            className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-white disabled:opacity-50">Переназначить</button>
+            className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-[var(--color-text-inverse)] disabled:opacity-50">Переназначить</button>
         </div>
       </div>
     </Modal>
@@ -489,7 +489,7 @@ function AddItemsDialog({ busy, onClose, onSubmit }: { busy: boolean; onClose: (
               const qn = Number(r.quantity.replace(',', '.'));
               return { kind: 'free', name: r.name.trim(), quantity: r.quantity.trim() && Number.isFinite(qn) ? qn : null, measure: r.measure.trim() || null, comment: r.comment.trim() || null };
             }))}
-            className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-white disabled:opacity-50">Добавить {valid.length || ''}</button>
+            className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-[var(--color-text-inverse)] disabled:opacity-50">Добавить {valid.length || ''}</button>
         </div>
       </div>
     </Modal>
@@ -522,7 +522,7 @@ function RewriteRowsDialog({ d, onClose }: { d: RequestDetails; onClose: () => v
         <div className="flex flex-wrap justify-end gap-2">
           <button type="button" onClick={onClose} className="min-h-11 rounded-lg px-3 text-sm hover:bg-[var(--color-bg-hover)]">Закрыть</button>
           <button type="button" disabled={state.busy || !pv.data?.writeEnabled} onClick={() => void write()}
-            className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-white disabled:opacity-50">Переписать</button>
+            className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-[var(--color-text-inverse)] disabled:opacity-50">Переписать</button>
         </div>
       </div>
     </Modal>

@@ -238,7 +238,7 @@ export function WeekGrid({ canManage, canEnroll, onOpen, onCreate, onOpenQueue, 
       // Перенос вместо наезда: «сегодня» встаёт под дату, если колонке не хватает ширины.
       <span className={`inline-flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 ${past ? 'text-[var(--color-text-muted)]' : ''}`}>
         <span className="whitespace-nowrap"><span className="font-semibold">{WEEKDAYS_SHORT[isoWeekday(d)]}</span> <span className="tabular-nums">{ddmm(d)}</span></span>
-        {isToday && <span className="shrink-0 whitespace-nowrap rounded-full bg-[var(--color-accent)] px-2 py-px text-[11px] font-medium text-white">сегодня</span>}
+        {isToday && <span className="shrink-0 whitespace-nowrap rounded-full bg-[var(--color-accent)] px-2 py-px text-[11px] font-medium text-[var(--color-text-inverse)]">сегодня</span>}
       </span>
     );
   };
@@ -344,11 +344,11 @@ export function WeekGrid({ canManage, canEnroll, onOpen, onCreate, onOpenQueue, 
               const n = events.filter(e => mskDateKey(e.startsAt) === d).length;
               return (
                 <button key={d} type="button" role="tab" aria-selected={on} onClick={() => setPhoneDay(d)}
-                  className={`flex min-h-12 min-w-0 flex-col items-center justify-center rounded-lg text-[12px] ${on ? 'bg-[var(--color-accent)] text-white' : d === today ? 'text-[var(--color-accent)] ring-1 ring-[var(--color-accent)]' : d < today ? 'text-[var(--color-text-muted)]' : 'bg-[var(--color-bg-surface)]'}`}>
+                  className={`flex min-h-12 min-w-0 flex-col items-center justify-center rounded-lg text-[12px] ${on ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : d === today ? 'text-[var(--color-accent)] ring-1 ring-[var(--color-accent)]' : d < today ? 'text-[var(--color-text-muted)]' : 'bg-[var(--color-bg-surface)]'}`}>
                   <span className="font-semibold">{WEEKDAYS_SHORT[isoWeekday(d)]}</span>
                   <span className="tabular-nums">{d.slice(8)}</span>
                   <span aria-label={`${n} занятий`} className="flex h-1.5 gap-0.5">
-                    {Array.from({ length: Math.min(n, 3) }, (_, i) => <span key={i} className={`size-1.5 rounded-full ${on ? 'bg-white' : 'bg-[var(--color-accent)]'}`} />)}
+                    {Array.from({ length: Math.min(n, 3) }, (_, i) => <span key={i} className={`size-1.5 rounded-full ${on ? 'bg-[var(--color-text-inverse)]' : 'bg-[var(--color-accent)]'}`} />)}
                   </span>
                 </button>
               );
