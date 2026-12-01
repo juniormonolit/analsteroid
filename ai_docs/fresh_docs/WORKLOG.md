@@ -17,7 +17,8 @@
 - Задачник (`TaskerTabs` в `features/tasker/ui/shared/TaskerPage.tsx`): `rop`, `manager`, `metric`, `mine`.
 - Другие разделы с вкладками (канбан повторных, ЛК) общих ключей между вкладками не имеют — подключать хук по мере надобности.
 Проверено: typecheck; lint:responsive — новых нет (3 давних в dashboard-test). Превью локально не открыть
-(локальная system-БД недоступна) — проверено на проде после выкатки.
+(локальная system-БД недоступна). Выкачено 01.12 (BUILD uK3p3o6WR6cyVv-AgAtjk), проверено на проде: с `/big-brother/rop?rop=1988`
+ все вкладки ведут с `rop=1988`; `/tasker/meetings`, открытый без параметров, после захода в Задачник с РОПом — ссылки на виды с `rop=1988`.
 ## 2026-12-01 — Миграции 305/306 на проде, отчёт по собранию 30.11 разослан
 - Владелец накатил `migrations/305_tasker_executor_1130.sql` и `306_tasker_calendar_copies.sql`. Проверено read-only:
   `tasker_executor_notices`, `tasker_calendar_copies` есть, гранты JanCloude есть; `tasker_settings`: `calendar={mode:personal}`,
