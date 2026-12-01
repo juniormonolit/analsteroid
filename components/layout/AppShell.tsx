@@ -36,6 +36,7 @@ import { BottomTabBar } from '@/components/layout/BottomTabBar';
 import { WinterProvider } from '@/features/winter/WinterProvider';
 import { SnowLayer } from '@/features/winter/SnowLayer';
 import { WinterGarland } from '@/features/winter/WinterDecor';
+import { ThemeQuickToggle } from './ThemeQuickToggle';
 import { useNavFavorites } from '@/components/layout/navFavorites';
 
 // Ширина развёрнутого сайдбара (задача 1575, полировка шапки/меню): было 260 —
@@ -645,6 +646,8 @@ function SidebarBody({
               пользователя за экран. Теперь при нехватке высоты уступает список «Ещё»
               (у него своя прокрутка, см. ниже), а «Продажи / Реализация / Графики»
               остаются видны. Когда места хватает, раскладка прежняя. */}
+          {/* Быстрый переключатель темы под шапкой с гирляндой (правка владельца 01.12). */}
+          <ThemeQuickToggle collapsed={collapsed} />
           <nav ref={navRef} onDragOver={handleNavDragOverAutoScroll} className="flex-1 min-h-36 overflow-y-auto py-2 px-2">
             {NAV.filter(item => (!item.perm || hasPerm(user, item.perm)) && (!item.visible || item.visible(user))).map(item => (
               <div key={item.label}>
