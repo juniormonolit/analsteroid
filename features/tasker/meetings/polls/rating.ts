@@ -2,9 +2,12 @@
 //  - Респондент: взвешенное среднее по кнопочным ответам (🟢 1, ⚪ 0.5, 🔴 0) → %. Текст в рейтинг не входит.
 //  - Вхождение: среднее по ответившим → светофор:
 //      🔴 < 40 % или хоть один «красный флаг»;
-//      🟡 40–75 % или расхождение ответов на вопросе, у которого есть вариант с «красным флагом»;
+//      🟡 40–75 % или расхождение ответов (положительный против отрицательного / флага) на вопросе, у которого есть
+//         вариант с «красным флагом»;
 //      🟢 ≥ 75 %;
-//      ⚫ «нет данных» — никто не ответил (в минус не идёт, но видно).
+//      ⚫ «нет данных» — никто не ответил или все ответившие «не были на собрании» (в минус не идёт, но видно).
+//  - Нейтральный стоп-ответ («Меня не было») = «не был на собрании»: респондент не входит в рейтинг и расхождение
+//    (правка 01.12), в сводке — отдельно.
 //  - По организатору: доля 🟢 среди вхождений с ответами + число вхождений без ответов.
 import type {
   MeetingPollView, PollAnswer, PollLight, PollOrganizerStats, PollQuestion, PollRating, PollScore,
@@ -14,8 +17,19 @@ export const SCORE_VALUE: Record<PollScore, number> = { positive: 1, neutral: 0.
 export const GREEN_FROM = 75;
 export const RED_BELOW = 40;
 
-/** Взвешенный % респондента по кнопочным ответам; null — кнопочных ответов нет. */
-export function respondentScore(answers: Pick<PollAnswer, 'type' | 'score' | 'weight' | 'skipped'>[]): number | null {
+type ScoredAnswer = Pick<PollAnswer, 'type' | 'score' | 'weight' | 'skipped'> & Partial<Pick<PollAnswer, 'stop' | 'redFlag'>>;
+
+/**
+ * «Не был на собрании»: закончил опрос нейтральным стоп-ответом («Меня не было»). Такой респондент не входит ни в рейтинг,
+ * ни в расхождение (правка 01.12 к ТЗ п.8: нейтральный вариант со стоп-флагом исключает респондента).
+ */
+export function isAbsent(answers: ScoredAnswer[]): boolean {
+  return answers.some(a => a.type === 'buttons' && !a.skipped && a.stop && a.score === 'neutral' && !a.redFlag);
+}
+
+/** Взвешенный % респондента по кнопочным ответам; null — кнопочных ответов нет или «не был на собрании». */
+export function respondentScore(answers: ScoredAnswer[]): number | null {
+  if (isAbsent(answers)) return null;
   let sum = 0, w = 0;
   for (const a of answers) {
     if (a.type !== 'buttons' || a.skipped || !a.score) continue;
@@ -27,32 +41,39 @@ export function respondentScore(answers: Pick<PollAnswer, 'type' | 'score' | 'we
 }
 
 /**
- * Вопросы с расхождением: у вопроса есть вариант с «красным флагом», а ответившие выбрали разные варианты.
+ * Вопросы с расхождением: у вопроса есть вариант с «красным флагом», а ответы противоположны — положительный против
+ * отрицательного или против варианта с флагом. Нейтральные ответы и «не был на собрании» расхождения не создают.
  * Возвращает id вопросов.
  */
 export function discrepantQuestions(questions: PollQuestion[], respondents: { answers: PollAnswer[] }[]): string[] {
   const out: string[] = [];
   for (const q of questions) {
     if (q.type !== 'buttons' || !q.options.some(o => o.redFlag)) continue;
-    const picked = new Set<string>();
+    let pos = false, neg = false;
     for (const r of respondents) {
+      if (isAbsent(r.answers)) continue;
       const a = r.answers.find(x => x.questionId === q.id && !x.skipped && x.optionId);
-      if (a) picked.add(a.optionId!);
+      if (!a) continue;
+      if (a.score === 'positive' && !a.redFlag) pos = true;
+      if (a.score === 'negative' || a.redFlag) neg = true;
     }
-    if (picked.size > 1) out.push(q.id);
+    if (pos && neg) out.push(q.id);
   }
   return out;
 }
 
 export function occurrenceRating(questions: PollQuestion[], respondents: { answers: PollAnswer[] }[]): PollRating {
-  const scores = respondents.map(r => respondentScore(r.answers));
-  const answered = scores.filter((s): s is number => s !== null);
   const asked = respondents.length;
+  const absent = respondents.filter(r => isAbsent(r.answers)).length;
+  const answered = respondents.map(r => respondentScore(r.answers)).filter((s): s is number => s !== null);
   const redFlag = respondents.some(r => r.answers.some(a => a.redFlag && !a.skipped));
   const discIds = discrepantQuestions(questions, respondents);
   const discrepancies = discIds.map(id => questions.find(q => q.id === id)?.text ?? id);
   if (!answered.length) {
-    return { light: 'none', score: null, answered: 0, asked, redFlag: false, discrepancies: [], reason: asked ? 'никто не ответил' : 'никого не спросили' };
+    return {
+      light: 'none', score: null, answered: 0, absent, asked, redFlag: false, discrepancies: [],
+      reason: absent ? 'ответившие не были на собрании' : asked ? 'никто не ответил' : 'никого не спросили',
+    };
   }
   const score = Math.round((answered.reduce((s, x) => s + x, 0) / answered.length) * 10) / 10;
   let light: PollLight;
@@ -62,24 +83,25 @@ export function occurrenceRating(questions: PollQuestion[], respondents: { answe
   else if (discIds.length) { light = 'yellow'; reason = 'ответы расходятся'; }
   else if (score < GREEN_FROM) { light = 'yellow'; reason = `${fmtPct(score)} — от ${RED_BELOW} до ${GREEN_FROM} %`; }
   else { light = 'green'; reason = `${fmtPct(score)} — от ${GREEN_FROM} %`; }
-  return { light, score, answered: answered.length, asked, redFlag, discrepancies, reason };
+  return { light, score, answered: answered.length, absent, asked, redFlag, discrepancies, reason };
 }
 
 export const fmtPct = (n: number) => `${Math.round(n)} %`;
 
 /**
- * Сводка «2 из 3: была, до 15 мин, полезно»: по каждому кнопочному вопросу — самый частый ответ (при равенстве — через «/»).
- * Ответившие — у кого есть кнопочный ответ.
+ * Сводка «2 из 3 ответили, 1 не был на собрании: была, до 15 мин, да»: по каждому кнопочному вопросу — самый частый ответ
+ * ответивших (при равенстве — через «/»). «Не был на собрании» в ответы не входит, показан отдельно.
  */
 export function pollSummary(questions: PollQuestion[], respondents: { answers: PollAnswer[] }[]): string {
-  const answeredN = respondents.filter(r => respondentScore(r.answers) !== null).length;
-  const head = `${answeredN} из ${respondents.length}`;
-  if (!answeredN) return `${head}: нет ответов`;
+  const counted = respondents.filter(r => respondentScore(r.answers) !== null);
+  const absent = respondents.filter(r => isAbsent(r.answers)).length;
+  const head = `${counted.length} из ${respondents.length} ответили${absent ? `, ${absent} не ${absent === 1 ? 'был' : 'были'} на собрании` : ''}`;
+  if (!counted.length) return absent ? head : `${counted.length} из ${respondents.length}: нет ответов`;
   const parts: string[] = [];
   for (const q of questions) {
     if (q.type !== 'buttons') continue;
     const count = new Map<string, number>();
-    for (const r of respondents) {
+    for (const r of counted) {
       const a = r.answers.find(x => x.questionId === q.id && !x.skipped && x.label);
       if (a) count.set(a.label!, (count.get(a.label!) ?? 0) + 1);
     }
@@ -91,8 +113,8 @@ export function pollSummary(questions: PollQuestion[], respondents: { answers: P
 }
 
 /** Респондент с посчитанным % — для карточки. */
-export function withScore<T extends { answers: PollAnswer[] }>(r: T): T & { score: number | null } {
-  return { ...r, score: respondentScore(r.answers) };
+export function withScore<T extends { answers: PollAnswer[] }>(r: T): T & { score: number | null; absent: boolean } {
+  return { ...r, score: respondentScore(r.answers), absent: isAbsent(r.answers) };
 }
 
 /** Доля 🟢 по организатору среди вхождений с ответами. */

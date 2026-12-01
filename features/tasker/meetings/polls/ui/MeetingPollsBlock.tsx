@@ -41,7 +41,7 @@ export function PollDetails({ p }: { p: MeetingPollView }) {
           <li key={r.id} className="min-w-0">
             <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
               <span className="font-medium text-[var(--color-text)]">{shortName(r.name)}</span>
-              <span className="text-[var(--color-text-muted)]">{STATUS_LABEL[r.status]}{r.score != null ? ` · ${Math.round(r.score)} %` : ''}</span>
+              <span className="text-[var(--color-text-muted)]">{r.absent ? 'не был на собрании — в рейтинг не входит' : STATUS_LABEL[r.status]}{r.score != null ? ` · ${Math.round(r.score)} %` : ''}</span>
             </div>
             {r.answers.length > 0 && (
               <div className="break-words text-[var(--color-text-secondary)]">

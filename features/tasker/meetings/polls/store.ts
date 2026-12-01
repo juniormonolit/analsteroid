@@ -148,7 +148,7 @@ export const mapAnswer = (a: AnswerRow): PollAnswer => ({
 });
 
 /** Собрать вид опроса из строк (чистая — тестируется). */
-export function buildPollView(p: PollRow, resp: (Omit<PollRespondent, 'score'>)[]): MeetingPollView {
+export function buildPollView(p: PollRow, resp: (Omit<PollRespondent, 'score' | 'absent'>)[]): MeetingPollView {
   const respondents = resp.map(withScore);
   const texts: MeetingPollView['texts'] = [];
   for (const r of respondents) {
@@ -184,7 +184,7 @@ export async function loadPollViews(f: { meetingId?: number; organizerIds?: stri
     const dir = await getEmployeeDirectory().catch(() => new Map());
     const byResp = new Map<string, PollAnswer[]>();
     for (const a of ans.rows) byResp.set(a.respondent_id, [...(byResp.get(a.respondent_id) ?? []), mapAnswer(a)]);
-    const byPoll = new Map<string, Omit<PollRespondent, 'score'>[]>();
+    const byPoll = new Map<string, Omit<PollRespondent, 'score' | 'absent'>[]>();
     for (const r of resp.rows) {
       byPoll.set(r.poll_id, [...(byPoll.get(r.poll_id) ?? []), {
         id: Number(r.id), bitrixId: r.bitrix_id, name: r.name ?? dir.get(Number(r.bitrix_id))?.name ?? `#${r.bitrix_id}`,

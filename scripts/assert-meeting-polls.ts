@@ -84,11 +84,36 @@ assert.equal(r.light, 'red');
 assert.equal(r.redFlag, true);
 assert.ok(r.score! > 60);
 
-// ── расхождение на вопросе с вариантом «красный флаг» → 🟡 даже при высоком % ─────────────────────────────────
-r = occurrenceRating(Q, [resp(1, 1, 1), resp(3)]); // «Была» и «Меня не было» (⚪ стоп): 100 и 50 → 75 %, но расходятся
-assert.deepEqual(discrepantQuestions(Q, [resp(1, 1, 1), resp(3)]), ['q1']);
+// ── «не был на собрании» (нейтральный стоп-ответ) — вне рейтинга и вне расхождения (правка 01.12) ────────────────
+r = occurrenceRating(Q, [resp(1, 1, 1), resp(1, 1, 1), resp(3)]); // двое — отлично, один «Меня не было»
+assert.deepEqual(discrepantQuestions(Q, [resp(1, 1, 1), resp(3)]), []); // «Была» + «Меня не было» — не расхождение
+assert.equal(r.light, 'green');
+assert.equal(r.score, 100);       // не 83 % (как было бы с его 50 %)
+assert.equal(r.answered, 2);      // и не голос
+assert.equal(r.absent, 1);
+assert.equal(occurrenceRating(Q, [resp(1, 2, 2), resp(3)]).score, 66.7); // 66.7 и без «50 %» от отсутствовавшего
+// все ответившие «не были» → ⚫ нет данных
+r = occurrenceRating(Q, [resp(3), resp(3), none]);
+assert.equal(r.light, 'none');
+assert.equal(r.score, null);
+assert.equal(r.absent, 2);
+assert.equal(r.reason, 'ответившие не были на собрании');
+// общее правило: нейтральный стоп на любом вопросе (не только первом) исключает респондента
+const Qn: PollQuestion[] = [Q[0], { ...Q[1], options: Q[1].options.map(o => (o.score === 'neutral' ? { ...o, stop: true } : o)) }, Q[2], Q[3]];
+const neutralStopLater = { answers: resp(1, 2).answers.map(a => (a.questionId === 'q2' ? { ...a, stop: true } : a)) };
+assert.equal(respondentScore(neutralStopLater.answers), null);
+assert.equal(occurrenceRating(Qn, [resp(1, 1, 1), neutralStopLater]).answered, 1);
+
+// ── расхождение: положительный против отрицательного / флага на вопросе с флагом → 🟡 даже при высоком % ─────────
+const Qd: PollQuestion[] = [{ ...Q[0], options: [...Q[0].options, { id: 'o4', label: 'Перенесли', score: 'negative', stop: false, redFlag: false }] }, Q[1], Q[2]];
+const moved = { answers: [{ ...resp(1).answers[0], optionId: 'o4', label: 'Перенесли', score: 'negative' as const }, ...resp(1, 1, 1).answers.slice(1)] };
+assert.deepEqual(discrepantQuestions(Qd, [resp(1, 1, 1), moved]), ['q1']);
+r = occurrenceRating(Qd, [resp(1, 1, 1), resp(1, 1, 1), resp(1, 1, 1), moved]); // (100·3 + 66.7)/4 = 91.7, но расходятся
 assert.equal(r.light, 'yellow');
 assert.equal(r.discrepancies.length, 1);
+// положительный против флага — расхождение (цвет всё равно 🔴 из-за флага)
+assert.deepEqual(discrepantQuestions(Q, [resp(1, 1, 1), resp(2)]), ['q1']);
+assert.equal(occurrenceRating(Q, [resp(1, 1, 1), resp(2)]).light, 'red');
 // разные ответы на вопросе БЕЗ красного флага — не расхождение
 assert.deepEqual(discrepantQuestions(Q, [resp(1, 1, 1), resp(1, 2, 1)]), []);
 assert.equal(occurrenceRating(Q, [resp(1, 1, 1), resp(1, 1, 1), resp(1, 2, 1)]).light, 'green');
@@ -99,13 +124,15 @@ assert.deepEqual(nextStep(4, 0, Q[0].options[2]), { finished: true, status: 'sto
 assert.deepEqual(nextStep(4, 0, Q[0].options[0]), { finished: false, status: 'active', next: 1 }); // «Была» → дальше
 assert.deepEqual(nextStep(4, 3, null), { finished: true, status: 'done', next: 3 });              // последний (текст)
 assert.deepEqual(nextStep(4, 2, Q[2].options[2]), { finished: false, status: 'active', next: 3 });
-// стоп-ответ «Меня не было» (⚪) — респондент засчитан 50 %
-assert.equal(respondentScore(resp(3).answers), 50);
+// стоп-ответ «Меня не было» (⚪) — респондент «не был на собрании», % нет
+assert.equal(respondentScore(resp(3).answers), null);
 
 // ── сводка «2 из 3: была, до 15 мин, полезно» ─────────────────────────────────────────────────────────────────
-assert.equal(pollSummary(Q, [resp(1, 1, 1), resp(1, 1, 1), none]), '2 из 3: была, до 15 мин, да');
+assert.equal(pollSummary(Q, [resp(1, 1, 1), resp(1, 1, 1), none]), '2 из 3 ответили: была, до 15 мин, да');
 assert.equal(pollSummary(Q, [none]), '0 из 1: нет ответов');
-assert.equal(pollSummary(Q, [resp(1, 1, 1), resp(1, 2, 1)]), '2 из 2: была, до 15 мин / 15–30 мин, да');
+assert.equal(pollSummary(Q, [resp(1, 1, 1), resp(1, 2, 1)]), '2 из 2 ответили: была, до 15 мин / 15–30 мин, да');
+assert.equal(pollSummary(Q, [resp(1, 1, 1), resp(1, 1, 1), resp(3)]), '2 из 3 ответили, 1 не был на собрании: была, до 15 мин, да');
+assert.equal(pollSummary(Q, [resp(3), resp(3)]), '0 из 2 ответили, 2 не были на собрании');
 
 // ── доля 🟢 по организатору ─────────────────────────────────────────────────────────────────────────────────
 const st = organizerStats([{ rating: { ...r, light: 'green' } }, { rating: { ...r, light: 'red' } }, { rating: { ...r, light: 'none' } }], 7);

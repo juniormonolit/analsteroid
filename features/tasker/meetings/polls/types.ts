@@ -73,8 +73,10 @@ export interface PollRespondent {
   name: string;
   status: RespondentStatus;
   answers: PollAnswer[];
-  /** Взвешенный % по кнопочным ответам; null — кнопочных ответов нет. */
+  /** Взвешенный % по кнопочным ответам; null — кнопочных ответов нет или не был на собрании. */
   score: number | null;
+  /** Закончил нейтральным стоп-ответом («Меня не было») — в рейтинг не входит. */
+  absent: boolean;
 }
 
 export interface PollRating {
@@ -82,6 +84,8 @@ export interface PollRating {
   /** Среднее по ответившим, 0–100; null — никто не ответил. */
   score: number | null;
   answered: number;
+  /** «Не был на собрании» (нейтральный стоп-ответ) — не входят в рейтинг. */
+  absent: number;
   asked: number;
   redFlag: boolean;
   /** Вопросы (тексты) с расхождением ответов. */
