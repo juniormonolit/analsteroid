@@ -40,6 +40,9 @@ function readSandbox(): WinterSandbox | null {
 interface WinterCtx {
   /** Зима включена (флаг/даты и личный выбор не «выкл»). */
   active: boolean;
+  /** Сезон идёт (флаг админа/даты) — независимо от личного выбора. Нужен выключателю:
+   *  при «Выключено» он должен остаться, чтобы зиму можно было вернуть. */
+  seasonOn: boolean;
   motion: WinterMotion;
   /** Движение вообще возможно (не prefers-reduced-motion и не iframe Битрикса) —
    *  только тогда есть смысл показывать быструю кнопку ❄. */
@@ -273,9 +276,9 @@ export function WinterProvider({ children }: { children: ReactNode }) {
   }, [active, isBitrixIframe, requestClean]);
 
   const value = useMemo<WinterCtx>(() => ({
-    active, motion, motionAllowed, embedded: isBitrixIframe, pref, setPref, city, setCity, weather, intensity, temperature, frost,
+    active, seasonOn, motion, motionAllowed, embedded: isBitrixIframe, pref, setPref, city, setCity, weather, intensity, temperature, frost,
     level, addSnow, cleans, cleanSeq, requestClean, finishClean, flag, refresh, sandbox, setSandbox, patchSandbox,
-  }), [active, motion, motionAllowed, isBitrixIframe, pref, setPref, city, setCity, weather, intensity, temperature, frost, level, addSnow, cleans, cleanSeq, requestClean, finishClean, flag, refresh, sandbox, setSandbox, patchSandbox]);
+  }), [active, seasonOn, motion, motionAllowed, isBitrixIframe, pref, setPref, city, setCity, weather, intensity, temperature, frost, level, addSnow, cleans, cleanSeq, requestClean, finishClean, flag, refresh, sandbox, setSandbox, patchSandbox]);
 
   return (
     <Ctx.Provider value={value}>

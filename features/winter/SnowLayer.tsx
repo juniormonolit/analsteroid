@@ -64,6 +64,7 @@ export function SnowLayer() {
     const mk = (top: boolean) => ({
       x: Math.random() * W, y: top ? -8 : Math.random() * H,
       r: 1.2 + Math.random() * 2.2, v: 0.35 + Math.random() * 0.7 + fall * 0.4, p: Math.random() * 6.28,
+      a: 0.45 + Math.random() * 0.45,
     });
     let flakes: ReturnType<typeof mk>[] = [];
     const resize = () => {
@@ -74,19 +75,45 @@ export function SnowLayer() {
     };
     resize();
     flakes = Array.from({ length: count }, () => mk(false));
-    const color = cssVar('--w-flake', 'rgba(255,255,255,.8)');
+    // Снежинка — заранее нарисованный спрайт: мягкое белое пятно без чёткого края и, в светлой
+    // теме, едва заметная тёмная «тень» вокруг (иначе белое на белом не видно). Синие точки с
+    // чётким краем над таблицами читались как мусор на данных (Попов, 02.12: «отвлекают,
+    // глаза устают»). drawImage спрайта дешевле, чем shadowBlur на каждой снежинке.
+    const SPR = 32;
+    const sprite = document.createElement('canvas');
+    sprite.width = sprite.height = SPR;
+    const paintSprite = () => {
+      const sc = sprite.getContext('2d');
+      if (!sc) return;
+      sc.clearRect(0, 0, SPR, SPR);
+      const core = cssVar('--w-flake', 'rgba(255,255,255,.9)');
+      const shade = cssVar('--w-flake-shade', 'rgba(0,0,0,0)');
+      const h = SPR / 2;
+      const gs = sc.createRadialGradient(h, h, 0, h, h, h);
+      gs.addColorStop(0, shade); gs.addColorStop(1, 'rgba(0,0,0,0)');
+      sc.fillStyle = gs; sc.fillRect(0, 0, SPR, SPR);
+      const gc = sc.createRadialGradient(h, h, 0, h, h, h * 0.62);
+      gc.addColorStop(0, core); gc.addColorStop(0.6, core); gc.addColorStop(1, 'rgba(255,255,255,0)');
+      sc.fillStyle = gc; sc.fillRect(0, 0, SPR, SPR);
+    };
+    paintSprite();
+    // смена темы меняет цвета снежинок
+    const mo = new MutationObserver(paintSprite);
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     const frame = (t: number) => {
       raf = requestAnimationFrame(frame);
       if (t - last < 33) return; // ~30 к/с — снегу больше не нужно
       last = t;
       ctx.clearRect(0, 0, W, H);
-      ctx.fillStyle = color;
       for (const f of flakes) {
         f.y += f.v * 1.6; f.p += 0.02; f.x += Math.sin(f.p) * 0.35 + wind * f.v * 3.2;
         if (f.y > H + 5) Object.assign(f, mk(true));
         else if (f.x > W + 8) { f.x = -8; f.y = Math.random() * H; }
-        ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, 6.283); ctx.fill();
+        const d = f.r * 3.2; // спрайт: ядро ~⅔ радиуса, дальше мягкий край
+        ctx.globalAlpha = f.a;
+        ctx.drawImage(sprite, f.x - d / 2, f.y - d / 2, d, d);
       }
+      ctx.globalAlpha = 1;
     };
     const start = () => { cancelAnimationFrame(raf); if (!document.hidden) raf = requestAnimationFrame(frame); };
     const onVis = () => (document.hidden ? cancelAnimationFrame(raf) : start());
@@ -95,6 +122,7 @@ export function SnowLayer() {
     document.addEventListener('visibilitychange', onVis);
     return () => {
       cancelAnimationFrame(raf);
+      mo.disconnect();
       removeEventListener('resize', resize);
       document.removeEventListener('visibilitychange', onVis);
       ctx.clearRect(0, 0, W, H);

@@ -35,7 +35,7 @@ import { MARKETING_PRESETS } from '@/lib/marketing/presets';
 import { BottomTabBar } from '@/components/layout/BottomTabBar';
 import { WinterProvider } from '@/features/winter/WinterProvider';
 import { SnowLayer } from '@/features/winter/SnowLayer';
-import { WinterGarland, WinterSnowToggle } from '@/features/winter/WinterDecor';
+import { WinterGarland, WinterThemeToggle } from '@/features/winter/WinterDecor';
 import { ThemeQuickToggle } from './ThemeQuickToggle';
 import { useNavFavorites } from '@/components/layout/navFavorites';
 
@@ -1082,10 +1082,10 @@ function SidebarBody({
                   </span>
                 )}
               </Link>
-              {/* Снег ❄ вкл/выкл на этом устройстве — только зимой (02.12). */}
-              <WinterSnowToggle />
               {/* Быстрый переключатель темы — в строке пользователя, перед «Выйти» (правка владельца 01.12). */}
               <ThemeQuickToggle collapsed={collapsed} />
+              {/* Свёрнутая рельса — «Зимняя тема» иконкой в той же колонке, под темой. */}
+              {collapsed && <WinterThemeToggle collapsed />}
               <button
                 onClick={logout}
                 className="tap-target flex items-center justify-center text-[var(--color-sidebar-text-muted)] hover:text-[var(--color-negative)] hover:bg-[var(--color-negative-soft)] rounded-md p-1.5 shrink-0 transition-colors"
@@ -1094,6 +1094,8 @@ function SidebarBody({
                 <LogOut size={16} />
               </button>
             </div>
+            {/* Второй ряд под темой — «Зимняя тема» вкл/выкл для всех, только в сезон (02.12). */}
+            {!collapsed && <WinterThemeToggle collapsed={false} />}
           </div>
     </>
   );
@@ -1262,7 +1264,6 @@ export function AppShell({ children, user, initialCollapsed = false }: { childre
               <KulikovHead size={30} className="flex" />
               <span className="text-[var(--color-sidebar-text)] font-semibold text-sm tracking-wide truncate">Монолитика</span>
             </Link>
-            <WinterSnowToggle className="ml-auto" />
             <WinterGarland />
           </div>
           <main className="flex-1 overflow-hidden flex flex-col">

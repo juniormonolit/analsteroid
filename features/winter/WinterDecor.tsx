@@ -143,28 +143,44 @@ export function NewYearCountdown({ planLeftRub, planLeftM3 }: { planLeftRub?: nu
   );
 }
 
-/** Быстрый выключатель падающего снега ❄ (02.12): в строке пользователя сайдбара и в
- *  мобильной шапке. Это тот же личный выбор, что в ЛК («Полностью» ⇄ «Без анимации»),
- *  в localStorage устройства: гирлянда, шапка и иней остаются, останавливается только
- *  движение. Не рисуется вне сезона, при «Выключено», при prefers-reduced-motion и в
- *  iframe Битрикса — там снега нет в любом случае, переключать нечего. */
-export function WinterSnowToggle({ className = '' }: { className?: string }) {
+/** Выключатель «Зимняя тема» (02.12, владелец: «всем выключатель зимней темы, по умолчанию
+ *  включен, там же, где и тема, вторым рядом»). Второй ряд под строкой пользователя сайдбара
+ *  (она же — в мобильном меню «Ещё»), сразу под переключателем светлой/тёмной темы.
+ *  Это тот же личный выбор, что в ЛК (winter.pref, localStorage): «Выключено» против
+ *  прежнего значения — второго хранилища нет. Выкл убирает зиму целиком: снег, гирлянду,
+ *  иней, сугроб. Включение возвращает «Без анимации», если до выключения было оно.
+ *  Отдельная кнопка ❄ (вкл/выкл одного снега) убрана: два выключателя рядом путают;
+ *  «без анимации» осталось в ЛК. Вне сезона не рисуется. */
+export function WinterThemeToggle({ collapsed }: { collapsed: boolean }) {
   const w = useWinter();
-  if (!w || !w.active || !w.motionAllowed) return null;
-  const on = w.pref === 'full';
-  const label = on ? 'Остановить снег' : 'Включить снег';
+  const prevOn = useRef<'full' | 'static'>('full');
+  if (!w || !w.seasonOn) return null;
+  const on = w.pref !== 'off';
+  const toggle = () => {
+    if (on) { prevOn.current = w.pref === 'static' ? 'static' : 'full'; w.setPref('off'); }
+    else w.setPref(prevOn.current);
+  };
+  const label = on ? 'Выключить зимнюю тему' : 'Включить зимнюю тему';
+  if (collapsed) {
+    return (
+      <button type="button" role="switch" aria-checked={on} onClick={toggle} title={label} aria-label={label}
+        className={`inline-flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-[var(--color-sidebar-hover-bg)] ${
+          on ? 'text-[var(--color-accent)]' : 'text-[var(--color-text-muted)] opacity-60 hover:opacity-100'}`}>
+        <Snowflake size={15} strokeWidth={1.75} aria-hidden />
+      </button>
+    );
+  }
   return (
-    <button
-      type="button"
-      onClick={() => w.setPref(on ? 'static' : 'full')}
-      aria-pressed={on}
-      aria-label={label}
-      title={label}
-      className={`tap-target inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-[var(--color-sidebar-hover-bg)] ${
-        on ? 'text-[var(--color-accent)]' : 'text-[var(--color-sidebar-text-muted)] opacity-60 hover:opacity-100'
-      } ${className}`}
-    >
-      <Snowflake size={15} strokeWidth={1.75} aria-hidden />
+    <button type="button" role="switch" aria-checked={on} onClick={toggle} title={label}
+      className="mt-1 flex min-h-11 w-full items-center gap-2 rounded-[9px] px-2 text-left text-[12.5px] text-[var(--color-sidebar-text)] transition-colors hover:bg-[var(--color-sidebar-hover-bg)]">
+      <Snowflake size={15} strokeWidth={1.75} aria-hidden
+        className={on ? 'text-[var(--color-accent)]' : 'text-[var(--color-text-muted)]'} />
+      <span className="flex-1 min-w-0 truncate">Зимняя тема</span>
+      <span aria-hidden className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+        on ? 'bg-[var(--color-accent)]' : 'bg-[var(--color-bg-hover)] shadow-[inset_0_0_0_1px_var(--color-border)]'}`}>
+        <span className={`absolute h-4 w-4 rounded-full bg-[var(--color-bg-surface)] shadow-[0_1px_2px_rgba(0,0,0,0.25)] transition-transform ${
+          on ? 'translate-x-[18px]' : 'translate-x-0.5'}`} />
+      </span>
     </button>
   );
 }
