@@ -37,13 +37,13 @@ export async function logTaskerCreated(s: S, created: TaskLike[], via: 'metric' 
 
 /** PATCH /api/tasker/tasks/:id — статус / слот / срок. */
 export async function logTaskerPatched(s: S, task: TaskLike, body: unknown): Promise<void> {
-  const b = (body ?? {}) as { status?: string; slot?: unknown; deadline?: unknown };
-  const action: MonoAction = b.status === 'done' ? 'task_close'
+  const b = (body ?? {}) as { status?: string; slot?: unknown; deadline?: unknown; review?: { action?: string } };
+  const action: MonoAction = b.status === 'done' || b.review?.action === 'accept' ? 'task_close'
     : b.status ? 'task_update'
     : b.deadline !== undefined || b.slot !== undefined ? 'task_reschedule' : 'task_update';
   await logActivity(s, {
     kind: 'mono_action', section: 'tasker', action, entityType: 'tasker_task', entityId: task.id, dealId: task.dealId ?? null,
-    payload: { op: b.status ? `status:${b.status}` : b.deadline !== undefined ? 'deadline' : b.slot !== undefined ? 'slot' : 'patch', bitrix_task_id: task.bitrixTaskId ?? null },
+    payload: { op: b.review ? `review:${b.review.action ?? '?'}` : b.status ? `status:${b.status}` : b.deadline !== undefined ? 'deadline' : b.slot !== undefined ? 'slot' : 'patch', bitrix_task_id: task.bitrixTaskId ?? null },
   });
 }
 

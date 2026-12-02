@@ -89,12 +89,15 @@ export interface Snapshot {
  * Статус для доски. Первые три — из Битрикса (живой tasks.task.list):
  * new (1/2), in_progress (3), done (5; 6/7 — тоже done). «Ждёт контроля» убран (правка 23.11, задачи —
  * TASK_CONTROL='N'); статус 4 у старых задач читается как завершённая.
+ * review — задача по сделке (kind=deal, с 02.12 TASK_CONTROL='Y'): менеджер завершил в Битриксе (4 «ждёт контроля»),
+ * постановщик/РОП принимает или возобновляет с комментарием (жалоба Осипова 02.12).
  * measuring — Битрикс-задача завершена, ждёт контрольной даты замера.
  * result — вердикт поставлен.
  */
 export type TaskerStatus =
   | 'new'
   | 'in_progress'
+  | 'review'
   | 'done'
   | 'measuring'
   | 'result';
@@ -102,6 +105,7 @@ export type TaskerStatus =
 export const TASKER_STATUS_LABELS: Record<TaskerStatus, string> = {
   new: 'Новая',
   in_progress: 'В работе',
+  review: 'На приёмке',
   done: 'Завершена',
   measuring: 'На замере',
   result: 'Итог',
@@ -253,6 +257,8 @@ export interface TaskerTask {
   current?: TaskerCurrent | null;
   /** Может ли текущий пользователь менять статус/завершать (исполнитель или постановщик с правом). Менеджер — только чтение. */
   canChangeStatus: boolean;
+  /** Задача по сделке: может принять / возобновить (постановщик, РОП, директор с правом ставить задачи; не сам менеджер). */
+  canReview?: boolean;
 
   verdict: TaskerVerdict | null;
   /** Значение на замере (тот же формат, что snapshot.value). */
@@ -437,6 +443,9 @@ export interface TaskerPatchRequest {
   doneNote?: string;
   slot?: { start: string } | null;
   deadline?: string;
+  /** Приёмка задачи по сделке (status='review' / закрытая): accept — закрыть (approve из «ждёт контроля»);
+   *  return — вернуть менеджеру в работу (comment обязателен, deadline — новый срок, необязателен). */
+  review?: { action: 'accept' | 'return'; comment?: string; deadline?: string };
 }
 
 export interface TaskerPatchResponse {

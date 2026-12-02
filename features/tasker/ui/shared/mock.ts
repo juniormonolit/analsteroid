@@ -92,6 +92,18 @@ export function mockTasks(): TaskerTasksResponse {
     task(13, 'result', { day: addDays(today, -21), control: addDays(today, -7), verdict: 'not_enough_data' }),
     task(11, 'new', { day: addDays(mon, 1), slot: true, hm: '10:00' }),
   ];
+  // Задача по сделке, которую менеджер завершил в Битриксе (контроль постановщика, 02.12) — «На приёмке».
+  const rv = task(16, 'review', { day: addDays(today, -1), verdict: 'deal_stuck' });
+  tasks.push({
+    ...rv, id: 7016, kind: 'deal', executorBitrixId: String(rv.manager.id), assignee: rv.manager, bitrixStatus: 4, canReview: true, canChangeStatus: false,
+    title: 'Сделка #990100', body: '1. Прозвонить заказчиков, которые находятся в статусе «Отправил КП».\n2. Предложить по скрипту и выставить счёт.',
+    dealId: 990100,
+    deal: {
+      dealId: 990100, title: 'Смета ЛСР 3/9 | Ленинский пр.', client: 'Ладушкина Ольга', amount: 46_200, funnel: 'Первичные', stageId: 'C1:KP',
+      stage: 'Отправил КП и позвонил (КП)', stageType: 'called', stageSince: null, stageSinceSource: null, daysInStage: 14, soldAt: null, lostAt: null,
+      managerId: rv.manager.id, managerName: rv.manager.name, url: 'https://example.bitrix24.ru/crm/deal/details/1/', at: rv.createdAt,
+    },
+  });
   // ?mock=1&dense=1 — как на проде 24.11: 17 задач в «Новая», длинные ФИО, исполнители с ролями, задачи по сделке.
   if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('dense')) {
     const keep = tasks.filter(t => t.status === 'new');

@@ -44,6 +44,17 @@ export interface TaskRow {
   deal_id?: string | null; deal_snapshot?: TaskerDealSnapshot | null; measured_snapshot?: unknown;
 }
 
+/** Принять / возобновить задачу по сделке: суперадмин, постановщик, РОП или директор с правом «ставить задачи».
+ *  Не сам менеджер (он же исполнитель задачи) — иначе контроль постановщика теряет смысл (жалоба 02.12). */
+export function canReviewOf(r: TaskRow, v: TaskViewer): boolean {
+  if (r.kind !== 'deal') return false;
+  if (v.bitrixId && v.bitrixId === r.manager_bitrix_id) return false;
+  if (v.isSuperadmin) return true;
+  if (!v.canManage) return false;
+  if (r.creator_user_id === v.userId) return true;
+  return !!v.bitrixId && (r.creator_bitrix_id === v.bitrixId || r.rop_bitrix_id === v.bitrixId || r.director_bitrix_id === v.bitrixId);
+}
+
 /** Кто смотрит (для canChangeStatus): Bitrix ID и право «ставить задачи». */
 export interface TaskViewer { bitrixId: string | null; userId: string; canManage: boolean; isSuperadmin?: boolean }
 
@@ -79,12 +90,16 @@ export function deriveStatus(
   bitrixStatus: number | null, verdict: TaskerVerdict | null, controlDate: string, today = mskToday(), kind: TaskerTaskKind | null = null,
 ): TaskerStatus {
   const s = bitrixStatus ?? 2;
+  // Задача по сделке с контролем постановщика (02.12, TASK_CONTROL='Y'): менеджер завершил → 4 «ждёт контроля» —
+  // это не закрытие, а «ждёт приёмки» постановщиком/РОПом (Принять / Возобновить в карточке). Вердикт автопроверки
+  // к сроку этого не меняет — задачу ещё не приняли.
+  if (kind === 'deal' && s === 4) return 'review';
   // Задача по сделке: вердикт ставит автопроверка К СРОКУ (checkDealsDue), даже если менеджер задачу не закрывал.
   // Раньше любой вердикт = «result» — незакрытые задачи по сделкам падали в «Выполнено» через час после постановки
   // (жалоба 01.12). Теперь «result» у сделки — только когда задача закрыта в Битриксе; открытая остаётся в работе
   // (просроченная — «На сегодня»), вердикт виден чипом.
-  if (verdict && (kind !== 'deal' || s === 5 || s === 7 || s === 4)) return 'result';
-  // 4 «ждёт контроля» — только у старых задач (до TASK_CONTROL='N'): исполнитель уже сдал — считаем завершённой.
+  if (verdict && (kind !== 'deal' || s === 5 || s === 7)) return 'result';
+  // 4 «ждёт контроля» у задач практики/теории — только старые (до TASK_CONTROL='N'): исполнитель уже сдал — считаем завершённой.
   if (s === 5 || s === 7 || s === 4) return controlDate > today ? 'measuring' : 'done';
   if (s === 3) return 'in_progress';
   return 'new';
@@ -146,7 +161,9 @@ export function mapTask(
     doneBy: r.done_by ?? null,
     noReport,
     canReport: noReport && !!viewer && canChangeStatusOf(r, viewer),
-    canChangeStatus: !r.verdict && !!viewer && canChangeStatusOf(r, viewer),
+    // Задача по сделке с вердиктом автопроверки, но не закрытая — её ещё можно завершить (баг 01.12).
+    canChangeStatus: (!r.verdict || (r.kind === 'deal' && status !== 'result')) && status !== 'review' && !!viewer && canChangeStatusOf(r, viewer),
+    canReview: !!viewer && status !== 'result' && canReviewOf(r, viewer),
     verdict: r.verdict,
     measuredValue: num(r.measured_value),
     measuredAt: r.verdict ? isoOf(r.measured_at) : null,

@@ -13,7 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TaskerTask } from '../../types';
 import { ChevronDown } from 'lucide-react';
 import {
-  BOARD_COLUMNS, BOARD_COLUMN_LABELS, DAY_COLOR, DAY_COLUMNS, DAY_COLUMN_LABELS, STATUS_COLOR, boardColumn, dayColumn, dayOrder,
+  BOARD_COLUMNS, BOARD_COLUMN_LABELS, DAY_COLOR, DAY_COLUMNS, DAY_COLUMN_LABELS, OPTIONAL_COLUMNS, STATUS_COLOR, boardColumn, dayColumn, dayOrder,
   executorOf, moveTargets, shortName, type BoardColumn, type DayColumn, type MoveTarget,
 } from '../shared/format';
 
@@ -24,6 +24,7 @@ const DAY_HINT: Record<DayColumn, string> = {
   d_new: 'Поставлено, работа не на сегодня и не на завтра',
   d_today: 'Работа сегодня; наверху — просроченные',
   d_tomorrow: 'Работа завтра',
+  d_review: 'Менеджер завершил задачу по сделке — принять или возобновить',
   d_done: 'Закрыто с отчётом — дальше автозамер',
 };
 import { TaskCard } from '../shared/TaskCard';
@@ -31,6 +32,7 @@ import { TaskCard } from '../shared/TaskCard';
 const HINT: Record<BoardColumn, string> = {
   new: 'Поставлена, ещё не начата',
   in_progress: 'РОП или тренер работает с менеджером',
+  review: 'Менеджер завершил задачу по сделке — принять или возобновить',
   done: 'Закрыта с результатом «Что сделано»',
   measuring: 'Ждёт контрольной даты — потом автозамер',
   grown: 'Автозамер: показатель вырос',
@@ -60,7 +62,10 @@ export function TaskerBoard({ tasks, dragEnabled, onOpen, onMove, layout = 'stat
   layout?: BoardLayout;
 }) {
   const days = layout === 'days';
-  const COLS: Col[] = days ? DAY_COLUMNS : BOARD_COLUMNS;
+  const ALL_COLS: Col[] = days ? DAY_COLUMNS : BOARD_COLUMNS;
+  const colOfT = (t: TaskerTask): Col => (days ? dayColumn(t) : boardColumn(t));
+  // «На приёмке» — только когда в ней есть задачи (у большинства задач Задачника её нет).
+  const COLS = ALL_COLS.filter(c => !OPTIONAL_COLUMNS.has(c) || tasks.some(t => colOfT(t) === c));
   const LABEL = (c: Col) => (days ? DAY_COLUMN_LABELS[c as DayColumn] : BOARD_COLUMN_LABELS[c as BoardColumn]);
   const COLOR = (c: Col) => (days ? DAY_COLOR[c as DayColumn] : STATUS_COLOR[c as BoardColumn]);
   const HINT_OF = (c: Col) => (days ? DAY_HINT[c as DayColumn] : HINT[c as BoardColumn]);

@@ -6,6 +6,8 @@
 //   в карточке сделки Битрикса. Снимок сделки — в задаче (deal_snapshot).
 // Лимит «≤ 3 открытых» не действует; дубль — вторая открытая задача по той же сделке.
 // К сроку — автопроверка (checkDealsDue, фоновая задача tasker): продана / проиграна / сдвинулась / без движения.
+// С 02.12 — с контролем постановщика (TASK_CONTROL='Y'): завершённую менеджером задачу принимают или возобновляют
+// с комментарием (patch.ts, review) — карточка задачи по сделке в Задачнике (ui/deal/DealTaskCard).
 import { randomUUID } from 'node:crypto';
 import { analyticsDb, systemDb } from '@/lib/db/clients';
 import type { SessionUser } from '@/lib/auth/session';
@@ -167,7 +169,7 @@ function describe(s: TaskerDealSnapshot, input: { body: string; managerName: str
     '[B]Что сделать:[/B]',
     input.body.trim(),
     '',
-    `[COLOR=#999999]К сроку (${dmy(input.deadlineIso)}) Задачник сам проверит сделку: сменила стадию, продана, проиграна или без движения — итог придёт комментарием.[/COLOR]`,
+    `[COLOR=#999999]К сроку (${dmy(input.deadlineIso)}) Задачник сам проверит сделку: сменила стадию, продана, проиграна или без движения — итог придёт комментарием. Завершённую задачу принимает постановщик.[/COLOR]`,
     `[url=${appBaseUrl()}/tasker?task=${input.taskId}]Открыть в Монолитике[/url]`,
     `[COLOR=#999999]Задачник Монолитики · ${input.marker}[/COLOR]`,
   ].join('\n');
@@ -255,7 +257,9 @@ export async function createDealTasks(session: SessionUser, scope: SessionScope,
       ...(auditors.length ? { AUDITORS: auditors.map(Number) } : {}),
       TAGS: [topic.tag],
       DEADLINE: bxDate(deadlineIso),
-      TASK_CONTROL: 'N',
+      // Контроль постановщика (Осипов 02.12: «надо чтоб только с подтверждением»): менеджер завершает → «ждёт контроля»,
+      // закрывает постановщик/РОП кнопкой «Принять» в Задачнике (или в Битриксе). Статус 4 = 'review' (repo.deriveStatus).
+      TASK_CONTROL: 'Y',
       UF_CRM_TASK: [`D_${s.dealId}`],
     };
     const ops: BxOp[] = [{ op: 'create_task', fields, marker, creatorBitrixId: creatorBx }];
