@@ -45,7 +45,7 @@ async function fetchDeals(ids: number[]): Promise<{ deals: Deal[]; total_count: 
  *  экран, карточка сделки по клику), по явным id ячейки. Колонки сделки — как по умолчанию в отчётах. */
 export function DealsPanel({ name, metricName, ids, onClose }: { name: string; metricName?: string; ids: number[]; onClose: () => void }) {
   return (
-    <ExplicitDealsDrawer name={name} metricName={metricName} subtitle="«Висяки по РОПам» · все сделки ячейки"
+    <ExplicitDealsDrawer name={name} metricName={metricName} subtitle="«Висяк монитор» · все сделки ячейки"
       fetchKey={['rop-control-deals', ids.join(',')]} fetchDeals={() => fetchDeals(ids)} onClose={onClose} emptyLabel="Сделок нет" />
   );
 }

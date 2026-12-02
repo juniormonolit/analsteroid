@@ -97,7 +97,7 @@ export function buildCycleText(
   const stuck = r.priced.filter(d => d.days > PRICED_STUCK_DAYS).length;
 
   const head = [
-    `[B]Висяки · ${check.title} · ${ddmm(day)}[/B] · звонки учтены по ${hhmm(r.evalAt)}`,
+    `[B]Висяк монитор · ${check.title} · ${ddmm(day)}[/B] · звонки учтены по ${hhmm(r.evalAt)}`,
     `[B]Необработанных > 1 ч: ${un.over1h}[/B] из ${un.total} — ${unLine(r.unprocessed.filter(d => d.bucket !== 'fresh'))}`,
   ];
   if (b.reserve) head.push(`Прозвон броней за ${ddmm(r.reserveDay)}: ${pct(r.reserveShare)}`);

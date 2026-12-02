@@ -522,7 +522,7 @@ function SidebarBody({
     // «Канбан РОПа» (пилот, задача #9625) — скрытый раздел только на чтение; пункт виден
     // ТОЛЬКО при личном ключе (hasRopKanbanPilot), админ/супер-админ без него — не видят.
     // С 01.12 пункт открывает и ключ «Висяков» (hasRopStale: section.rop_stale или супер-админ) — директорам/владельцу.
-    { href: '/rop-kanban', label: hasRopKanbanPilot(user) ? 'Канбан РОПа (пилот)' : 'Висяки по РОПам', icon: <LayoutGrid size={18} />, ok: hasRopKanbanPilot(user) || hasRopStale(user) },
+    { href: '/rop-kanban', label: hasRopKanbanPilot(user) ? 'Канбан РОПа (пилот)' : 'Висяк монитор', icon: <LayoutGrid size={18} />, ok: hasRopKanbanPilot(user) || hasRopStale(user) },
     { href: '/summary', label: 'Сводная', icon: <Gauge size={18} />, ok: canMore('section.summary') },
     { href: '/plans', label: 'Планы', icon: <ClipboardList size={18} />, ok: canMore('section.plans') },
     { href: '/decomposition', label: 'Декомпозиция', icon: <Network size={18} />, ok: canMore('section.decomposition') },

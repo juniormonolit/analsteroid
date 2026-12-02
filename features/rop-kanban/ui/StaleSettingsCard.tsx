@@ -39,7 +39,7 @@ export function SettingsCard() {
         {data.mode === 'preview'
           ? `Предпросмотр: отчёт уходит только одному получателю — ${nm(data.previewTo)}.`
           : `Боевой: отчёт уходит ${data.recipients.map(nm).join(', ') || 'никому (получатели не заданы)'}.`}
-        {' '}Получатели — «Настройки → Боты → Аналитик», функция «Висяки по РОПам». Сейчас: {data.recipients.map(nm).join(', ') || '—'}.
+        {' '}Получатели — «Настройки → Боты → Аналитик», функция «Висяк монитор». Сейчас: {data.recipients.map(nm).join(', ') || '—'}.
       </p>
       {save.error && <p className="mt-1 text-xs text-[var(--color-negative)]">{(save.error as Error).message}</p>}
       <ConfirmDialog open={confirmLive} title="Включить боевую рассылку?"

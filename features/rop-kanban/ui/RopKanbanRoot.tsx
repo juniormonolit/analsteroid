@@ -15,7 +15,7 @@ export function RopKanbanRoot({ canBoard, canStale, canSettings }: { canBoard: b
 
   const switcher = canBoard && canStale ? (
     <div className="mt-2 max-w-xs" role="tablist" aria-label="Раздел">
-      <Seg tall options={['board', 'stale'] as View[]} labels={{ board: 'Доска', stale: 'Висяки' }} value={view} onChange={setView} />
+      <Seg tall options={['board', 'stale'] as View[]} labels={{ board: 'Доска', stale: 'Висяк монитор' }} value={view} onChange={setView} />
     </div>
   ) : null;
 

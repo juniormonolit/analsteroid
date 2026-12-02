@@ -115,7 +115,7 @@ export function ControlView({ headerExtra, canSettings }: { headerExtra?: React.
     return { all: { ids: ids(l) }, d1: f(d => d <= 1), d7: f(d => d >= 2 && d <= 7), d30: f(d => d >= 8 && d <= 30), dx: f(d => d > 30), noCall: { ids: ids(l.filter(d => !d.calledToday)) } };
   }, [m]);
 
-  if (error?.status === 403) return <AccessDenied reason="«Висяки по РОПам» — доступ выдаётся лично (директорам по продажам)." />;
+  if (error?.status === 403) return <AccessDenied reason="«Висяк монитор» — доступ открыт админам, директорам и РОПам; остальным — в «Настройки → Матрица прав»." />;
 
   const tiles: CTiles | null = data ? tilesFor(data, keep) : null;
   const f = (l: CDeal[] | undefined) => (l ?? []).filter(d => keep(d.managerId));
@@ -129,7 +129,7 @@ export function ControlView({ headerExtra, canSettings }: { headerExtra?: React.
       <div className="mx-auto flex max-w-[1400px] min-w-0 flex-col gap-4 px-4 py-4 sm:px-6 sm:py-6">
         <header className="flex min-w-0 flex-wrap items-end justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="text-xl font-semibold text-[var(--color-text)]">Висяки по РОПам</h1>
+            <h1 className="text-xl font-semibold text-[var(--color-text)]">Висяк монитор</h1>
             <p className="mt-1 text-sm text-[var(--color-text-muted)]">
               Менеджеры отдела продаж.{data ? ` Звонки учтены по ${fmtT(data.evalAt)} МСК.` : ''} Нажмите на цифру — список сделок.
             </p>
