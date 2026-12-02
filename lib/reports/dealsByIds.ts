@@ -1,5 +1,6 @@
 import { dealClientNames } from '@/lib/reports/dealClientNames';
 import { analyticsDb } from '@/lib/db/clients';
+import { nextActivityAtSql } from '@/lib/reports/nextActivity';
 import { loadManagerInfoMap, loadSourceMap, sourceLabel } from '@/lib/marketing/sources';
 
 // Гидрация плоского списка сделок по явному набору deal_id (задача 2546, дрилл-
@@ -24,6 +25,8 @@ export interface HydratedDeal {
   logist_request_at: string | null;
   cheaper_price_at: string | null;
   expected_close_date: string | null;
+  /** «Дело на» — срок ближайшего открытого дела (lib/reports/nextActivity.ts). */
+  next_activity_at: string | null;
   source_id: string | null;
   source_name: string | null;
   manager_id: string;
@@ -68,6 +71,7 @@ export async function fetchDealsByIds(dealIds: number[], pgMode: 'kc' | 'by_max'
           AND de.stage_id IN (SELECT id FROM stages WHERE name ILIKE 'Есть цена дешевле%' OR name ILIKE 'Есть ниже цена%')
       ) AS cheaper_price_at,
       NULL::timestamptz AS expected_close_date,
+      ${nextActivityAtSql('d', 's')} AS next_activity_at,
       d.source_id,
       d.contact_id::text AS contact_id,
       d.company_id::text AS company_id,

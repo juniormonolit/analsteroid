@@ -15,6 +15,7 @@ import { addDays, startOfDay } from 'date-fns';
 import { selectBatchDeals } from '@/features/reports/engine/dealBatches';
 import { getSessionScope, scopeDeptIdsBitrix, canSeeManager } from '@/lib/org/sessionScope';
 import { SERVICE_HEAD_GROUP_IDS } from '@/lib/metrics/serviceGroups';
+import { nextActivityAtSql } from '@/lib/reports/nextActivity';
 import {
   PRODUCT_STATUSES, DEAL_PRODUCTS_ARR, productKeySql, productStatusStageWhere,
   type ProductStatus, type ProductDetailResponse,
@@ -596,6 +597,8 @@ export async function GET(req: NextRequest) {
           AND de.stage_id IN (SELECT id FROM stages WHERE name ILIKE 'Есть цена дешевле%' OR name ILIKE 'Есть ниже цена%')
       ) AS cheaper_price_at,
       NULL::timestamptz AS expected_close_date,  -- нет в sa.deals; форму ответа сохраняем
+      -- «Дело на»: срок ближайшего открытого дела (lib/reports/nextActivity.ts, 02.12)
+      ${nextActivityAtSql('d', 's')} AS next_activity_at,
       d.source_id,
       d.contact_id::text AS contact_id,
       d.company_id::text AS company_id,

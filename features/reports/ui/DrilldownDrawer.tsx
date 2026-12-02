@@ -51,6 +51,8 @@ export interface Deal {
   delivered_at: string | null;
   lost_at: string | null;
   expected_close_date: string | null;
+  /** «Дело на» — срок ближайшего открытого дела; undefined — источник списка поле не отдаёт. */
+  next_activity_at?: string | null;
   source_id: string | null;
   source_name: string | null;
   /** Заказчик сделки — компания, иначе контакт (кэш client_names; промах — null). */
@@ -335,6 +337,31 @@ function DealNameCell({ deal, chat, onTask }: {
   );
 }
 
+// «Дело на» (просьба РОПа 02.12): срок ближайшего открытого дела по сделке.
+// Просрочено (срок уже прошёл) — красным, нет дела — «—». Год пишем, только если
+// он не текущий (дела ставят и на следующий год). Источник списка, который поле
+// не отдаёт (клиентский дрилл), — пусто с подсказкой, а не «—»: «—» тут значит
+// «дела нет», а это было бы враньём.
+function NextActivityCell({ deal }: { deal: Deal }) {
+  if (deal.next_activity_at === undefined) {
+    return <span title="В этом списке дата дела не загружается">·</span>;
+  }
+  if (!deal.next_activity_at) {
+    return <span title="Открытых дел со сроком нет (или сделка закрыта)">—</span>;
+  }
+  const d = new Date(deal.next_activity_at);
+  const overdue = d.getTime() < Date.now();
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  return (
+    <span
+      className={overdue ? 'font-medium text-[var(--color-negative,#e03131)]' : undefined}
+      title={`${overdue ? 'Просрочено: ' : 'Ближайшее дело: '}${format(d, 'd MMMM yyyy, HH:mm', { locale: ru })}`}
+    >
+      {format(d, sameYear ? 'd MMM' : 'd MMM yy', { locale: ru })}
+    </span>
+  );
+}
+
 // ── Deal sub-table (row expansion in the mini-report / flat list) ───────────
 function dealCell(deal: Deal, key: string) {
   const def = DEAL_FIELDS.find(f => f.key === key);
@@ -369,6 +396,7 @@ function dealCell(deal: Deal, key: string) {
       </span>
     );
   }
+  if (key === 'next_activity_at') return <NextActivityCell deal={deal} />;
   if (def?.kind === 'money') return fmtMoney(v);
   if (def?.kind === 'date') return fmt(v);
   if (key === 'client_name' && v) return <span className="block max-w-[260px] truncate" title={v}>{v}</span>;
