@@ -6,6 +6,7 @@ import type { TaskerMetric } from '../../types';
 import type { TrainingEvent, TrainingEventInput } from '../types';
 import { addDaysKey, mskDateKey, mskTime, mskToIso } from './format';
 import { AvailabilityWarning } from '../../ui/shared/AvailabilityWarning';
+import { SlotTimePicker, useTrainerSlots } from './SlotTimePicker';
 import type { TaskerAvailabilityRequest } from '../../types';
 
 const INPUT = 'min-h-11 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 text-base sm:text-sm outline-none focus:border-[var(--color-accent)]';
@@ -42,7 +43,10 @@ export function TrainingForm({
   const [description, setDescription] = useState(initial?.description ?? '');
   const start = initial?.startsAt ?? preset?.startsAt ?? null;
   const [date, setDate] = useState(start ? mskDateKey(start) : addDaysKey(mskDateKey(new Date()), 1));
-  const [time, setTime] = useState(start ? mskTime(start) : '11:00');
+  const [time, setTime] = useState(start ? mskTime(start) : '');
+  // Время — только слот сетки тренера, длительность — по слоту (Будковский 02.12). Сетки нет — как раньше.
+  const { slots: gridSlots } = useTrainerSlots();
+  const hasGrid = gridSlots.length > 0;
   const [duration, setDuration] = useState(String(initial?.durationMin ?? preset?.durationMin ?? 60));
   const [place, setPlace] = useState(initial?.place ?? preset?.place ?? '');
   const [deptLabel, setDeptLabel] = useState(initial?.departmentLabel ?? preset?.departmentLabel ?? '');
@@ -106,7 +110,7 @@ export function TrainingForm({
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return setLocalErr('Укажите тему');
-    if (!date || !time) return setLocalErr('Укажите дату и время');
+    if (!date || !time) return setLocalErr(hasGrid ? 'Укажите дату и слот' : 'Укажите дату и время');
     const d = Number(duration);
     if (!Number.isInteger(d) || d < 5 || d > 600) return setLocalErr('Длительность — от 5 до 600 минут');
     const cap = capacity.trim() ? Number(capacity) : null;
@@ -139,24 +143,19 @@ export function TrainingForm({
         Описание / программа
         <textarea className={`${INPUT} min-h-28 py-2`} value={description} onChange={e => setDescription(e.target.value)} rows={5} placeholder="Что разбираем, что подготовить" />
       </label>
-      {!initial && new Date(mskToIso(date, time)).getTime() < Date.now() && (
+      {!initial && time && new Date(mskToIso(date, time)).getTime() < Date.now() && (
         <p className="rounded-lg border border-[var(--color-warning)]/50 bg-[var(--color-warning)]/10 px-3 py-2 text-[13px]">
           Время уже прошло — занятие оформится задним числом: в календарь Битрикса не ставится, сообщений не уходит.
           После сохранения добавьте участников в карточке — отметка «был» встанет сразу.
         </p>
       )}
+      <SlotTimePicker date={date} time={time} onDate={setDate} keepTime={initial ? mskTime(initial.startsAt) : null}
+        onTime={(t, slot) => { setTime(t); if (slot) setDuration(String(slot.durationMin)); }} />
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className={LABEL}>
-          Дата
-          <input type="date" className={INPUT} value={date} onChange={e => setDate(e.target.value)} />
-        </label>
-        <label className={LABEL}>
-          Начало (МСК)
-          <input type="time" className={INPUT} value={time} onChange={e => setTime(e.target.value)} step={300} />
-        </label>
-        <label className={LABEL}>
-          Длительность, мин
-          <input type="number" inputMode="numeric" min={5} max={600} step={5} className={INPUT} value={duration} onChange={e => setDuration(e.target.value)} />
+          Длительность, мин{hasGrid ? ' — по слоту' : ''}
+          <input type="number" inputMode="numeric" min={5} max={600} step={5} className={`${INPUT} read-only:opacity-70`} value={duration}
+            readOnly={hasGrid} onChange={e => setDuration(e.target.value)} />
         </label>
         <label className={LABEL}>
           Лимит мест

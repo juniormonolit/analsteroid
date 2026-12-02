@@ -10,6 +10,7 @@ import type {
 } from '../types';
 import { QUEUE_KEY, SLOTS_KEY, TRAININGS_KEY, assembleTraining, getJson, removeFromQueue, suggestSlots } from './api';
 import { ddmm, fmtMetric, isoWeekday, mskDateKey, mskTime, mskToIso, WEEKDAYS_SHORT } from './format';
+import { SlotTimePicker, useTrainerSlots } from './SlotTimePicker';
 
 const INPUT = 'min-h-11 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 text-base sm:text-sm outline-none focus:border-[var(--color-accent)]';
 const LABEL = 'flex min-w-0 flex-col gap-1 text-[13px] text-[var(--color-text-secondary)]';
@@ -310,14 +311,19 @@ function RetroForm({ group, item, onDone, onCancel }: {
   const qc = useQueryClient();
   const [title, setTitle] = useState(group.label);
   const [date, setDate] = useState(mskDateKey(item.ownSlot ?? new Date()));
+  // Время РОПа могло быть вне сетки — тогда слот выбирается заново (Будковский 02.12: слоты жёстко по времени).
   const [time, setTime] = useState(mskTime(item.ownSlot ?? new Date()));
   const [duration, setDuration] = useState('45');
   const [err, setErr] = useState<string | null>(null);
+  const { slots } = useTrainerSlots();
   const mut = useMutation({
     mutationFn: () => {
+      if (!date || !time) throw new Error('Укажите дату и слот');
+      const sl = slots.find(x => x.weekday === isoWeekday(date) && x.startTime === time);
+      if (slots.length && !sl) throw new Error(`${time} не входит в сетку слотов тренера — выберите слот`);
       const startsAt = mskToIso(date, time);
       if (new Date(startsAt).getTime() > Date.now()) throw new Error('Время ещё не наступило — задним числом отмечаются только прошедшие занятия');
-      return assembleTraining({ taskIds: [item.taskId], title: title.trim(), description: '', startsAt, durationMin: Number(duration), place: null, slotId: null, departmentLabel: null });
+      return assembleTraining({ taskIds: [item.taskId], title: title.trim(), description: '', startsAt, durationMin: sl?.durationMin ?? Number(duration), place: null, slotId: sl?.id ?? null, departmentLabel: null });
     },
     onMutate: () => setErr(null),
     onSuccess: r => {
@@ -334,11 +340,8 @@ function RetroForm({ group, item, onDone, onCancel }: {
         не ставится, сообщений не уходит. Задача уйдёт из очереди; комментарий, тест и замер — в карточке занятия.
       </p>
       <label className={LABEL}>Тема<input className={INPUT} value={title} onChange={e => setTitle(e.target.value)} maxLength={200} /></label>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <label className={LABEL}>Дата<input type="date" className={INPUT} value={date} max={mskDateKey(new Date())} onChange={e => setDate(e.target.value)} /></label>
-        <label className={LABEL}>Начало (МСК)<input type="time" className={INPUT} value={time} onChange={e => setTime(e.target.value)} step={300} /></label>
-        <label className={LABEL}>Минут<input type="number" inputMode="numeric" min={5} max={600} className={INPUT} value={duration} onChange={e => setDuration(e.target.value)} /></label>
-      </div>
+      <SlotTimePicker date={date} time={time} onDate={setDate} maxDate={mskDateKey(new Date())}
+        onTime={(t, slot) => { setTime(t); if (slot) setDuration(String(slot.durationMin)); }} />
       {err && <p className="text-[13px] text-[var(--color-negative)]">{err}</p>}
       <div className="flex flex-wrap justify-end gap-2">
         <button type="button" onClick={onCancel} disabled={mut.isPending} className="min-h-11 rounded-lg border border-[var(--color-border)] px-4 hover:bg-[var(--color-bg-hover)]">Отмена</button>
@@ -366,7 +369,7 @@ function AssembleForm({ group, items, suggestion, settings, onDone, onCancel }: 
   useEffect(() => { if (!choice && options[0]) setChoice(options[0]); }, [options, choice]);
   const [manual, setManual] = useState(false);
   const [date, setDate] = useState('');
-  const [time, setTime] = useState('10:15');
+  const [time, setTime] = useState('');
   const [duration, setDuration] = useState('45');
   const [title, setTitle] = useState(group.label);
   const [description, setDescription] = useState('');
@@ -377,7 +380,7 @@ function AssembleForm({ group, items, suggestion, settings, onDone, onCancel }: 
   const mut = useMutation({
     mutationFn: () => {
       const useManual = manual || !choice;
-      if (useManual && !date) throw new Error('Укажите дату');
+      if (useManual && (!date || !time)) throw new Error('Укажите дату и слот');
       return assembleTraining({
         taskIds, title: title.trim(), description,
         startsAt: useManual ? mskToIso(date, time) : choice!.startsAt,
@@ -443,11 +446,8 @@ function AssembleForm({ group, items, suggestion, settings, onDone, onCancel }: 
           Другое время
         </button>
         {(manual || !options.length) && (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <label className={LABEL}>Дата<input type="date" className={INPUT} value={date} onChange={e => setDate(e.target.value)} /></label>
-            <label className={LABEL}>Начало (МСК)<input type="time" className={INPUT} value={time} onChange={e => setTime(e.target.value)} step={300} /></label>
-            <label className={LABEL}>Минут<input type="number" inputMode="numeric" min={10} max={600} className={INPUT} value={duration} onChange={e => setDuration(e.target.value)} /></label>
-          </div>
+          <SlotTimePicker date={date} time={time} onDate={setDate} minDate={mskDateKey(new Date())}
+            onTime={(t, slot) => { setTime(t); if (slot) setDuration(String(slot.durationMin)); }} />
         )}
       </fieldset>
 

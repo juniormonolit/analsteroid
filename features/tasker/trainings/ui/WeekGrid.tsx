@@ -334,7 +334,8 @@ export function WeekGrid({ canManage, canEnroll, onOpen, onCreate, onOpenQueue, 
                     <tr key={t} className="align-top">
                       <th scope="row" className="border-b border-[var(--color-border)] px-3 py-2 text-left font-normal">
                         <span className="block text-[13px] font-semibold tabular-nums">{t}{info.duration ? `–${mskTime(endOf(`${today}T${t}:00+03:00`, info.duration))}` : ''}</span>
-                        {info.meta && <span className="mt-0.5 block break-words text-[11.5px] leading-snug text-[var(--color-text-muted)]">{info.meta}</span>}
+                        {/* Подпись слота видна всем, кто видит сетку (Будковский 02.12: РОП не замечал серую мелочь). */}
+                        {info.meta && <span className="mt-1 inline-flex max-w-full items-start gap-1 rounded bg-[var(--color-bg-hover)] px-1.5 py-0.5 text-[12px] font-medium leading-snug text-[var(--color-text-secondary)]"><Lock size={11} className="mt-0.5 shrink-0" /><span className="min-w-0 break-words">{info.meta}</span></span>}
                       </th>
                       {grid.cols.map(d => (
                         <td key={d} className={`border-b border-l border-[var(--color-border)] p-1.5 ${d === today ? 'bg-[var(--color-accent-soft)]' : ''}`}>
@@ -384,7 +385,13 @@ export function WeekGrid({ canManage, canEnroll, onOpen, onCreate, onOpenQueue, 
                   {shown.map(t => (
                     <div key={t} className="flex min-w-0 items-start gap-2 border-t border-[var(--color-border)] pt-1.5">
                       <span className="w-12 shrink-0 pt-1 text-[12.5px] font-semibold tabular-nums">{t}</span>
-                      <div className="flex min-w-0 flex-1 flex-col gap-1">{cell(d, t, true)}</div>
+                      <div className="flex min-w-0 flex-1 flex-col gap-1">
+                        {/* Подпись слота — и когда в нём уже стоит занятие (чип в пустой ячейке её не покажет). */}
+                        {(() => { const sl = grid.slotAt.get(`${isoWeekday(d)}|${t}`); const m = sl ? slotMeta(sl) : ''; return m && (grid.evAt.get(`${d}|${t}`)?.length ?? 0) > 0
+                          ? <span className="inline-flex min-w-0 max-w-full items-center gap-1 self-start rounded bg-[var(--color-bg-hover)] px-1.5 py-0.5 text-[11.5px] font-medium text-[var(--color-text-secondary)]"><Lock size={10} className="shrink-0" /><span className="truncate">{m}</span></span>
+                          : null; })()}
+                        {cell(d, t, true)}
+                      </div>
                     </div>
                   ))}
                   {hiddenPast > 0 && shown.length > 0 && (

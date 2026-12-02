@@ -365,10 +365,21 @@ function requireManage(actor: TrainingActor) {
   if (!actor.canManage) throw new TrainingError('Вести расписание обучений может только тренер', 403);
 }
 
+/** Начало — слот сетки тренера, длительность — длительность слота (Будковский 02.12). Без сетки — не проверяем. */
+async function assertOnGrid(trainer: string | number | null | undefined, startAt: Date, durationMin: number): Promise<void> {
+  const { gridSlotFor } = await import('./slots');
+  const g = await gridSlotFor(trainer == null ? null : String(trainer), startAt.getTime());
+  if (g.error) throw new TrainingError(g.error, 409);
+  if (g.slot && durationMin !== g.slot.durationMin) {
+    throw new TrainingError(`Слот ${g.slot.startTime} длится ${g.slot.durationMin} мин — длительность занятия должна совпадать со слотом`, 409);
+  }
+}
+
 export async function createEvent(actor: TrainingActor, raw: unknown): Promise<TrainingEvent> {
   requireManage(actor);
   const v = await cleanInput(raw, false, actor.session.login);
   const trainer = v.trainerId !== undefined ? v.trainerId : actor.session.bitrixUserId;
+  if (v.startAt) await assertOnGrid(trainer, v.startAt as Date, Number(v.durationMin));
   const r = await systemDb().query<{ id: string }>(
     `INSERT INTO tasker_training_events (title, description, start_at, duration_min, place, capacity, trainer_bitrix_user_id, created_by,
                                          metric_ids, measure_before_days, measure_after_days)
@@ -405,11 +416,23 @@ export async function updateEvent(actor: TrainingActor, id: number, raw: unknown
     sets.push(`${k} = $${args.length}`);
   }
   const db = systemDb();
-  const cur = await db.query<{ cancelled_at: Date | null; enrolled: string }>(
-    `SELECT cancelled_at, (SELECT count(*) FROM tasker_training_enrollments WHERE event_id = $1) AS enrolled
+  const cur = await db.query<{ cancelled_at: Date | null; enrolled: string; start_at: Date; duration_min: number; trainer_bitrix_user_id: string | null }>(
+    `SELECT cancelled_at, start_at, duration_min, trainer_bitrix_user_id,
+            (SELECT count(*) FROM tasker_training_enrollments WHERE event_id = $1) AS enrolled
        FROM tasker_training_events WHERE id = $1`, [id],
   );
   if (!cur.rows[0]) throw new TrainingError('Обучение не найдено', 404);
+  {
+    // Сетку проверяем, только если время/длительность/тренер правда меняются: старое занятие вне сетки можно
+    // переименовать, не двигая (а двигать — только в слот).
+    const c = cur.rows[0];
+    const start = v.startAt !== undefined ? (v.startAt as Date) : c.start_at;
+    const dur = v.durationMin !== undefined ? Number(v.durationMin) : c.duration_min;
+    const tr = v.trainerId !== undefined ? v.trainerId : c.trainer_bitrix_user_id;
+    if (start.getTime() !== c.start_at.getTime() || dur !== c.duration_min || String(tr ?? '') !== String(c.trainer_bitrix_user_id ?? '')) {
+      await assertOnGrid(tr, start, dur);
+    }
+  }
   if (cur.rows[0].cancelled_at) throw new TrainingError('Обучение отменено — правка недоступна', 409);
   if (v.capacity != null && v.capacity < Number(cur.rows[0].enrolled)) {
     throw new TrainingError(`Уже записано ${cur.rows[0].enrolled} — лимит не может быть меньше`, 409);
@@ -424,8 +447,45 @@ export async function updateEvent(actor: TrainingActor, id: number, raw: unknown
       await db.query('DELETE FROM tasker_training_results WHERE event_id = $1', [id]);
     }
     if (calendarRelevant) await syncTrainingCalendar(id);
+    if (v.startAt !== undefined || v.durationMin !== undefined) await moveLinkedTasks(id, actor);
   }
   return getEvent(actor, id);
+}
+
+/**
+ * Перенос занятия → задачи «Теория», привязанные к нему (Будковский 02.12: «перенёс на четверг, а напоминалка пришла
+ * на среду 09:30»). У задачи со временем занятия свой slot_start/slot_end (из него утренний список исполнителю,
+ * проверка занятости, плановые даты в Битриксе) — переносим вслед за занятием; срок задачи — не раньше конца занятия.
+ * Задачи, собранные из очереди без времени (slot_start пуст), не трогаем — у них время только у занятия.
+ */
+async function moveLinkedTasks(eventId: number, actor: TrainingActor): Promise<void> {
+  try {
+    const moved = (await systemDb().query<{ id: string; slot_start: Date; slot_end: Date; deadline: Date; bitrix_task_id: string | null; sync_state: string }>(
+      `UPDATE tasker_tasks t
+          SET slot_start = e.start_at, slot_end = e.start_at + make_interval(mins => e.duration_min),
+              deadline = GREATEST(t.deadline, e.start_at + make_interval(mins => e.duration_min)), updated_at = now()
+         FROM tasker_training_events e
+        WHERE e.id = $1 AND t.training_event_id = e.id AND t.cancelled_at IS NULL AND t.slot_start IS NOT NULL
+          AND (t.slot_start IS DISTINCT FROM e.start_at OR t.slot_end IS DISTINCT FROM e.start_at + make_interval(mins => e.duration_min))
+        RETURNING t.id, t.slot_start, t.slot_end, t.deadline, t.bitrix_task_id, t.sync_state`, [eventId])).rows;
+    if (!moved.length) return;
+    const { enqueue, drainTask } = await import('../../engine/bitrix');
+    const { bxDate } = await import('../../engine/config');
+    const me = actor.session.bitrixUserId ? String(actor.session.bitrixUserId) : null;
+    for (const t of moved) {
+      if (!t.bitrix_task_id && t.sync_state !== 'pending') continue;
+      const when = t.slot_start.toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+      await enqueue(Number(t.id), [
+        { op: 'update', asBitrixId: me, fields: {
+          START_DATE_PLAN: bxDate(t.slot_start.toISOString()), END_DATE_PLAN: bxDate(t.slot_end.toISOString()), DEADLINE: bxDate(t.deadline.toISOString()),
+        } },
+        { op: 'comment', text: `[B]Занятие перенесено[/B] — теперь ${when} МСК. Время в описании задачи устарело.` },
+      ]);
+      await drainTask(Number(t.id), { force: true }).catch(e => console.warn('[tasker/trainings] перенос задачи в Битриксе:', e instanceof Error ? e.message : e));
+    }
+  } catch (e) {
+    console.warn('[tasker/trainings] перенос привязанных задач:', e instanceof Error ? e.message : e);
+  }
 }
 
 /** DELETE = отмена: событие остаётся в истории, записи не удаляются. */

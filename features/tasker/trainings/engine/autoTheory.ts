@@ -15,7 +15,7 @@ import { TaskerError } from '../../engine/config';
 import { resolveManagersForDepartments } from '@/lib/org/teamRoster';
 import { closureMessage, closuresBetween, findClosure } from './closures';
 import { DEFAULT_MEASURE_DAYS } from './effect';
-import { groupMaxFor, groupSettings, loadSlots } from './slots';
+import { gridSlotFor, groupMaxFor, groupSettings, loadSlots } from './slots';
 
 /** Начало описания автособытия — по нему (и создателю ≠ тренер) отмена задачи гасит опустевшее событие (taskLink.ts). */
 export const AUTO_EVENT_NOTE = 'Занятие поставлено автоматически по задаче «Теория»';
@@ -54,7 +54,12 @@ export async function placeTheoryEvent(p: {
   if (!Number.isFinite(start)) throw new TaskerError('Некорректное время занятия');
   if (start <= Date.now()) throw new TaskerError('Время занятия уже прошло — выберите будущее');
   const startIso = new Date(start).toISOString();
-  const end = start + p.durationMin * 60_000;
+  // Только по сетке слотов тренера (Будковский 02.12: 11:44–12:29 появилось отсюда — РОП ввёл своё время).
+  // Длительность — по слоту, а не из задачи.
+  const grid = await gridSlotFor(p.trainerId, start);
+  if (grid.error) throw new TaskerError(grid.error, 'bad_request', 409);
+  const durationMin = grid.slot?.durationMin ?? p.durationMin;
+  const end = start + durationMin * 60_000;
 
   const closed = await findClosure(p.trainerId, start, end);
   if (closed) throw new TaskerError(closureMessage(closed), 'bad_request', 409);
@@ -95,7 +100,7 @@ export async function placeTheoryEvent(p: {
         `INSERT INTO tasker_training_events (title, description, start_at, duration_min, place, capacity, trainer_bitrix_user_id, created_by,
                                              metric_ids, measure_before_days, measure_after_days)
          VALUES ($1, $2, $3, $4, NULL, $5, $6, $7, $8, $9, $9) RETURNING id`,
-        [p.metricLabel, `${AUTO_EVENT_NOTE} (${p.creatorName}).`, startIso, p.durationMin,
+        [p.metricLabel, `${AUTO_EVENT_NOTE} (${p.creatorName}).`, startIso, durationMin,
           capacity, p.trainerId, p.createdByUserId, [p.metricId], DEFAULT_MEASURE_DAYS]);
       out = { eventId: Number(r.rows[0].id), startIso, endIso: new Date(end).toISOString(), joined: false };
     }

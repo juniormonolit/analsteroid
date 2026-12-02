@@ -37,8 +37,14 @@ const OPEN = `t.cancelled_at IS NULL AND t.verdict IS NULL AND t.bitrix_task_id 
 
 async function rows(where: string, params: unknown[]): Promise<Row[]> {
   const r = await systemDb().query<Row>(
-    `SELECT t.id, t.executor_bitrix_id, t.manager_name, t.manager_bitrix_id, t.metric_id, t.kind, t.slot_start, t.deadline
-       FROM tasker_tasks t WHERE ${OPEN} AND ${where} ORDER BY t.executor_bitrix_id, COALESCE(t.slot_start, t.deadline), t.id`, params);
+    // Задача записана на занятие тренера — время берём у занятия (его переносят в расписании, а не в задаче;
+    // жалоба Будковского 02.12: перенёс на четверг, а утром в среду пришло «09:30 Махина»).
+    `SELECT t.id, t.executor_bitrix_id, t.manager_name, t.manager_bitrix_id, t.metric_id, t.kind,
+            CASE WHEN t.training_event_id IS NOT NULL THEN ev.start_at ELSE t.slot_start END AS slot_start, t.deadline
+       FROM tasker_tasks t
+       LEFT JOIN tasker_training_events ev ON ev.id = t.training_event_id AND ev.cancelled_at IS NULL
+      WHERE ${OPEN} AND ${where}
+      ORDER BY t.executor_bitrix_id, COALESCE(CASE WHEN t.training_event_id IS NOT NULL THEN ev.start_at ELSE t.slot_start END, t.deadline), t.id`, params);
   return r.rows;
 }
 
@@ -103,7 +109,7 @@ export async function remindExecutors(force = false): Promise<{ sent: number } |
   try {
     // 1) Утренний список «сегодня с кем работа».
     const todayRows = await rows(
-      `(t.slot_start AT TIME ZONE 'Europe/Moscow')::date = $1::date
+      `((CASE WHEN t.training_event_id IS NOT NULL THEN ev.start_at ELSE t.slot_start END) AT TIME ZONE 'Europe/Moscow')::date = $1::date
        AND NOT EXISTS (SELECT 1 FROM tasker_executor_notices n WHERE n.task_id = 0 AND n.kind = 'today_list' AND n.day = $1::date
                          AND n.executor_bitrix_id = t.executor_bitrix_id)`, [today]);
     for (const [ex, list] of byExecutor(todayRows)) await send('today_list', ex, list, true);

@@ -21,6 +21,7 @@ import { aboveDept, aboveDeptLabel, defaultGoal, goalWorseThanCurrent } from '@/
 import { CLOSURES_KEY, fetchClosures } from '@/features/tasker/trainings/ui/api';
 import { closuresAt, closureWhen } from '@/features/tasker/trainings/ui/Closures';
 import { mskDateKey } from '@/features/tasker/trainings/ui/format';
+import { SlotTimePicker } from '@/features/tasker/trainings/ui/SlotTimePicker';
 
 /**
  * Форма постановки задачи «подтянуть показатель» (Задачник, сессия C; ТЗ —
@@ -816,7 +817,7 @@ function TheoryTimeBlock({ slot, onSlot, sameEvent, sameEventFull, closed, avail
         hint={slot
           ? 'Монолитика сама поставит занятие у тренера в календарь и запишет менеджера — собирать вручную не нужно'
           : 'Не указываете — менеджер сам встанет в ближайший слот своего отдела у тренера (с завтрашнего дня, где есть место). Не нашлось — задача в очереди тренера'}>
-        <input type="datetime-local" value={slot} onChange={e => onSlot(e.target.value)} className={`${INPUT} sm:max-w-[260px]`} />
+        <TheorySlotPicker slot={slot} onSlot={onSlot} />
       </Field>
       {closed ? (
         <Banner tone="error">Тренер закрыл запись на {closureWhen(closed)}{closed.reason ? `: ${closed.reason}` : ''} — выберите другое время.</Banner>
@@ -832,6 +833,18 @@ function TheoryTimeBlock({ slot, onSlot, sameEvent, sameEventFull, closed, avail
         </>
       )}
     </div>
+  );
+}
+
+/** «Теория» со своим временем — только слот сетки тренера (Будковский 02.12: занятие 11:44–12:29 появилось из
+ *  произвольного времени РОПа). Значение — как у datetime-local: 'YYYY-MM-DDTHH:MM'. */
+function TheorySlotPicker({ slot, onSlot }: { slot: string; onSlot: (v: string) => void }) {
+  const [date, setDate] = useState(slot.slice(0, 10));
+  const time = slot.slice(11, 16);
+  return (
+    <SlotTimePicker date={date} time={time} minDate={mskDateKey(new Date())} timeLabel="Слот тренера (МСК)"
+      onDate={d => { setDate(d); if (!d) onSlot(''); }}
+      onTime={t => onSlot(date && t ? `${date}T${t}` : '')} />
   );
 }
 

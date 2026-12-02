@@ -9,7 +9,8 @@ import type { TrainingEvent, TrainingManagersResponse } from '../types';
 import { AttendanceBadge, EffectSummaryLine, MetricChips, OutcomeBadge, ResultLines } from './EffectBits';
 import { getJson } from './api';
 import { AvailabilityWarning } from '../../ui/shared/AvailabilityWarning';
-import { durationLabel, endOf, isUrl, mskDayLabel, mskTime, plural } from './format';
+import { durationLabel, endOf, isUrl, mskDateKey, mskDayLabel, mskTime, mskToIso, plural } from './format';
+import { SlotTimePicker } from './SlotTimePicker';
 import { TrainingTestBlock } from '../../tests/ui/TrainingTestBlock';
 
 /**
@@ -53,7 +54,10 @@ export function TrainingDetails({
   onRepeat?: (startsAt: string, managerIds: number[]) => void;
 }) {
   const [repeatOpen, setRepeatOpen] = useState(false);
-  const [repeatAt, setRepeatAt] = useState('');
+  const [repeatDate, setRepeatDate] = useState('');
+  const [repeatTime, setRepeatTime] = useState('');
+  // Повтор — только в слот сетки тренера (Будковский 02.12); длительность сервер берёт у слота.
+  const repeatAt = repeatDate && repeatTime ? mskToIso(repeatDate, repeatTime) : '';
   const [repeatWho, setRepeatWho] = useState<string[]>(() => event.attendees.map(a => String(a.manager.id)));
   const [pick, setPick] = useState('');
   const [goals, setGoals] = useState<string[]>(event.metricIds);
@@ -180,11 +184,7 @@ export function TrainingDetails({
       {canManage && repeatOpen && onRepeat && (
         <div className="flex min-w-0 flex-col gap-2 rounded-lg bg-[var(--color-bg-hover)] p-3">
           <span className="text-[13px] font-semibold">Повтор: та же тема «{event.title}», тот же состав</span>
-          <label className="flex min-w-0 flex-col gap-1 text-[12.5px] text-[var(--color-text-secondary)]">
-            Когда
-            <input type="datetime-local" value={repeatAt} onChange={e => setRepeatAt(e.target.value)}
-              className="min-h-11 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 text-base outline-none focus:border-[var(--color-accent)] sm:max-w-[260px] sm:text-sm" />
-          </label>
+          <SlotTimePicker date={repeatDate} time={repeatTime} onDate={setRepeatDate} onTime={t => setRepeatTime(t)} minDate={mskDateKey(new Date())} dateLabel="Когда" />
           <label className="flex min-w-0 flex-col gap-1 text-[12.5px] text-[var(--color-text-secondary)]">
             Кого позвать
             <SearchMultiSelect options={event.attendees.map(a => ({ value: String(a.manager.id), label: a.manager.name, hint: a.departmentName }))}
@@ -193,13 +193,13 @@ export function TrainingDetails({
           {repeatAt && repeatWho.length > 0 && (
             <AvailabilityWarning req={{
               bitrixIds: [...repeatWho.map(Number), ...(event.trainer ? [event.trainer.id] : [])],
-              slots: [{ start: new Date(repeatAt).toISOString(), end: endOf(new Date(repeatAt).toISOString(), event.durationMin).toISOString() }],
+              slots: [{ start: repeatAt, end: endOf(repeatAt, event.durationMin).toISOString() }],
             }} />
           )}
           <div className="flex flex-wrap justify-end gap-2">
             <button type="button" onClick={() => setRepeatOpen(false)} className="min-h-11 rounded-lg border border-[var(--color-border)] px-3 hover:bg-[var(--color-bg)]">Отмена</button>
             <button type="button" disabled={busy || !repeatAt || repeatWho.length === 0}
-              onClick={() => { onRepeat(new Date(repeatAt).toISOString(), repeatWho.map(Number)); setRepeatOpen(false); }}
+              onClick={() => { onRepeat(repeatAt, repeatWho.map(Number)); setRepeatOpen(false); }}
               className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 font-medium text-[var(--color-text-inverse)] disabled:opacity-50">Поставить повтор</button>
           </div>
         </div>
