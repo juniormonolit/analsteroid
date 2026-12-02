@@ -40,12 +40,16 @@ export async function repeatEvent(actor: TrainingActor, id: number, raw: unknown
   const want = Array.isArray(b.managerIds) && b.managerIds.length ? new Set(b.managerIds.map(Number)) : new Set(all);
   const people = src.attendees.filter(a => want.has(a.manager.id));
   if (!people.length) throw new TrainingError('Выберите, кого позвать на повтор');
+  // Длительность — по слоту сетки, в который ставим повтор (исходное занятие могло быть вне сетки).
+  const { gridSlotFor } = await import('./slots');
+  const grid = await gridSlotFor(src.trainer ? String(src.trainer.id) : null, start);
+  if (grid.error) throw new TrainingError(grid.error, 409);
   const event = await createEvent(actor, {
-    title: src.title, description: src.description, startsAt: new Date(start).toISOString(), durationMin: src.durationMin,
+    title: src.title, description: src.description, startsAt: new Date(start).toISOString(), durationMin: grid.slot?.durationMin ?? src.durationMin,
     place: src.place, capacity: src.capacity == null ? null : Math.max(src.capacity, people.length),
     trainerId: src.trainer?.id ?? null, metricIds: src.metricIds,
     measureBeforeDays: src.measureBeforeDays, measureAfterDays: src.measureAfterDays,
-    slotId: null, departmentLabel: src.departmentLabel,
+    slotId: grid.slot?.id ?? null, departmentLabel: src.departmentLabel,
   });
   const failed: { managerId: number; reason: string }[] = [];
   for (const a of people) {

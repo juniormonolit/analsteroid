@@ -176,3 +176,39 @@ export async function saveSlots(actor: TrainingActor, raw: unknown): Promise<Tra
   }
   return slotsResponse(actor);
 }
+
+// ── Время занятий — только по сетке слотов (Будковский 02.12: «у нас слоты жёстко по времени: 9:30–10:15,
+// 10:15–11:00, 11:15–12:00, 15:00–15:45, 16:15–17:00»; занятия 11:00–11:30 и 11:44–12:29 появились из «Теории»
+// со своим временем РОПа и из форм с произвольным «Начало»). ──────────────────────────────────────────────
+
+const mskParts = (ms: number) => {
+  const d = new Date(ms + 3 * 3600_000);
+  const wd = d.getUTCDay();
+  return { weekday: wd === 0 ? 7 : wd, time: d.toISOString().slice(11, 16) };
+};
+const WD = ['', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
+const endTime = (s: TrainingSlot) => {
+  const [h, m] = s.startTime.split(':').map(Number);
+  const t = h * 60 + m + s.durationMin;
+  return `${String(Math.floor(t / 60) % 24).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
+};
+
+/**
+ * Слот сетки тренера, с которого начинается занятие. Сетки нет (тренер её не заводил) — проверка выключена: {slot: null}.
+ * Время вне сетки — {error} с перечнем слотов этого дня. Длительность занятия = длительность слота (её подставляет вызывающий).
+ */
+export async function gridSlotFor(trainerId: string | null | undefined, startMs: number): Promise<{ slot: TrainingSlot | null; error?: string }> {
+  const slots = (await loadSlots(trainerId ?? null)).filter(s => s.active);
+  if (!slots.length) return { slot: null };
+  const { weekday, time } = mskParts(startMs);
+  const hit = slots.find(s => s.weekday === weekday && s.startTime === time);
+  if (hit) return { slot: hit };
+  const day = slots.filter(s => s.weekday === weekday);
+  const list = day.map(s => `${s.startTime}–${endTime(s)}`).join(', ');
+  return {
+    slot: null,
+    error: day.length
+      ? `Занятия у тренера — только по сетке слотов. ${WD[weekday]}: ${list}. ${time} в сетку не входит — выберите слот`
+      : `Занятия у тренера — только по сетке слотов, а в ${WD[weekday]} слотов нет — выберите другой день`,
+  };
+}
