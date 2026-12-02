@@ -142,3 +142,29 @@ export function NewYearCountdown({ planLeftRub, planLeftM3 }: { planLeftRub?: nu
     </div>
   );
 }
+
+/** Быстрый выключатель падающего снега ❄ (02.12): в строке пользователя сайдбара и в
+ *  мобильной шапке. Это тот же личный выбор, что в ЛК («Полностью» ⇄ «Без анимации»),
+ *  в localStorage устройства: гирлянда, шапка и иней остаются, останавливается только
+ *  движение. Не рисуется вне сезона, при «Выключено», при prefers-reduced-motion и в
+ *  iframe Битрикса — там снега нет в любом случае, переключать нечего. */
+export function WinterSnowToggle({ className = '' }: { className?: string }) {
+  const w = useWinter();
+  if (!w || !w.active || !w.motionAllowed) return null;
+  const on = w.pref === 'full';
+  const label = on ? 'Остановить снег' : 'Включить снег';
+  return (
+    <button
+      type="button"
+      onClick={() => w.setPref(on ? 'static' : 'full')}
+      aria-pressed={on}
+      aria-label={label}
+      title={label}
+      className={`tap-target inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-[var(--color-sidebar-hover-bg)] ${
+        on ? 'text-[var(--color-accent)]' : 'text-[var(--color-sidebar-text-muted)] opacity-60 hover:opacity-100'
+      } ${className}`}
+    >
+      <Snowflake size={15} strokeWidth={1.75} aria-hidden />
+    </button>
+  );
+}

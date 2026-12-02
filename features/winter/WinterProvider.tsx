@@ -41,6 +41,9 @@ interface WinterCtx {
   /** Зима включена (флаг/даты и личный выбор не «выкл»). */
   active: boolean;
   motion: WinterMotion;
+  /** Движение вообще возможно (не prefers-reduced-motion и не iframe Битрикса) —
+   *  только тогда есть смысл показывать быструю кнопку ❄. */
+  motionAllowed: boolean;
   /** Внутри iframe Битрикса — только статичное, без снега и сугроба. */
   embedded: boolean;
   pref: WinterPref;
@@ -209,7 +212,8 @@ export function WinterProvider({ children }: { children: ReactNode }) {
 
   const seasonOn = seasonEnabled(flag);
   const active = seasonOn && pref !== 'off';
-  const motion: WinterMotion = pref === 'static' || reducedMotion || isBitrixIframe ? 'static' : 'full';
+  const motionAllowed = !reducedMotion && !isBitrixIframe;
+  const motion: WinterMotion = pref === 'static' || !motionAllowed ? 'static' : 'full';
   const intensity = active ? snowIntensity(weather) : 0;
   const temperature = sandbox?.temperature ?? weather?.temperature ?? null;
   const frost = active ? frostStep(temperature) : 0;
@@ -269,9 +273,9 @@ export function WinterProvider({ children }: { children: ReactNode }) {
   }, [active, isBitrixIframe, requestClean]);
 
   const value = useMemo<WinterCtx>(() => ({
-    active, motion, embedded: isBitrixIframe, pref, setPref, city, setCity, weather, intensity, temperature, frost,
+    active, motion, motionAllowed, embedded: isBitrixIframe, pref, setPref, city, setCity, weather, intensity, temperature, frost,
     level, addSnow, cleans, cleanSeq, requestClean, finishClean, flag, refresh, sandbox, setSandbox, patchSandbox,
-  }), [active, motion, isBitrixIframe, pref, setPref, city, setCity, weather, intensity, temperature, frost, level, addSnow, cleans, cleanSeq, requestClean, finishClean, flag, refresh, sandbox, setSandbox, patchSandbox]);
+  }), [active, motion, motionAllowed, isBitrixIframe, pref, setPref, city, setCity, weather, intensity, temperature, frost, level, addSnow, cleans, cleanSeq, requestClean, finishClean, flag, refresh, sandbox, setSandbox, patchSandbox]);
 
   return (
     <Ctx.Provider value={value}>

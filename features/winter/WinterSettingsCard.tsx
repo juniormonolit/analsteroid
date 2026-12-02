@@ -43,7 +43,7 @@ export function WinterSettingsCard({ className }: { className: string }) {
       </div>
       {w.pref !== 'off' && (
         <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
-          <span className="text-[var(--color-text-muted)]">Снег — по погоде в городе</span>
+          <span className="text-[var(--color-text-muted)]">Лёгкий снег идёт весь сезон, гуще — по погоде в городе</span>
           <SearchSelect
             options={CITY_OPTIONS}
             value={w.city}

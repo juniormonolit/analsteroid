@@ -2,7 +2,8 @@
 // Падающий снег + накапливающийся сугроб + уборка Монолитиком (BACKLOG «Зимнее
 // оформление», п.4). Два canvas без библиотек:
 //   - снег: на весь экран поверх контента, pointer-events: none; число снежинок — по
-//     силе снегопада за окном (/api/winter → Open-Meteo); снега нет — цикл не крутится;
+//     силе снегопада за окном (/api/winter → Open-Meteo); снега за окном нет — идёт
+//     лёгкий фоновый снег AMBIENT_SNOW (02.12: модель погоды отстаёт от реального неба);
 //   - сугроб: полоса внизу высотой до ⅓ экрана (на телефоне ниже и над нижним меню),
 //     полупрозрачный, клики проходят насквозь; высота — из WinterProvider (localStorage).
 // Оба цикла стоят, пока вкладка скрыта (visibilitychange), и не запускаются без
@@ -11,6 +12,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Monolitik } from '@/components/mascot/Monolitik';
 import { useWinter } from './WinterProvider';
+import { AMBIENT_SNOW } from './season';
 
 const COLS = 96;
 const CLEAN_MS = 3000;
@@ -42,7 +44,10 @@ export function SnowLayer() {
 
   const on = !!w?.active && !w.embedded;
   const moving = on && w?.motion === 'full';
+  // Сила снегопада за окном — для сугроба; падающим снежинкам — не меньше фонового.
+  // «Ясно» в песочнице админа честно убирает снег (чтобы было видно разницу).
   const intensity = w?.intensity ?? 0;
+  const fall = !on ? 0 : w?.sandbox?.weather === 'clear' ? intensity : Math.max(intensity, AMBIENT_SNOW);
   // Ветер: от 30 км/ч снег заметно несёт вбок, в метель (≥ 50) — почти горизонтально.
   const wind = Math.min(1, Math.max(0, ((w?.weather?.windKmh ?? 0) - 15) / 40));
   const level = w?.level ?? 0;
@@ -50,15 +55,15 @@ export function SnowLayer() {
   // ---------- падающий снег ----------
   useEffect(() => {
     const cv = snowRef.current;
-    if (!cv || !moving || intensity <= 0) return;
+    if (!cv || !moving || fall <= 0) return;
     const ctx = cv.getContext('2d');
     if (!ctx) return;
     let W = 0, H = 0, raf = 0, last = 0;
     const small = innerWidth < 768;
-    const count = Math.round((small ? 28 : 64) * (0.35 + intensity) * (1 + wind));
+    const count = Math.round((small ? 28 : 64) * (0.35 + fall) * (1 + wind));
     const mk = (top: boolean) => ({
       x: Math.random() * W, y: top ? -8 : Math.random() * H,
-      r: 0.8 + Math.random() * 1.9, v: 0.35 + Math.random() * 0.7 + intensity * 0.4, p: Math.random() * 6.28,
+      r: 1.2 + Math.random() * 2.2, v: 0.35 + Math.random() * 0.7 + fall * 0.4, p: Math.random() * 6.28,
     });
     let flakes: ReturnType<typeof mk>[] = [];
     const resize = () => {
@@ -94,7 +99,7 @@ export function SnowLayer() {
       document.removeEventListener('visibilitychange', onVis);
       ctx.clearRect(0, 0, W, H);
     };
-  }, [moving, intensity, wind]);
+  }, [moving, fall, wind]);
 
   // ---------- сугроб: отрисовка ----------
   useEffect(() => {

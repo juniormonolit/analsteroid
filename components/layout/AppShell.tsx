@@ -35,7 +35,7 @@ import { MARKETING_PRESETS } from '@/lib/marketing/presets';
 import { BottomTabBar } from '@/components/layout/BottomTabBar';
 import { WinterProvider } from '@/features/winter/WinterProvider';
 import { SnowLayer } from '@/features/winter/SnowLayer';
-import { WinterGarland } from '@/features/winter/WinterDecor';
+import { WinterGarland, WinterSnowToggle } from '@/features/winter/WinterDecor';
 import { ThemeQuickToggle } from './ThemeQuickToggle';
 import { useNavFavorites } from '@/components/layout/navFavorites';
 
@@ -1082,6 +1082,8 @@ function SidebarBody({
                   </span>
                 )}
               </Link>
+              {/* Снег ❄ вкл/выкл на этом устройстве — только зимой (02.12). */}
+              <WinterSnowToggle />
               {/* Быстрый переключатель темы — в строке пользователя, перед «Выйти» (правка владельца 01.12). */}
               <ThemeQuickToggle collapsed={collapsed} />
               <button
@@ -1260,6 +1262,7 @@ export function AppShell({ children, user, initialCollapsed = false }: { childre
               <KulikovHead size={30} className="flex" />
               <span className="text-[var(--color-sidebar-text)] font-semibold text-sm tracking-wide truncate">Монолитика</span>
             </Link>
+            <WinterSnowToggle className="ml-auto" />
             <WinterGarland />
           </div>
           <main className="flex-1 overflow-hidden flex flex-col">
