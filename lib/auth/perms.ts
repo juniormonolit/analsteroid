@@ -260,8 +260,11 @@ export function hasRopKanbanPilot(session: Pick<SessionUser, 'permissions'> | nu
 
 // «Висяки» канбана РОПа: явный ключ section.rop_stale или супер-админ (владелец). Джокер section.* роли
 // «Администратор» не открывает — отчёт по всей компании, раздаётся лично директорам.
-export function hasRopStale(session: Pick<SessionUser, 'permissions' | 'isSuperadmin'> | null): boolean {
-  return !!session && (session.isSuperadmin || session.permissions.includes('section.rop_stale'));
+// 02.12 (владелец): «Большого брата и висяки РОПов видят админы + директора» — роль «Администратор» и «Директор»
+// открывают раздел и без личного ключа.
+export function hasRopStale(session: Pick<SessionUser, 'permissions' | 'isSuperadmin' | 'roleName'> | null): boolean {
+  return !!session && (session.isSuperadmin || session.roleName === 'Администратор' || session.roleName === 'Директор'
+    || session.permissions.includes('section.rop_stale'));
 }
 
 export function hasPerm(session: SessionUser | null, key: PermKey): boolean {

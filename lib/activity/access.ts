@@ -13,8 +13,8 @@ export function canViewBigBrother(s: S): boolean {
   return isAdmin(s) || s.roleName === 'Директор' || hasPerm(s as SessionUser, 'section.big_brother');
 }
 
-/** Вкладка «РОПы» (рейтинг РОПов): только админы или пофамильное action.big_brother_rop. */
+/** Вкладка «РОПы» (рейтинг РОПов): админы, директора (решение владельца 02.12) или пофамильное action.big_brother_rop. */
 export function canViewBigBrotherRop(s: S): boolean {
   if (!s) return false;
-  return isAdmin(s) || s.permissions.includes('action.big_brother_rop');
+  return isAdmin(s) || s.roleName === 'Директор' || s.permissions.includes('action.big_brother_rop');
 }
