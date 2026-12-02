@@ -101,11 +101,15 @@ export function TaskCard({ task: t, onOpen, draggable, dragging, onDragStart, on
           <span className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${VERDICT_CLS[t.verdict]}`} title={kind === 'deal' ? 'Автопроверка сделки к сроку' : undefined}>{TASKER_VERDICT_LABELS[t.verdict]}</span>
         )}
         {/* Открытая задача по сделке с вердиктом автопроверки (баг 01.12): срок тоже виден — задача ещё не закрыта. */}
-        {t.verdict && t.status === 'result' ? null : t.status === 'measuring' ? (
+        {t.status === 'review' && (
+          <span className="rounded bg-[var(--color-accent-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--color-accent)]" title="Менеджер завершил — принять или возобновить в карточке">ждёт приёмки</span>
+        )}
+        {t.status === 'review' || (t.verdict && t.status === 'result') ? null : t.status === 'measuring' ? (
           <span className="inline-flex items-center gap-1 whitespace-nowrap" title={kind === 'deal' ? 'Проверка сделки к сроку' : 'Дата автозамера'}><CalendarClock size={12} aria-hidden />{kind === 'deal' ? 'проверка' : 'замер'} {fmtD(t.controlDate)}</span>
         ) : (
           <span className={`inline-flex items-center gap-1 whitespace-nowrap ${overdue ? 'font-medium text-[var(--color-negative)]' : ''}`} title="Срок">
-            {overdue && <AlertTriangle size={12} aria-hidden />}срок {fmtD(t.deadline)}
+            {/* Задача по сделке — без красного значка (Попов 02.12 «красную стрелочку убрать»): просрочку видно цветом срока. */}
+            {overdue && kind !== 'deal' && <AlertTriangle size={12} aria-hidden />}срок {fmtD(t.deadline)}
           </span>
         )}
         {t.slotStart && !t.verdict && t.status !== 'measuring' && <span className="whitespace-nowrap" title="Слот сессии">сессия {fmtDT(t.slotStart)}</span>}

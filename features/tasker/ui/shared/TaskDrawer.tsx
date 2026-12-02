@@ -13,6 +13,7 @@ import {
   type Snapshot, type TaskerSnapshotResponse, type TaskerTask,
 } from '../../types';
 import { DealSnapshotCard } from '../create/DealTaskDrawer';
+import { DealTaskPanel } from '../deal/DealTaskPanel';
 import { BOARD_COLUMN_LABELS, VERDICT_CLS, boardColumn, cleanName, executorOf, fmtD, fmtDT, fmtValue, isOverdue, moveTargets, mskDay, statusLockReason, TASK_KIND_LABELS, todayMsk, type MoveTarget } from './format';
 import { ManagerTrainingHistory } from '@/features/tasker/trainings/ui/ManagerTrainingHistory';
 import { TASKS_KEY, patchTask, useTaskerMetrics } from './api';
@@ -159,14 +160,21 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
-export function TaskDrawer({ task: t, mock, onClose, onStatus, busy }: {
+type TaskDrawerProps = {
   task: TaskerTask;
   mock: boolean;
   onClose: () => void;
   /** doneNote — при s='done' («Что сделано», обязательно). Promise<boolean> — принял ли сервер (форма закрывается). */
   onStatus: (t: TaskerTask, s: MoveTarget, doneNote?: string) => void | Promise<boolean>;
   busy?: boolean;
-}) {
+};
+
+/** Задача по сделке — широкая карточка по образцу больших чеков (ответ менеджера, Принять/Возобновить, чат; 02.12). */
+export function TaskDrawer(props: TaskDrawerProps) {
+  return props.task.kind === 'deal' ? <DealTaskPanel {...props} /> : <MetricTaskDrawer {...props} />;
+}
+
+function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy }: TaskDrawerProps) {
   const live = useLiveValue(t, mock);
   // Внутри портала ссылки на Битрикс открываем в нём же (_top), иначе — новой вкладкой.
   const { isBitrixIframe } = useAppMode();

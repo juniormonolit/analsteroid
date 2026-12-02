@@ -15,7 +15,12 @@ import type { TaskerPatchableStatus } from '../types';
 export type BxOp =
   | { op: 'create_task'; fields: Record<string, unknown>; marker: string; creatorBitrixId: string | null }
   | { op: 'checklist'; items: string[] }
-  | { op: 'status'; target: TaskerPatchableStatus; asBitrixId: string | null }
+  // noApprove — без tasks.task.approve: задачу по сделке (контроль постановщика) завершает менеджер → 4 «ждёт контроля»,
+  // принимать её от имени вебхука нельзя (иначе контроль обходится).
+  | { op: 'status'; target: TaskerPatchableStatus; asBitrixId: string | null; noApprove?: boolean }
+  // Приёмка задачи по сделке (02.12): accept — approve из 4 (закрыта не через 4 — complete+approve);
+  // return — из 4 disapprove, из закрытой renew; новый срок — следом через tasks.task.update.
+  | { op: 'review'; action: 'accept' | 'return'; asBitrixId: string | null; deadline?: string | null }
   | { op: 'update'; fields: Record<string, unknown>; asBitrixId: string | null }
   | { op: 'comment'; text: string }
   | { op: 'calendar'; sessionId: number }
@@ -95,7 +100,7 @@ export async function drainAll(limit = 50): Promise<{ tasks: number; done: numbe
 }
 
 const OP_LABEL: Record<string, string> = {
-  create_task: 'Создание задачи в Битриксе', checklist: 'Чек-лист заказчиков', status: 'Смена статуса',
+  create_task: 'Создание задачи в Битриксе', checklist: 'Чек-лист заказчиков', status: 'Смена статуса', review: 'Приёмка задачи',
   update: 'Сроки задачи', comment: 'Комментарий в задачу', calendar: 'Событие сессии в календаре исполнителя',
   task_calendar: 'Событие задачи в календаре исполнителя',
 };
@@ -169,6 +174,7 @@ async function execute(taskId: number, o: BxOp, attempt: number, createdAt: Date
       const steps = statusSteps(status, o.target);
       for (const method of steps) {
         if (method === 'tasks.task.approve') {
+          if (o.noApprove) continue;
           // complete от постановщика закрывает сразу (5) — тогда «принять» не нужно.
           const mid = await read<{ task?: { status?: string } }>('tasks.task.get', { taskId: bxId, select: ['ID', 'STATUS'] });
           if (Number(mid?.task?.status ?? 0) !== 4) continue;
@@ -176,6 +182,28 @@ async function execute(taskId: number, o: BxOp, attempt: number, createdAt: Date
         await taskCall(o.asBitrixId, method, { taskId: bxId });
       }
       const after = await read<{ task?: { status?: string } }>('tasks.task.get', { taskId: bxId, select: ['ID', 'STATUS', 'CLOSED_DATE'] });
+      const st = Number(after?.task?.status ?? 0) || null;
+      await systemDb().query(
+        `UPDATE tasker_tasks SET bitrix_status = $2, closed_at = CASE WHEN $2 = 5 THEN COALESCE(closed_at, now()) ELSE NULL END, updated_at = now() WHERE id = $1`,
+        [taskId, st]);
+      return { from: status, to: st, steps };
+    }
+    case 'review': {
+      const bxId = await bitrixTaskIdOf(taskId);
+      const getStatus = async () => Number((await read<{ task?: { status?: string } }>('tasks.task.get', { taskId: bxId, select: ['ID', 'STATUS'] }))?.task?.status ?? 0);
+      const status = await getStatus();
+      const steps: string[] = [];
+      if (o.action === 'accept') {
+        if (status !== 5 && status !== 7) {
+          if (status !== 4) { await taskCall(o.asBitrixId, 'tasks.task.complete', { taskId: bxId }); steps.push('complete'); }
+          if (await getStatus() === 4) { await taskCall(o.asBitrixId, 'tasks.task.approve', { taskId: bxId }); steps.push('approve'); }
+        }
+      } else {
+        if (status === 4) { await taskCall(o.asBitrixId, 'tasks.task.disapprove', { taskId: bxId }); steps.push('disapprove'); }
+        else if (status === 5 || status === 7) { await taskCall(o.asBitrixId, 'tasks.task.renew', { taskId: bxId }); steps.push('renew'); }
+        if (o.deadline) { await taskCall(o.asBitrixId, 'tasks.task.update', { taskId: bxId, fields: { DEADLINE: o.deadline } }); steps.push('deadline'); }
+      }
+      const after = await read<{ task?: { status?: string } }>('tasks.task.get', { taskId: bxId, select: ['ID', 'STATUS'] });
       const st = Number(after?.task?.status ?? 0) || null;
       await systemDb().query(
         `UPDATE tasker_tasks SET bitrix_status = $2, closed_at = CASE WHEN $2 = 5 THEN COALESCE(closed_at, now()) ELSE NULL END, updated_at = now() WHERE id = $1`,
