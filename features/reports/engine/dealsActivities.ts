@@ -4,6 +4,7 @@ import { DELA_OVERDUE_WD_STEPS, delaOverdueWdMetricId } from './delaZadachiIds';
 
 export { DELA_OVERDUE_WD_STEPS, delaOverdueWdMetricId, DELA_ZADACHI_METRIC_IDS } from './delaZadachiIds';
 import type { SnapshotFlatRow } from './stageSnapshot';
+import { dealActivitiesSql } from '@/lib/reports/dealActivitiesSource';
 
 // «Дела и задачи» (задача #5589, Серёга) — снимок sa.deals.activities (jsonb),
 // НЕ период-зависимая метрика: как и stageSnapshot.ts/managerActivity.ts, это
@@ -112,7 +113,7 @@ export async function fetchDealsActivitiesSnapshot(): Promise<SnapshotFlatRow[]>
 
   const sql = `
 WITH active_deals AS (
-  SELECT d.deal_id, d.current_manager_id AS manager_id, d.funnel_id, d.activities
+  SELECT d.deal_id, d.current_manager_id AS manager_id, d.funnel_id, ${dealActivitiesSql('d')} AS activities
   FROM deals d
   JOIN stages s ON s.id = d.stage_id
   WHERE s.stage_type NOT IN ('WON', 'LOSS')

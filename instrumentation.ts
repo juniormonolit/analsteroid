@@ -92,6 +92,7 @@ export async function register() {
     if (allow.has('activityDaily')) scheduleActivityDaily();
     if (allow.has('bigBrotherDigest')) scheduleBigBrotherDigest();
     if (allow.has('ropCycles')) scheduleRopCycles();
+    if (allow.has('activitiesSync')) scheduleActivitiesSync();
     console.log(`[jobs] DISABLE_BACKGROUND_JOBS=1 — фоновые джобы не запущены${allow.size ? `, кроме: ${[...allow].join(', ')}` : ''}`);
     return;
   }
@@ -136,6 +137,7 @@ export async function register() {
   scheduleHowAreWe();
   scheduleB24Diag();
   scheduleDealAddresses();
+  scheduleActivitiesSync();
   scheduleClientModuleSync();
   scheduleHealthCheck();
 }
@@ -189,6 +191,24 @@ function scheduleDealAddresses() {
   };
   setTimeout(() => { void tick(); }, 3 * 60 * 1000);      // не на старте — дать приложению подняться
   setInterval(() => { void tick(); }, 30 * 60 * 1000);
+}
+
+// Свой досинк открытых дел сделок (решение владельца 03.12): снимок sa.deals.activities от n8n отстаёт
+// (не видит закрытие/перенос/удаление дел без правки сделки) → ложные просрочки. Каждые 10 минут —
+// изменённые дела и ставшие просроченными, раз в сутки ночью — полная сверка. Пишет только свою
+// public.deal_open_activities (миграция 311). Политика — внутри activitiesSyncTick, там же защита от
+// наложения тиков. На проде — ключ activitiesSync в BACKGROUND_JOBS_ALLOW.
+function scheduleActivitiesSync() {
+  const tick = async () => {
+    try {
+      const { activitiesSyncTick } = await import('./lib/jobs/dealActivitiesSync');
+      await activitiesSyncTick();
+    } catch (err) {
+      console.error('[activities-sync] импорт тика упал:', err instanceof Error ? err.message : err);
+    }
+  };
+  setTimeout(() => { void tick(); }, 4 * 60 * 1000);      // не на старте — дать приложению подняться
+  setInterval(() => { void tick(); }, 10 * 60 * 1000);
 }
 
 // Сверка модуля «Карточка клиента» Битрикс → sa (решение владельца 13.10:

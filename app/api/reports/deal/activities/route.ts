@@ -4,6 +4,7 @@ import { analyticsDb } from '@/lib/db/clients';
 import { bx } from '@/lib/bitrix/notify';
 import { loadManagerInfoMap } from '@/lib/marketing/sources';
 import { getSessionScope, canSeeManager, scopeForbidden } from '@/lib/org/sessionScope';
+import { dealActivitiesSql } from '@/lib/reports/dealActivitiesSource';
 
 // Дела и задачи сделки (таб «Дела» карточки сделки, правка владельца 14.09).
 // Тот же источник, что у метрик раздела «Дела и задачи» — снимок
@@ -67,7 +68,7 @@ export async function GET(req: NextRequest) {
 
   // Тот же гейт, что у /api/reports/deal и .../calls (аудит 09.09, IDOR).
   const res = await analyticsDb().query<{ manager_id: string | null; activities: unknown }>(
-    'SELECT current_manager_id::text AS manager_id, activities FROM deals WHERE deal_id = $1',
+    `SELECT d.current_manager_id::text AS manager_id, ${dealActivitiesSql('d')} AS activities FROM deals d WHERE d.deal_id = $1`,
     [Number(id)],
   );
   if (!res.rows.length) return NextResponse.json({ error: 'Сделка не найдена' }, { status: 404 });

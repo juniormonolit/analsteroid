@@ -3,6 +3,7 @@ import { getSession } from '@/lib/auth/session';
 import { analyticsDb } from '@/lib/db/clients';
 import { loadManagerInfoMap, loadSourceMap } from '@/lib/marketing/sources';
 import { getSessionScope, canSeeManager, scopeForbidden } from '@/lib/org/sessionScope';
+import { dealActivitiesSql } from '@/lib/reports/dealActivitiesSource';
 
 // Полная карточка сделки: все поля deals + товары (products jsonb) + справочные
 // обогащения (менеджер из org, источник из marketing_sources).
@@ -26,7 +27,7 @@ export async function GET(req: NextRequest) {
        d.source_id, d.products,
        -- только ДЛИНА снимка дел (для цифры на табе «Дела»); сам jsonb на клиент
        -- не отдаём — список грузит /api/reports/deal/activities лениво.
-       jsonb_array_length(coalesce(d.activities, '[]'::jsonb)) AS activities_count,
+       jsonb_array_length(${dealActivitiesSql('d')}) AS activities_count,
        d.product_group_id, pg.name AS product_group_name,
        d.head_group_id, d.head_group_name,
        s.name AS stage_name,

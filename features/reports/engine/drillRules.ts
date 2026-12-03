@@ -21,6 +21,7 @@
 
 import { workingDaysAgoSql } from '@/lib/metrics/productionCalendar';
 import { DELA_OVERDUE_WD_STEPS, delaOverdueWdMetricId } from './delaZadachiIds';
+import { dealActivitiesSql } from '@/lib/reports/dealActivitiesSource';
 
 /** Правило: SQL-условие на сделку `d` + опциональный JOIN. $1/$2 — период. */
 export interface DrillRule {
@@ -164,7 +165,7 @@ const ACT_HAS_END = `${ACT_END} IS NOT NULL AND ${ACT_END} NOT LIKE '9999-12-31%
 /** Та же отсечка активных сделок, что в dealsActivities.ts и stageSnapshot.ts. */
 const ACT_ACTIVE_DEAL = `EXISTS (SELECT 1 FROM stages _s_act WHERE _s_act.id = d.stage_id AND _s_act.stage_type NOT IN ('WON','LOSS'))`;
 const ACT_PERIOD_UNUSED = `$1::timestamptz IS NOT NULL AND $2::timestamptz IS NOT NULL`;
-const hasActivity = (cond: string) => `EXISTS (SELECT 1 FROM jsonb_array_elements(d.activities) e WHERE ${cond})`;
+const hasActivity = (cond: string) => `EXISTS (SELECT 1 FROM jsonb_array_elements(${dealActivitiesSql('d')}) e WHERE ${cond})`;
 const ACT_TODAY_MSK = `(${ACT_END}::timestamptz AT TIME ZONE 'Europe/Moscow')::date = (now() AT TIME ZONE 'Europe/Moscow')::date`;
 
 function activityRule(inner: string, label: string, object: 'deal' | 'activity' = 'activity'): DrillRule {
