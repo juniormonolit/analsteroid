@@ -11,6 +11,7 @@ import { CheckCircle2, ExternalLink, History, Moon, RotateCcw, XCircle } from 'l
 import { Modal } from '@/components/ui/Modal';
 import { SearchSelect } from '@/components/ui/SearchSelect';
 import { BRAK_REASONS, LOST_STAGES, WON_STAGES, guessPostpone, postponePresets, taskUrl } from '../engine/config';
+import type { RepeatDealInfo } from '@/app/api/repeat-kanban/deal-info/route';
 import { PostponePicker } from './PostponePicker';
 import { TimePicker, dateForTime } from './TimePicker';
 import type { KanbanCard } from '../engine/board';
@@ -100,6 +101,54 @@ function TaskChat({ taskId, note }: { taskId: number; note: TaskNote | null }) {
   );
 }
 
+const fmtDay = (d: Date) => d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', ...(d.getFullYear() !== new Date().getFullYear() ? { year: '2-digit' as const } : {}), timeZone: 'Europe/Moscow' }).replace(/\.$/, '');
+const fmtFull = (d: Date) => d.toLocaleString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' });
+
+/** Стадия и «Дело на» по сделкам задачи (РОП 03.12: «не хватает информации, на какой стадии сделка и на когда
+ *  менеджер поставил дело»). Дата — то же определение, что у колонки «Дело на» в отчётах (lib/reports/nextActivity.ts). */
+function DealsInfo({ dealIds }: { dealIds: number[] }) {
+  const { data, isLoading, isError } = useQuery<{ deals: RepeatDealInfo[] }>({
+    queryKey: ['repeat-deal-info', dealIds.join(',')],
+    queryFn: async () => { const r = await fetch(`/api/repeat-kanban/deal-info?ids=${dealIds.join(',')}`); if (!r.ok) throw new Error(String(r.status)); return r.json(); },
+    staleTime: 60_000, retry: 1,
+  });
+  if (isLoading) return <div className="text-xs text-[var(--color-text-muted)]">Загружаю стадию и дело по сделке…</div>;
+  if (isError || !data) return <div className="text-xs text-[var(--color-text-muted)]">Стадию сделки загрузить не удалось — откройте сделку в Битриксе.</div>;
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      {data.deals.map(x => {
+        const closed = x.stageType === 'WON' || x.stageType === 'LOSS';
+        const at = x.nextActivityAt ? new Date(x.nextActivityAt) : null;
+        const overdue = !!at && at.getTime() < Date.now();
+        const what = [x.nextActivityType, x.nextActivityName].filter(Boolean).join(' · ');
+        return (
+          <div key={x.dealId} className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5 rounded-md bg-[var(--color-bg-surface)] px-2 py-1.5 text-[12.5px]">
+            <span className="min-w-0 break-words text-[var(--color-text)]">
+              {dealIds.length > 1 && <span className="text-[var(--color-text-muted)]">#{x.dealId} · </span>}
+              <span className="text-[var(--color-text-muted)]">Стадия: </span>
+              <span className="font-medium">{x.stageName ?? '—'}</span>
+              {x.funnelName && <span className="text-[var(--color-text-muted)]"> · {x.funnelName}</span>}
+            </span>
+            {!closed && (
+              <span className="min-w-0 break-words">
+                <span className="text-[var(--color-text-muted)]">Дело на: </span>
+                {at ? (
+                  <span className={overdue ? 'font-semibold text-[var(--color-negative)]' : 'font-medium text-[var(--color-text)]'}
+                    title={`${overdue ? 'Просрочено: ' : 'Ближайшее дело: '}${fmtFull(at)} МСК${what ? ` — ${what}` : ''}`}>
+                    {fmtDay(at)}{overdue ? ' (просрочено)' : ''}
+                  </span>
+                ) : (
+                  <span className="text-[var(--color-text-muted)]" title="Открытых дел со сроком по сделке нет (задачи модуля «Задачи» не считаются)">нет дела</span>
+                )}
+              </span>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 const field = 'w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-base text-[var(--color-text)] sm:text-sm';
 const mskYmd = (plusDays: number) => new Date(Date.now() + 3 * 3600_000 + plusDays * 86_400_000).toISOString().slice(0, 10);
 
@@ -171,6 +220,7 @@ export function AcceptTaskModal({ card, name, note, checkState, renderReassign, 
         <a href={taskUrl(task.id)} target="_blank" rel="noreferrer" className="inline-flex min-w-0 items-center gap-1 text-[var(--color-accent)] hover:underline">
           <ExternalLink size={13} className="shrink-0" /><span className="truncate">Задача #{task.id} · {task.responsibleName ?? 'менеджер'} · сделка #{task.dealId}</span>
         </a>
+        <DealsInfo dealIds={[...new Set([task.dealId, ...(card.deal ? [card.deal.dealId] : [])])]} />
         <TaskChat taskId={task.id} note={note} />
         {checkState && <TaskCheckPanel taskId={task.id} state={checkState} />}
         <div className="flex flex-col gap-1.5" role="radiogroup" aria-label="Решение по задаче">
