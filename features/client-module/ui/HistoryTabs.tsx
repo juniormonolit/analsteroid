@@ -168,7 +168,9 @@ export function CallsTab({ qs }: { qs: string }) {
                 <span className="w-[110px] shrink-0 tabular-nums text-[var(--color-text-muted)]">{fmtDT(c.calledAt)}</span>
                 <span className={good(c) ? 'text-[var(--color-positive)]' : 'text-[var(--color-text-muted)]'}>{c.missed ? <PhoneMissed size={13} /> : <Phone size={13} />}</span>
                 <span className="min-w-0 flex-1">
-                  {c.direction === 'inbound' ? 'Входящий' : 'Исходящий'} · {c.missed ? 'без ответа' : `${Math.floor(c.durationSec / 60)}:${String(c.durationSec % 60).padStart(2, '0')}`}
+                  {c.direction === 'inbound' ? 'Входящий' : 'Исходящий'}
+                  {c.phone && <> · <a href={`tel:${c.phone.replace(/[^\d+]/g, '')}`} className="whitespace-nowrap tabular-nums hover:underline">{c.phone}</a></>}
+                  {' · '}{c.missed ? 'без ответа' : `${Math.floor(c.durationSec / 60)}:${String(c.durationSec % 60).padStart(2, '0')}`}
                   {!c.missed && !good(c) && <span className="text-[var(--color-text-muted)]"> · короче 20 с</span>}
                   {c.dealId && <> · <DealLink dealId={c.dealId} className="text-[var(--color-accent)] hover:underline">сделка #{c.dealId}</DealLink></>}
                 </span>

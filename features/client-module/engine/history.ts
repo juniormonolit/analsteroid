@@ -7,6 +7,7 @@
 //   * кто вёл заказчика — менеджеры по сделкам, имена на момент работы.
 // Клиент — ClientRef модуля: c<contact> = все сделки контакта (B2C и юр без компании
 // вместе, решение владельца 20.10), k<company> — компания.
+import { formatPhoneDisplay } from '@/lib/bots/callControl';
 import { analyticsDb } from '@/lib/db/clients';
 import type { ClientRef } from './types';
 import { clientDealCond } from './clientDeals';
@@ -15,7 +16,7 @@ export interface HistoryPurchase {
   dealId: number; dealName: string | null; amount: number; deliveredAt: string;
   headGroup: string | null; kcCategory: string | null; groups: { name: string | null; sum: number }[];
 }
-export interface HistoryCall { calledAt: string; durationSec: number; direction: 'inbound' | 'outbound' | null; missed: boolean; dealId: number | null; managerName: string | null }
+export interface HistoryCall { calledAt: string; durationSec: number; direction: 'inbound' | 'outbound' | null; missed: boolean; dealId: number | null; managerName: string | null; phone: string | null }
 export interface HistoryManager { managerId: string; name: string | null; deals: number; sold: number; firstAt: string; lastAt: string }
 
 /** Задача по сделке клиента (владелец 23.10: «хронология сделок и задач по клиенту — какие задачи ставились, когда
@@ -96,8 +97,8 @@ export async function fetchClientHistory(ref: ClientRef): Promise<ClientHistory>
         ORDER BY d.delivered_at ASC, d.deal_id ASC`,
       [id],
     ),
-    db.query<{ called_at: Date; duration_seconds: number | null; direction: string | null; result: string | null; deal_id: number | null; manager_name: string | null }>(
-      `SELECT c.called_at, c.duration_seconds, c.direction, c.result, c.deal_id, org.manager_name
+    db.query<{ called_at: Date; duration_seconds: number | null; direction: string | null; result: string | null; deal_id: number | null; manager_name: string | null; phone_number: string | null }>(
+      `SELECT c.called_at, c.duration_seconds, c.direction, c.result, c.deal_id, org.manager_name, c.phone_number
          FROM va.calls c
          LEFT JOIN sa.org_resolved_hierarchy org ON org.manager_bitrix_user_id = c.manager_id::text
         WHERE c.failed_at_stage IS NULL AND c.deal_id IN (SELECT d.deal_id FROM sa.deals d WHERE ${where})
@@ -142,6 +143,8 @@ export async function fetchClientHistory(ref: ClientRef): Promise<ClientHistory>
         direction: c.direction === 'inbound' || c.direction === 'outbound' ? c.direction : null,
         missed: c.result === 'missed' || sec === 0, dealId: c.deal_id !== null ? Number(c.deal_id) : null,
         managerName: c.manager_name,
+        // Номер заказчика (просьба владельца 03.12) — в формате +7 (XXX) XXX-XX-XX, как в боте КЗ.
+        phone: c.phone_number ? formatPhoneDisplay(c.phone_number) : null,
       };
     }),
     tasks,
