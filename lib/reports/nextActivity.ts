@@ -22,3 +22,17 @@ export function nextActivityAtSql(d = 'd', s = 's'): string {
           AND COALESCE(x->>'date_end', x->>'deadline') NOT LIKE '9999-12-31%'
       ) END`;
 }
+
+// Что за дело стоит на эту дату — для подсказки (окно приёмки задачи повторки, 03.12:
+// РОП «не хватает информации, на когда менеджер поставил дело»). Нарочно НЕ своё
+// определение: берём текст nextActivityAtSql и меняем только агрегат MIN → «элемент с
+// минимальным сроком», так источник снимка (n8n / досинк) и фильтры живут в одном месте.
+// Отдаёт jsonb {type, name} или NULL (дела нет / сделка закрыта).
+const NEXT_AT_AGG = `SELECT MIN(COALESCE(x->>'date_end', x->>'deadline')::timestamptz)`;
+export function nextActivityKindSql(d = 'd', s = 's'): string {
+  const base = nextActivityAtSql(d, s);
+  if (!base.includes(NEXT_AT_AGG)) throw new Error('nextActivityKindSql: агрегат nextActivityAtSql изменился — обнови NEXT_AT_AGG');
+  return base.replace(NEXT_AT_AGG, `SELECT (array_agg(jsonb_build_object(
+          'type', COALESCE(x->>'type', x->>'provider_id'), 'name', NULLIF(btrim(x->>'name'), ''))
+          ORDER BY COALESCE(x->>'date_end', x->>'deadline')::timestamptz, x->>'activity_id'))[1]`);
+}
