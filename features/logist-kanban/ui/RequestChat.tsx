@@ -3,7 +3,8 @@
 // Новые сообщения подтягивает карточка (опрос раз в 20 с, RequestDrawer); отправка — POST /messages.
 // Своё сообщение можно исправить (жалоба 01.12): карандаш → правка на месте → PATCH /messages/:id, в ленте «изменено».
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Pencil, Send } from 'lucide-react';
+import { Send } from 'lucide-react';
+import { EditMessageButton, MessageEditForm } from '@/components/ui/MessageEdit';
 import type { ChatMessage, RequestEvent } from '../engine/requests/contract';
 import { CHAT_EVENT_KINDS, eventText } from './events';
 import { fmtDT, fmtTime } from './format';
@@ -19,13 +20,6 @@ export function RequestChat({ messages, events, me, canPost, busy, onSend, onEdi
 }) {
   const [text, setText] = useState('');
   const [editing, setEditing] = useState<{ id: number; text: string } | null>(null);
-  const saveEdit = async () => {
-    if (!editing || !onEdit || busy) return;
-    const t = editing.text.trim();
-    if (!t) return;
-    if (t === messages.find(m => m.id === editing.id)?.body.trim()) { setEditing(null); return; }
-    if (await onEdit(editing.id, t)) setEditing(null);
-  };
   const endRef = useRef<HTMLDivElement>(null);
   const rows = useMemo<Row[]>(() => [
     ...messages.filter(m => !m.deleted).map(m => ({ at: m.createdAt, key: `m${m.id}`, msg: m })),
@@ -55,23 +49,10 @@ export function RequestChat({ messages, events, me, canPost, busy, onSend, onEdi
           const m = r.msg;
           const mine = !!me && m.author?.bitrixId === me;
           const isEditing = editing?.id === m.id;
-          if (isEditing) {
+          if (isEditing && onEdit) {
             return (
-              <div key={r.key} className="flex w-full min-w-0 max-w-[85%] flex-col gap-1.5 self-end">
-                <textarea value={editing.text} autoFocus rows={3} aria-label="Текст сообщения"
-                  onChange={e => setEditing({ id: m.id, text: e.target.value })}
-                  onKeyDown={e => {
-                    if (e.key === 'Escape') { e.preventDefault(); setEditing(null); }
-                    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void saveEdit(); }
-                  }}
-                  className="min-h-11 w-full min-w-0 resize-y rounded-lg border border-[var(--color-border-focus)] bg-[var(--color-bg)] px-3 py-2 text-base text-[var(--color-text)] outline-none sm:text-sm" />
-                <div className="flex flex-wrap justify-end gap-2">
-                  <button type="button" onClick={() => setEditing(null)} disabled={busy}
-                    className="min-h-11 rounded-lg border border-[var(--color-border)] px-3 text-[13px] text-[var(--color-text-secondary)] sm:min-h-9">Отмена</button>
-                  <button type="button" onClick={() => void saveEdit()} disabled={busy || !editing.text.trim()}
-                    className="min-h-11 rounded-lg bg-[var(--color-accent)] px-3 text-[13px] font-medium text-[var(--color-text-inverse)] disabled:opacity-50 sm:min-h-9">Сохранить</button>
-                </div>
-              </div>
+              <MessageEditForm key={r.key} initial={editing.text} busy={busy} submitOn="mod-enter" className="max-w-[85%] self-end"
+                onCancel={() => setEditing(null)} onSave={t => onEdit(m.id, t)} />
             );
           }
           return (
@@ -83,11 +64,7 @@ export function RequestChat({ messages, events, me, canPost, busy, onSend, onEdi
               <span className="flex items-center gap-1.5 px-1 text-[10.5px] text-[var(--color-text-muted)]">
                 <span title={m.editedAt ? `${fmtDT(m.createdAt)} · изменено ${fmtDT(m.editedAt)}` : fmtDT(m.createdAt)}>{fmtTime(m.createdAt)}{m.editedAt ? ' · изменено' : ''}</span>
                 {mine && onEdit && canPost && (
-                  <button type="button" onClick={() => setEditing({ id: m.id, text: m.body })} disabled={busy}
-                    aria-label="Редактировать сообщение" title="Редактировать"
-                    className="hover-reveal tap-target inline-flex items-center rounded p-0.5 hover:text-[var(--color-text)]">
-                    <Pencil size={12} />
-                  </button>
+                  <EditMessageButton onClick={() => setEditing({ id: m.id, text: m.body })} disabled={busy} />
                 )}
               </span>
             </div>

@@ -2,11 +2,12 @@
 // GET  ?dealIds=1,2,3 — статусы тредов текущего пользователя для индикации кнопок.
 // GET  без dealIds    — список тредов для раздела «Чаты».
 // POST { dealId, text } — отправить сообщение менеджеру сделки через бота.
+// PATCH { messageId, text } — исправить свой вопрос (бот правит своё сообщение в Битриксе).
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
 import { permError } from '@/lib/auth/perms';
-import { getDealChatStatuses, listDealChats, sendDealChatMessage } from '@/lib/deal-chats/service';
+import { DealChatEditError, editDealChatMessage, getDealChatStatuses, listDealChats, sendDealChatMessage } from '@/lib/deal-chats/service';
 import { analyticsDb } from '@/lib/db/clients';
 import { canSeeManager, getSessionScope, scopeForbidden } from '@/lib/org/sessionScope';
 
@@ -61,5 +62,20 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     console.error('[deal-chats] send failed:', e);
     return NextResponse.json({ error: e instanceof Error ? e.message : 'Не удалось отправить' }, { status: 500 });
+  }
+}
+
+export async function PATCH(req: NextRequest) {
+  const session = await getSession();
+  const denied = permError(session, 'action.deal_chats');
+  if (denied) return denied;
+  const body = await req.json().catch(() => ({}));
+  try {
+    await editDealChatMessage(session!.id, Number(body.messageId), typeof body.text === 'string' ? body.text : '');
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    if (e instanceof DealChatEditError) return NextResponse.json({ error: e.message }, { status: e.status });
+    console.error('[deal-chats] edit failed:', e);
+    return NextResponse.json({ error: 'Не удалось исправить сообщение' }, { status: 500 });
   }
 }

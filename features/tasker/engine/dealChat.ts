@@ -5,7 +5,7 @@
 // Задачи старого вида без чата — комментарии форума (task.commentitem.getlist).
 import type { SessionUser } from '@/lib/auth/session';
 import type { SessionScope } from '@/lib/org/sessionScope';
-import { callAsUser, UserCallUnsure } from '@/lib/bitrix/userTokens';
+import { updateImMessageAsAuthor } from '@/lib/bitrix/editAsAuthor';
 import { postToTaskChat, read, taskWebhook, writeOnce } from '@/features/repeat-kanban/engine/createDeal';
 import { fetchChat, type BigChatMessage } from '@/features/big-deals-kanban/engine/taskDetails';
 import { TaskerError } from './config';
@@ -89,14 +89,6 @@ export async function editDealChat(session: SessionUser, scope: SessionScope, id
   if (!chatId) throw new TaskerError('У задачи нет чата — сообщение можно исправить только в Битриксе', 'bad_request', 409);
   const known = (await fetchChat(chatId).catch(() => [])).find(m => m.id === messageId);
   if (known && (known.system || known.authorId !== me)) throw new TaskerError('Редактировать можно только свои сообщения', 'forbidden', 403);
-  let ok: unknown;
-  try {
-    ok = await callAsUser(me, 'im.message.update', { MESSAGE_ID: messageId, MESSAGE: text });
-  } catch (e) {
-    if (e instanceof UserCallUnsure) throw new TaskerError('Битрикс не ответил вовремя — обновите карточку и проверьте сообщение', 'bitrix', 504);
-    throw e;
-  }
-  if (ok === undefined) {
-    throw new TaskerError('Битрикс не дал исправить от вашего имени: у приложения Монолитики нет доступа к чатам, истёк вход (откройте Монолитику из Битрикса и повторите) или сообщение не ваше', 'forbidden', 403);
-  }
+  const r = await updateImMessageAsAuthor(me, messageId, text);
+  if (!r.ok) throw new TaskerError(r.message, r.status === 504 ? 'bitrix' : 'forbidden', r.status);
 }

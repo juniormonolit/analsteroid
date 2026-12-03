@@ -33,6 +33,7 @@ import { bx } from '@/lib/bitrix/notify';
 import { crmReadWebhook } from './rest';
 import { DealCreateError, postToTaskChat, read, ropOfManager, taskWebhook, writeOnce } from '@/features/repeat-kanban/engine/createDeal';
 import { callAsUser, UserCallUnsure } from '@/lib/bitrix/userTokens';
+import { updateImMessageAsAuthor } from '@/lib/bitrix/editAsAuthor';
 import { uploadLink } from './files';
 import { fetchChat } from './taskDetails';
 
@@ -456,23 +457,27 @@ export async function runBigAction(action: BigAction, actor: BigActor, opts: Run
       const text = String(action.text ?? '').trim();
       if (!text) throw new BigActionError('Пустое сообщение — удалить его можно в Битриксе');
       if (!actor.userId) throw new BigActionError('Аккаунт не привязан к Битриксу — сообщения отправлялись от служебной учётки, править их нельзя', 403);
-      const chatId = await taskChatId(taskId);
+      // Связанная задача — та же проверка, что у related_comment: привязана к той же сделке.
+      let chatTaskId = taskId;
+      if (action.relatedTaskId !== undefined) {
+        const relId = Number(action.relatedTaskId);
+        if (!Number.isInteger(relId) || relId <= 0 || relId === taskId) throw new BigActionError('Некорректная связанная задача');
+        const rel = await fetchBigTask(relId);
+        if (!rel) throw new BigActionError('Связанная задача не найдена в Битриксе', 404);
+        const deals = (x: BxBigTask) => new Set((x.ufCrmTask ?? []).map(String).filter(v => /^D_\d+$/.test(v)));
+        const mine = deals(t);
+        if (![...deals(rel)].some(d => mine.has(d))) throw new BigActionError('Задача не по этой сделке', 403);
+        chatTaskId = relId;
+      }
+      const chatId = await taskChatId(chatTaskId);
       if (!chatId) throw new BigActionError('У задачи нет чата — сообщение можно исправить только в Битриксе', 409);
       // Сверка по последним сообщениям чата: своё и не служебное. Старше окна ленты — решает Битрикс (чужое он не даст).
       const known = (await fetchChat(chatId).catch(() => [])).find(m => m.id === messageId);
       if (known && (known.system || known.authorId !== actor.userId)) throw new BigActionError('Редактировать можно только свои сообщения', 403);
       run.calls.push({ as: 'user', method: 'im.message.update', params: { MESSAGE_ID: messageId, MESSAGE: text.slice(0, 6000) } });
       if (!opts.dryRun) {
-        let ok: unknown;
-        try {
-          ok = await callAsUser(actor.userId, 'im.message.update', { MESSAGE_ID: messageId, MESSAGE: text.slice(0, 6000) });
-        } catch (e) {
-          if (e instanceof UserCallUnsure) throw new BigActionError('Битрикс не ответил вовремя — обновите карточку и проверьте сообщение', 504);
-          throw e;
-        }
-        if (ok === undefined) {
-          throw new BigActionError('Битрикс не дал исправить от вашего имени: у приложения Монолитики нет доступа к чатам, истёк вход (откройте Монолитику из Битрикса и повторите) или сообщение не ваше', 403);
-        }
+        const r = await updateImMessageAsAuthor(actor.userId, messageId, text);
+        if (!r.ok) throw new BigActionError(r.message, r.status);
       }
       break;
     }

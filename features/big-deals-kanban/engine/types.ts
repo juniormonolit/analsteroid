@@ -227,7 +227,8 @@ export type BigAction =
   /** Сообщение в чат СВЯЗАННОЙ задачи (логист, снабжение) по той же сделке — владелец 25.11: «везде возможность написать из канбана». */
   | { type: 'related_comment'; taskId: number; relatedTaskId: number; text: string }
   /** Правка СВОЕГО сообщения в чате задачи (жалоба 01.12): im.message.update токеном автора — от его имени. */
-  | { type: 'edit_comment'; taskId: number; messageId: number; text: string }
+  // relatedTaskId — сообщение в чате связанной задачи той же сделки (лента RelatedChat), иначе — в чате самой задачи БЧ.
+  | { type: 'edit_comment'; taskId: number; messageId: number; text: string; relatedTaskId?: number }
   /** «Ответ увидел, работаем дальше» (владелец 18.11): НЕ закрывает задачу — возвращает в работу с комментарием, срок по желанию. */
   | { type: 'accept'; taskId: number; comment?: string; deadline?: string }
   | { type: 'approve'; taskId: number; comment?: string }

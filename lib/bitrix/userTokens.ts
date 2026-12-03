@@ -51,15 +51,31 @@ export async function userAccessToken(bitrixUserId: string | null | undefined): 
 
 export class UserCallUnsure extends Error {}
 
+/** Почему вызов от имени сотрудника не прошёл: нет токена (не открывал Монолитику из Битрикса / вход истёк и
+ *  продлить нечем), не настроен портал, либо отказал сам Битрикс (error — его код, например ACCESS_ERROR). */
+export type UserCallFailure =
+  | { ok: false; reason: 'no_token' }
+  | { ok: false; reason: 'no_portal' }
+  | { ok: false; reason: 'bitrix'; error: string; description: string };
+export type UserCallOutcome<T> = { ok: true; result: T } | UserCallFailure;
+
 /**
  * Запись в Битрикс от имени сотрудника. Возвращает result либо undefined — «от его имени не вышло,
  * делайте вебхуком» (нет токена, нет прав/scope у приложения, отказ метода). Сетевой сбой/таймаут —
  * UserCallUnsure: запрос мог пройти, повтор вебхуком задвоил бы задачу.
+ * Нужна причина отказа (показать человеку) — callAsUserDetailed.
  */
-export async function callAsUser<T>(bitrixUserId: string | null | undefined, method: string, params: Record<string, unknown>, retried = false): Promise<T | undefined> {
-  const token = await userAccessToken(bitrixUserId);
+export async function callAsUser<T>(bitrixUserId: string | null | undefined, method: string, params: Record<string, unknown>): Promise<T | undefined> {
+  const r = await callAsUserDetailed<T>(bitrixUserId, method, params);
+  return r.ok ? r.result : undefined;
+}
+
+/** То же, что callAsUser, но вместо undefined — причина отказа (для честных текстов ошибок). */
+export async function callAsUserDetailed<T>(bitrixUserId: string | null | undefined, method: string, params: Record<string, unknown>, retried = false): Promise<UserCallOutcome<T>> {
   const origin = bitrixPortalOrigin();
-  if (!token || !origin) return undefined;
+  if (!origin) return { ok: false, reason: 'no_portal' };
+  const token = await userAccessToken(bitrixUserId);
+  if (!token) return { ok: false, reason: 'no_token' };
   let res: Response;
   try {
     res = await fetch(`${origin}/rest/${method}.json`, {
@@ -74,10 +90,11 @@ export async function callAsUser<T>(bitrixUserId: string | null | undefined, met
     if (body?.error === 'expired_token' || body?.error === 'invalid_token') {
       const r = await redisReady().catch(() => null);
       await r?.del(ACCESS_KEY(String(bitrixUserId))).catch(() => {});
-      if (!retried) return callAsUser<T>(bitrixUserId, method, params, true); // продлим refresh-токеном и ещё раз
+      if (!retried) return callAsUserDetailed<T>(bitrixUserId, method, params, true); // продлим refresh-токеном и ещё раз
     }
     console.warn(`[bitrix/user-token] ${method} от имени ${bitrixUserId} не вышел: ${body?.error ?? `HTTP ${res.status}`} ${body?.error_description ?? ''} — вебхуком`);
-    return undefined;
+    const error = body?.error ?? (body && (body.result as unknown) === false ? 'result=false' : `HTTP ${res.status}`);
+    return { ok: false, reason: 'bitrix', error, description: String(body?.error_description ?? '').slice(0, 300) };
   }
-  return body.result;
+  return { ok: true, result: body.result };
 }

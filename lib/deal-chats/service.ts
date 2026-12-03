@@ -5,7 +5,7 @@
 // тред → кнопки выбора (команда bind_deal, зарегистрирована в Битриксе).
 
 import { systemDb, analyticsDb } from '@/lib/db/clients';
-import { sendBitrixBotMessage, type BotKeyboardButton } from '@/lib/bitrix/notify';
+import { sendBitrixBotMessage, updateBitrixBotMessage, type BotKeyboardButton } from '@/lib/bitrix/notify';
 import { loadManagerInfoMap } from '@/lib/marketing/sources';
 
 const CRM_DEAL_URL = (dealId: number) => `https://td.monolit-crm.ru/crm/deal/details/${dealId}/`;
@@ -32,6 +32,44 @@ export interface DealChatMessageRow {
   author_name: string;
   text: string;
   created_at: string;
+}
+
+/** Текст сообщения бота менеджеру — один для отправки и правки. */
+function botText(dealId: number, dealName: string | null, authorName: string, text: string): string {
+  return [
+    `[b]Вопрос по сделке [URL=${CRM_DEAL_URL(dealId)}]#${dealId}${dealName ? ` — ${dealName}` : ''}[/URL][/b]`,
+    `[b]От кого:[/b] ${authorName}`,
+    '',
+    text,
+    '',
+    '[i]Ответьте на это сообщение (стрелка «Ответить») — ответ уйдёт автору вопроса.[/i]',
+  ].join('\n');
+}
+
+export class DealChatEditError extends Error {
+  constructor(message: string, readonly status = 400) { super(message); }
+}
+
+/** Правка своего вопроса (владелец 03.12: «редактирование везде, где есть отправка»). Автор сообщения в Битриксе —
+ *  бот «Аналитик», поэтому правит бот (imbot.message.update), а у нас — только автор треда и только исходящие.
+ *  Сначала Битрикс, потом БД: не вышло у бота — у нас текст не меняем, чтобы ленты не разошлись. */
+export async function editDealChatMessage(authorUserId: string, messageId: number, rawText: string): Promise<void> {
+  const text = rawText.trim().slice(0, 4000);
+  if (!Number.isInteger(messageId) || messageId <= 0) throw new DealChatEditError('Некорректное сообщение');
+  if (!text) throw new DealChatEditError('Пустое сообщение');
+  const db = systemDb();
+  const res = await db.query<{ deal_id: number; deal_name: string | null; author_name: string; bitrix_message_id: number | null; direction: string; created_by_user_id: string }>(
+    `SELECT c.deal_id, c.deal_name, m.author_name, m.bitrix_message_id, m.direction, c.created_by_user_id
+       FROM deal_chat_messages m JOIN deal_chats c ON c.id = m.chat_id WHERE m.id = $1`,
+    [messageId],
+  );
+  const row = res.rows[0];
+  if (!row) throw new DealChatEditError('Сообщение не найдено', 404);
+  if (row.direction !== 'out' || String(row.created_by_user_id) !== String(authorUserId)) throw new DealChatEditError('Редактировать можно только свои сообщения', 403);
+  if (!row.bitrix_message_id) throw new DealChatEditError('Битрикс не вернул номер этого сообщения при отправке — исправить его нельзя, напишите уточнение новым сообщением', 409);
+  const ok = await updateBitrixBotMessage(Number(row.bitrix_message_id), botText(Number(row.deal_id), row.deal_name, row.author_name, text));
+  if (!ok) throw new DealChatEditError('Бот «Аналитик» не смог исправить сообщение в Битриксе — попробуйте позже или напишите уточнение новым сообщением', 502);
+  await db.query('UPDATE deal_chat_messages SET text = $2 WHERE id = $1', [messageId, text]);
 }
 
 // ── Отправка (РОП → менеджер) ──────────────────────────────────────────────────────
@@ -64,14 +102,7 @@ export async function sendDealChatMessage(opts: {
   );
   const chatId = chatRes.rows[0].id;
 
-  const message = [
-    `[b]Вопрос по сделке [URL=${CRM_DEAL_URL(dealId)}]#${dealId}${deal_name ? ` — ${deal_name}` : ''}[/URL][/b]`,
-    `[b]От кого:[/b] ${authorName}`,
-    '',
-    text,
-    '',
-    '[i]Ответьте на это сообщение (стрелка «Ответить») — ответ уйдёт автору вопроса.[/i]',
-  ].join('\n');
+  const message = botText(dealId, deal_name, authorName, text);
 
   const bitrixMessageId = await sendBitrixBotMessage(manager_id, message, undefined, 'deal_chats');
 

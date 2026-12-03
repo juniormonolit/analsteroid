@@ -365,6 +365,7 @@ function RelatedSide({ taskId, rel, card, mock, onMention }: { taskId: number; r
 /** Чат связанной задачи — та же лента и тот же ввод, что у задачи БЧ; отправка — action related_comment. */
 function RelatedChat({ taskId, rel, me, lastSeenAt, mock, inject, className = '' }: { taskId: number; rel: BigRelatedTask; me: string | null; lastSeenAt: string | null; mock: boolean; inject: { text: string; key: number } | null; className?: string }) {
   const [mockSent, setMockSent] = useState<BigChatMessage[]>([]);
+  const [editError, setEditError] = useState<string | null>(null);
   const q = useRelated(taskId, rel, mock);
   const chat = q.data?.chat ? [...q.data.chat, ...mockSent] : null;
   return (
@@ -372,7 +373,24 @@ function RelatedChat({ taskId, rel, me, lastSeenAt, mock, inject, className = ''
       {q.error && <p className="px-3 pt-2 text-[var(--color-negative)]">{(q.error as Error).message}</p>}
       <TaskThread messages={chat} viewerId={me} roles={rel.responsible ? { [rel.responsible.id]: 'исполнитель' } : {}} lastSeenAt={lastSeenAt}
         fileHref={mock ? undefined : f => (f.id ? `/api/big-deals-kanban/task/${taskId}/file/${f.id}?rel=${rel.id}` : null)}
-        loading={q.isLoading} emptyText="Сообщений пока нет" className="min-h-40 flex-1 px-3 py-2" />
+        loading={q.isLoading} emptyText="Сообщений пока нет" className="min-h-40 flex-1 px-3 py-2"
+        onEdit={mock ? undefined : async (messageId, text) => {
+          try {
+            setEditError(null);
+            await postBigAction({ type: 'edit_comment', taskId, relatedTaskId: rel.id, messageId, text });
+            await q.refetch();
+            return true;
+          } catch (e) {
+            setEditError(e instanceof Error ? e.message : 'Не удалось исправить сообщение');
+            return false;
+          }
+        }} />
+      {editError && (
+        <div role="alert" className="mx-3 mb-2 flex items-start justify-between gap-2 rounded-md bg-[var(--color-negative-soft)] px-2.5 py-1.5 text-[12px] text-[var(--color-negative)]">
+          <span className="min-w-0 break-words">{editError}</span>
+          <button type="button" onClick={() => setEditError(null)} aria-label="Скрыть" className="tap-target shrink-0">×</button>
+        </div>
+      )}
       <div className="border-t border-[var(--color-border)] p-2">
         <ThreadComposer compact mock={mock} inject={inject} placeholder={`Сообщение в задачу${rel.responsible ? ` (${rel.responsible.name})` : ''} — от вашего имени`}
           mentions={rel.responsible ? [{ id: rel.responsible.id, name: rel.responsible.name, role: 'исполнитель' }] : []}

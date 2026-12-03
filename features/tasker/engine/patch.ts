@@ -57,7 +57,7 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
       if (bs !== 4) throw new TaskerError(bs === 5 || bs === 7 ? 'Задача уже закрыта' : 'Менеджер ещё не завершил задачу — принимать нечего', 'bad_request', 409);
       sets.push('done_at = now()');
       params.push(who); sets.push(`done_by = $${params.length}`);
-      ops.push({ op: 'comment', text: `[B]Работа принята[/B] (${who}, Задачник Монолитики).${comment ? `\n${comment}` : ''}` });
+      ops.push({ op: 'comment', text: `[B]Работа принята[/B] (${who}, Задачник Монолитики).${comment ? `\n${comment}` : ''}`, authorBitrixId: me });
       ops.push({ op: 'review', action: 'accept', asBitrixId: me });
       optimistic = 5;
     } else {
@@ -74,7 +74,7 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
       sets.push('done_note = NULL', 'done_at = NULL', 'done_by = NULL');
       ops.push({ op: 'review', action: 'return', asBitrixId: me, deadline: deadline ? bxDate(deadline) : null });
       const dl = deadline ? ` · новый срок ${new Date(deadline).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : '';
-      ops.push({ op: 'comment', text: `[B]Возвращено в работу[/B] (${who}, Задачник Монолитики)${dl}:\n${comment}` });
+      ops.push({ op: 'comment', text: `[B]Возвращено в работу[/B] (${who}, Задачник Монолитики)${dl}:\n${comment}`, authorBitrixId: me });
       optimistic = 2;
     }
   } else if (b.status !== undefined) {
@@ -89,7 +89,7 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
       params.push(note); sets.push(`done_note = $${params.length}`);
       sets.push('done_at = now()');
       params.push(who); sets.push(`done_by = $${params.length}`);
-      ops.push({ op: 'comment', text: `[B]Что сделано[/B] (${who}):\n${note}` });
+      ops.push({ op: 'comment', text: `[B]Что сделано[/B] (${who}):\n${note}`, authorBitrixId: me });
     } else if (isClosed(row)) {
       // Откат ошибочного завершения: снова в работе, резюме снимаем (при новом завершении напишут заново).
       sets.push('done_note = NULL', 'done_at = NULL', 'done_by = NULL');
@@ -110,7 +110,7 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
     params.push(note); sets.push(`done_note = $${params.length}`);
     sets.push('done_at = now()');
     params.push(who); sets.push(`done_by = $${params.length}`);
-    if (row.bitrix_task_id) ops.push({ op: 'comment', text: `[B]Что сделано[/B] (${who}, отчёт дописан после закрытия):\n${note}` });
+    if (row.bitrix_task_id) ops.push({ op: 'comment', text: `[B]Что сделано[/B] (${who}, отчёт дописан после закрытия):\n${note}`, authorBitrixId: me });
   }
 
   const fields: Record<string, unknown> = {};

@@ -22,7 +22,9 @@ export type BxOp =
   // return — из 4 disapprove, из закрытой renew; новый срок — следом через tasks.task.update.
   | { op: 'review'; action: 'accept' | 'return'; asBitrixId: string | null; deadline?: string | null }
   | { op: 'update'; fields: Record<string, unknown>; asBitrixId: string | null }
-  | { op: 'comment'; text: string }
+  // authorBitrixId — комментарий человека (приёмка, «что сделано»): автор в чате он, и он же может его исправить
+  // (Попов 03.12: «Возвращено в работу» уходило от владельца вебхука — карандаша у постановщика не было).
+  | { op: 'comment'; text: string; authorBitrixId?: string | null }
   | { op: 'calendar'; sessionId: number }
   // Событие календаря исполнителя для задачи со слотом без сессии (менеджер — участник), taskCalendar.ts.
   | { op: 'task_calendar' };
@@ -221,8 +223,9 @@ async function execute(taskId: number, o: BxOp, attempt: number, createdAt: Date
       return syncTaskCalendar(taskId);
     case 'comment': {
       const bxId = await bitrixTaskIdOf(taskId);
-      // Без AUTHOR_ID — автор = владелец вебхука (системный комментарий автозамера).
-      const id = await writeOnce<number>(taskWebhook(), 'task.commentitem.add', { TASKID: bxId, FIELDS: { POST_MESSAGE: o.text } });
+      // Без AUTHOR_ID — автор = владелец вебхука (системный комментарий автозамера); с ним — нажавший.
+      const author = Number(o.authorBitrixId) || 0;
+      const id = await writeOnce<number>(taskWebhook(), 'task.commentitem.add', { TASKID: bxId, FIELDS: { POST_MESSAGE: o.text, ...(author ? { AUTHOR_ID: author } : {}) } });
       return { commentId: id };
     }
   }

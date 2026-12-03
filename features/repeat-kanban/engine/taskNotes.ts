@@ -39,7 +39,8 @@ export interface TaskNote {
 const NOTE_V = 2;
 
 /** Одно сообщение чата задачи (окно приёмки). */
-export interface TaskChatMessage { id: number; author: string | null; authorId: string; at: string; text: string; mine: boolean }
+/** bb — исходный текст с BB-кодами (правка своего сообщения, 03.12); mine — автор = исполнитель задачи (не смотрящий). */
+export interface TaskChatMessage { id: number; author: string | null; authorId: string; at: string; text: string; bb: string; mine: boolean }
 
 const OPEN_RECHECK_MS = 30 * 60_000;
 const PER_CALL = 50;
@@ -237,7 +238,7 @@ export async function fetchTaskChat(taskId: number): Promise<{ messages: TaskCha
     .sort((a, b) => a.date.localeCompare(b.date))
     .map(m => ({
       id: m.id, author: users.get(m.author_id) ?? null, authorId: String(m.author_id), at: new Date(m.date).toISOString(),
-      text: stripBb(m.text).slice(0, 3000), mine: String(m.author_id) === String(sa.responsible_id),
+      text: stripBb(m.text).slice(0, 3000), bb: (m.text ?? '').slice(0, 6000), mine: String(m.author_id) === String(sa.responsible_id),
     }));
   return { messages, responsibleId: sa.responsible_id };
 }

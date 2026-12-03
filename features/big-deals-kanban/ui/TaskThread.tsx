@@ -10,7 +10,8 @@
 //  • «— новое с прошлого раза —» по lastSeenAt и прокрутка к нему; иначе — к последнему сообщению.
 // ThreadComposer — поле ответа: Enter — отправить, Shift+Enter — строка, @ — отметить, «Шаблоны» — вопросы, скрепка — файлы.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, AtSign, CheckCircle2, ChevronDown, CornerUpLeft, Paperclip, Pencil, Send, Settings, UserRoundCog, Zap } from 'lucide-react';
+import { EditMessageButton, MessageEditForm } from '@/components/ui/MessageEdit';
+import { AlertTriangle, AtSign, CheckCircle2, ChevronDown, CornerUpLeft, Paperclip, Send, Settings, UserRoundCog, Zap } from 'lucide-react';
 import { Popover } from '@/components/ui/Popover';
 import { AttachmentsRow, useAttachments } from '@/features/repeat-kanban/ui/Attachments';
 import type { BigChatFile, BigChatMessage } from '../engine/taskDetails';
@@ -116,16 +117,7 @@ export function TaskThread({ messages, viewerId, roles = {}, lastSeenAt = null, 
   const items = useMemo(() => buildItems(messages ?? [], viewerId, lastSeenAt), [messages, viewerId, lastSeenAt]);
   const box = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState<Set<string>>(new Set());
-  const [editing, setEditing] = useState<{ id: number; text: string; orig: string } | null>(null);
-  const [saving, setSaving] = useState(false);
-  const saveEdit = async () => {
-    if (!editing || !onEdit || saving) return;
-    const t = editing.text.trim();
-    if (!t) return;
-    if (t === editing.orig.trim()) { setEditing(null); return; }
-    setSaving(true);
-    try { if (await onEdit(editing.id, t)) setEditing(null); } finally { setSaving(false); }
-  };
+  const [editing, setEditing] = useState<{ id: number; text: string } | null>(null);
   const count = messages?.length ?? 0;
   // Прокрутка: к «новому», иначе вниз — при первой загрузке и при новых сообщениях.
   useLayoutEffect(() => {
@@ -172,28 +164,14 @@ export function TaskThread({ messages, viewerId, roles = {}, lastSeenAt = null, 
         const role = roles[m.authorId];
         const hue = it.mine ? null : authorHue(m.authorId);
         return (
-          <div key={it.key} className={`flex min-w-0 max-w-[88%] flex-col ${it.mine ? 'self-end items-end' : 'self-start items-start'} ${it.head ? 'mt-1' : ''}`}>
+          <div key={it.key} className={`flex min-w-0 max-w-[88%] flex-col ${editing?.id === m.id ? 'w-full' : ''} ${it.mine ? 'self-end items-end' : 'self-start items-start'} ${it.head ? 'mt-1' : ''}`}>
             {it.head && (
               <div className="px-1 text-[11px] text-[var(--color-text-muted)]">
                 <span style={hue ? { color: hue } : undefined} className={hue ? 'font-medium' : undefined}>{it.mine ? 'Вы' : (m.author ?? `#${m.authorId}`)}</span>{role && !it.mine ? <span className="ml-1 rounded bg-[var(--color-bg-hover)] px-1">{role}</span> : null} · {hm(m.at)}
               </div>
             )}
-            {editing?.id === m.id ? (
-              <div className="flex w-full min-w-0 flex-col gap-1.5">
-                <textarea value={editing.text} autoFocus rows={3} aria-label="Текст сообщения"
-                  onChange={e => setEditing({ ...editing, text: e.target.value })}
-                  onKeyDown={e => {
-                    if (e.key === 'Escape') { e.preventDefault(); setEditing(null); }
-                    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void saveEdit(); }
-                  }}
-                  className="min-h-11 w-full min-w-0 resize-y rounded-lg border border-[var(--color-border-focus)] bg-[var(--color-bg)] px-3 py-2 text-base text-[var(--color-text)] outline-none sm:w-80 sm:max-w-full sm:text-sm" />
-                <div className="flex flex-wrap justify-end gap-2">
-                  <button type="button" onClick={() => setEditing(null)} disabled={saving}
-                    className="min-h-11 rounded-lg border border-[var(--color-border)] px-3 text-[13px] text-[var(--color-text-secondary)] sm:min-h-9">Отмена</button>
-                  <button type="button" onClick={() => void saveEdit()} disabled={saving || !editing.text.trim()}
-                    className="min-h-11 rounded-lg bg-[var(--color-accent)] px-3 text-[13px] font-medium text-[var(--color-text-inverse)] disabled:opacity-50 sm:min-h-9">{saving ? 'Сохраняю…' : 'Сохранить'}</button>
-                </div>
-              </div>
+            {editing?.id === m.id && onEdit ? (
+              <MessageEditForm initial={editing.text} onCancel={() => setEditing(null)} onSave={t => onEdit(m.id, t)} />
             ) : (
               <div className={`group flex min-w-0 max-w-full items-end gap-1 ${it.mine ? 'flex-row-reverse' : ''}`}>
                 <div className={`min-w-0 max-w-full rounded-2xl px-3 py-1.5 ${it.mine ? 'rounded-tr-md bg-[var(--color-accent-soft)]' : 'rounded-tl-md'}`}
@@ -207,11 +185,7 @@ export function TaskThread({ messages, viewerId, roles = {}, lastSeenAt = null, 
                   {m.edited && <span className="ml-1 text-[10.5px] text-[var(--color-text-muted)]">· изменено</span>}
                 </div>
                 {it.editable && onEdit && (
-                  <button type="button" onClick={() => setEditing({ id: m.id, text: it.bb, orig: it.bb })}
-                    aria-label="Редактировать сообщение" title="Редактировать"
-                    className="hover-reveal tap-target mb-1 inline-flex shrink-0 items-center rounded p-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
-                    <Pencil size={12} />
-                  </button>
+                  <EditMessageButton className="mb-1" onClick={() => setEditing({ id: m.id, text: it.bb })} />
                 )}
               </div>
             )}

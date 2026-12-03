@@ -5,7 +5,8 @@
 // Сделка задачи уже закрыта (отказ или отгружена) — «На доработку» заменяет «Откатить и создать задачу»
 // (владелец 23.10: вернули задачу — сделка осталась в отказе; вернули — работа пошла в отгруженной сделке).
 import { useState, type ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { EditMessageButton, MessageEditForm } from '@/components/ui/MessageEdit';
 import { CheckCircle2, ExternalLink, History, Moon, RotateCcw, XCircle } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { SearchSelect } from '@/components/ui/SearchSelect';
@@ -48,12 +49,25 @@ const short = (n: string | null) => { const p = (n ?? '').trim().split(/\s+/); r
 /** Переписка задачи целиком (собрание 12.11; владелец 13.11: «запрашивать при открытии, а не при загрузке канбана»).
  *  Пока грузится или Битрикс не ответил — последний комментарий исполнителя с доски. */
 function TaskChat({ taskId, note }: { taskId: number; note: TaskNote | null }) {
-  const { data, isLoading, isError } = useQuery<{ messages: TaskChatMessage[] }>({
+  const qc = useQueryClient();
+  const [editing, setEditing] = useState<number | null>(null);
+  const [editErr, setEditErr] = useState<string | null>(null);
+  const { data, isLoading, isError } = useQuery<{ messages: TaskChatMessage[]; me?: string | null }>({
     queryKey: ['repeat-task-chat', taskId],
     queryFn: async () => { const r = await fetch(`/api/repeat-kanban/task-notes?chat=${taskId}`); if (!r.ok) throw new Error(String(r.status)); return r.json(); },
     staleTime: 60_000, retry: 1,
   });
   const msgs = data?.messages ?? [];
+  const me = data?.me ?? null;
+  // Правка своего (владелец 03.12): от вашего имени в Битриксе, как в чатах больших чеков и Задачника.
+  const saveEdit = async (messageId: number, text: string): Promise<boolean> => {
+    setEditErr(null);
+    const r = await fetch('/api/repeat-kanban/task-notes', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskId, messageId, text }) });
+    const j = await r.json().catch(() => ({})) as { error?: string };
+    if (!r.ok) { setEditErr(j.error ?? `Ошибка ${r.status}`); return false; }
+    await qc.invalidateQueries({ queryKey: ['repeat-task-chat', taskId] });
+    return true;
+  };
   if (!msgs.length) {
     if (isLoading) return <div className="rounded-md bg-[var(--color-bg-surface)] px-2 py-1.5 text-xs text-[var(--color-text-muted)]">Загружаю переписку задачи…</div>;
     if (!note) return isError ? <div className="text-xs text-[var(--color-text-muted)]">Переписку задачи загрузить не удалось — откройте задачу в Битриксе.</div>
@@ -69,13 +83,19 @@ function TaskChat({ taskId, note }: { taskId: number; note: TaskNote | null }) {
     <div className="flex min-w-0 flex-col gap-1">
       <div className="text-xs text-[var(--color-text-muted)]">Переписка в задаче · {msgs.length}</div>
       <div className="flex max-h-64 min-w-0 flex-col gap-1.5 overflow-y-auto rounded-md bg-[var(--color-bg-surface)] p-2">
-        {msgs.map(m => (
-          <div key={m.id} className={`min-w-0 rounded-md px-2 py-1.5 text-[13px] ${m.mine ? 'border-l-2 border-[var(--color-accent)] bg-[var(--color-bg)]' : 'bg-[var(--color-bg)] opacity-90'}`}>
-            <div className="text-[11px] text-[var(--color-text-muted)]">{m.mine ? 'Исполнитель · ' : ''}{short(m.author)} · {fmtWhen(m.at)}</div>
+        {msgs.map(m => editing === m.id ? (
+          <MessageEditForm key={m.id} initial={m.bb || m.text} onCancel={() => { setEditing(null); setEditErr(null); }} onSave={t => saveEdit(m.id, t)} />
+        ) : (
+          <div key={m.id} className={`group min-w-0 rounded-md px-2 py-1.5 text-[13px] ${m.mine ? 'border-l-2 border-[var(--color-accent)] bg-[var(--color-bg)]' : 'bg-[var(--color-bg)] opacity-90'}`}>
+            <div className="flex items-center gap-1.5 text-[11px] text-[var(--color-text-muted)]">
+              <span className="min-w-0">{m.mine ? 'Исполнитель · ' : ''}{me && m.authorId === me ? 'Вы' : short(m.author)} · {fmtWhen(m.at)}</span>
+              {me && m.authorId === me && <EditMessageButton className="ml-auto" onClick={() => { setEditing(m.id); setEditErr(null); }} />}
+            </div>
             <div className="whitespace-pre-line break-words text-[var(--color-text)]">{m.text}</div>
           </div>
         ))}
       </div>
+      {editErr && <div role="alert" className="text-xs text-[var(--color-negative)]">{editErr}</div>}
     </div>
   );
 }

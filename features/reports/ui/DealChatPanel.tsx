@@ -3,6 +3,7 @@
 // РОП пишет ответственному менеджеру сделки через бота «Аналитик», здесь же
 // виден весь тред (ответы менеджера прилетают через вебхук событий бота).
 import { useState } from 'react';
+import { EditMessageButton, MessageEditForm } from '@/components/ui/MessageEdit';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Send, ExternalLink, X } from 'lucide-react';
 import { useSlideClose } from '@/lib/hooks/useSlideClose';
@@ -38,6 +39,8 @@ export function DealChatPanel({ dealId, dealName, managerName, onClose }: {
   const { closing, requestClose } = useSlideClose(onClose);
   useEscapeClose(requestClose);
   const [text, setText] = useState('');
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
   const queryClient = useQueryClient();
 
   const { data, isLoading } = useQuery({
@@ -65,6 +68,16 @@ export function DealChatPanel({ dealId, dealName, managerName, onClose }: {
       queryClient.invalidateQueries({ queryKey: ['deal-chats-list'] });
     },
   });
+
+  const saveEdit = async (messageId: number, next: string): Promise<boolean> => {
+    setEditError(null);
+    const res = await fetch('/api/deal-chats', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messageId, text: next }) });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) { setEditError(body.error || 'Не удалось исправить сообщение'); return false; }
+    await queryClient.invalidateQueries({ queryKey: ['deal-chat-thread', dealId] });
+    queryClient.invalidateQueries({ queryKey: ['deal-chats-list'] });
+    return true;
+  };
 
   const title = dealName ?? thread?.chat.deal_name ?? '';
   const manager = managerName ?? thread?.chat.manager_name ?? null;
@@ -98,8 +111,13 @@ export function DealChatPanel({ dealId, dealName, managerName, onClose }: {
               ответственному менеджеру с подписью, от кого он.
             </div>
           )}
-          {thread?.messages.map(m => (
-            <div key={m.id} className={`max-w-[85%] ${m.direction === 'out' ? 'self-end' : 'self-start'}`}>
+          {thread?.messages.map(m => editingId === m.id ? (
+            <div key={m.id} className="flex w-full min-w-0 max-w-[85%] flex-col items-end gap-1 self-end">
+              <MessageEditForm initial={m.text} submitOn="mod-enter" onCancel={() => { setEditingId(null); setEditError(null); }} onSave={t => saveEdit(m.id, t)} />
+              {editError && <div className="text-xs text-[var(--color-negative,#e03131)]">{editError}</div>}
+            </div>
+          ) : (
+            <div key={m.id} className={`group max-w-[85%] ${m.direction === 'out' ? 'self-end' : 'self-start'}`}>
               <div className={`rounded-xl px-3 py-2 text-sm whitespace-pre-wrap break-words ${
                 m.direction === 'out'
                   ? 'bg-[color-mix(in_srgb,var(--color-accent)_14%,var(--color-mix-base,white))] text-[var(--color-text)]'
@@ -107,8 +125,9 @@ export function DealChatPanel({ dealId, dealName, managerName, onClose }: {
               }`}>
                 {m.text}
               </div>
-              <div className={`mt-0.5 text-[11px] text-[var(--color-text-muted)] ${m.direction === 'out' ? 'text-right' : ''}`}>
-                {m.author_name} · {fmtTimeMsk(m.created_at)}
+              <div className={`mt-0.5 flex items-center gap-1.5 text-[11px] text-[var(--color-text-muted)] ${m.direction === 'out' ? 'justify-end' : ''}`}>
+                <span>{m.author_name} · {fmtTimeMsk(m.created_at)}</span>
+                {m.direction === 'out' && <EditMessageButton onClick={() => { setEditingId(m.id); setEditError(null); }} />}
               </div>
             </div>
           ))}
