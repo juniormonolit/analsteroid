@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { moduleActor, readWidgetGrant, WIDGET_TOKEN_HEADER } from '@/lib/bitrix/widgetGrant';
-import { getSession, loadSessionUserById, type SessionUser } from '@/lib/auth/session';
+import { getSession, type SessionUser } from '@/lib/auth/session';
 import { parseClientRef } from '@/features/client-module/engine/clientModule';
 import { fetchClientHistory } from '@/features/client-module/engine/history';
 
@@ -14,9 +14,12 @@ export async function GET(req: NextRequest) {
   if (!(await moduleActor(req, ref))) return NextResponse.json({ error: 'Нет доступа — откройте карточку клиента заново' }, { status: 403 });
   try {
     const history = await fetchClientHistory(ref);
-    // Номер заказчика в «Звонках» — только «директор и выше» (решение владельца 03.12):
-    // режем на сервере, чтобы номер не уходил в браузер остальным.
-    if (!canSeeClientPhone(await viewer(req))) for (const c of history.calls) c.phone = null;
+    // Номер заказчика в «Звонках» (решения владельца 03.12): во вкладке Битрикса — всем
+    // (номер и так в карточке CRM), в самой Монолитике — только «директор и выше».
+    // Режем на сервере, чтобы номер не уходил в браузер остальным.
+    if (!(await fromBitrixCard(req, ref)) && !canSeeClientPhone(await getSession().catch(() => null))) {
+      for (const c of history.calls) c.phone = null;
+    }
     return NextResponse.json(history);
   } catch (e) {
     console.error('[modules/client-card/history]', e);
@@ -29,10 +32,8 @@ function canSeeClientPhone(s: SessionUser | null): boolean {
   return !!s && (s.isSuperadmin || s.roleName === 'Администратор' || s.roleName === 'Директор');
 }
 
-/** Кто смотрит: сессия Монолитики или владелец пропуска виджета Битрикса. */
-async function viewer(req: NextRequest): Promise<SessionUser | null> {
-  const session = await getSession().catch(() => null);
-  if (session) return session;
+/** Запрос из вкладки «Карточка клиента» в Битриксе: действующий пропуск виджета на этого клиента. */
+async function fromBitrixCard(req: NextRequest, ref: string): Promise<boolean> {
   const grant = await readWidgetGrant(req.headers.get(WIDGET_TOKEN_HEADER));
-  return grant ? loadSessionUserById(grant.userId).catch(() => null) : null;
+  return !!grant && grant.ref === ref;
 }
