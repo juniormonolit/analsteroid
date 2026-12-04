@@ -168,16 +168,22 @@ export function TrainingDetails({
         </div>
       )}
 
-      {canManage && !cancelled && (
+      {/* «Изменить» — тренеру и тем, кому сервер разрешил (event.canEdit: админ; РОП/директор, если все записанные —
+          его менеджеры). Повтор и отмена — только тренер. */}
+      {!cancelled && (canManage || event.canEdit) && (
         <div className="flex flex-wrap gap-2">
-          {onRepeat && event.attendees.length > 0 && (
+          {canManage && onRepeat && event.attendees.length > 0 && (
             <button type="button" onClick={() => setRepeatOpen(o => !o)} disabled={busy} aria-expanded={repeatOpen}
               className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 hover:bg-[var(--color-bg-hover)]"><Repeat size={14} /> Повторить занятие</button>
           )}
-          <button type="button" onClick={onEdit} disabled={busy}
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 hover:bg-[var(--color-bg-hover)]"><Pencil size={14} /> Изменить</button>
-          <button type="button" onClick={onCancelEvent} disabled={busy}
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 text-[var(--color-negative)] hover:bg-[var(--color-bg-hover)]"><Ban size={14} /> Отменить обучение</button>
+          {event.canEdit && (
+            <button type="button" onClick={onEdit} disabled={busy}
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 hover:bg-[var(--color-bg-hover)]"><Pencil size={14} /> Изменить</button>
+          )}
+          {canManage && (
+            <button type="button" onClick={onCancelEvent} disabled={busy}
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 text-[var(--color-negative)] hover:bg-[var(--color-bg-hover)]"><Ban size={14} /> Отменить обучение</button>
+          )}
         </div>
       )}
 
