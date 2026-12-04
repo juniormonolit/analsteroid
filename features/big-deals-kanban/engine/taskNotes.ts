@@ -27,6 +27,19 @@ export async function withNotes(cards: BigTaskCard[]): Promise<BigTaskCard[]> {
   return cards.map(c => { const n = map.get(c.id); return n ? { ...c, note: n } : c; });
 }
 
+/** Заметка одной задачи (окно задачи повторки — та же таблица по id задачи Битрикса). */
+export async function noteOf(taskId: number): Promise<BigTaskNote | null> {
+  return (await loadAll()).get(taskId) ?? null;
+}
+
+/** Заметки многих задач — для доски повторки. Без БД — пусто. */
+export async function notesOf(taskIds: number[]): Promise<Map<number, BigTaskNote>> {
+  const map = await loadAll().catch(() => null);
+  const out = new Map<number, BigTaskNote>();
+  if (map) for (const id of taskIds) { const n = map.get(id); if (n) out.set(id, n); }
+  return out;
+}
+
 export async function withNote(card: BigTaskCard | null): Promise<BigTaskCard | null> {
   return card ? (await withNotes([card]))[0] : null;
 }

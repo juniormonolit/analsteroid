@@ -4,6 +4,8 @@
 // звонки) — руками ничего не перетаскивается. Ручные действия: задача (+ сделка в
 // Битриксе) от РОПа, «выполнено» от менеджера, разбор отказа РОПом.
 import { useStoredDraft } from '@/lib/hooks/useStoredDraft';
+import { CardNoteLine } from '@/features/big-deals-kanban/ui/CardNote';
+import type { BigTaskNote } from '@/features/big-deals-kanban/engine/types';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -97,6 +99,8 @@ const OUTCOME_OPTIONS = [
 const TaskNotesCtx = createContext<Record<string, TaskNote>>({});
 /** Комментарии задач загружены — до этого «закрыта без ответа» не показываем (не знаем). */
 const NotesReadyCtx = createContext(false);
+/** «Комментарий» РОПа к карточке задачи (окно задачи, как у больших) — по id задачи. */
+const CardNotesCtx = createContext<Record<string, BigTaskNote>>({});
 /** Задачи, по которым РОП только что принял решение в окне задачи, — убрать из «Ждут приёмки» сразу, не ждать доску (ТЗ 03.12, п. 10). */
 const GoneCtx = createContext<Set<number>>(new Set());
 /** Словарь тегов смотрящего (базовые + личные) — для плашек на карточках. */
@@ -314,6 +318,20 @@ export function RepeatKanbanPage() {
     staleTime: 60_000,
     placeholderData: prev => prev,
   });
+  const { data: cardNotes } = useQuery<Record<string, BigTaskNote>>({
+    queryKey: ['repeat-kanban-card-notes', visibleTaskIds.join(',')],
+    enabled: visibleTaskIds.length > 0,
+    queryFn: async () => {
+      const out: Record<string, BigTaskNote> = {};
+      for (let i = 0; i < visibleTaskIds.length; i += 200) {
+        const r = await fetch(`/api/repeat-kanban/task-notes?cardNotes=1&ids=${visibleTaskIds.slice(i, i + 200).join(',')}`);
+        if (r.ok) Object.assign(out, (await r.json()).cardNotes ?? {});
+      }
+      return out;
+    },
+    staleTime: 60_000,
+    placeholderData: prev => prev,
+  });
   // Проверки звонков по сданным/принятым задачам — только тем, кто видит разборы (data.aiCounts есть только у них).
   const checkTaskIds = useMemo(() => {
     const cards = [...(data?.columns ?? []).flatMap(c => c.cards), ...(data?.today ?? []).flatMap(t => t.cards)];
@@ -337,7 +355,8 @@ export function RepeatKanbanPage() {
     onAutoBrak: canManage ? (key, title) => setAbCol({ key, title }) : null,
     brakHidden: Object.fromEntries(Object.entries(data?.brak ?? {}).map(([k, v]) => [k, v.hidden])),
     select: selectMode ? { has: k => selected.has(k), toggle: toggleSel, addAll: cs => setSelected(m => { const n = new Map(m); for (const c of cs) if (canSelectCol(c.column)) n.set(c.clientKey, c); return n; }) } : null,
-    onOpen: c => setOpenCard(c), onTask: setTaskFor, onReview: setReviewFor,
+    // Карточка с задачей открывает окно задачи, как у больших (владелец 04.12); без задачи — карточку клиента.
+    onOpen: c => (c.task ? setTaskParam(String(c.task.id)) : setOpenCard(c)), onTask: setTaskFor, onReview: setReviewFor,
     onAct: async (a, c) => {
       if (a === 'hide') setHideFor(c);
       else if (a === 'request_hide') setHideReqFor(c);
@@ -627,7 +646,7 @@ export function RepeatKanbanPage() {
 
       <TagDefsCtx.Provider value={tagDefMap}>
       <TaskChecksCtx.Provider value={taskChecks ?? {}}>
-      <TaskNotesCtx.Provider value={notes ?? {}}><NotesReadyCtx.Provider value={notes !== undefined}><GoneCtx.Provider value={gone}>
+      <TaskNotesCtx.Provider value={notes ?? {}}><NotesReadyCtx.Provider value={notes !== undefined}><CardNotesCtx.Provider value={cardNotes ?? {}}><GoneCtx.Provider value={gone}>
       {view === 'queue' && data?.canManage ? (
         <QueueView onChanged={() => refetch()} />
       ) : view === 'today' && data?.canManage ? (
@@ -670,7 +689,7 @@ export function RepeatKanbanPage() {
           )}
         </div>
       )}
-      </GoneCtx.Provider></NotesReadyCtx.Provider></TaskNotesCtx.Provider>
+      </GoneCtx.Provider></CardNotesCtx.Provider></NotesReadyCtx.Provider></TaskNotesCtx.Provider>
       </TaskChecksCtx.Provider>
       </TagDefsCtx.Provider>
 
@@ -727,7 +746,11 @@ export function RepeatKanbanPage() {
           checkState={data?.aiCounts ? taskChecks?.[String(taskCard.task.id)] ?? { hasCall: false, check: null } : null}
           renderReassign={reassignOpts ? (v, set) => <ReassignPicker opts={reassignOpts} currentId={taskCard.managerId} value={v} onChange={set} /> : null}
           onReschedule={() => setRescheduleFor(taskCard)}
+          aside={<TagDefsCtx.Provider value={tagDefMap}><TaskChecksCtx.Provider value={taskChecks ?? {}}><TaskNotesCtx.Provider value={notes ?? {}}><CardFor c={taskCard} h={{ ...handlers, select: null }} /></TaskNotesCtx.Provider></TaskChecksCtx.Provider></TagDefsCtx.Provider>}
+          menu={cardMenuItems(taskCard, taskCard.column, { canManage, isOwn: !!viewerId && taskCard.managerId === viewerId, canMerge: handlers.canMerge }).filter(m => m.act !== 'reschedule')}
+          onAct={act => (act === 'new_task' ? setTaskFor(taskCard) : void handlers.onAct(act as CardAction, taskCard))}
           onClose={() => setTaskParam('')}
+          onNoteSaved={() => void qc.invalidateQueries({ queryKey: ['repeat-kanban-card-notes'] })}
           onChanged={decided => { if (decided) setGone(g => new Set(g).add(taskCard.task!.id)); refresh(); }} />
       )}
       {taskParam && data && !taskCard && (
@@ -1332,6 +1355,24 @@ function NoteBlock({ note }: { note: TaskNote }) {
   );
 }
 
+/** Пункты «⋯» карточки — на доске и в окне задачи (владелец 04.12: действия повторки в окне, как у больших). */
+function cardMenuItems(c: KanbanCard, col: ColumnKey, o: { canManage: boolean; isOwn: boolean; canMerge: boolean }): { label: string; act: CardAction; danger?: boolean }[] {
+  const { canManage, isOwn, canMerge } = o;
+  const t = c.task;
+  const openTask = !!t && t.state !== 'done' && t.state !== 'deferred';
+  const isStage = col.startsWith('st_');
+  return [
+              ...(canManage && openTask && t!.state !== 'control' ? [{ label: 'Перенести срок…', act: 'reschedule' as const }] : []),
+              ...(canManage && openTask && canTaskCol(col) ? [{ label: 'Ещё задача…', act: 'new_task' as const }] : []),
+              ...(col.startsWith('pool') && canManage ? [{ label: 'Скрыть из пула', act: 'hide' as const }] : []),
+              // Менеджер — из любой колонки (26.10: «буду строиться весной» при открытой сделке), кроме скрытых/брака/«Продано».
+              ...(!canManage && isOwn && !c.hideRequest && col !== 'hidden' && col !== 'brak' && col !== 'st_sold' ? [{ label: 'Предложить скрыть', act: 'request_hide' as const }] : []),
+              ...(canManage || isOwn ? [{ label: 'Теги…', act: 'tags' as const }] : []),
+              ...(canMerge ? [{ label: 'Объединить с…', act: 'merge' as const }] : []),
+              ...(canManage && (col.startsWith('pool') || col.startsWith('touch') || (isStage && col !== 'st_sold')) ? [{ label: 'Сразу в брак', act: 'brak_now' as const, danger: true }] : []),
+            ]
+}
+
 function Card({ c, col, canManage, canMerge, onUnmerge, isOwn, selected, onSelect, onOpen, onTask, onReview, onUnbrak, onAct }: {
   c: KanbanCard; col: ColumnKey; canManage: boolean;
   canMerge: boolean; onUnmerge: (m: KanbanCard['members'][number]) => void;
@@ -1355,6 +1396,7 @@ function Card({ c, col, canManage, canMerge, onUnmerge, isOwn, selected, onSelec
   const dealLabel = c.deal ? 'Задача' : c.lastLost ? 'Вернуть сделку + задача' : 'Сделка + задача';
   const note = useContext(TaskNotesCtx)[String(t?.id ?? '')];
   const notesReady = useContext(NotesReadyCtx);
+  const cardNote = useContext(CardNotesCtx)[String(t?.id ?? '')];
   // «Закрыта без ответа» (ТЗ 03.12, п. 5): сдана, а исполнитель после постановки ничего не написал.
   const noReply = noReplyOf(c, { note: note ?? null, loaded: notesReady }) === true;
   const now = Date.now();
@@ -1374,7 +1416,7 @@ function Card({ c, col, canManage, canMerge, onUnmerge, isOwn, selected, onSelec
               <input type="checkbox" checked={selected} onChange={onSelect} className="h-4 w-4 accent-[var(--color-accent)]" />
             </label>
           )}
-          <button type="button" onClick={onOpen} title="Открыть карточку клиента"
+          <button type="button" onClick={onOpen} title={t ? 'Открыть окно задачи: чат, звонки, решение, клиент' : 'Открыть карточку клиента'}
             className={`${FOCUS} min-w-0 flex-1 text-left text-[13.5px] font-semibold leading-tight text-[var(--color-text)] decoration-dotted underline-offset-2 hover:text-[var(--color-accent)] hover:underline`}>
             <span className="line-clamp-2">{cardName(c)}</span>
           </button>
@@ -1385,16 +1427,7 @@ function Card({ c, col, canManage, canMerge, onUnmerge, isOwn, selected, onSelec
             {c.profileType ? <TypeChip type={c.profileType} /> : (
               <span className="shrink-0 rounded border border-dashed border-[var(--color-border-strong)] px-1 text-[10.5px] text-[var(--color-text-muted)]" title="Тип клиента не указан — заполните в карточке клиента">Тип?</span>
             )}
-            <CardMenu items={[
-              ...(canManage && openTask && t!.state !== 'control' ? [{ label: 'Перенести срок…', act: 'reschedule' as const }] : []),
-              ...(canManage && openTask && canTaskCol(col) ? [{ label: 'Ещё задача…', act: 'new_task' as const }] : []),
-              ...(col.startsWith('pool') && canManage ? [{ label: 'Скрыть из пула', act: 'hide' as const }] : []),
-              // Менеджер — из любой колонки (26.10: «буду строиться весной» при открытой сделке), кроме скрытых/брака/«Продано».
-              ...(!canManage && isOwn && !c.hideRequest && col !== 'hidden' && col !== 'brak' && col !== 'st_sold' ? [{ label: 'Предложить скрыть', act: 'request_hide' as const }] : []),
-              ...(canManage || isOwn ? [{ label: 'Теги…', act: 'tags' as const }] : []),
-              ...(canMerge ? [{ label: 'Объединить с…', act: 'merge' as const }] : []),
-              ...(canManage && (col.startsWith('pool') || col.startsWith('touch') || (isStage && col !== 'st_sold')) ? [{ label: 'Сразу в брак', act: 'brak_now' as const, danger: true }] : []),
-            ]} onAct={act} />
+            <CardMenu items={cardMenuItems(c, col, { canManage, isOwn, canMerge })} onAct={act} />
           </div>
         </div>
         {/* Номер заказчика — идентификатор, не действие: цветом текста, ↗ по наведению (на таче виден всегда). */}
@@ -1529,6 +1562,7 @@ function Card({ c, col, canManage, canMerge, onUnmerge, isOwn, selected, onSelec
           </a>
           <TaskCheckChip taskId={t.id} onOpen={() => onAct('task_check')} />
           {note && <NoteBlock note={note} />}
+          {cardNote && <CardNoteLine note={cardNote} />}
         </div>
       )}
 
