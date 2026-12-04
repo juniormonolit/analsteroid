@@ -1,10 +1,15 @@
 // Видимость задач-запросов логистам — ОДНА функция для доски, карточки, действий, вкладки сделки и ЛК
 // (спека v2, LOGIST_REQUESTS_SPEC.md «v2 (04.12)»). Контракт фиксирован оркестратором: сигнатуры не менять
-// без правки спеки. Реализацию (оргструктура логистики: посев из Битрикса + ручные правки) делает сессия «Оргструктура»;
-// до неё — заглушка поверх старых очередей черновика (logist_queues/logist_queue_members) и зоны РОПа.
+// без правки спеки. Реализация — оргструктура логистики (миграция 313): посев из Битрикса + ручные правки (ручное главнее),
+// см. model.ts. Менеджеры/РОПы/директора — существующая иерархия продаж (ropScope → scopeManagers).
+// Пока оргструктура пуста (миграция не накатана или посева ещё не было) — фолбэк на очереди черновика (logist_queue_members).
 import type { SessionUser } from '@/lib/auth/session';
-import { buildActor } from '../requests/actor';
+import { ropScope } from '@/features/tv/engine/access';
+import { scopeManagers } from '@/features/rop-kanban/engine/kanban';
+import { buildActor, canManageLogistKanban } from '../requests/actor';
 import { systemDb } from '@/lib/db/clients';
+import { orgScopeFor } from './model';
+import { loadOrgCached } from './repo';
 
 export interface LogistScope {
   /** bitrix id смотрящего (null — нет привязки к Битриксу: видит только то, что даёт all). */
@@ -42,8 +47,54 @@ export function canSeeTask(s: LogistScope, t: ScopedTask): boolean {
   return false;
 }
 
-/** ЗАГЛУШКА до сессии «Оргструктура»: очереди черновика → проекты, зона РОПа → менеджеры. */
-export async function logistScope(session: SessionUser): Promise<LogistScope> {
+// Кэш в рамках запроса: getSession() отдаёт один объект на запрос — ключ WeakMap; оргструктура — кэш процесса (repo.ts).
+const perSession = new WeakMap<SessionUser, Promise<LogistScope>>();
+
+export function logistScope(session: SessionUser): Promise<LogistScope> {
+  let p = perSession.get(session);
+  if (!p) {
+    p = computeScope(session);
+    perSession.set(session, p);
+    p.catch(() => perSession.delete(session));
+  }
+  return p;
+}
+
+/** Зона продаж: сам + менеджеры зоны РОПа/директора. Ошибка иерархии — только сам (не «всё»). */
+async function salesManagers(session: SessionUser, me: string | null): Promise<Set<string> | 'all'> {
+  const out = new Set<string>(me ? [me] : []);
+  try {
+    const scope = await ropScope(session);
+    if (scope.full) return 'all';
+    if (!scope.selfOnly) for (const m of await scopeManagers(scope)) out.add(m.id);
+  } catch (e) {
+    console.warn('[logist-org] зона РОПа недоступна:', e instanceof Error ? e.message : e);
+  }
+  return out;
+}
+
+async function computeScope(session: SessionUser): Promise<LogistScope> {
+  const me = session.bitrixUserId ?? null;
+  const admin = canManageLogistKanban(session);
+  const snap = await loadOrgCached();
+
+  if (!snap || snap.empty) return legacyScope(session);
+
+  const part = orgScopeFor(snap.org, me);
+  const all = admin || part.all;
+  return {
+    me,
+    all,
+    groupIds: part.groupIds,
+    logistIds: part.logistIds,
+    managerIds: all ? 'all' : await salesManagers(session, me),
+    isLogist: part.isLogist,
+    isLogistLead: all || part.isLogistLead,
+  };
+}
+
+/** Фолбэк до первого посева: очереди черновика → проекты, зона РОПа → менеджеры (поведение прежней заглушки). */
+async function legacyScope(session: SessionUser): Promise<LogistScope> {
   const a = await buildActor(session);
   const me = a.bitrixId ?? null;
   let groupIds = new Set<number>();
@@ -52,7 +103,7 @@ export async function logistScope(session: SessionUser): Promise<LogistScope> {
       'SELECT group_id FROM logist_queues WHERE id = ANY($1::int[])', [[...a.queueIds]]);
     groupIds = new Set(r.rows.map(x => Number(x.group_id)));
   }
-  const managerIds: Set<string> | 'all' = a.zone === 'all' ? 'all' : new Set([...a.zone, ...(me ? [me] : [])]);
+  const managerIds: Set<string> | 'all' = a.canManage || a.zone === 'all' ? 'all' : new Set([...a.zone, ...(me ? [me] : [])]);
   return {
     me, all: a.canManage, groupIds, logistIds: new Set(me ? [me] : []), managerIds,
     isLogist: groupIds.size > 0, isLogistLead: a.canManage || a.leadQueueIds.size > 0,
