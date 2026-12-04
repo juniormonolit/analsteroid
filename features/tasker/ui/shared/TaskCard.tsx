@@ -4,7 +4,7 @@
 // «Ведёт: роль Фамилия И.», срок, сессия. Переносы вместо многоточия; обрезается только длинное название сделки.
 import { AlertTriangle, CalendarClock, CloudOff, Handshake, Target } from 'lucide-react';
 import { TASKER_VERDICT_LABELS, type TaskerTask } from '../../types';
-import { TASK_KIND_LABELS, VERDICT_CLS, cleanName, executorOf, fmtD, fmtDT, fmtValue, isOverdue, shortName } from './format';
+import { TASK_KIND_LABELS, VERDICT_CLS, cleanName, executorOf, fmtD, fmtDT, fmtValue, isLongPostponed, isOverdue, postponeLabel, shortName } from './format';
 
 export function TaskCard({ task: t, onOpen, draggable, dragging, onDragStart, onDragEnd, compact }: {
   task: TaskerTask;
@@ -102,14 +102,20 @@ export function TaskCard({ task: t, onOpen, draggable, dragging, onDragStart, on
         )}
         {/* Открытая задача по сделке с вердиктом автопроверки (баг 01.12): срок тоже виден — задача ещё не закрыта. */}
         {t.status === 'review' && (
-          <span className="rounded bg-[var(--color-accent-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--color-accent)]" title="Менеджер завершил — принять или возобновить в карточке">ждёт приёмки</span>
+          <span className="rounded bg-[var(--color-accent-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--color-accent)]" title="Исполнитель сдал — принять или вернуть в карточке">ждёт контроля</span>
         )}
         {t.status === 'review' || (t.verdict && t.status === 'result') ? null : t.status === 'measuring' ? (
           <span className="inline-flex items-center gap-1 whitespace-nowrap" title={kind === 'deal' ? 'Проверка сделки к сроку' : 'Дата автозамера'}><CalendarClock size={12} aria-hidden />{kind === 'deal' ? 'проверка' : 'замер'} {fmtD(t.controlDate)}</span>
         ) : (
           <span className={`inline-flex items-center gap-1 whitespace-nowrap ${overdue ? 'font-medium text-[var(--color-negative)]' : ''}`} title="Срок">
             {/* Задача по сделке — без красного значка (Попов 02.12 «красную стрелочку убрать»): просрочку видно цветом срока. */}
-            {overdue && kind !== 'deal' && <AlertTriangle size={12} aria-hidden />}срок {fmtD(t.deadline)}
+            {overdue && kind !== 'deal' && <AlertTriangle size={12} aria-hidden />}{overdue ? 'просрочена · ' : ''}срок {fmtD(t.deadline)}
+          </span>
+        )}
+        {/* Долгий перенос срока (собрание 03.12 п.3: «это же получается две недели срок»). */}
+        {isLongPostponed(t) && (t.status === 'new' || t.status === 'in_progress' || t.status === 'review') && (
+          <span className="rounded bg-[var(--color-warning)]/15 px-1.5 py-0.5 text-[11px] font-medium text-[var(--color-warning)]" title={`Срок при постановке — ${t.deadlineInitial ? fmtD(t.deadlineInitial) : '?'}, сейчас — ${fmtD(t.deadline)}`}>
+            {postponeLabel(t.postponedWorkDays ?? 0)}
           </span>
         )}
         {t.slotStart && !t.verdict && t.status !== 'measuring' && <span className="whitespace-nowrap" title="Слот сессии">сессия {fmtDT(t.slotStart)}</span>}

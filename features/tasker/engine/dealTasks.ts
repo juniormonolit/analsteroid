@@ -8,6 +8,8 @@
 // К сроку — автопроверка (checkDealsDue, фоновая задача tasker): продана / проиграна / сдвинулась / без движения.
 // С 02.12 — с контролем постановщика (TASK_CONTROL='Y'): завершённую менеджером задачу принимают или возобновляют
 // с комментарием (patch.ts, review) — карточка задачи по сделке в Задачнике (ui/deal/DealTaskCard).
+// С 03.12: «Что сделать» — первым сообщением в чат задачи; ALLOW_CHANGE_DEADLINE='N' (срок двигает постановщик);
+// старые задачи (до 02.12) переводит на контроль scripts/tasker-control-backfill.ts.
 import { randomUUID } from 'node:crypto';
 import { analyticsDb, systemDb } from '@/lib/db/clients';
 import type { SessionUser } from '@/lib/auth/session';
@@ -28,6 +30,19 @@ import { creatorOptions } from './creators';
 import { drainTask, enqueue, type BxOp } from './bitrix';
 import { getTask, OPEN_TASK_SQL, TASK_COLUMNS, viewerOf, type TaskRow } from './repo';
 import { invalidateLive } from './live';
+import { markCreated } from './deadlines';
+
+/** «Что сделать» — первым сообщением в чат задачи от постановщика (собрание 03.12 п.2: менеджер читает чат, не описание).
+ *  Метка в конце — защита от дубля при повторе (bitrix.ts, comment.dedupeTag). */
+export const todoTag = (marker: string) => `${marker} · что сделать`;
+export function todoMessage(body: string, deadlineIso: string, marker: string): string {
+  return [
+    '[B]Что сделать:[/B]',
+    body.trim(),
+    '',
+    `[COLOR=#999999]Срок: ${new Date(deadlineIso).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} · Задачник Монолитики · ${todoTag(marker)}[/COLOR]`,
+  ].join('\n');
+}
 
 const MAX_DEALS = 30;
 const MAX_CHECK_ATTEMPTS = 6;
@@ -247,6 +262,7 @@ export async function createDealTasks(session: SessionUser, scope: SessionScope,
         req.templateId, title, req.body, deadlineIso, controlDate, auditors, s.dealId, JSON.stringify(s)]);
     const taskId = Number(ins.rows[0].id);
     createdIds.push(taskId);
+    await markCreated(taskId, { control: true, deadline: deadlineIso });
 
     const fields: Record<string, unknown> = {
       TITLE: title,
@@ -260,9 +276,14 @@ export async function createDealTasks(session: SessionUser, scope: SessionScope,
       // Контроль постановщика (Осипов 02.12: «надо чтоб только с подтверждением»): менеджер завершает → «ждёт контроля»,
       // закрывает постановщик/РОП кнопкой «Принять» в Задачнике (или в Битриксе). Статус 4 = 'review' (repo.deriveStatus).
       TASK_CONTROL: 'Y',
+      // Срок переносит постановщик/РОП, не менеджер-исполнитель (собрание 03.12 п.3: «это же получается две недели срок»).
+      ALLOW_CHANGE_DEADLINE: 'N',
       UF_CRM_TASK: [`D_${s.dealId}`],
     };
-    const ops: BxOp[] = [{ op: 'create_task', fields, marker, creatorBitrixId: creatorBx }];
+    const ops: BxOp[] = [
+      { op: 'create_task', fields, marker, creatorBitrixId: creatorBx },
+      { op: 'comment', text: todoMessage(req.body, deadlineIso, marker), authorBitrixId: creatorBx, dedupeTag: todoTag(marker) },
+    ];
     await enqueue(taskId, ops);
     const res = await drainTask(taskId, { force: true }).catch(e => ({ done: 0, error: e instanceof Error ? e.message : String(e) }));
     if (res.error) {

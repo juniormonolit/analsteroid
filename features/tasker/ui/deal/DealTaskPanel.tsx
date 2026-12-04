@@ -20,6 +20,7 @@ import { TASKER_VERDICT_LABELS, type TaskerTask } from '../../types';
 import { DealSnapshotCard } from '../create/DealTaskDrawer';
 import { BOARD_COLUMN_LABELS, VERDICT_CLS, boardColumn, cleanName, executorOf, fmtD, fmtDT, isOverdue, moveTargets, type MoveTarget } from '../shared/format';
 import { TASKS_KEY, patchTask } from '../shared/api';
+import { DeadlineHistory, PostponeBadge } from '../shared/TaskControl';
 
 const primary = 'inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--color-accent)] px-4 text-[13px] font-semibold text-[var(--color-text-inverse)] shadow-sm hover:brightness-110 disabled:opacity-50';
 const secondary = 'inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--color-accent)] bg-[var(--color-accent-soft)] px-3.5 text-[13px] font-medium text-[var(--color-accent)] hover:brightness-95 disabled:opacity-50';
@@ -118,7 +119,7 @@ export function DealTaskPanel({ task: t, mock, onClose, onStatus, busy: boardBus
     }
   };
 
-  const statusLabel = review ? 'Ждёт приёмки' : BOARD_COLUMN_LABELS[boardColumn(t)];
+  const statusLabel = BOARD_COLUMN_LABELS[boardColumn(t)];
   const segBtn = (on: boolean) => `min-h-10 flex-1 rounded-md text-[13px] font-medium ${on ? 'bg-[var(--color-bg-surface)] shadow-sm' : 'text-[var(--color-text-secondary)]'}`;
   const title = t.deal?.title ? `«${t.deal.title}» · ${cleanName(t.manager.name)}` : `Сделка #${t.dealId ?? '?'} · ${cleanName(t.manager.name)}`;
 
@@ -133,6 +134,7 @@ export function DealTaskPanel({ task: t, mock, onClose, onStatus, busy: boardBus
           <span className={`inline-flex items-center gap-1 text-[12px] ${overdue ? 'font-semibold text-[var(--color-negative)]' : 'text-[var(--color-text-secondary)]'}`} title="Срок задачи">
             <Clock size={12} aria-hidden />{overdue ? 'просрочена: ' : 'срок '}{fmtDT(t.deadline)}
           </span>
+          <span className="text-[12px]"><PostponeBadge t={t} /></span>
           <span className="min-w-0 truncate text-[12px] text-[var(--color-text-secondary)]">Менеджер: <b className="font-medium text-[var(--color-text)]">{cleanName(t.manager.name)}</b></span>
           {t.bitrixUrl && (
             <a href={t.bitrixUrl} target={linkTarget} rel="noreferrer" className="ml-auto inline-flex min-h-11 items-center gap-1 rounded-md border border-[var(--color-border)] px-3 text-xs hover:bg-[var(--color-bg-hover)] sm:min-h-8">
@@ -167,7 +169,7 @@ export function DealTaskPanel({ task: t, mock, onClose, onStatus, busy: boardBus
                 </div>
               )}
               {review && !t.canReview && !(canAccept || canReturn || canComplete) && (
-                <p className="rounded-lg bg-[var(--color-bg-surface)] p-3 text-[12px] text-[var(--color-text-muted)]">Менеджер завершил задачу — ждёт приёмки постановщиком или РОПом.</p>
+                <p className="rounded-lg bg-[var(--color-bg-surface)] p-3 text-[12px] text-[var(--color-text-muted)]">Менеджер завершил задачу — ждёт контроля постановщиком или РОПом.</p>
               )}
 
               {/* Ответ менеджера: «Результат» задачи Битрикса или его последнее сообщение в чате. */}
@@ -221,6 +223,8 @@ export function DealTaskPanel({ task: t, mock, onClose, onStatus, busy: boardBus
                 <Row label="Срок"><span className={overdue ? 'font-medium text-[var(--color-negative)]' : ''}>{fmtDT(t.deadline)}</span></Row>
                 {t.closedAt && closed && <Row label="Закрыта">{fmtDT(t.closedAt)}</Row>}
               </section>
+
+              <DeadlineHistory t={t} mock={mock} />
             </div>
 
             {/* Правая колонка — чат задачи Битрикса. */}

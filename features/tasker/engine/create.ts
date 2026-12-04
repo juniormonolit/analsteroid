@@ -3,7 +3,10 @@
 // Правка 23.11 (TASKER_FEEDBACK_2026-11-23.md п.1): исполнитель — НЕ менеджер, а РОП/постановщик («Практика —
 // работаю сам») или тренер из tasker_settings.trainer («Теория»). Менеджер — в описании и участник события
 // календаря, наблюдателем не ставим; директор (и РОП менеджера, если он не исполнитель/постановщик) — наблюдатели.
-// TASK_CONTROL='N' — «Ждёт контроля» нет, исполнитель завершает сам с «Что сделано» (patch.ts).
+// TASK_CONTROL: с 03.12 (ТЗ 2026-12-03_tasker.md п.1) «Практика», где постановщик ≠ исполнитель, — с контролем ('Y'):
+// исполнитель сдаёт с «Что сделано» → «Ждёт контроля» → постановщик «Принять» / «Вернуть» (patch.ts, review).
+// «Теория» и «Практика», которую исполнитель поставил сам себе, — 'N' (контроль «Теории» — решение владельца, BACKLOG).
+// «Что сделать» (план разбора + рекомендации) — первым сообщением в чат задачи (п.2).
 import { randomUUID } from 'node:crypto';
 import { systemDb } from '@/lib/db/clients';
 import type { SessionUser } from '@/lib/auth/session';
@@ -32,6 +35,8 @@ import { notifyManagersNow } from './managerNotify';
 import { fmtWhen, slotsOverlap } from './when';
 import { closureMessage, findClosure } from '../trainings/engine/closures';
 import { syncTaskEnrollments } from '../trainings/engine/taskLink';
+import { markCreated } from './deadlines';
+import { todoMessage, todoTag } from './dealTasks';
 
 /** Директор/админ может обойти лимит «≤ 3 открытых» (дубль метрики не обходится). */
 export function canOverrideLimits(session: SessionUser, settings: TaskerSettings): boolean {
@@ -103,6 +108,18 @@ export { fmtWhen };
 function periodLabel(p: { from: string; to: string }): string {
   const f = (s: string) => s.split('-').reverse().join('.');
   return `${f(p.from)} — ${f(p.to)}`;
+}
+
+/** Текст «Что сделать» для чата задачи «Практики»/«Теории»: план разбора (только «Практика») + рекомендации. */
+export function practiceTodo(
+  kind: TaskerTaskKind, plan: string | null, body: string, sub: { managerName: string; period: string; metric: string },
+): string | null {
+  const parts: string[] = [];
+  if (kind === 'practice' && plan?.trim()) {
+    parts.push(plan.trim().replaceAll('{менеджер}', sub.managerName).replaceAll('{период}', sub.period).replaceAll('{метрика}', sub.metric));
+  }
+  if (body.trim()) parts.push(parts.length ? `[B]Рекомендации:[/B]\n${body.trim()}` : body.trim());
+  return parts.length ? parts.join('\n\n') : null;
 }
 
 function describe(input: {
@@ -460,6 +477,10 @@ export async function createTasks(
         trainingEventId, JSON.stringify(checklist), kind, assignee, assigneeName, auditors]);
     const taskId = Number(ins.rows[0].id);
     createdIds.push(taskId);
+    // Контроль — у «Практики», где сдаёт один, а принимает другой (03.12). Исполнитель = постановщик — Битрикс закрыл бы
+    // такую задачу без контроля, а принимать некому (кто принимает за РОПа — вопрос владельцу, BACKLOG).
+    const controlled = kind === 'practice' && !!creatorBx && assignee !== creatorBx;
+    await markCreated(taskId, { control: controlled, deadline: new Date(taskDeadline).toISOString() });
     if (trainingEventId) withEvent.push(taskId);
     if (sess) touchedSessions.set(sess.id, taskId);
 
@@ -476,10 +497,13 @@ export async function createTasks(
       TIME_ESTIMATE: req.durationMin * 60,
       ...(slotStartIso && slotEndIso ? { START_DATE_PLAN: bxDate(slotStartIso), END_DATE_PLAN: bxDate(slotEndIso) } : {}),
       DEADLINE: bxDate(taskDeadline),
-      TASK_CONTROL: 'N',
+      TASK_CONTROL: controlled ? 'Y' : 'N',
       ...(crm.length ? { UF_CRM_TASK: crm } : {}),
     };
     const ops: BxOp[] = [{ op: 'create_task', fields, marker, creatorBitrixId: creatorBx }];
+    // «Что сделать» в чат задачи (п.2): план разбора темы + рекомендации постановщика; пусто — не пишем.
+    const todo = practiceTodo(kind, plan, req.body, { managerName, period: periodLabel(req.period), metric: metric.label });
+    if (todo && kind === 'practice') ops.push({ op: 'comment', text: todoMessage(todo, taskDeadline, marker), authorBitrixId: creatorBx, dedupeTag: todoTag(marker) });
     if (checklist.length) {
       ops.push({ op: 'checklist', items: checklist.map(c => `${c.title}${c.crmUrl ? ` — ${c.crmUrl}` : ''}`) });
     }

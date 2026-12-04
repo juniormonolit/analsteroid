@@ -2,13 +2,16 @@
 // Правка 23.11 (TASKER_FEEDBACK_2026-11-23.md п.2–3): «Ждёт контроля» нет — исполнитель завершает сам, но
 // обязательно с «Что сделано» (комментарий в задачу Битрикса + done_note); ошибочное завершение можно откатить,
 // пока нет вердикта замера. Менеджер — объект задачи — статус не меняет.
+// С 03.12 (ТЗ 2026-12-03_tasker.md п.1) у задач по сделке и «Практики» (постановщик ≠ исполнитель) — снова контроль:
+// сдача исполнителя → «Ждёт контроля» → «Принять» / «Вернуть» (review). Переносы срока — в журнал (deadlines.ts).
 import { systemDb } from '@/lib/db/clients';
 import type { SessionUser } from '@/lib/auth/session';
 import { canSeeManager, type SessionScope } from '@/lib/org/sessionScope';
 import type { TaskerPatchableStatus, TaskerPatchRequest, TaskerTask } from '../types';
 import { bxDate, loadSettings, TaskerError, toMskIso } from './config';
 import { drainTask, enqueue, type BxOp } from './bitrix';
-import { canChangeStatusOf, canReviewOf, getTask, getTaskRow, viewerOf, type TaskRow } from './repo';
+import { canChangeStatusOf, canReviewOf, getTask, getTaskRow, isControlled, viewerOf, type TaskRow } from './repo';
+import { logDeadlineChange } from './deadlines';
 import { invalidateLive } from './live';
 import { hardConflictMessage } from './availability';
 
@@ -43,33 +46,43 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
   // Оптимистичный статус Битрикса после записи (синк перепишет фактическим).
   let optimistic: number | null = null;
 
+  // Перенос срока из Монолитики — в журнал (собрание 03.12 п.3); пишем после UPDATE задачи.
+  let deadlineLog: { to: string; source: 'monolitika' | 'review' } | null = null;
+  const isDeal = row.kind === 'deal';
+  const workerLabel = isDeal ? 'менеджеру' : 'исполнителю';
+
   if (b.review !== undefined) {
-    // Приёмка задачи по сделке (жалоба Осипова/Попова 02.12): «Принять» — закрыть из «ждёт контроля»;
-    // «Возобновить» — вернуть менеджеру в работу с обязательным комментарием (и, по желанию, новым сроком).
+    // Приёмка задачи с контролем (жалоба Осипова/Попова 02.12; «Практика» — собрание 03.12): «Принять» — закрыть из
+    // «ждёт контроля»; «Вернуть» — в работу исполнителю с обязательным комментарием (и, по желанию, новым сроком).
     const action = b.review?.action;
     if (action !== 'accept' && action !== 'return') throw new TaskerError('Неизвестное действие приёмки');
-    if (row.kind !== 'deal') throw new TaskerError('Принимать и возобновлять из карточки можно только задачи по сделке');
-    if (!canReviewOf(row, viewer)) throw new TaskerError('Принимает и возобновляет постановщик, РОП или директор менеджера; сам менеджер — нет', 'forbidden', 403);
+    if (!isControlled(row)) throw new TaskerError('У этой задачи нет контроля постановщика — исполнитель закрывает её сам');
+    if (!canReviewOf(row, viewer)) throw new TaskerError('Принимает и возвращает постановщик, РОП или директор; сам исполнитель — нет', 'forbidden', 403);
     if (!row.bitrix_task_id) throw new TaskerError('Задача ещё не создана в Битриксе', 'bitrix', 409);
     const bs = Number(row.bitrix_status ?? 2);
     const comment = typeof b.review.comment === 'string' ? b.review.comment.trim().slice(0, 4000) : '';
     if (action === 'accept') {
-      if (bs !== 4) throw new TaskerError(bs === 5 || bs === 7 ? 'Задача уже закрыта' : 'Менеджер ещё не завершил задачу — принимать нечего', 'bad_request', 409);
-      sets.push('done_at = now()');
-      params.push(who); sets.push(`done_by = $${params.length}`);
+      if (bs !== 4) throw new TaskerError(bs === 5 || bs === 7 ? 'Задача уже закрыта' : `${isDeal ? 'Менеджер' : 'Исполнитель'} ещё не завершил задачу — принимать нечего`, 'bad_request', 409);
+      // У «Практики» отчёт «Что сделано» и его автор — от исполнителя при сдаче; приёмка их не перетирает.
+      if (isDeal || !row.done_at) {
+        sets.push('done_at = now()');
+        params.push(who); sets.push(`done_by = $${params.length}`);
+      }
       ops.push({ op: 'comment', text: `[B]Работа принята[/B] (${who}, Задачник Монолитики).${comment ? `\n${comment}` : ''}`, authorBitrixId: me });
       ops.push({ op: 'review', action: 'accept', asBitrixId: me });
       optimistic = 5;
     } else {
-      if (bs !== 4 && !isClosed(row)) throw new TaskerError('Задача и так в работе у менеджера', 'bad_request', 409);
-      if (!comment) throw new TaskerError('Напишите менеджеру, что доделать, — комментарий уйдёт в задачу');
+      if (bs !== 4 && !isClosed(row)) throw new TaskerError(`Задача и так в работе у ${isDeal ? 'менеджера' : 'исполнителя'}`, 'bad_request', 409);
+      if (!isDeal && row.verdict) throw new TaskerError('По задаче уже есть итог замера — вернуть нельзя. Нужен новый подход — поставьте новую задачу', 'bad_request', 409);
+      if (!comment) throw new TaskerError(`Напишите ${workerLabel}, что доделать, — комментарий уйдёт в задачу`);
       let deadline: string | null = null;
       if (b.review.deadline) {
         deadline = toMskIso(b.review.deadline);
         if (Date.parse(deadline) < Date.now()) throw new TaskerError('Новый срок уже прошёл — выберите позже');
         params.push(deadline); sets.push(`deadline = $${params.length}`);
+        deadlineLog = { to: deadline, source: 'review' };
         // Новый срок — новая автопроверка: прошлый итог снимаем, к новому сроку Задачник проверит сделку заново.
-        sets.push('verdict = NULL', 'measured_snapshot = NULL', 'measured_at = NULL', 'measure_attempts = 0', 'measure_error = NULL');
+        if (isDeal) sets.push('verdict = NULL', 'measured_snapshot = NULL', 'measured_at = NULL', 'measure_attempts = 0', 'measure_error = NULL');
       }
       sets.push('done_note = NULL', 'done_at = NULL', 'done_by = NULL');
       ops.push({ op: 'review', action: 'return', asBitrixId: me, deadline: deadline ? bxDate(deadline) : null });
@@ -83,6 +96,10 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
     // У открытой задачи по сделке вердикт — итог автопроверки к сроку, не закрытие: её можно завершить (баг 01.12).
     if (row.verdict && !(row.kind === 'deal' && !isClosed(row))) throw new TaskerError('По задаче уже есть итог замера — вернуть нельзя. Нужен новый подход — поставьте новую задачу', 'bad_request', 409);
     if (!row.bitrix_task_id) throw new TaskerError('Задача ещё не создана в Битриксе — статус поменять нельзя', 'bitrix', 409);
+    // «Ждёт контроля»: дальше — только приёмка («Принять» / «Вернуть»), исполнитель сам свою сдачу не двигает.
+    if (isControlled(row) && Number(row.bitrix_status ?? 0) === 4) {
+      throw new TaskerError('Задача ждёт контроля — её принимает или возвращает постановщик (кнопки «Принять» / «Вернуть»)', 'bad_request', 409);
+    }
     if (b.status === 'done') {
       const note = typeof b.doneNote === 'string' ? b.doneNote.trim().slice(0, 4000) : '';
       if (!note) throw new TaskerError(EMPTY_NOTE);
@@ -95,9 +112,12 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
       sets.push('done_note = NULL', 'done_at = NULL', 'done_by = NULL');
       ops.push({ op: 'comment', text: `[COLOR=#999999]Завершение отменено (${who}) — задача снова в работе.[/COLOR]` });
     }
-    // Задача по сделке с контролем постановщика: менеджер (он же исполнитель) завершает → «ждёт контроля» (4),
-    // принять от его имени (или вебхуком) нельзя — это делает постановщик/РОП «Принять» (02.12).
-    const managerCompletes = row.kind === 'deal' && b.status === 'done' && !!me && me === row.manager_bitrix_id;
+    // Задача с контролем постановщика: исполнитель (менеджер у сделки, РОП у «Практики») завершает → «ждёт контроля» (4),
+    // принять от его имени (или вебхуком) нельзя — это делает постановщик/РОП/директор «Принять» (02.12, 03.12).
+    // Исполнитель, он же постановщик, — Битрикс закрывает сразу, контроля нет.
+    const managerCompletes = b.status === 'done' && !!me && (
+      (isDeal && me === row.manager_bitrix_id)
+      || (!isDeal && !!row.task_control && me === row.executor_bitrix_id && me !== row.creator_bitrix_id));
     ops.push({ op: 'status', target: b.status, asBitrixId: me, ...(managerCompletes ? { noApprove: true } : {}) });
     optimistic = managerCompletes ? 4 : { new: 2, in_progress: 3, done: 5 }[b.status];
   } else if (typeof b.doneNote === 'string') {
@@ -116,6 +136,8 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
   const fields: Record<string, unknown> = {};
   if (b.slot !== undefined || b.deadline !== undefined) {
     if (!viewer.canManage && row.executor_bitrix_id !== me) throw new TaskerError('Переносить сроки может исполнитель или постановщик', 'forbidden', 403);
+    // Задача по сделке: исполнитель — сам менеджер, свой срок он не переносит (собрание 03.12 п.3, ALLOW_CHANGE_DEADLINE='N').
+    if (isDeal && !!me && me === row.manager_bitrix_id) throw new TaskerError('Срок задачи по сделке переносит постановщик или РОП, не менеджер', 'forbidden', 403);
     if (b.slot !== undefined) {
       if (b.slot === null) {
         sets.push('slot_start = NULL', 'slot_end = NULL');
@@ -137,6 +159,7 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
     if (b.deadline !== undefined) {
       const dl = toMskIso(b.deadline);
       params.push(dl); sets.push(`deadline = $${params.length}`);
+      deadlineLog = { to: dl, source: 'monolitika' };
       fields.DEADLINE = bxDate(dl);
     }
     if (row.bitrix_task_id || row.sync_state === 'pending') ops.push({ op: 'update', fields, asBitrixId: me });
@@ -146,6 +169,10 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
   if (!ops.length && !sets.length) throw new TaskerError('Нечего менять');
 
   if (sets.length) await systemDb().query(`UPDATE tasker_tasks SET ${sets.join(', ')}, updated_at = now() WHERE id = $1`, params);
+  if (deadlineLog) {
+    await logDeadlineChange({ taskId: id, oldDeadline: row.deadline, newDeadline: deadlineLog.to, byBitrixId: me, byName: who, source: deadlineLog.source })
+      .catch(e => console.warn('[tasker] журнал переносов:', e instanceof Error ? e.message : e));
+  }
   if (optimistic !== null) {
     // Оптимистично: доска сразу показывает новую колонку; синк перепишет фактическим статусом.
     await systemDb().query(

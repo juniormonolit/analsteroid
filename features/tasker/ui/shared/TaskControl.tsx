@@ -1,0 +1,144 @@
+'use client';
+// Собрание 03.12 (ai_docs/fresh_docs/tz/2026-12-03_tasker.md):
+//  п.1 ReviewActions — «Принять» / «Вернуть» у задачи с контролем постановщика («Практика»; у задач по сделке —
+//      свои кнопки в DealTaskPanel). Вернуть — комментарий обязателен, новый срок по желанию.
+//  п.3 DeadlineHistory — история переносов срока (кто, когда, с какой даты на какую) + плашка долгого переноса.
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { CalendarClock } from 'lucide-react';
+import { Modal } from '@/components/ui/Modal';
+import { DeadlineField, mskInputToIso } from '@/features/big-deals-kanban/ui/DeadlineField';
+import type { TaskerDeadlineChange, TaskerTask } from '../../types';
+import { cleanName, fmtD, fmtDT, isLongPostponed, plural, postponeLabel } from './format';
+import { TASKS_KEY, patchTask } from './api';
+
+const SOURCE_LABEL: Record<TaskerDeadlineChange['source'], string> = {
+  monolitika: 'в Задачнике', review: 'при возврате в работу', bitrix: 'в Битриксе',
+};
+
+/** Плашка долгого переноса для шапки карточки. */
+export function PostponeBadge({ t }: { t: TaskerTask }) {
+  if (!isLongPostponed(t)) return null;
+  return (
+    <span className="rounded-full bg-[var(--color-warning)]/15 px-2 py-0.5 font-medium text-[var(--color-warning)]"
+      title={`Срок при постановке — ${t.deadlineInitial ? fmtDT(t.deadlineInitial) : '?'}, сейчас — ${fmtDT(t.deadline)}`}>
+      {postponeLabel(t.postponedWorkDays ?? 0)}
+    </span>
+  );
+}
+
+/** История переносов срока. Пусто — секция не рисуется (кроме плашки, если перенос известен по исходному сроку). */
+export function DeadlineHistory({ t, mock, className = '' }: { t: TaskerTask; mock: boolean; className?: string }) {
+  const q = useQuery<TaskerDeadlineChange[]>({
+    queryKey: ['tasker-deadlines', t.id, t.deadline],
+    enabled: !mock,
+    staleTime: 5 * 60_000,
+    queryFn: async () => {
+      const r = await fetch(`/api/tasker/tasks/${t.id}/deadlines`);
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.error) throw new Error(j.error ?? `Ошибка ${r.status}`);
+      return (j as { changes: TaskerDeadlineChange[] }).changes ?? [];
+    },
+  });
+  const list = q.data ?? [];
+  const long = isLongPostponed(t);
+  if (!list.length && !long) return null;
+  return (
+    <section aria-label="Переносы срока" className={`flex min-w-0 flex-col gap-1.5 ${className}`}>
+      <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-[var(--color-text-muted)]">
+        <CalendarClock size={13} aria-hidden /> Переносы срока{list.length ? ` · ${list.length}` : ''}
+      </h3>
+      {long && (
+        <p className="rounded-lg bg-[var(--color-warning)]/15 px-3 py-2 text-[12.5px] leading-snug text-[var(--color-warning)]">
+          {postponeLabel(t.postponedWorkDays ?? 0)}: при постановке — {t.deadlineInitial ? fmtD(t.deadlineInitial) : '?'}, сейчас — {fmtD(t.deadline)}.
+        </p>
+      )}
+      {list.length > 0 && (
+        <ul className="flex min-w-0 flex-col gap-1 text-[12.5px]">
+          {list.map(c => (
+            <li key={c.id} className="min-w-0 break-words leading-snug">
+              <span className="text-[var(--color-text-muted)]">{fmtDT(c.at)} · </span>
+              <span className="font-medium">{c.byName ? cleanName(c.byName) : 'кто — неизвестно'}</span>
+              <span className="text-[var(--color-text-muted)]"> {SOURCE_LABEL[c.source]}: </span>
+              <span className="tabular-nums">{c.from ? fmtD(c.from) : '—'} → {fmtD(c.to)}</span>
+              {c.workDays != null && c.workDays !== 0 && (
+                <span className={c.workDays > 0 ? 'text-[var(--color-warning)]' : 'text-[var(--color-text-muted)]'}>
+                  {' '}({c.workDays > 0 ? '+' : '−'}{Math.abs(c.workDays)} раб. {plural(Math.abs(c.workDays), 'день', 'дня', 'дней')})
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {q.error && <p className="text-[12px] text-[var(--color-text-muted)]">История из Битрикса не загрузилась: {(q.error as Error).message}</p>}
+    </section>
+  );
+}
+
+const primary = 'inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-[var(--color-text-inverse)] disabled:opacity-50';
+const secondary = 'inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--color-accent)] bg-[var(--color-accent-soft)] px-3.5 text-sm font-medium text-[var(--color-accent)] disabled:opacity-50';
+
+/** «Принять» / «Вернуть» у задачи с контролем (не по сделке). */
+export function ReviewActions({ t, mock }: { t: TaskerTask; mock: boolean }) {
+  const qc = useQueryClient();
+  const [mode, setMode] = useState<null | 'accept' | 'return'>(null);
+  const [comment, setComment] = useState('');
+  const [deadline, setDeadline] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const review = t.status === 'review';
+  const closed = t.status === 'done' || t.status === 'measuring';
+  const canAccept = !!t.canReview && review;
+  const canReturn = !!t.canReview && (review || (closed && !t.verdict));
+  if (!canAccept && !canReturn) return null;
+  const who = t.assignee ? cleanName(t.assignee.name) : 'исполнителю';
+
+  const submit = async () => {
+    if (!mode) return;
+    const text = comment.trim();
+    if (mode === 'return' && !text) return;
+    setBusy(true); setErr(null);
+    try {
+      const dl = mode === 'return' ? mskInputToIso(deadline) : undefined;
+      if (!mock) await patchTask(t.id, { review: { action: mode, comment: text || undefined, ...(dl ? { deadline: dl } : {}) } });
+      setMode(null); setComment(''); setDeadline('');
+      qc.invalidateQueries({ queryKey: [TASKS_KEY] });
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section aria-label="Контроль" className="flex min-w-0 flex-col gap-2 rounded-lg border border-[var(--color-accent)] bg-[var(--color-accent-soft)] p-3">
+      <p className="text-[13px] leading-snug text-[var(--color-text)]">
+        {review ? `Исполнитель (${who}) сдал задачу — примите работу или верните с комментарием.` : 'Задача закрыта — можно вернуть исполнителю в работу с комментарием.'}
+      </p>
+      <div className="flex min-w-0 flex-wrap gap-2">
+        {canAccept && <button type="button" className={primary} disabled={busy} onClick={() => { setMode('accept'); setErr(null); }}>Принять</button>}
+        {canReturn && <button type="button" className={canAccept ? secondary : primary} disabled={busy} onClick={() => { setMode('return'); setErr(null); }}>Вернуть</button>}
+      </div>
+      <Modal open={mode !== null} onOpenChange={o => { if (!o && !busy) { setMode(null); setErr(null); } }}
+        title={mode === 'accept' ? 'Принять работу' : 'Вернуть в работу'} desktopWidth="sm:max-w-xl">
+        <div className="flex min-w-0 flex-col gap-3 text-[13px]">
+          <p className="text-[12px] text-[var(--color-text-muted)]">
+            {mode === 'accept' ? 'Работа принята — задача закроется в Битриксе, комментарий уйдёт в задачу.'
+              : `Задача вернётся в работу (${who}), комментарий уйдёт в задачу. Отчёт «Что сделано» напишут заново при сдаче.`}
+          </p>
+          <textarea value={comment} onChange={e => setComment(e.target.value)} rows={4} autoFocus
+            placeholder={mode === 'accept' ? 'Комментарий (необязательно)' : 'Что доделать (обязательно)'} aria-label="Комментарий"
+            className="min-h-[96px] w-full min-w-0 resize-y rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-3 py-2 text-base leading-snug text-[var(--color-text)] outline-none focus:border-[var(--color-accent)] sm:text-sm" />
+          {mode === 'return' && <DeadlineField label={`Новый срок (необязательно, сейчас ${fmtDT(t.deadline)})`} value={deadline} onChange={setDeadline} />}
+          {err && <p role="alert" className="text-[var(--color-negative)]">{err}</p>}
+          <div className="flex min-w-0 flex-wrap justify-end gap-2">
+            <button type="button" className="inline-flex min-h-11 items-center rounded-lg border border-[var(--color-border)] px-4 text-sm hover:bg-[var(--color-bg-hover)]" disabled={busy} onClick={() => { setMode(null); setErr(null); }}>Отмена</button>
+            <button type="button" className={primary} disabled={busy || (mode === 'return' && !comment.trim())} onClick={() => void submit()}>
+              {busy ? 'Отправляю…' : mode === 'accept' ? 'Принять и закрыть' : 'Вернуть'}
+            </button>
+          </div>
+        </div>
+      </Modal>
+    </section>
+  );
+}

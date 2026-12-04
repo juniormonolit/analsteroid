@@ -104,6 +104,14 @@ export function mockTasks(): TaskerTasksResponse {
       managerId: rv.manager.id, managerName: rv.manager.name, url: 'https://example.bitrix24.ru/crm/deal/details/1/', at: rv.createdAt,
     },
   });
+  // «Практика» с контролем (собрание 03.12): исполнитель сдал — «Ждёт контроля»; срок переносили на +8 раб. дней.
+  const pr = task(18, 'review', { day: addDays(today, -1) });
+  tasks.push({
+    ...pr, id: 7018, creator: DIRECTOR, bitrixStatus: 4, taskControl: true, canReview: true, canChangeStatus: false,
+    doneNote: 'Разобрали 6 сделок в статусе «КП отправлено»: по 4 нет повторного звонка. Договорились — звонок в течение 2 дней после КП.',
+    doneAt: at(addDays(today, -1), '16:40'), doneBy: pr.assignee?.name ?? null,
+    deadlineInitial: at(addDays(today, -12), '19:00'), postponedWorkDays: 8,
+  });
   // ?mock=1&dense=1 — как на проде 24.11: 17 задач в «Новая», длинные ФИО, исполнители с ролями, задачи по сделке.
   if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('dense')) {
     const keep = tasks.filter(t => t.status === 'new');

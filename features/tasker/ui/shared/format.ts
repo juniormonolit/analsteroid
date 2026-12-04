@@ -1,5 +1,6 @@
 // Форматтеры и даты Задачника (общие для доски, недели, «Сегодня» и карточки). Время — МСК.
 import type { TaskerMetric, TaskerPerson, TaskerTask, TaskerVerdict } from '../../types';
+import { TASKER_POSTPONE_PLATE_WORKDAYS } from '../../types';
 
 const TZ = 'Europe/Moscow';
 const MSK_OFFSET_MS = 3 * 3600_000;
@@ -86,7 +87,7 @@ export const VERDICT_CLS: Record<TaskerVerdict, string> = {
 export type BoardColumn = 'new' | 'in_progress' | 'review' | 'done' | 'measuring' | 'grown' | 'not_grown';
 export const BOARD_COLUMNS: BoardColumn[] = ['new', 'in_progress', 'review', 'done', 'measuring', 'grown', 'not_grown'];
 export const BOARD_COLUMN_LABELS: Record<BoardColumn, string> = {
-  new: 'Новая', in_progress: 'В работе', review: 'На приёмке', done: 'Завершена', measuring: 'На замере', grown: 'Вырос', not_grown: 'Не вырос',
+  new: 'Новая', in_progress: 'В работе', review: 'Ждёт контроля', done: 'Завершена', measuring: 'На замере', grown: 'Вырос', not_grown: 'Не вырос',
 };
 /** Цвет полосы колонки — палитра Google Sheets (main_color_palette). */
 export const STATUS_COLOR: Record<BoardColumn, string> = {
@@ -120,11 +121,15 @@ export function moveTargets(t: TaskerTask): MoveTarget[] {
   if (t.bitrixTaskId == null || verdictLocks(t) || t.canChangeStatus === false) return [];
   const col = boardColumn(t);
   if (col === 'new' || col === 'in_progress') return MOVE_TARGETS.filter(s => s !== col);
-  // «На приёмке» — только «Принять» / «Возобновить» с комментарием в карточке (не перетаскиванием).
+  // «Ждёт контроля» — только «Принять» / «Вернуть» с комментарием в карточке (не перетаскиванием).
   if (col === 'review') return [];
   if (col === 'done' || col === 'measuring') return ['in_progress'];
   return [];
 }
+
+/** Срок перенесён больше чем на TASKER_POSTPONE_PLATE_WORKDAYS рабочих дней от постановки (собрание 03.12 п.3). */
+export const isLongPostponed = (t: TaskerTask) => (t.postponedWorkDays ?? 0) > TASKER_POSTPONE_PLATE_WORKDAYS;
+export const postponeLabel = (n: number) => `срок перенесён на +${n} раб. ${plural(n, 'день', 'дня', 'дней')}`;
 
 export function plural(n: number, one: string, few: string, many: string) {
   const a = Math.abs(n) % 100, b = a % 10;
@@ -158,7 +163,10 @@ export function executorOf(t: TaskerTask): { person: TaskerPerson; role: Executo
 /** Почему в карточке нет кнопок статуса (вместо молчаливо пустого блока). null — менять можно. */
 export function statusLockReason(t: TaskerTask): string | null {
   if (verdictLocks(t)) return 'По задаче есть итог замера — она закрыта. Нужен новый подход — поставьте новую задачу.';
-  if (t.status === 'review') return t.canReview ? 'Менеджер завершил задачу — примите работу или возобновите её с комментарием.' : 'Менеджер завершил задачу — ждёт приёмки постановщиком или РОПом.';
+  if (t.status === 'review') {
+    const who = t.kind === 'deal' ? 'Менеджер' : 'Исполнитель';
+    return t.canReview ? `${who} завершил задачу — примите работу или верните её с комментарием.` : `${who} завершил задачу — ждёт контроля постановщиком${t.kind === 'deal' ? ' или РОПом' : ''}.`;
+  }
   if (t.bitrixTaskId == null) return 'Задача ещё не создана в Битриксе — статус можно будет менять после отправки.';
   if (t.canChangeStatus === false) {
     const ex = executorOf(t);
@@ -174,7 +182,7 @@ export function statusLockReason(t: TaskerTask): string | null {
 export type DayColumn = 'd_new' | 'd_today' | 'd_tomorrow' | 'd_review' | 'd_done';
 export const DAY_COLUMNS: DayColumn[] = ['d_new', 'd_today', 'd_tomorrow', 'd_review', 'd_done'];
 export const DAY_COLUMN_LABELS: Record<DayColumn, string> = {
-  d_new: 'Новые', d_today: 'На сегодня', d_tomorrow: 'На завтра', d_review: 'На приёмке', d_done: 'Выполнено',
+  d_new: 'Новые', d_today: 'На сегодня', d_tomorrow: 'На завтра', d_review: 'Ждёт контроля', d_done: 'Выполнено',
 };
 export const DAY_COLOR: Record<DayColumn, string> = {
   d_new: '#4a86e8', d_today: '#ff9900', d_tomorrow: '#45818e', d_review: '#9900ff', d_done: '#6aa84f',

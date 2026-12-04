@@ -11,6 +11,7 @@ import { loadSettings, NOT_CONFIGURED_MESSAGE, TaskerError } from './config';
 import { syncSessionCalendar } from './calendar';
 import { syncTaskCalendar } from './taskCalendar';
 import type { TaskerPatchableStatus } from '../types';
+import { fetchChat } from '@/features/big-deals-kanban/engine/taskDetails';
 
 export type BxOp =
   | { op: 'create_task'; fields: Record<string, unknown>; marker: string; creatorBitrixId: string | null }
@@ -24,7 +25,9 @@ export type BxOp =
   | { op: 'update'; fields: Record<string, unknown>; asBitrixId: string | null }
   // authorBitrixId — комментарий человека (приёмка, «что сделано»): автор в чате он, и он же может его исправить
   // (Попов 03.12: «Возвращено в работу» уходило от владельца вебхука — карандаша у постановщика не было).
-  | { op: 'comment'; text: string; authorBitrixId?: string | null }
+  // dedupeTag — «Что сделать» первым сообщением в чат (собрание 03.12 п.2): повтор (ретрай, двойной прогон) не дублирует,
+  // если в чате/комментариях задачи уже есть сообщение с этой меткой.
+  | { op: 'comment'; text: string; authorBitrixId?: string | null; dedupeTag?: string }
   | { op: 'calendar'; sessionId: number }
   // Событие календаря исполнителя для задачи со слотом без сессии (менеджер — участник), taskCalendar.ts.
   | { op: 'task_calendar' };
@@ -225,10 +228,20 @@ async function execute(taskId: number, o: BxOp, attempt: number, createdAt: Date
       const bxId = await bitrixTaskIdOf(taskId);
       // Без AUTHOR_ID — автор = владелец вебхука (системный комментарий автозамера); с ним — нажавший.
       const author = Number(o.authorBitrixId) || 0;
+      if (o.dedupeTag && await hasTaggedMessage(bxId, o.dedupeTag)) return { skipped: 'already_posted' };
       const id = await writeOnce<number>(taskWebhook(), 'task.commentitem.add', { TASKID: bxId, FIELDS: { POST_MESSAGE: o.text, ...(author ? { AUTHOR_ID: author } : {}) } });
       return { commentId: id };
     }
   }
+}
+
+/** Есть ли уже в чате задачи (или в комментариях задачи старого вида) сообщение с меткой. */
+async function hasTaggedMessage(bxId: number, tag: string): Promise<boolean> {
+  const t = await read<{ task?: { chatId?: number | string | null } }>('tasks.task.get', { taskId: bxId, select: ['ID', 'CHAT_ID'] });
+  const chatId = Number(t?.task?.chatId) || 0;
+  if (chatId) return (await fetchChat(chatId)).some(m => (m.bb ?? '').includes(tag) || m.text.includes(tag));
+  const list = await read<{ POST_MESSAGE?: string }[]>('task.commentitem.getlist', { TASKID: bxId }).catch(() => []);
+  return (list ?? []).some(c => (c.POST_MESSAGE ?? '').includes(tag));
 }
 
 /**
