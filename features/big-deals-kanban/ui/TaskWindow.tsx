@@ -95,7 +95,7 @@ export function TaskStrip({ main, related, active, onPick, lastSeenAt, extra }: 
               <button type="button" role="tab" aria-selected={active === r.id} onClick={() => onPick(r.id)} className="flex items-center gap-1.5" title={r.title}>
                 {isNew && <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--color-accent)]" title="Новое с прошлого раза" />}
                 <StateDot state={r.state} />
-                {r.groupName ?? 'Связанная'} <span className="font-normal text-[var(--color-text-muted)]">· {r.responsible ? shortPerson(r.responsible.name) : '—'}</span>
+                {r.groupName ?? 'Связанная'} <span className="font-normal text-[var(--color-text-muted)]">· {r.responsible ? shortPerson(r.responsible.name) : '—'}{r.scope ? ` · ${r.scope}` : ''}</span>
               </button>
               <a href={r.url} target="_blank" rel="noreferrer" title="Задача в Битриксе" className="tap-target text-[var(--color-text-muted)] hover:text-[var(--color-accent)]">↗</a>
             </div>
@@ -145,7 +145,7 @@ export function RelatedSide({ rel, dataUrl, mockData, onMention, buttons }: {
         {buttons}
         <a href={rel.url} target="_blank" rel="noreferrer" className={btn}><ExternalLink size={13} /> Открыть в Битриксе</a>
       </div>
-      <Section title={rel.groupName ?? 'Связанная задача'} extra={<BxLink href={rel.url}>Задача № {rel.id}</BxLink>}>
+      <Section title={rel.scope ? `${rel.groupName ?? 'Связанная задача'} · ${rel.scope}` : rel.groupName ?? 'Связанная задача'} extra={<BxLink href={rel.url}>Задача № {rel.id}</BxLink>}>
         <div className="flex min-w-0 flex-col gap-2">
           <p className="min-w-0 break-words font-medium">{rel.title}</p>
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[var(--color-text-secondary)]">
@@ -254,7 +254,7 @@ export function RelatedList({ main, related, onPick }: { main: StripMain & { sta
         <button key={r.id} type="button" className={row} onClick={() => onPick(r.id)} title={r.title}>
           <StateDot state={r.state} />
           <span className="min-w-0 flex-1"><span className="block truncate font-medium">{r.title}</span>
-            <span className="block truncate text-[11.5px] text-[var(--color-text-muted)]">{r.groupName ?? 'Задача'} · {STATE_META[r.state].label}{r.changedAt ? ` · изм. ${fmtDT(r.changedAt)}` : ''}</span></span>
+            <span className="block truncate text-[11.5px] text-[var(--color-text-muted)]">{r.groupName ?? 'Задача'}{r.scope ? ` · ${r.scope}` : ''} · {STATE_META[r.state].label}{r.changedAt ? ` · изм. ${fmtDT(r.changedAt)}` : ''}</span></span>
           <span className="shrink-0 text-[12px] text-[var(--color-text-muted)]">{r.responsible ? shortPerson(r.responsible.name) : '—'}</span>
         </button>
       ))}

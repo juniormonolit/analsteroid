@@ -3,9 +3,9 @@ import { getSession } from '@/lib/auth/session';
 import { relatedForViewer, TaskWindowError } from '@/features/repeat-kanban/engine/taskWindow';
 import { fillFileNames } from '@/features/big-deals-kanban/engine/files';
 
-// Чат и описание другой задачи по сделке задачи повторки (логист, снабжение, прошлые задачи повторки) — вкладки задач
+// Чат и описание другой задачи клиента задачи повторки (логист, снабжение, прошлые задачи повторки) — вкладки задач
 // над чатом, как у больших. Чтение; ответ — action related_comment. Доступ: задача повторки видна смотрящему И
-// связанная привязана к той же сделке — произвольную задачу по id отсюда не прочитать.
+// связанная привязана к контакту/компании/сделке того же клиента — произвольную задачу по id отсюда не прочитать.
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {

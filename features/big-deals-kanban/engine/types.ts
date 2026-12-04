@@ -51,6 +51,8 @@ export interface BigRelatedTask {
   responsible: BigPerson | null;
   changedAt: string | null;
   url: string;
+  /** К чему из клиента привязана задача («эта сделка», «сделка № …», «контакт», «компания») — окно повторки. */
+  scope?: string | null;
 }
 
 export interface BigTaskCard {

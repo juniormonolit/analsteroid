@@ -7,8 +7,8 @@
 // блок «Заказчик» (отгрузки, LTV, попытки дозвона) и «закрыта без ответа».
 //  • Шапка: сумма, клиент, стадия сделки чипом (история по нажатию), сделка, статус и срок задачи, «поставлена · N дн.» |
 //    клиент ↗, телефон крупно с копированием, исполнитель, по сделке, «Ссылки».
-//  • Работа: слева панель действий и блоки выбранной задачи, справа вкладки задач по сделке и чат на всю высоту.
-//  • Звонки и ИИ: разговоры, задачи по сделке (клик — её чат), проверка звонка по задаче, ИИ-анализ клиента.
+//  • Работа: слева панель действий и блоки выбранной задачи, справа вкладки задач клиента и чат на всю высоту.
+//  • Звонки и ИИ: разговоры, задачи клиента (клик — её чат), проверка звонка по задаче, ИИ-анализ клиента.
 //  • Клиент: сводка и полная карточка клиента.
 // Данные — GET /api/repeat-kanban/task/{id} (engine/taskWindow.ts), действия — POST /api/repeat-kanban.
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -90,7 +90,7 @@ export function RepeatTaskDrawer({ card, name, note, canManage, checkState, rend
   const [more, setMore] = useState(false);
   const [inject, setInject] = useState<{ text: string; key: number } | null>(null);
   const [relInject, setRelInject] = useState<{ text: string; key: number } | null>(null);
-  // Какая задача открыта во вкладках над чатом: эта или другая по той же сделке (логист, снабжение, прошлые задачи).
+  // Какая задача открыта во вкладках над чатом: эта или другая задача клиента (по его сделкам, контакту, компании).
   const [active, setActive] = useState<number | 'main'>('main');
   const details = useQuery<RepeatTaskDetails>({
     queryKey: ['repeat-task-window', task.id],
@@ -339,7 +339,7 @@ export function RepeatTaskDrawer({ card, name, note, canManage, checkState, rend
                 aiCheckLabel="Проверка звонка"
                 calls={<CallsTab taskId={task.id} contactId={d?.contacts.contactId ?? contactId} companyId={d?.contacts.companyId ?? companyId}
                   listUrl={`/api/repeat-kanban/task/${task.id}/calls`} transcribeBody={{ repeatTaskId: task.id }} since={task.createdAt} />}
-                extra={[{ key: 'tasks', label: `Задачи по сделке${related.length ? ` · ${related.length + 1}` : ''}`, node: (
+                extra={[{ key: 'tasks', label: `Задачи клиента${related.length ? ` · ${related.length + 1}` : ''}`, node: (
                   <RelatedList main={{ label: `Задача повторки № ${task.id}`, person: task.responsibleName, url: taskUrl(task.id), state: mainState }} related={related}
                     onPick={k => { setActive(k); setPane('work'); setSeg('chat'); }} />
                 ) }]}

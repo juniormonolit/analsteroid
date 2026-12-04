@@ -383,8 +383,8 @@ export async function POST(req: NextRequest) {
       const taskId = Number(body.taskId);
       const a = await repeatTaskForViewer(session, taskId);
       if (body.action === 'task_comment' && body.relatedTaskId !== undefined) {
-        // Сообщение в другую задачу по той же сделке (вкладки задач над чатом, как у больших) — тот же postToTaskChat
-        // от имени нажавшего; связанная должна быть привязана к сделке задачи повторки (relatedForViewer).
+        // Сообщение в другую задачу клиента (вкладки задач над чатом, как у больших) — тот же postToTaskChat
+        // от имени нажавшего; связанная должна быть привязана к контакту/компании/сделке этого клиента (relatedForViewer).
         const relId = Number(body.relatedTaskId);
         await relatedForViewer(session, taskId, relId);
         const text = typeof body.text === 'string' ? body.text : '';

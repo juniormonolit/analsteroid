@@ -9,7 +9,8 @@ import { ropScope } from '@/features/tv/engine/access';
 import { scopeManagers } from '@/features/rop-kanban/engine/kanban';
 import { fetchChat, fetchTaskDetails, type BigChatMessage, type BigDealCard, type BigDealProduct, type BxTaskFull } from '@/features/big-deals-kanban/engine/taskDetails';
 import type { BigTaskBrief } from '@/features/big-deals-kanban/engine/taskBrief';
-import { dealStageNames, fetchRelated, loadNames, personOf } from '@/features/big-deals-kanban/engine/enrich';
+import { dealStageNames, loadNames, personOf } from '@/features/big-deals-kanban/engine/enrich';
+import { clientOwns, clientScopeOf, clientTasks } from './clientTasks';
 import { noteOf } from '@/features/big-deals-kanban/engine/taskNotes';
 import { dealUrl as bigDealUrl } from '@/features/big-deals-kanban/engine/config';
 import type { BigDealInfo, BigRelatedTask, BigTaskNote } from '@/features/big-deals-kanban/engine/types';
@@ -108,7 +109,7 @@ export interface RepeatTaskDetails {
   contacts: RepeatClientContacts;
   viewer: { id: string | null; canManage: boolean };
   /** Окно «как у больших» (владелец 04.12): сделка для шапки (стадия чипом, сумма, «с даты»), блоки «Сделка», «Задача»,
-   *  «Товары» — тем же разбором, что у больших (fetchTaskDetails), связанные задачи по сделке, заметка к карточке. */
+   *  «Товары» — тем же разбором, что у больших (fetchTaskDetails), задачи клиента (вкладки над чатом), заметка к карточке. */
   deal: BigDealInfo | null;
   dealCard: BigDealCard | null;
   dealProducts: BigDealProduct[] | null;
@@ -151,11 +152,12 @@ async function dealInfoOf(dealId: number): Promise<BigDealInfo | null> {
 export async function repeatTaskDetails(session: SessionUser, taskId: number): Promise<RepeatTaskDetails> {
   const a = await repeatTaskForViewer(session, taskId);
   const full: BxTaskFull = { ...(a.raw as unknown as BxTaskFull), chatId: a.chatId };
+  const contactsP = dealContacts(a.dealId);
   const [det, contacts, deal, rel, note] = await Promise.all([
     fetchTaskDetails(full, a.dealId || null).catch(e => { console.warn('[repeat task window] детали', e instanceof Error ? e.message : e); return null; }),
-    dealContacts(a.dealId),
+    contactsP,
     dealInfoOf(a.dealId).catch(() => null),
-    a.dealId ? fetchRelated([`D_${a.dealId}`]).catch(() => new Map<string, BigRelatedTask[]>()) : Promise.resolve(new Map<string, BigRelatedTask[]>()),
+    relatedOf(a, contactsP).catch(e => { console.warn('[repeat task window] задачи клиента', e instanceof Error ? e.message : e); return [] as BigRelatedTask[]; }),
     noteOf(taskId).catch(() => null),
   ]);
   const ppl = [a.responsibleId, a.createdById, ...a.auditors, ...a.accomplices].filter((x): x is string => !!x);
@@ -166,21 +168,31 @@ export async function repeatTaskDetails(session: SessionUser, taskId: number): P
     taskId, dealId: a.dealId, status: a.status, responsibleId: a.responsibleId, createdById: a.createdById,
     auditors: a.auditors, accomplices: a.accomplices, chat: det?.chat ?? [], contacts, viewer: { id: a.viewerId, canManage: a.canManage },
     deal, dealCard: det?.dealCard ?? null, dealProducts: det?.dealProducts ?? null, brief: det?.brief ?? null,
-    related: (rel.get(`D_${a.dealId}`) ?? []).filter(r => r.id !== taskId).sort((x, y) => (y.changedAt ?? '').localeCompare(x.changedAt ?? '')),
+    related: rel,
     note, people,
   };
 }
 
-/** Связанная задача читается из окна повторки, только если она по той же сделке, что и задача повторки. */
+/** Клиент задачи повторки (контакт/компания сделки, без сделки — из привязки задачи) и его сделки. */
+async function scopeOf(a: RepeatTaskAccess, contacts?: Promise<RepeatClientContacts>) {
+  const c = a.dealId ? await (contacts ?? dealContacts(a.dealId)) : { contactId: null, companyId: null };
+  return clientScopeOf(a.dealId, c, a.raw.ufCrmTask);
+}
+/** Вкладки над чатом — все задачи клиента (clientTasks.ts), кроме самой задачи. */
+async function relatedOf(a: RepeatTaskAccess, contacts: Promise<RepeatClientContacts>): Promise<BigRelatedTask[]> {
+  return clientTasks(await scopeOf(a, contacts), a.taskId);
+}
+
+/** Связанная задача читается из окна повторки, только если она привязана к сущности того же клиента
+ *  (его контакт, компания или сделка — clientOwns), не шире. */
 export async function relatedForViewer(session: SessionUser, taskId: number, relId: number): Promise<{ chat: BigChatMessage[] | null; description: string; descriptionBb: string; viewerId: string | null }> {
   const a = await repeatTaskForViewer(session, taskId);
   if (!Number.isInteger(relId) || relId <= 0 || relId === taskId) throw new TaskWindowError('Некорректная задача');
-  if (!a.dealId) throw new TaskWindowError('У задачи нет сделки', 404);
   const r = await read<{ task?: BxTask }>('tasks.task.get', { taskId: relId, select: ['ID', 'UF_CRM_TASK', 'DESCRIPTION', 'CHAT_ID'] })
     .catch(e => { throw new TaskWindowError(`Битрикс не отдал задачу: ${e instanceof Error ? e.message : e}`, 502); });
   const t = r?.task;
   if (!t?.id) throw new TaskWindowError('Задача не найдена в Битриксе', 404);
-  if (!(t.ufCrmTask ?? []).map(String).includes(`D_${a.dealId}`)) throw new TaskWindowError('Задача не по этой сделке', 403);
+  if (!(await clientOwns(await scopeOf(a), t.ufCrmTask))) throw new TaskWindowError('Задача не по этому клиенту', 403);
   const chat = t.chatId ? await fetchChat(Number(t.chatId)).catch(() => null) : null;
   const raw = String(t.description ?? '');
   return { chat, description: raw.replace(/\[[^\]]+\]/g, '').trim().slice(0, 3000), descriptionBb: raw.slice(0, 12000), viewerId: a.viewerId };

@@ -14,7 +14,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string; fil
   const { id, fileId } = await ctx.params;
   if (!/^\d{1,12}$/.test(fileId)) return NextResponse.json({ error: 'Некорректная ссылка на файл' }, { status: 400 });
   try {
-    // ?rel= — файл из чата связанной задачи по той же сделке (вкладки задач над чатом).
+    // ?rel= — файл из чата другой задачи того же клиента (вкладки задач над чатом).
     const relId = Number(new URL(req.url).searchParams.get('rel'));
     const a = await repeatTaskForViewer(session, Number(id));
     const chat = relId ? (await relatedForViewer(session, Number(id), relId)).chat ?? [] : a.chatId ? await fetchChat(a.chatId) : [];
