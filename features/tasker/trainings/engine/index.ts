@@ -3,8 +3,11 @@
 //
 // Права:
 //  - видеть расписание — все с section.tasker (проверяет роут);
-//  - создавать/править/отменять — action.tasker.trainings.manage (тренер, выдаётся лично;
+//  - создавать/отменять — action.tasker.trainings.manage (тренер, выдаётся лично;
 //    имя тренера в код не зашиваем);
+//  - править (тема, показатели, время, место…) — тренер; админ/суперадмин (срез «все»); РОП/директор —
+//    если на занятие кто-то записан и ВСЕ записанные в его срезе (canSeeManager: РОП — свой отдел с поддеревом,
+//    директор — филиал). Смешанную группу с чужими менеджерами правит тренер (canEditEvent);
 //  - записывать/отписывать менеджера — РОП/директор/админ (срез сессии не «только себя»)
 //    или носитель action.tasker.assign — и только видимых им менеджеров (canSeeManager).
 //    Тренер может записать/отписать любого (ведёт своё событие).
@@ -49,6 +52,17 @@ export async function getTrainingActor(session: SessionUser): Promise<TrainingAc
   const canManage = hasPerm(session, 'action.tasker.trainings.manage');
   const canEnroll = canManage || hasPerm(session, 'action.tasker.assign') || scope.kind !== 'self';
   return { session, scope, canManage, canEnroll };
+}
+
+/**
+ * Править само событие (тему, показатели, время, место) — тренер и админ (срез «все») любое; РОП/директор — занятие,
+ * на которое записаны только менеджеры его среза (хотя бы один). Пустое занятие или смешанная группа с чужими — нет:
+ * правка затронула бы чужих людей. enrolled — ВСЕ записанные (bitrix id), не только видимые актору.
+ */
+export function canEditEvent(actor: TrainingActor, enrolled: string[]): boolean {
+  if (actor.canManage || actor.scope.kind === 'all') return true;
+  if (actor.scope.kind !== 'depts' || enrolled.length === 0) return false;
+  return enrolled.every(id => canSeeManager(actor.scope, id));
 }
 
 /** Тренер видит и правит любую запись; остальные — только менеджеров своего среза. */
@@ -131,7 +145,9 @@ export async function listEvents(actor: TrainingActor, p: ListEventsParams = {})
     return raw && Number.isFinite(id) ? { id, name: names.get(id) ?? `Сотрудник #${id}` } : null;
   };
   const byEvent = new Map<string, TrainingAttendee[]>();
+  const enrolledByEvent = new Map<string, string[]>(); // все записанные — для canEdit (видимость не важна)
   for (const r of en.rows) {
+    enrolledByEvent.set(r.event_id, [...(enrolledByEvent.get(r.event_id) ?? []), r.manager_bitrix_user_id]);
     if (!canTouchManager(actor, r.manager_bitrix_user_id)) continue; // чужие — только числом
     const m = person(r.manager_bitrix_user_id)!;
     const list = byEvent.get(r.event_id) ?? [];
@@ -178,6 +194,7 @@ export async function listEvents(actor: TrainingActor, p: ListEventsParams = {})
     departmentLabel: r.department_label,
     approvedAt: r.approved_at ? new Date(r.approved_at).toISOString() : null,
     approvedBy: r.approved_by,
+    canEdit: !r.cancelled_at && canEditEvent(actor, enrolledByEvent.get(r.id) ?? []),
     effect: summarize(
       (byEvent.get(r.id) ?? []).map(a => ({
         attended: a.attended, outcome: a.outcome, resultsComplete: a.outcome !== null,
@@ -398,7 +415,14 @@ export async function createEvent(actor: TrainingActor, raw: unknown): Promise<T
 }
 
 export async function updateEvent(actor: TrainingActor, id: number, raw: unknown): Promise<TrainingEvent> {
-  requireManage(actor);
+  // Не тренер — проверяем срез по ВСЕМ записанным на сервере (UI лишь прячет кнопку).
+  if (!actor.canManage) {
+    const enrolled = await systemDb().query<{ m: string }>(
+      'SELECT manager_bitrix_user_id AS m FROM tasker_training_enrollments WHERE event_id = $1', [id]);
+    if (!canEditEvent(actor, enrolled.rows.map(r => r.m))) {
+      throw new TrainingError('Править обучение может тренер, администратор или РОП/директор, если все записанные — из его отдела/филиала', 403);
+    }
+  }
   const v = await cleanInput(raw, true, actor.session.login);
   const cols: Record<string, unknown> = {
     title: v.title, description: v.description, start_at: v.startAt, duration_min: v.durationMin,
