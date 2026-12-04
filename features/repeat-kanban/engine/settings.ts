@@ -349,6 +349,8 @@ function contextFor(clientKey: string, managerId: string): Map<string, () => Pro
   return new Map<string, () => Promise<string>>([
     ['client', memo(async () => (await clientName(clientKey)) ?? 'заказчик')],
     ['manager', memo(async () => (await managerName(managerId)) ?? 'менеджер')],
+    // В оргструктуре «Фамилия Имя» — имя второе слово (одно слово — оно и есть).
+    ['manager_first_name', memo(async () => { const n = (await managerName(managerId))?.split(/\s+/) ?? []; return n[1] ?? n[0] ?? 'Коллега'; })],
     ['last_purchase', memo(async () => {
       const s = await last();
       if (!s) return 'материалы (отгрузок в базе не нашли)';
@@ -377,12 +379,17 @@ function contextFor(clientKey: string, managerId: string): Map<string, () => Pro
   ]);
 }
 
-const FALLBACK: Record<string, string> = { recommended: 'сопутствующие материалы', client: 'заказчик', manager: 'менеджер' };
+const FALLBACK: Record<string, string> = { recommended: 'сопутствующие материалы', client: 'заказчик', manager: 'менеджер', manager_first_name: 'Коллега' };
 
 /** Подставляет плейсхолдеры ({{client}} или русское название {{Заказчик}}). Неизвестные
  *  оставляет как есть. Не смогли посчитать кусок — нейтральная заглушка, не ошибка. */
-export async function renderTemplate(body: string, ctx: { clientKey: string; managerId: string }): Promise<string> {
+/** Только подстановки, без памятки разбора — шаблоны ответов РОПа в окне задачи (ТЗ 03.12, п. 4; engine/replyTemplates.ts). */
+export async function renderPlaceholders(body: string, ctx: { clientKey: string; managerId: string }): Promise<string> {
   if (!CLIENT_KEY_RE.test(ctx.clientKey)) throw new SettingsError('Некорректный заказчик');
+  return substitute(body, ctx);
+}
+
+async function substitute(body: string, ctx: { clientKey: string; managerId: string }): Promise<string> {
   const values = contextFor(ctx.clientKey, ctx.managerId);
   const needed = new Set<string>();
   for (const m of body.matchAll(PLACEHOLDER_RE)) { const k = placeholderKey(m[1]); if (k && values.has(k)) needed.add(k); }
@@ -395,10 +402,15 @@ export async function renderTemplate(body: string, ctx: { clientKey: string; man
       resolved.set(k, FALLBACK[k] ?? '—');
     }
   }));
-  const text = body.replace(PLACEHOLDER_RE, (m, raw: string) => {
+  return body.replace(PLACEHOLDER_RE, (m, raw: string) => {
     const k = placeholderKey(raw);
     return k && resolved.has(k) ? resolved.get(k)! : m;
   });
+}
+
+export async function renderTemplate(body: string, ctx: { clientKey: string; managerId: string }): Promise<string> {
+  if (!CLIENT_KEY_RE.test(ctx.clientKey)) throw new SettingsError('Некорректный заказчик');
+  const text = await substitute(body, ctx);
   // Свежий разбор звонков (≤ 14 дней): с v8 текст задачи ЦЕЛИКОМ из разбора — «Перед звонком» → «Предложить»
   // → «Выяснить», шаблон не нужен (владелец 23.10, план повторки; шаблон — фолбэк, если разбора нет). Старый
   // разбор без связок — памятка под шаблоном, как раньше. Обычным текстом: РОП правит; createDeal оформит BB.

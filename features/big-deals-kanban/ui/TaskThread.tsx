@@ -104,8 +104,11 @@ export function buildItems(messages: BigChatMessage[], viewerId: string | null, 
 const ICON = { done: CheckCircle2, back: CornerUpLeft, late: AlertTriangle, user: UserRoundCog, auto: Zap, other: Settings } as const;
 const ICON_CLS = { done: 'text-[var(--color-positive)]', back: 'text-[var(--color-warning)]', late: 'text-[var(--color-negative)]', user: 'text-[var(--color-accent)]', auto: 'text-[var(--color-accent)]', other: 'text-[var(--color-text-muted)]' } as const;
 
-export function TaskThread({ messages, viewerId, roles = {}, lastSeenAt = null, loading = false, emptyText = 'Сообщений пока нет', className = '', fileHref, onEdit }: {
+export function TaskThread({ messages, viewerId, roles = {}, lastSeenAt = null, loading = false, emptyText = 'Сообщений пока нет', className = '', fileHref, onEdit, emphasize }: {
   messages: BigChatMessage[] | null; viewerId: string | null;
+  /** Bitrix id → метка у выделенных сообщений (повторка, ТЗ 03.12 п. 5: ответ менеджера «хотя бы жирнее» — рамка,
+   *  жирное имя, плашка «ответ менеджера»). */
+  emphasize?: Record<string, string>;
   /** Правка своего сообщения (action edit_comment); нет — карандаш не показываем. true — сохранено. */
   onEdit?: (messageId: number, text: string) => Promise<boolean>;
   /** Ссылка на файл через сервер приложения (роут task/{id}/file/{fileId}); нет — ссылка в Битрикс. */
@@ -163,18 +166,19 @@ export function TaskThread({ messages, viewerId, roles = {}, lastSeenAt = null, 
         const m = it.m;
         const role = roles[m.authorId];
         const hue = it.mine ? null : authorHue(m.authorId);
+        const em = !it.mine ? emphasize?.[m.authorId] : undefined;
         return (
           <div key={it.key} className={`flex min-w-0 max-w-[88%] flex-col ${editing?.id === m.id ? 'w-full' : ''} ${it.mine ? 'self-end items-end' : 'self-start items-start'} ${it.head ? 'mt-1' : ''}`}>
             {it.head && (
               <div className="px-1 text-[11px] text-[var(--color-text-muted)]">
-                <span style={hue ? { color: hue } : undefined} className={hue ? 'font-medium' : undefined}>{it.mine ? 'Вы' : (m.author ?? `#${m.authorId}`)}</span>{role && !it.mine ? <span className="ml-1 rounded bg-[var(--color-bg-hover)] px-1">{role}</span> : null} · {hm(m.at)}
+                <span style={hue ? { color: hue } : undefined} className={em ? 'font-bold' : hue ? 'font-medium' : undefined}>{it.mine ? 'Вы' : (m.author ?? `#${m.authorId}`)}</span>{em ? <span className="ml-1 rounded bg-[var(--color-positive)] px-1 font-semibold text-[var(--color-text-inverse)]">{em}</span> : role && !it.mine ? <span className="ml-1 rounded bg-[var(--color-bg-hover)] px-1">{role}</span> : null} · {hm(m.at)}
               </div>
             )}
             {editing?.id === m.id && onEdit ? (
               <MessageEditForm initial={editing.text} onCancel={() => setEditing(null)} onSave={t => onEdit(m.id, t)} />
             ) : (
               <div className={`group flex min-w-0 max-w-full items-end gap-1 ${it.mine ? 'flex-row-reverse' : ''}`}>
-                <div className={`min-w-0 max-w-full rounded-2xl px-3 py-1.5 ${it.mine ? 'rounded-tr-md bg-[var(--color-accent-soft)]' : 'rounded-tl-md'}`}
+                <div className={`min-w-0 max-w-full rounded-2xl px-3 py-1.5 ${it.mine ? 'rounded-tr-md bg-[var(--color-accent-soft)]' : 'rounded-tl-md'} ${em ? 'border-2 border-[var(--color-positive)] font-medium' : ''}`}
                   style={hue ? { background: `color-mix(in srgb, ${hue} 13%, var(--color-bg-surface))` } : undefined} title={it.head ? undefined : fullDT(m.at)}>
                   {it.bb && <BbText text={it.bb} />}
                   {m.files && m.files.length > 0 && (
@@ -283,7 +287,9 @@ function MentionPicker({ open, onOpenChange, targets, people, onPick, trigger }:
 }
 
 /** Поле ответа. onSend бросает ошибку — текст остаётся, ошибка показывается. */
-export function ThreadComposer({ onSend, placeholder, mentions = [], people, participants, canAddAuditor = false, questions, deal, mock = false, inject, compact = false }: {
+export function ThreadComposer({ onSend, placeholder, mentions = [], people, participants, canAddAuditor = false, questions, deal, mock = false, inject, compact = false, templates }: {
+  /** Свой список шаблонов вместо вопросов больших (повторка, ТЗ 03.12 п. 4): рисует содержимое поповера «Шаблоны». */
+  templates?: (insert: (text: string) => void, close: () => void) => React.ReactNode;
   /** extra.addAuditors — отмеченные не-участники, которых добавить наблюдателями перед отправкой (иначе Битрикс не уведомит). */
   onSend: (text: string, attachments: string[], extra: { addAuditors: string[] }) => Promise<string[] | void>;
   placeholder: string;
@@ -316,7 +322,7 @@ export function ThreadComposer({ onSend, placeholder, mentions = [], people, par
   const att = useAttachments();
   const ta = useRef<HTMLTextAreaElement>(null);
   const t = useBigTemplates(mock);
-  const best = !compact && t.data ? suggestTemplate(t.data, deal) : null;
+  const best = !compact && !templates && t.data ? suggestTemplate(t.data, deal) : null;
   // Упоминание — в начало строки, остальное — с новой строки.
   const insert = (s: string) => {
     setText(prev => (!prev.trim() ? s : s.startsWith('[USER=') ? `${s}${prev.trimStart()}` : `${prev.trimEnd()}\n${s}`));
@@ -380,7 +386,7 @@ export function ThreadComposer({ onSend, placeholder, mentions = [], people, par
         {!compact && (
           <Popover open={tplOpen} onOpenChange={setTplOpen} side="top" align="start" className="w-[420px] max-w-[calc(100vw-16px)] p-3"
             trigger={<button type="button" className={`${iconBtn} w-auto px-2 text-[12px]`} title="Шаблоны вопросов">Шаблоны</button>}>
-            <QuestionsBlock questions={questions} deal={deal} mock={mock} onInsert={s => { insert(s); setTplOpen(false); }} />
+            {templates ? templates(insert, () => setTplOpen(false)) : <QuestionsBlock questions={questions} deal={deal} mock={mock} onInsert={s => { insert(s); setTplOpen(false); }} />}
           </Popover>
         )}
         <label className={`${iconBtn} cursor-pointer`} title="Прикрепить файл (картинку можно вставить Ctrl/⌘+V или перетащить)">

@@ -3,6 +3,7 @@
 // Карточка = заказчик. Колонки двигаются только по данным (отгрузки, стадии сделки,
 // звонки) — руками ничего не перетаскивается. Ручные действия: задача (+ сделка в
 // Битриксе) от РОПа, «выполнено» от менеджера, разбор отказа РОПом.
+import { useStoredDraft } from '@/lib/hooks/useStoredDraft';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -33,7 +34,9 @@ import type { TaskNote } from '../engine/taskNotes';
 import type { RepeatTask } from '../engine/tasks';
 import { QueueView } from './QueueView';
 import { TagChip, TagsModal } from './TagsModal';
-import { AcceptTaskModal } from './AcceptTaskModal';
+import { RepeatTaskDrawer } from './RepeatTaskDrawer';
+import { TASK_STATE, noReplyOf } from './taskState';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { TaskCheckModal, useTaskChecks, VERDICT, type TaskCheckState } from './TaskCheck';
 import { ParticipantsPicker, initialParticipants, participantsPayload, usePeople } from './ParticipantsPicker';
 import { AttachmentsRow, useAttachments } from './Attachments';
@@ -92,6 +95,10 @@ const OUTCOME_OPTIONS = [
 
 /** Последние комментарии задач видимых карточек — грузятся отдельно от доски (идут в Битрикс). */
 const TaskNotesCtx = createContext<Record<string, TaskNote>>({});
+/** Комментарии задач загружены — до этого «закрыта без ответа» не показываем (не знаем). */
+const NotesReadyCtx = createContext(false);
+/** Задачи, по которым РОП только что принял решение в окне задачи, — убрать из «Ждут приёмки» сразу, не ждать доску (ТЗ 03.12, п. 10). */
+const GoneCtx = createContext<Set<number>>(new Set());
 /** Словарь тегов смотрящего (базовые + личные) — для плашек на карточках. */
 const TagDefsCtx = createContext<Map<number, TagDef>>(new Map());
 /** Проверки звонков по задачам (только РОПу): taskId → есть ли звонок после постановки и результат проверки. */
@@ -189,7 +196,14 @@ export function RepeatKanbanPage() {
   const [mergeFor, setMergeFor] = useState<KanbanCard | null>(null);
   const [tagsFor, setTagsFor] = useState<KanbanCard | null>(null);
   const [rescheduleFor, setRescheduleFor] = useState<KanbanCard | null>(null);
-  const [acceptFor, setAcceptFor] = useState<KanbanCard | null>(null);
+  // Окно задачи (ТЗ 03.12, п. 1): открытая задача — в адресе (?task=<id>, как у больших): ссылкой можно поделиться.
+  const [taskParam, setTaskParam] = useUrlState('task', stringParam(''));
+  const [gone, setGone] = useState<Set<number>>(new Set());
+  // Подтверждения и сообщения — Modal и строка-уведомление вместо confirm()/alert() (ТЗ 03.12, п. 10).
+  const [ask, setAsk] = useState<{ title: string; text: string; run: () => Promise<void> } | null>(null);
+  const [askBusy, setAskBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => { if (!notice) return; const t = setTimeout(() => setNotice(null), 6000); return () => clearTimeout(t); }, [notice]);
   const [checkFor, setCheckFor] = useState<KanbanCard | null>(null);
   // С какой вкладки открыть карточку клиента: значок разбора → сразу «ИИ-анализ».
   const [hideReqFor, setHideReqFor] = useState<KanbanCard | null>(null);
@@ -254,6 +268,7 @@ export function RepeatKanbanPage() {
 
 
   const refresh = () => qc.invalidateQueries({ queryKey: ['repeat-kanban'] });
+  useEffect(() => { setGone(new Set()); }, [data?.generatedAt]);
   const byKey = useMemo(() => new Map<string, KanbanColumn>((data?.columns ?? []).map(c => [c.key, c])), [data]);
   const boardRef = useRef<HTMLDivElement>(null);
   const jump = (g: ColumnGroup) => {
@@ -311,6 +326,8 @@ export function RepeatKanbanPage() {
   const openCard = cardKey ? [...(data?.columns ?? []).flatMap(x => x.cards), ...(data?.today ?? []).flatMap(t => t.cards)]
     .find(x => x.clientKey === cardKey || x.members.some(m => m.key === cardKey)) ?? null : null;
   const viewerId = data?.viewerBitrixId ?? null;
+  const taskCard = taskParam ? [...(data?.columns ?? []).flatMap(x => x.cards), ...(data?.today ?? []).flatMap(t => t.cards)]
+    .find(x => x.task?.id === Number(taskParam)) ?? null : null;
   // Отмеченные «На разборе» — под массовый разбор; остальные — под задачи/брак.
   const selReview = [...selected.values()].filter(c => c.column === 'review');
   const selWork = [...selected.values()].filter(c => c.column !== 'review');
@@ -328,27 +345,29 @@ export function RepeatKanbanPage() {
       else if (a === 'merge') setMergeFor(c);
       else if (a === 'tags') setTagsFor(c);
       else if (a === 'reschedule') setRescheduleFor(c);
-      else if (a === 'accept_task') setAcceptFor(c);
+      else if ((a === 'accept_task' || a === 'open_task') && c.task) setTaskParam(String(c.task.id));
       else if (a === 'open_ai') setOpenCard(c, 'ai');
       else if (a === 'task_check') setCheckFor(c);
       else if (a === 'accept_hide' || a === 'decline_hide') {
-        const ok = a === 'accept_hide'
-          ? confirm(`Скрыть «${cardName(c)}» ${fmtHideUntil(c.hideRequest?.until ?? '')}, как предлагает менеджер?${c.deal && !LOST_STAGES.has(c.deal.stageId) && !WON_STAGES.has(c.deal.stageId) ? ` Сделка #${c.deal!.dealId} закроется в «Больше ничего не нужно».` : ''}`)
-          : confirm(`Отклонить предложение скрыть «${cardName(c)}»? Заказчик останется в пуле.`);
         // Сделка открыта или в отказе — «Отложить до…» (26.10): открытая закроется, после даты — в пул, не на разбор.
         const hideDeal = c.deal && !WON_STAGES.has(c.deal.stageId) ? c.deal.dealId : undefined;
-        if (ok) { await post({ action: 'decide_hide', accept: a === 'accept_hide', clientKey: c.clientKey, managerId: c.managerId, column: c.column, dealId: hideDeal }).catch(e => alert(e.message)); refresh(); }
+        setAsk({
+          title: a === 'accept_hide' ? 'Скрыть заказчика?' : 'Отклонить предложение?',
+          text: a === 'accept_hide'
+            ? `Скрыть «${cardName(c)}» ${fmtHideUntil(c.hideRequest?.until ?? '')}, как предлагает менеджер?${c.deal && !LOST_STAGES.has(c.deal.stageId) && !WON_STAGES.has(c.deal.stageId) ? ` Сделка #${c.deal!.dealId} закроется в «Больше ничего не нужно».` : ''}`
+            : `Отклонить предложение скрыть «${cardName(c)}»? Заказчик останется в пуле.`,
+          run: async () => { await post({ action: 'decide_hide', accept: a === 'accept_hide', clientKey: c.clientKey, managerId: c.managerId, column: c.column, dealId: hideDeal }); refresh(); },
+        });
       }
-      else if (confirm(`Вернуть «${cardName(c)}» в пул раньше срока?`)) { await post({ action: 'unhide', clientKey: c.clientKey, managerId: c.managerId, column: c.column }).catch(e => alert(e.message)); refresh(); }
+      else setAsk({ title: 'Вернуть в пул?', text: `Вернуть «${cardName(c)}» в пул раньше срока?`, run: async () => { await post({ action: 'unhide', clientKey: c.clientKey, managerId: c.managerId, column: c.column }); refresh(); } });
     },
     canMerge: canManage && !!data?.mergeEnabled,
-    onUnmerge: async (c, m) => {
-      if (!confirm(`Разъединить: «${m.name ?? m.key}» снова станет отдельной карточкой. Продолжить?`)) return;
-      await post({ action: 'unmerge', clientKey: c.clientKey, managerId: c.managerId, memberKey: m.key, column: c.column }).catch(e => alert(e.message));
-      alert('Готово. Карточки разделятся при обновлении списка заказчиков — меньше минуты.');
+    onUnmerge: (c, m) => setAsk({ title: 'Разъединить карточки?', text: `«${m.name ?? m.key}» снова станет отдельной карточкой.`, run: async () => {
+      await post({ action: 'unmerge', clientKey: c.clientKey, managerId: c.managerId, memberKey: m.key, column: c.column });
+      setNotice('Готово. Карточки разделятся при обновлении списка заказчиков — меньше минуты.');
       refresh();
-    },
-    onUnbrak: async c => { if (confirm(`Снять брак с «${cardName(c)}»? Заказчик вернётся в пул.`)) { await post({ action: 'unbrak', clientKey: c.clientKey, managerId: c.managerId, column: c.column }).catch(e => alert(e.message)); refresh(); } },
+    } }),
+    onUnbrak: c => setAsk({ title: 'Снять брак?', text: `Снять брак с «${cardName(c)}»? Заказчик вернётся в пул.`, run: async () => { await post({ action: 'unbrak', clientKey: c.clientKey, managerId: c.managerId, column: c.column }); refresh(); } }),
   };
 
   // Конвейер — горизонтальный (правка владельца 20.10). Края показывают, что доска
@@ -425,6 +444,11 @@ export function RepeatKanbanPage() {
               })}
               value={mgrs} onChange={v => { setMgrs(v); setLimits({}); }}
               className={`${mgrs.length ? BTN_ACTIVE : BTN_IDLE} w-[60vw] max-w-xs justify-start sm:w-40 min-[112.5rem]:w-56`} />
+          )}
+          {/* Выбранный менеджер — заливка и «×» (ТЗ 03.12, п. 10, как в больших). */}
+          {mgrs.length > 0 && (
+            <button type="button" onClick={() => { setMgrs([]); setLimits({}); }} aria-label="Сбросить выбор менеджеров" title="Все менеджеры"
+              className="tap-target -ml-1 inline-flex h-10 w-10 items-center justify-center rounded-lg text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]"><X size={16} /></button>
           )}
           <label className={`${q ? BTN_ACTIVE : BTN_IDLE} w-[60vw] max-w-xs cursor-text sm:w-40 min-[112.5rem]:w-56`}>
             <Search size={16} className="shrink-0 opacity-70" />
@@ -603,7 +627,7 @@ export function RepeatKanbanPage() {
 
       <TagDefsCtx.Provider value={tagDefMap}>
       <TaskChecksCtx.Provider value={taskChecks ?? {}}>
-      <TaskNotesCtx.Provider value={notes ?? {}}>
+      <TaskNotesCtx.Provider value={notes ?? {}}><NotesReadyCtx.Provider value={notes !== undefined}><GoneCtx.Provider value={gone}>
       {view === 'queue' && data?.canManage ? (
         <QueueView onChanged={() => refetch()} />
       ) : view === 'today' && data?.canManage ? (
@@ -646,7 +670,7 @@ export function RepeatKanbanPage() {
           )}
         </div>
       )}
-      </TaskNotesCtx.Provider>
+      </GoneCtx.Provider></NotesReadyCtx.Provider></TaskNotesCtx.Provider>
       </TaskChecksCtx.Provider>
       </TagDefsCtx.Provider>
 
@@ -698,10 +722,34 @@ export function RepeatKanbanPage() {
       {brakFor && <BrakNowModal card={brakFor} onClose={() => setBrakFor(null)} onSaved={refresh} />}
       {mergeFor && <MergeModal card={mergeFor} onClose={() => setMergeFor(null)} onSaved={refresh} />}
       {checkFor?.task && <TaskCheckModal taskId={checkFor.task.id} title={cardName(checkFor)} state={taskChecks?.[String(checkFor.task.id)]} onClose={() => setCheckFor(null)} />}
-      {acceptFor?.task && <AcceptTaskModal card={acceptFor} name={cardName(acceptFor)} note={notes?.[String(acceptFor.task.id)] ?? null}
-        checkState={data?.aiCounts ? taskChecks?.[String(acceptFor.task.id)] ?? { hasCall: false, check: null } : null}
-        renderReassign={reassignOpts ? (v, set) => <ReassignPicker opts={reassignOpts} currentId={acceptFor.managerId} value={v} onChange={set} /> : null}
-        onClose={() => setAcceptFor(null)} onSaved={refresh} />}
+      {taskCard?.task && (
+        <RepeatTaskDrawer key={taskCard.task.id} card={taskCard} name={cardName(taskCard)} note={notes?.[String(taskCard.task.id)] ?? null} canManage={canManage}
+          checkState={data?.aiCounts ? taskChecks?.[String(taskCard.task.id)] ?? { hasCall: false, check: null } : null}
+          renderReassign={reassignOpts ? (v, set) => <ReassignPicker opts={reassignOpts} currentId={taskCard.managerId} value={v} onChange={set} /> : null}
+          onReschedule={() => setRescheduleFor(taskCard)}
+          onClose={() => setTaskParam('')}
+          onChanged={decided => { if (decided) setGone(g => new Set(g).add(taskCard.task!.id)); refresh(); }} />
+      )}
+      {taskParam && data && !taskCard && (
+        <div role="status" className="fixed bottom-4 left-1/2 z-40 flex max-w-[calc(100vw-32px)] -translate-x-1/2 items-center gap-2 rounded-lg bg-[var(--color-text)] px-3 py-2 text-[13px] text-[var(--color-bg)] shadow-lg">
+          Задачи #{taskParam} нет на доске с текущими фильтрами.
+          <button type="button" onClick={() => setTaskParam('')} className="tap-target underline">Закрыть</button>
+        </div>
+      )}
+      <ConfirmDialog open={ask !== null} title={ask?.title ?? ''} description={ask?.text ?? ''} pending={askBusy}
+        onCancel={() => setAsk(null)}
+        onConfirm={async () => {
+          if (!ask) return;
+          setAskBusy(true);
+          try { await ask.run(); setAsk(null); } catch (e) { setAsk(null); setNotice(e instanceof Error ? e.message : String(e)); }
+          finally { setAskBusy(false); }
+        }} />
+      {notice && (
+        <div role="status" className="fixed bottom-4 left-1/2 z-40 flex max-w-[calc(100vw-32px)] -translate-x-1/2 items-start gap-2 rounded-lg bg-[var(--color-text)] px-3 py-2 text-[13px] text-[var(--color-bg)] shadow-lg">
+          <span className="min-w-0 break-words">{notice}</span>
+          <button type="button" onClick={() => setNotice(null)} aria-label="Скрыть" className="tap-target shrink-0">×</button>
+        </div>
+      )}
       {rescheduleFor?.task && <RescheduleModal card={rescheduleFor} onClose={() => setRescheduleFor(null)} onSaved={refresh} />}
       {tagsFor && <TagsModal title={cardName(tagsFor)} clientKey={tagsFor.clientKey} managerId={tagsFor.managerId} column={tagsFor.column}
         current={tagsFor.tags ?? []} defs={data?.tagDefs ?? []} onClose={() => setTagsFor(null)} onSaved={refresh} onDefsChanged={refresh} />}
@@ -858,6 +906,15 @@ function TodayView({ sections, h, custom }: { sections: TodaySection[]; h: CardH
   // Автобрак секции (13.11): встроенные — `today:<key>` (только TODAY_BRAK_KEYS), свои — `custom:<id>`.
   const abKey = (sec: TodaySection) => (sec.custom ? sec.key : TODAY_BRAK.has(sec.key) ? `today:${sec.key}` : null);
   const abBtn = (sec: TodaySection) => { const k = abKey(sec); return k && h.onAutoBrak ? <AutoBrakButton hidden={h.brakHidden[k] ?? 0} onClick={() => h.onAutoBrak!(k, sec.title)} /> : null; };
+  // «Ждут приёмки»: решённые в окне задачи — сразу прочь (п. 10), быстрый фильтр «без ответа» (п. 5).
+  const notes = useContext(TaskNotesCtx), notesReady = useContext(NotesReadyCtx), gone = useContext(GoneCtx);
+  const [noReplyOnly, setNoReplyOnly] = useState(false);
+  const isNoReply = (c: KanbanCard) => noReplyOf(c, { note: notes[String(c.task?.id ?? '')] ?? null, loaded: notesReady }) === true;
+  const cardsOf = (sec: TodaySection) => {
+    if (sec.key !== 'control') return sec.cards;
+    const live = sec.cards.filter(c => !c.task || !gone.has(c.task.id));
+    return noReplyOnly ? live.filter(isNoReply) : live;
+  };
   const renderSec = (sec: TodaySection) => (
               <section key={sec.key} className="flex h-full w-80 max-w-[85vw] shrink-0 flex-col gap-2 rounded-xl bg-[var(--color-bg-surface)] p-2">
                 {sec.custom && custom ? <CustomHeader sec={sec} hidden={custom.hidden} onEdit={() => custom.onEdit(sec)} onChanged={custom.onChanged} extra={abBtn(sec)} /> : (
@@ -867,11 +924,21 @@ function TodayView({ sections, h, custom }: { sections: TodaySection[]; h: CardH
                     <span className="flex shrink-0 items-baseline gap-1">{abBtn(sec)}<span className="text-sm tabular-nums text-[var(--color-text-muted)]">{rub.format(sec.total)}</span></span>
                   </div>
                   <div className="text-xs text-[var(--color-text-muted)]">{sec.hint}</div>
+                  {sec.key === 'control' && notesReady && (() => {
+                    const n = sec.cards.filter(c => (!c.task || !gone.has(c.task.id)) && isNoReply(c)).length;
+                    return n > 0 || noReplyOnly ? (
+                      <button type="button" aria-pressed={noReplyOnly} onClick={() => setNoReplyOnly(v => !v)}
+                        title="Сданы без единого сообщения исполнителя в чате задачи"
+                        className={`mt-1 inline-flex min-h-9 items-center gap-1 rounded-full border px-2.5 text-[12px] font-semibold ${noReplyOnly ? 'border-[var(--color-negative)] bg-[var(--color-negative)] text-[var(--color-text-inverse)]' : 'border-[var(--color-negative)] text-[var(--color-negative)] hover:bg-[var(--color-negative-soft)]'}`}>
+                        без ответа · {n}{noReplyOnly && <X size={12} aria-hidden />}
+                      </button>
+                    ) : null;
+                  })()}
                 </div>
                 )}
                 <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
                   {sec.custom && sec.total === 0 && <div className="px-2 py-3 text-xs text-[var(--color-text-muted)]">Сейчас никто не подходит.</div>}
-                  {sec.cards.map(c => {
+                  {cardsOf(sec).map(c => {
                     const why = sec.custom?.alerts[c.clientKey];
                     // Тревога своей колонки (Fable): флаг — у секции, не у карточки (карточка бывает в нескольких секциях).
                     return why ? (
@@ -1051,14 +1118,6 @@ function KpiStrip({ k, activeTask, onTask, onJump }: {
 // От миллиарда — «млрд» (владелец 21.10: «5057,1 млн» → «5,1 млрд»).
 const moneyShort = (n: number) => (n >= 1_000_000_000 ? `${(n / 1_000_000_000).toFixed(1).replace('.', ',')}\u00a0млрд\u00a0₽` : n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1).replace('.', ',')}\u00a0млн\u00a0₽` : n >= 1000 ? `${Math.round(n / 1000)}\u00a0тыс.\u00a0₽` : `${rub.format(n)}\u00a0₽`);
 
-const TASK_STATE: Record<RepeatTask['state'], { label: string; bg: string; fg: string }> = {
-  unread: { label: 'не просмотрена', bg: '#f4cccc', fg: '#990000' },
-  pending: { label: 'не начата', bg: '#efefef', fg: '#434343' },
-  in_progress: { label: 'в работе', bg: '#cfe2f3', fg: '#0b5394' },
-  control: { label: 'ждёт контроля', bg: '#fce5cd', fg: '#b45f06' },
-  done: { label: 'принята', bg: '#d9ead3', fg: '#38761d' },
-  deferred: { label: 'отложена', bg: '#efefef', fg: '#666666' },
-};
 
 const BUCKET_LABEL: Record<string, string> = { '1': '1 покупкой', '2': '2 покупками', '3': '3 покупками', '4-5': '4–5 покупками', '6+': '6 и более покупками' };
 
@@ -1129,7 +1188,7 @@ function alertsOf(c: KanbanCard, col: ColumnKey): { text: string; red: boolean }
 /** «433 дн.» → «1 г. 2 мес.» (Fable 23.10: в «Золотых рыбках» трёхзначные дни — шум). */
 const ageLabel = (d: number) => (d > 365 ? `${Math.floor(d / 365)} г.${Math.floor((d % 365) / 30.4) ? ` ${Math.floor((d % 365) / 30.4)} мес.` : ''}` : `${d} дн.`);
 
-type CardAction = 'hide' | 'request_hide' | 'accept_hide' | 'decline_hide' | 'brak_now' | 'unhide' | 'merge' | 'tags' | 'accept_task' | 'open_ai' | 'task_check' | 'new_task' | 'reschedule';
+type CardAction = 'hide' | 'request_hide' | 'accept_hide' | 'decline_hide' | 'brak_now' | 'unhide' | 'merge' | 'tags' | 'accept_task' | 'open_task' | 'open_ai' | 'task_check' | 'new_task' | 'reschedule';
 
 /** Редкие действия карточки — в меню «⋯» (владелец 20.10: «глупо, когда висят прямо на лице»). */
 function CardMenu({ items, onAct }: { items: { label: string; act: CardAction; danger?: boolean }[]; onAct: (a: CardAction) => void }) {
@@ -1295,6 +1354,9 @@ function Card({ c, col, canManage, canMerge, onUnmerge, isOwn, selected, onSelec
   const openTask = !!t && t.state !== 'done' && t.state !== 'deferred';
   const dealLabel = c.deal ? 'Задача' : c.lastLost ? 'Вернуть сделку + задача' : 'Сделка + задача';
   const note = useContext(TaskNotesCtx)[String(t?.id ?? '')];
+  const notesReady = useContext(NotesReadyCtx);
+  // «Закрыта без ответа» (ТЗ 03.12, п. 5): сдана, а исполнитель после постановки ничего не написал.
+  const noReply = noReplyOf(c, { note: note ?? null, loaded: notesReady }) === true;
   const now = Date.now();
   const taskLate = openTask && t!.state !== 'control' && t!.deadlineAt && new Date(t!.deadlineAt).getTime() < now;
   // Полоса слева (Fable): красная тревога — красная, задача ждёт приёмки — жёлтая; иначе прозрачная (ширина не прыгает).
@@ -1435,6 +1497,12 @@ function Card({ c, col, canManage, canMerge, onUnmerge, isOwn, selected, onSelec
               {c.attempts.reached && <span className="font-semibold text-[var(--color-positive)]">дозвон</span>}
             </TapTip>
           )}
+          {/* После возврата на доработку кружки — заново (ТЗ 03.12, п. 7); старая серия — мелко. */}
+          {c.attempts?.returnedAt && (
+            <span className="text-[10.5px] text-[var(--color-text-muted)]" title={`Вернули на доработку ${fmtDT(c.attempts.returnedAt)} — попытки считаются заново`}>
+              до возврата: {'●'.repeat(Math.min(c.attempts.before?.count ?? 0, TOUCHES))}{'○'.repeat(TOUCHES - Math.min(c.attempts.before?.count ?? 0, TOUCHES))} {Math.min(c.attempts.before?.count ?? 0, TOUCHES)}/{TOUCHES}
+            </span>
+          )}
           {good[0] && <span className="inline-flex items-center gap-0.5" title="Последний разговор"><Phone size={11} /> {fmtDT(good[0].at)} · {fmtSec(good[0].sec)}</span>}
           {c.missedCalls > 0 && <span className="inline-flex items-center gap-0.5 text-[var(--color-text-muted)]" title={`${c.missedCalls} недозвонов`}><PhoneMissed size={11} /> {c.missedCalls}</span>}
         </div>
@@ -1443,14 +1511,17 @@ function Card({ c, col, canManage, canMerge, onUnmerge, isOwn, selected, onSelec
       {/* F. Задача — свой блок: статус и срок, кто → кому (целиком, без обрезки чипа), проверка звонка, комментарий. */}
       {t && (
         <div className="flex min-w-0 flex-col gap-1 rounded-md bg-[var(--color-bg-surface)] px-2 py-1.5">
-          <div className="flex items-center gap-2">
+          {/* Блок задачи открывает окно задачи (ТЗ 03.12, п. 1): чат, звонки, решение — без похода в Битрикс. */}
+          <button type="button" onClick={() => onAct('open_task')} title="Открыть окно задачи: чат, звонки, решение"
+            className={`${FOCUS} -mx-1 flex min-h-8 items-center gap-2 rounded px-1 text-left hover:bg-[var(--color-bg-hover)]`}>
             <span className="whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-semibold" style={{ background: TASK_STATE[t.state].bg, color: TASK_STATE[t.state].fg }}>{TASK_STATE[t.state].label}</span>
+            {noReply && <span className="whitespace-nowrap rounded bg-[var(--color-negative)] px-1.5 py-0.5 text-[11px] font-bold text-[var(--color-text-inverse)]" title="Менеджер сдал задачу, не написав в чат ни слова — звони, спрашивай">без ответа</span>}
             <span className="ml-auto shrink-0 text-[11px]">
               {taskLate ? <span className="font-semibold text-[var(--color-negative)]">просрочена {daysAgo(t.deadlineAt!)} дн.</span>
                 : t.state === 'control' ? <span className="text-[var(--color-warning)]">ждёт приёмки{t.changedAt && daysAgo(t.changedAt) >= 1 ? ` ${daysAgo(t.changedAt)} дн.` : ''}</span>
                 : openTask && t.deadlineAt ? <span className="text-[var(--color-text-muted)]">до {fmtDay(t.deadlineAt)}</span> : null}
             </span>
-          </div>
+          </button>
           <a href={taskUrl(t.id)} target="_blank" rel="noreferrer" className={`${FOCUS} group/task flex min-w-0 items-center gap-1 text-[11.5px] text-[var(--color-text-muted)]`}
             title={`Задача #${t.id} в Битриксе — от ${fmtDT(t.createdAt)}${t.deadlineAt ? `, срок ${fmtDay(t.deadlineAt)}` : ''}`}>
             <span className="min-w-0 truncate group-hover/task:text-[var(--color-accent)] group-hover/task:underline">{shortName(t.createdByName)} → {shortName(t.responsibleName)}</span>
@@ -1723,7 +1794,10 @@ function QueueRuleFields({ rule, onRule, time, onTime }: { rule: 'today' | 'wind
 }
 
 function TaskModal({ card, load, limit, reassign, onClose, onSaved }: { card: KanbanCard; load: number; limit: number; reassign: ReassignOpts | null; onClose: () => void; onSaved: () => void }) {
-  const [text, setText] = useState('');
+  // Черновик текста постановки переживает закрытие окна (ТЗ 03.12 п. 10, как в больших).
+  const [draft, setDraft, clearText] = useStoredDraft<{ text: string }>(`repeat-task:${card.clientKey}:${card.managerId}`, { text: '' }, d => !d.text.trim());
+  const text = draft.text;
+  const setText = (t: string) => setDraft({ text: t });
   const [newManager, setNewManager] = useState('');
   const [deadline, setDeadline] = useState(() => windowEnd(card));
   const [deadlineTime, setDeadlineTime] = useState('19:00');
@@ -1766,7 +1840,7 @@ function TaskModal({ card, load, limit, reassign, onClose, onSaved }: { card: Ka
     try {
       const attachments = await att.upload();
       const j = await post({ action: 'create_task', clientKey: card.clientKey, managerId: card.managerId, column: card.column, text, deadline, deadlineTime, newManagerId: newManager || undefined, participants: participantsPayload(parts), attachments });
-      setResult(j); onSaved();
+      setResult(j); clearText(); onSaved();
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
     setBusy(false);
   };

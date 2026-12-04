@@ -102,7 +102,10 @@ export interface KanbanCard {
    *  звонок (в т.ч. недозвон), отвеченный входящий или ручная отметка контакта; считаются
    *  по порядку от взятия в работу, без недельной сетки. reached — дозвонились (звонок > 20 с
    *  или ручной контакт): дальше менеджер переводит сделку в стадию или закрывает в отказ. */
-  attempts: { startAt: string; days: string[]; count: number; reached: boolean; daysSinceStart: number } | null;
+  attempts: { startAt: string; days: string[]; count: number; reached: boolean; daysSinceStart: number;
+    /** Окно перезапущено возвратом на доработку (ТЗ 03.12, п. 7: «после каждого возвращения в работу обнуляем») —
+     *  когда вернули и сколько попыток было до возврата (мелко на карточке: «до возврата: ●●● 3/3»). */
+    returnedAt?: string; before?: { count: number; reached: boolean } } | null;
   /** Звонки по текущей повторной сделке после начала окна (свежие сверху, до 10). */
   calls: CallInfo[];
   missedCalls: number;
@@ -450,6 +453,16 @@ export async function fetchManagerLoad(managerIds: string[]): Promise<Record<str
   return Object.fromEntries(r.rows.map(x => [x.mgr, Number(x.n)]));
 }
 
+/** Время последнего «На доработку» из канбана по каждой задаче (мс). Сбой журнала — без перезапуска окна. */
+async function fetchLastReturns(taskIds: number[]): Promise<Map<number, number>> {
+  if (!taskIds.length) return new Map();
+  const r = await systemDb().query<{ task_id: string; at: Date }>(
+    `SELECT task_id::text, max(ts) AS at FROM repeat_kanban_events WHERE event_type = 'task_returned' AND task_id = ANY($1::bigint[]) GROUP BY task_id`,
+    [[...new Set(taskIds)]],
+  ).catch(() => ({ rows: [] as { task_id: string; at: Date }[] }));
+  return new Map(r.rows.map(x => [Number(x.task_id), new Date(x.at).getTime()]));
+}
+
 /** День по Москве (YYYY-MM-DD) — единица «попытки». */
 const mskDay = (ms: number) => new Date(ms + 3 * 3600_000).toISOString().slice(0, 10);
 
@@ -661,6 +674,9 @@ export async function buildRepeatBoard(opts: {
     opts.skipNames ? Promise.resolve({} as Record<string, number>) : fetchManagerLoad(roster.map(m => m.id)),
   ]);
   const strayTasks = await strayP;
+  // Последний возврат на доработку по задачам доски (журнал канбана, task_returned) — окно попыток начинается заново
+  // (ТЗ 03.12, п. 7). Возврат руками в Битриксе не виден: в копии задач нет истории статусов.
+  const returnedAt = await fetchLastReturns([...tasks.values(), ...strayTasks.values()].map(t => t.id));
   const aiMarks = await aiMarksP;
   const aiCallsByKey = await aiCallsP;
   const aiReqByRef = await aiReqP;
@@ -757,7 +773,13 @@ export async function buildRepeatBoard(opts: {
         // Без сделки (свежая первая отгрузка) звонков по сделке нет — берём успешные по клиенту.
         ...(current ? [] : r.goodCallsAfter.map(t => ({ ms: new Date(t).getTime(), reached: true }))),
       ];
-      win = { startAt: new Date(windowStartMs).toISOString(), ...countAttempts(windowStartMs, events, now) };
+      const ret = task && current && task.dealId === current.dealId ? returnedAt.get(task.id) ?? null : null;
+      if (ret !== null && ret > windowStartMs) {
+        const before = countAttempts(windowStartMs, events.filter(e => e.ms < ret), now);
+        win = { startAt: new Date(ret).toISOString(), ...countAttempts(ret, events, now), returnedAt: new Date(ret).toISOString(), before: { count: before.count, reached: before.reached } };
+        windowStartMs = ret;
+        callsInWindow = callsInWindow.filter(c => new Date(c.at).getTime() >= ret);
+      } else win = { startAt: new Date(windowStartMs).toISOString(), ...countAttempts(windowStartMs, events, now) };
     }
 
     const hasOpenDeal = !!current && !LOST_STAGES.has(current.stageId);

@@ -118,12 +118,19 @@ function Dialogue({ call }: { call: CallListItem }) {
 interface TrJob { ids: string[]; startedAt: number; sent: number }
 type TrState = { ready: string[]; failed: string[]; pending: string[] };
 
-export function CallsTab({ taskId, contactId, companyId, mock }: { taskId: number; contactId: number | null; companyId: number | null; mock?: boolean }) {
+export function CallsTab({ taskId, contactId, companyId, mock, listUrl, transcribeBody, since }: {
+  taskId: number; contactId: number | null; companyId: number | null; mock?: boolean;
+  /** Окно задачи повторки (ТЗ 03.12, п. 3): свой список звонков и тело запроса расшифровки; по умолчанию — большие. */
+  listUrl?: string; transcribeBody?: Record<string, unknown>;
+  /** Постановка задачи: звонки после неё — с меткой «после постановки», граница в списке. */
+  since?: string | null;
+}) {
   const qc = useQueryClient();
   // Один параметр: компания, если есть, иначе контакт (как ClientSummaryPanel).
   const qs = companyId ? `companyId=${companyId}` : contactId ? `contactId=${contactId}` : '';
-  const body = { taskId };
-  const listKey = ['big-deals-calls', taskId, !!mock];
+  const body = transcribeBody ?? { taskId };
+  const url = listUrl ?? `/api/big-deals-kanban/task/${taskId}/calls`;
+  const listKey = ['big-deals-calls', url, !!mock];
 
   const [mockTranscribed, setMockTranscribed] = useState(false);
   const list = useQuery<{ calls: CallListItem[] }>({
@@ -133,7 +140,7 @@ export function CallsTab({ taskId, contactId, companyId, mock }: { taskId: numbe
     retry: (n, e) => n < 2 && ((e as { status?: number }).status ?? 500) >= 500,
     retryDelay: n => 1500 * (n + 1),
     staleTime: 60_000,
-    queryFn: () => (mock ? Promise.resolve({ calls: mockCalls(mockTranscribed) }) : getJson(`/api/big-deals-kanban/task/${taskId}/calls`)),
+    queryFn: () => (mock ? Promise.resolve({ calls: mockCalls(mockTranscribed) }) : getJson(url)),
   });
   const calls = useMemo(() => list.data?.calls ?? [], [list.data]);
 
@@ -252,6 +259,15 @@ export function CallsTab({ taskId, contactId, companyId, mock }: { taskId: numbe
       </div>
       {trMsg && <div className="rounded-lg bg-[var(--color-bg-hover)] px-3 py-2 text-[13px]">{trMsg}</div>}
 
+      {since && (() => {
+        const after = calls.filter(c => c.calledAt >= since);
+        const talks = after.filter(isTalk).length;
+        return (
+          <div className={`rounded-lg px-3 py-2 text-[13px] ${talks ? 'bg-[var(--color-positive-soft,var(--color-bg-hover))]' : 'bg-[var(--color-negative-soft)] text-[var(--color-negative)]'}`}>
+            После постановки задачи ({timeOf(since)} {new Date(since).toLocaleDateString('ru-RU', tz)}): {after.length ? `${after.length} ${plural(after.length, 'звонок', 'звонка', 'звонков')}, разговоров ${talks}` : 'звонков нет'}
+          </div>
+        );
+      })()}
       {days.map(d => (
         <section key={d.key} className="min-w-0">
           <h4 className="sticky top-0 z-[1] bg-[var(--color-bg-surface,var(--color-bg))] py-1 text-[12px] font-semibold uppercase tracking-wide text-[var(--color-text-muted)]">{d.title}</h4>
@@ -264,6 +280,7 @@ export function CallsTab({ taskId, contactId, companyId, mock }: { taskId: numbe
                   <span className="w-12 shrink-0 tabular-nums font-medium">{timeOf(c.calledAt)}</span>
                   <Icon size={15} className={`shrink-0 ${c.result === 'completed' ? 'text-[var(--color-text-muted)]' : 'text-[var(--color-negative)]'}`} />
                   <span className="min-w-0 flex-1 break-words">
+                    {since && c.calledAt >= since && <span className="mr-1 rounded bg-[var(--color-accent-soft)] px-1 text-[11.5px] font-semibold text-[var(--color-accent)]">после постановки</span>}
                     {c.direction === 'inbound' ? 'Входящий' : 'Исходящий'}
                     {c.result !== 'completed' ? ' · не дозвонились' : ` · ${dur(c.durationSec)}`}
                     {' · '}#{c.dealId}
