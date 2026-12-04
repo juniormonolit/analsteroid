@@ -36,6 +36,7 @@ import { useBigPeople } from '@/features/big-deals-kanban/ui/usePeople';
 import { CallsAndAi, LinksMenu, RelatedChat, RelatedList, RelatedSide, TaskStrip, TaskWindowBody, type TaskPane } from '@/features/big-deals-kanban/ui/TaskWindow';
 import type { BigTaskState } from '@/features/big-deals-kanban/engine/types';
 import { taskUrl } from '../engine/config';
+import { LogistRequestButton } from '@/features/logist-kanban/form/LogistRequestForm';
 import type { KanbanCard } from '../engine/board';
 import type { TaskNote } from '../engine/taskNotes';
 import type { RepeatTaskDetails } from '../engine/taskWindow';
@@ -206,7 +207,8 @@ export function RepeatTaskDrawer({ card, name, note, canManage, checkState, rend
 
   const strip = (
     <TaskStrip main={{ label: 'Задача повторки', person: task.responsibleName, url: taskUrl(task.id) }} related={related} active={active}
-      onPick={setActive} lastSeenAt={lastSeenAt} />
+      onPick={setActive} lastSeenAt={lastSeenAt}
+      extra={task.dealId ? <LogistRequestButton dealId={task.dealId} className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-md px-2.5 text-[12px] text-[var(--color-accent)] hover:bg-[var(--color-accent-soft)] sm:min-h-9" /> : null} />
   );
   const relUrl = rel ? `/api/repeat-kanban/task/${task.id}/related?rel=${rel.id}` : '';
   const noteCard = { id: task.id, note: d?.note ?? null };
@@ -266,6 +268,7 @@ export function RepeatTaskDrawer({ card, name, note, canManage, checkState, rend
             left={<>
               {rel && (
                 <RelatedSide rel={rel} dataUrl={relUrl}
+                  buttons={task.dealId ? <LogistRequestButton dealId={task.dealId} className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md border border-[var(--color-border)] px-3 text-[13px] hover:bg-[var(--color-bg-hover)]" /> : null}
                   onMention={() => { if (rel.responsible) { setRelInject({ text: `[USER=${rel.responsible.id}]${rel.responsible.name}[/USER], `, key: Date.now() }); setSeg('chat'); } }} />
               )}
               {/* Блоки задачи повторки при открытой связанной — скрыты, но смонтированы (черновики не теряются). */}
