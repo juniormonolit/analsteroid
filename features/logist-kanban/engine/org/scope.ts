@@ -16,7 +16,7 @@ export interface LogistScope {
   me: string | null;
   /** Руководитель логистики / админ / супер-админ — видит все задачи 29 проектов. */
   all: boolean;
-  /** Проекты (group_id), задачи которых видны целиком: свои проекты логиста + проекты под его руководством. */
+  /** Проекты (group_id), задачи которых видны целиком — только руководителю логистов (его проекты); рядовому логисту пусто (04.12). */
   groupIds: Set<number>;
   /** Исполнители (логисты), чьи задачи видны: сам + подчинённые по оргструктуре логистики. */
   logistIds: Set<string>;
@@ -82,10 +82,13 @@ async function computeScope(session: SessionUser): Promise<LogistScope> {
 
   const part = orgScopeFor(snap.org, me);
   const all = admin || part.all;
+  const lead = all || part.isLogistLead;
   return {
     me,
     all,
-    groupIds: part.groupIds,
+    // Владелец 04.12: «каждый видит только свои задачи, руководители — задачи подчинённых». Проект целиком —
+    // только руководителю логистов; рядовой логист видит свои (исполнитель/соисполнитель/наблюдатель), не коллег.
+    groupIds: lead ? part.groupIds : new Set<number>(),
     logistIds: part.logistIds,
     managerIds: all ? 'all' : await salesManagers(session, me),
     isLogist: part.isLogist,
@@ -104,8 +107,9 @@ async function legacyScope(session: SessionUser): Promise<LogistScope> {
     groupIds = new Set(r.rows.map(x => Number(x.group_id)));
   }
   const managerIds: Set<string> | 'all' = a.canManage || a.zone === 'all' ? 'all' : new Set([...a.zone, ...(me ? [me] : [])]);
+  const lead = a.canManage || a.leadQueueIds.size > 0;
   return {
-    me, all: a.canManage, groupIds, logistIds: new Set(me ? [me] : []), managerIds,
-    isLogist: groupIds.size > 0, isLogistLead: a.canManage || a.leadQueueIds.size > 0,
+    me, all: a.canManage, groupIds: lead ? groupIds : new Set<number>(), logistIds: new Set(me ? [me] : []), managerIds,
+    isLogist: groupIds.size > 0, isLogistLead: lead,
   };
 }

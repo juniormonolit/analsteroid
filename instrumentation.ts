@@ -93,6 +93,8 @@ export async function register() {
     if (allow.has('bigBrotherDigest')) scheduleBigBrotherDigest();
     if (allow.has('ropCycles')) scheduleRopCycles();
     if (allow.has('activitiesSync')) scheduleActivitiesSync();
+    if (allow.has('logistTaskEvents')) scheduleLogistTaskEvents();
+    if (allow.has('logistOrgSeed')) scheduleLogistOrgSeed();
     console.log(`[jobs] DISABLE_BACKGROUND_JOBS=1 — фоновые джобы не запущены${allow.size ? `, кроме: ${[...allow].join(', ')}` : ''}`);
     return;
   }
@@ -209,6 +211,37 @@ function scheduleActivitiesSync() {
   };
   setTimeout(() => { void tick(); }, 4 * 60 * 1000);      // не на старте — дать приложению подняться
   setInterval(() => { void tick(); }, 10 * 60 * 1000);
+}
+
+// Канбан логистов v2 (спека LOGIST_REQUESTS_SPEC.md «v2»): журнал переходов задач 29 проектов снабжения —
+// дозаливка из sa.bitrix_task_payload_raw + страховочный опрос статусов и чатов (политика — внутри тика;
+// без миграции 312 тик ничего не делает). Ключ logistTaskEvents.
+function scheduleLogistTaskEvents() {
+  const tick = async () => {
+    try {
+      const { logistTaskEventsTick } = await import('./features/logist-kanban/engine/events/poll');
+      await logistTaskEventsTick();
+    } catch (err) {
+      console.error('[logist-task-events] тик упал:', err instanceof Error ? err.message : err);
+    }
+  };
+  setTimeout(() => { void tick(); }, 3 * 60 * 1000);
+  setInterval(() => { void tick(); }, 5 * 60 * 1000);
+}
+
+// Оргструктура логистики: посев из Битрикса (отделы + участники проектов) раз в 6 ч; ручные правки главнее
+// (миграция 313). Ключ logistOrgSeed.
+function scheduleLogistOrgSeed() {
+  const tick = async () => {
+    try {
+      const { runLogistOrgSeedJob } = await import('./features/logist-kanban/engine/org/seed');
+      await runLogistOrgSeedJob();
+    } catch (err) {
+      console.error('[logist-org-seed] тик упал:', err instanceof Error ? err.message : err);
+    }
+  };
+  setTimeout(() => { void tick(); }, 7 * 60 * 1000);
+  setInterval(() => { void tick(); }, 6 * 60 * 60 * 1000);
 }
 
 // Сверка модуля «Карточка клиента» Битрикс → sa (решение владельца 13.10:
