@@ -26,7 +26,8 @@ import { fetchKanbanSettings, listTemplates, renderTemplate } from '@/features/r
 import { resolvePeriod } from '@/features/repeat-kanban/engine/shippedGroups';
 import { setCustomerTags, TagError } from '@/features/repeat-kanban/engine/tags';
 import { normalizeParticipants } from '@/features/repeat-kanban/engine/participants';
-import { acceptTask, checkTask, closeReplacedTask, closeTasksOnBrak, rescheduleTask, returnTask, taskDealState, TaskReviewError } from '@/features/repeat-kanban/engine/taskReview';
+import { acceptTask, checkTask, closeReplacedTask, closeTasksOnBrak, commentTask, rescheduleTask, returnTask, setTaskAuditors, taskDealState, TaskReviewError } from '@/features/repeat-kanban/engine/taskReview';
+import { repeatTaskForViewer, TaskWindowError } from '@/features/repeat-kanban/engine/taskWindow';
 import { takeAttachments } from '@/features/repeat-kanban/engine/attachments';
 import { NO_TAG } from '@/features/repeat-kanban/engine/tagColors';
 
@@ -377,6 +378,24 @@ export async function POST(req: NextRequest) {
       return res;
     };
 
+    // Окно задачи (ТЗ 03.12): сообщение в чат без смены статуса и наблюдатели открытой задачи.
+    if (body.action === 'task_comment' || body.action === 'task_auditors') {
+      const taskId = Number(body.taskId);
+      const a = await repeatTaskForViewer(session, taskId);
+      if (body.action === 'task_comment') {
+        const text = typeof body.text === 'string' ? body.text : '';
+        const addAuditors = Array.isArray(body.addAuditors) ? body.addAuditors.map(String) : [];
+        const res = await commentTask({ taskId, authorId: session.bitrixUserId, text, files, addAuditors, current: a, canManage: a.canManage });
+        await logEvent(session, { type: 'task_chat_message', requestId: rid, clientKey, managerId, columnBefore, dealId: a.dealId || null, taskId, payload: { chars: text.length, files: files.length, addAuditors } });
+        return NextResponse.json({ ok: true, ...res });
+      }
+      if (!a.canManage) return NextResponse.json({ error: 'Наблюдателей меняет РОП задачи' }, { status: 403 });
+      const auditors = Array.isArray(body.auditors) ? body.auditors.map(String) : [];
+      await setTaskAuditors({ taskId, authorId: session.bitrixUserId, auditors });
+      await logEvent(session, { type: 'task_auditors_set', requestId: rid, clientKey, managerId, columnBefore, dealId: a.dealId || null, taskId, payload: { before: a.auditors, after: auditors } });
+      return NextResponse.json({ ok: true });
+    }
+
     // «Перенести срок» открытой задачи (16.11, taskReview.rescheduleTask).
     if (body.action === 'task_reschedule') {
       const taskId = Number(body.taskId), dealId = Number(body.dealId);
@@ -424,7 +443,7 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({ ok: true, rolledBack: true, ...res, oldClosed: closed });
         }
         const res = await returnTask({ taskId, dealId, comment, authorId: session.bitrixUserId, deadline: d ? `${d}T${t}:00+03:00` : null, files });
-        await logEvent(session, { type: 'task_returned', requestId: rid, clientKey, managerId, columnBefore, dealId, taskId, payload: { comment, deadline: d ? `${d} ${t}` : null, commented: res.commented } });
+        await logEvent(session, { type: 'task_returned', requestId: rid, clientKey, managerId, columnBefore, dealId, taskId, payload: { comment, deadline: d ? `${d} ${t}` : null, deadlineSet: res.deadline, commented: res.commented } });
         return NextResponse.json({ ok: true, ...res });
       }
       // «Принять и закрыть сделку»: причина = отказная стадия (те же, что у брака). Сначала проверяем
@@ -548,6 +567,7 @@ export async function POST(req: NextRequest) {
     }
     return NextResponse.json({ error: 'Неизвестное действие' }, { status: 400 });
   } catch (e) {
+    if (e instanceof TaskWindowError) return NextResponse.json({ error: e.message }, { status: e.status });
     if (e instanceof DealCreateError || e instanceof ReviewError || e instanceof TagError || e instanceof TaskReviewError) return NextResponse.json({ error: e.message }, { status: 400 });
     console.error('[repeat-kanban POST]', e instanceof Error ? e.message : e);
     return NextResponse.json({ error: 'Не удалось выполнить действие' }, { status: 500 });

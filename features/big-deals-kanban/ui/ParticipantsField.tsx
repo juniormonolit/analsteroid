@@ -10,8 +10,10 @@ import type { BigTaskCard } from '../engine/types';
 import { Section, postBigAction } from './TaskDrawerShared';
 import { useBigPeople } from './usePeople';
 
-export function ParticipantsField({ taskId, auditors, me, canManage, onChanged }: {
+export function ParticipantsField({ taskId, auditors, me, canManage, onChanged, onSave }: {
   taskId: number; auditors: string[]; me: string | null; canManage: boolean; onChanged: (card?: BigTaskCard) => void;
+  /** Своё сохранение (окно задачи повторки, ТЗ 03.12 п. 10); по умолчанию — action `participants` больших. */
+  onSave?: (auditors: string[]) => Promise<{ warnings?: string[] }>;
 }) {
   const peopleQ = useBigPeople();
   const people = peopleQ.data ?? [];
@@ -23,6 +25,12 @@ export function ParticipantsField({ taskId, auditors, me, canManage, onChanged }
   const save = async (next: string[]) => {
     setBusy(true); setErr(null); setWarn(null);
     try {
+      if (onSave) {
+        const r = await onSave([...new Set(next)]);
+        if (r.warnings?.length) setWarn(r.warnings.join('; '));
+        onChanged();
+        return;
+      }
       const r = await postBigAction({ type: 'participants', taskId, auditors: [...new Set(next)] });
       if (r.warnings?.length) setWarn(r.warnings.join('; '));
       onChanged(r.card);

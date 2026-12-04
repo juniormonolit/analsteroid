@@ -8,9 +8,10 @@
 // Работа — сделка, товары, ИИ-оценка | действия сверху, чат снизу (телефон — действия и чат первыми);
 // Звонки — все разговоры клиента расшифровкой (CallsTab); Задачи по сделке — с их чатом; Клиент — ClientSummaryPanel.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, ChevronDown, Clock, Copy, ExternalLink, Link2, Phone, X } from 'lucide-react';
+import { Check, ChevronDown, Clock, ExternalLink, Link2 } from 'lucide-react';
+import { SlidePanel } from '@/components/ui/SlidePanel';
+import { PhoneLink } from '@/components/ui/PhoneLink';
 import { Popover } from '@/components/ui/Popover';
 import { LogistRequestButton } from '@/features/logist-kanban/form/LogistRequestForm';
 import { CustomerCardLoader } from '@/features/customers/ui/CustomerCardLoader';
@@ -213,55 +214,12 @@ export function TaskDrawer(props: { card: BigTaskCard; canManage: boolean; manag
   );
 }
 
-/** Панель справа на 80% ширины (телефон — во весь экран) + затемнённая полоса слева: клик — закрыть, в ней — карточка
- *  с доски, «приклеенная» сверху (как ClientCardDrawer повторных), когда полоса шире карточки (от 1280px). Esc — закрыть,
- *  если поверх не открыто своё окно (формы действий, подтверждения — Radix role=dialog). */
+/** Шторка с приклеенной карточкой доски — общая SlidePanel (components/ui, вынесена 03.12 для окна задачи повторки). */
 function BigSlide({ card, onClose, blockEsc, children }: { card: BigTaskCard; onClose: () => void; blockEsc: boolean; children: React.ReactNode }) {
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => { setMounted(true); }, []);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || blockEsc) return;
-      if (document.querySelector('[role="dialog"]:not([data-big-slide])')) return;
-      onClose();
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [onClose, blockEsc]);
-  useEffect(() => {
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => { document.body.style.overflow = prev; };
-  }, []);
-  if (!mounted) return null;
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex">
-      <div className="relative hidden min-w-0 flex-1 cursor-pointer bg-black/40 sm:block" onClick={onClose}>
-        <div className="pointer-events-none absolute right-3 top-3 hidden w-[min(18rem,calc(100%-24px))] min-[1280px]:block">
-          <div className="pointer-events-auto cursor-default" onClick={e => e.stopPropagation()}>
-            <BigTaskCardView card={card} onOpen={() => {}} />
-          </div>
-        </div>
-      </div>
-      <div role="dialog" aria-modal="true" aria-label={card.title} data-big-slide
-        className="slide-panel-in-right relative flex h-dvh w-full max-w-full shrink-0 flex-col overflow-hidden bg-[var(--color-bg)] shadow-2xl sm:w-[80vw] sm:min-w-[min(100vw,720px)]">
-        <div className="flex min-w-0 items-start gap-2 border-b border-[var(--color-border)] px-4 py-2.5">
-          <h2 className="line-clamp-2 min-w-0 flex-1 break-words text-[15px] font-semibold">{card.title}</h2>
-          {/* Крестик крупный и контрастный (собрание 26.11: серый 18px в углу «не нашли»). */}
-          <button type="button" onClick={onClose} aria-label="Закрыть" title="Закрыть (Esc). Черновики задач сохраняются"
-            className="flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[var(--color-border-strong,var(--color-border))] bg-[var(--color-bg-surface)] px-3 text-[13px] font-semibold text-[var(--color-text)] shadow-sm hover:bg-[var(--color-bg-hover)]">
-            <X size={20} strokeWidth={2.5} aria-hidden /><span className="hidden sm:inline">Закрыть</span>
-          </button>
-        </div>
-        <div className="flex min-h-0 flex-1 flex-col">{children}</div>
-        {/* Телефон: второй крестик в зоне большого пальца — слева внизу, над полем ввода чата (отправка — справа). */}
-        <button type="button" onClick={onClose} aria-label="Закрыть карточку"
-          className="absolute bottom-[calc(env(safe-area-inset-bottom)+88px)] left-3 z-10 flex h-12 w-12 items-center justify-center rounded-full bg-[var(--color-text)] text-[var(--color-bg)] shadow-lg sm:hidden">
-          <X size={22} strokeWidth={2.5} />
-        </button>
-      </div>
-    </div>,
-    document.body,
+  return (
+    <SlidePanel title={card.title} onClose={onClose} blockEsc={blockEsc} aside={<BigTaskCardView card={card} onOpen={() => {}} />}>
+      {children}
+    </SlidePanel>
   );
 }
 
@@ -454,25 +412,5 @@ function LinksMenu({ card }: { card: BigTaskCard }) {
         {card.deal && <a href={card.deal.url} target="_blank" rel="noreferrer" className={item}><ExternalLink size={14} /> Сделка № {card.deal.id} в Битриксе</a>}
       </div>
     </Popover>
-  );
-}
-
-/** Телефон клиента сделки (РОП 18.11): звонок в один тап (tel:) и копирование. */
-function PhoneLink({ phone }: { phone: string }) {
-  const [copied, setCopied] = useState(false);
-  const copy = async () => {
-    try { await navigator.clipboard.writeText(phone); } catch { window.prompt('Скопируйте телефон', phone); return; }
-    setCopied(true); setTimeout(() => setCopied(false), 1500);
-  };
-  return (
-    <span className="inline-flex items-stretch">
-      <a href={`tel:${phone.replace(/[^\d+]/g, '')}`} className={`${linkBtn} rounded-r-none font-medium text-[var(--color-text)]`} title="Позвонить клиенту">
-        <Phone size={12} /> {phone}
-      </a>
-      <button type="button" onClick={copy} aria-label="Скопировать телефон" title="Скопировать телефон"
-        className={`${linkBtn} -ml-px rounded-l-none px-2`}>
-        {copied ? <Check size={13} className="text-[var(--color-positive)]" /> : <Copy size={13} />}
-      </button>
-    </span>
   );
 }
