@@ -197,7 +197,7 @@ export async function loadChats(taskIds: readonly number[]): Promise<Map<number,
 export async function touchTaskChat(taskId: number, groupId: number | null, chatId: number | null, statusChecked: boolean): Promise<void> {
   await systemDb().query(
     `INSERT INTO logist_task_chat (task_id, group_id, chat_id, chat_resolved, status_checked_at)
-     VALUES ($1, $2, $3, $3 IS NOT NULL, CASE WHEN $4 THEN now() END)
+     VALUES ($1, $2, $3::bigint, $3::bigint IS NOT NULL, CASE WHEN $4::boolean THEN now() END)
      ON CONFLICT (task_id) DO UPDATE SET group_id = coalesce(EXCLUDED.group_id, logist_task_chat.group_id),
        chat_id = coalesce(EXCLUDED.chat_id, logist_task_chat.chat_id),
        chat_resolved = logist_task_chat.chat_resolved OR EXCLUDED.chat_resolved,
