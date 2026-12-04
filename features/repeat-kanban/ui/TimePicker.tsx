@@ -17,11 +17,12 @@ const CHIP = 'inline-flex min-h-11 items-center justify-center rounded-lg border
 const IDLE = `${CHIP} border-[var(--color-border)] bg-[var(--color-bg-surface)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]`;
 const ACTIVE = `${CHIP} border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)]`;
 
-/** Сегодня по МСК, если время ещё не прошло (с запасом 15 мин), иначе завтра — дата для времени, выбранного без даты. */
-export function dateForTime(time: string): string {
+/** Сегодня по МСК, если время ещё не прошло (с запасом 15 мин), иначе завтра — дата для времени, выбранного без даты.
+ *  allowPast — возврат на доработку (ТЗ 03.12, п. 6): всегда сегодня, прошедшее время = задача сразу просрочена. */
+export function dateForTime(time: string, allowPast = false): string {
   const now = Date.now();
   const today = new Date(now + 3 * 3600_000).toISOString().slice(0, 10);
-  if (new Date(`${today}T${time}:00+03:00`).getTime() > now + 15 * 60_000) return today;
+  if (allowPast || new Date(`${today}T${time}:00+03:00`).getTime() > now + 15 * 60_000) return today;
   return new Date(now + 3 * 3600_000 + 86_400_000).toISOString().slice(0, 10);
 }
 

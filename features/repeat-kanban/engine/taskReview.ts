@@ -147,18 +147,56 @@ export async function acceptTask(input: { taskId: number; dealId: number; commen
 }
 
 /** На доработку: комментарий обязателен (что доделать); новый срок — если старый прошёл или РОП задал. */
-export async function returnTask(input: { taskId: number; dealId: number; comment: string; authorId: string | null; deadline: string | null; files?: number[] }): Promise<{ commented: boolean }> {
+/** Возврат на доработку. Срок в прошлом допустим (ТЗ 03.12, п. 6, Осипов: «можно ставить сразу просрочку») — задача
+ *  сразу становится просроченной. Битрикс такой DEADLINE не принял — ставим «сейчас + 1 минута» (тоже почти сразу просрочка). */
+export async function returnTask(input: { taskId: number; dealId: number; comment: string; authorId: string | null; deadline: string | null; files?: number[] }): Promise<{ commented: boolean; deadline: string | null }> {
   const comment = input.comment.trim();
   if (comment.length < 3) throw new TaskReviewError('Напишите, что доделать');
-  if (input.deadline && new Date(input.deadline).getTime() < Date.now()) throw new TaskReviewError('Новый срок уже прошёл — выберите позже');
   await checkTask(input.taskId, input.dealId);
   await wrap(() => taskAction(input.authorId, 'tasks.task.disapprove', { taskId: input.taskId }));
-  await rememberTaskStatus(input.taskId, 3, null, input.deadline ?? undefined); // доска сразу видит «в работе» и новый срок
-  if (input.deadline) {
-    await wrap(() => taskAction(input.authorId, 'tasks.task.update', { taskId: input.taskId, fields: { DEADLINE: input.deadline } }))
-      .catch(e => console.warn(`[repeat-kanban] новый срок задачи ${input.taskId}:`, e instanceof Error ? e.message : e));
+  let deadline = input.deadline;
+  if (deadline) {
+    const set = (d: string) => wrap(() => taskAction(input.authorId, 'tasks.task.update', { taskId: input.taskId, fields: { DEADLINE: d } }));
+    const ok = await set(deadline).then(() => true).catch(e => { console.warn(`[repeat-kanban] новый срок задачи ${input.taskId}:`, e instanceof Error ? e.message : e); return false; });
+    if (!ok && new Date(deadline).getTime() < Date.now()) {
+      const soon = new Date(Date.now() + 60_000).toISOString();
+      deadline = await set(soon).then(() => soon).catch(() => null);
+    } else if (!ok) deadline = null;
   }
-  return { commented: await note(input.taskId, input.authorId, `Возвращено на доработку из канбана повторных (Монолитика):\n${comment}`, input.files) };
+  await rememberTaskStatus(input.taskId, 3, null, deadline ?? undefined); // доска сразу видит «в работе» и новый срок
+  const late = !!deadline && new Date(deadline).getTime() <= Date.now() + 60_000;
+  return { deadline, commented: await note(input.taskId, input.authorId, `Возвращено на доработку из канбана повторных (Монолитика)${late ? ' — срок уже вышел, задача просрочена' : ''}:\n${comment}`, input.files) };
+}
+
+/** Сообщение в чат задачи без смены статуса (ТЗ 03.12, п. 1 — аналог action `comment` больших). От имени нажавшего.
+ *  Отмеченные «@» не-участники — сначала наблюдателями (Битрикс уведомляет об упоминании только участников); добавлять
+ *  может РОП задачи, остальным — предупреждение. */
+/** Задачу (проект, доступ) проверяет вызывающий — repeatTaskForViewer (engine/taskWindow.ts): checkTask здесь не годится,
+ *  он пускает только «ждёт контроля», а писать надо и в задачу в работе. */
+export async function commentTask(input: { taskId: number; authorId: string | null; text: string; files?: number[];
+  addAuditors?: string[]; current: { responsibleId: string | null; createdById: string | null; auditors: string[]; accomplices: string[] }; canManage: boolean;
+}): Promise<{ posted: boolean; warnings: string[] }> {
+  if (!input.authorId) throw new TaskReviewError('Аккаунт не привязан к Битриксу — писать в задачу нельзя');
+  const text = input.text.trim().slice(0, 6000);
+  if (!text && !input.files?.length) throw new TaskReviewError('Пустое сообщение');
+  const warnings: string[] = [];
+  const cur = new Set([input.current.responsibleId, input.current.createdById, ...input.current.auditors, ...input.current.accomplices].filter(Boolean) as string[]);
+  const add = [...new Set(input.addAuditors ?? [])].filter(id => /^\d{1,10}$/.test(id) && !cur.has(id) && text.includes(`[USER=${id}]`)).slice(0, 10);
+  if (add.length) {
+    if (input.canManage) {
+      await wrap(() => taskAction(input.authorId, 'tasks.task.update', { taskId: input.taskId, fields: { AUDITORS: [...input.current.auditors, ...add] } }))
+        .catch(e => warnings.push(`Наблюдателем не добавили: ${e instanceof Error ? e.message : e}`));
+    } else warnings.push('Отмеченный не участник задачи — Битрикс может не прислать ему уведомление. Добавить наблюдателем может РОП задачи.');
+  }
+  const posted = await postToTaskChat(input.taskId, input.authorId, text, input.files ?? []).catch(e => { throw new TaskReviewError(`Битрикс не принял сообщение: ${e instanceof Error ? e.message : e}`); });
+  if (!posted) throw new TaskReviewError('Битрикс не принял сообщение — попробуйте ещё раз');
+  return { posted, warnings };
+}
+
+/** Наблюдатели открытой задачи (ТЗ 03.12, п. 10 — как ParticipantsField больших): tasks.task.update AUDITORS от имени РОПа. */
+export async function setTaskAuditors(input: { taskId: number; authorId: string | null; auditors: string[] }): Promise<void> {
+  const list = [...new Set(input.auditors.filter(id => /^\d{1,10}$/.test(id)))].slice(0, 30);
+  await wrap(() => taskAction(input.authorId, 'tasks.task.update', { taskId: input.taskId, fields: { AUDITORS: list } }));
 }
 
 // ── «Откатить и создать задачу» (владелец 23.10, два живых случая). Задача ждёт приёмки, а её сделка

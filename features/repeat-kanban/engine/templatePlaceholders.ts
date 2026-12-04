@@ -17,6 +17,7 @@ export interface PlaceholderDef {
 export const PLACEHOLDERS: readonly PlaceholderDef[] = [
   { key: 'client', label: 'Заказчик', hint: 'Имя заказчика из Битрикса' },
   { key: 'manager', label: 'Менеджер', hint: 'Имя ответственного менеджера' },
+  { key: 'manager_first_name', label: 'Имя менеджера', hint: 'Только имя менеджера — обращение в ответе («Иван, дозванивайся»)' },
   { key: 'last_purchase', label: 'Последняя покупка', hint: 'Товарные группы последней отгрузки, дата и сумма' },
   { key: 'recommended', label: 'Рекомендуемые материалы', hint: 'Что вероятно нужно сейчас — те же рекомендации, что в карточке клиента' },
   { key: 'days_since', label: 'Дней с отгрузки', hint: 'Сколько дней прошло с последней отгрузки' },
@@ -26,6 +27,8 @@ export const PLACEHOLDERS: readonly PlaceholderDef[] = [
 ];
 
 const BY_KEY = new Map(PLACEHOLDERS.map(p => [p.key, p]));
+/** Синонимы из ТЗ 03.12 (п. 4): {{days_since_last}} = {{days_since}}. */
+const ALIASES: Record<string, string> = { days_since_last: 'days_since' };
 const BY_LABEL = new Map(PLACEHOLDERS.map(p => [p.label.toLowerCase(), p]));
 
 /** {{ ключ }} — пробелы внутри скобок допускаются. */
@@ -35,6 +38,7 @@ export const PLACEHOLDER_RE = /\{\{\s*([^{}]+?)\s*\}\}/g;
 export function placeholderKey(raw: string): string | null {
   const t = raw.trim();
   if (BY_KEY.has(t)) return t;
+  if (ALIASES[t]) return ALIASES[t];
   return BY_LABEL.get(t.toLowerCase())?.key ?? null;
 }
 

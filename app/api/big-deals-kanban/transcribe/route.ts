@@ -4,6 +4,7 @@ import { hasPerm } from '@/lib/auth/perms';
 import { parseClientRef } from '@/features/client-module/engine/clientModule';
 import { BigActionError } from '@/features/big-deals-kanban/engine/actions';
 import { taskClientRef } from '@/features/big-deals-kanban/engine/taskClient';
+import { clientRefOf, dealContacts, repeatTaskForViewer, TaskWindowError } from '@/features/repeat-kanban/engine/taskWindow';
 import { requestTranscription, transcribeCandidates, transcribeEnabled, transcriptionState } from '@/features/ai-analysis/engine/transcribe';
 
 // Вкладка «Звонки» карточки задачи канбана больших чеков (собрание РОПов 18.11): «кнопка отправить на
@@ -25,10 +26,17 @@ export async function POST(req: NextRequest) {
   const g = await guard();
   if ('error' in g) return g.error;
   if (!transcribeEnabled()) return NextResponse.json({ error: 'Расшифровка по кнопке не настроена' }, { status: 503 });
-  const body = await req.json().catch(() => ({})) as { taskId?: unknown; contactId?: unknown; companyId?: unknown };
+  const body = await req.json().catch(() => ({})) as { taskId?: unknown; repeatTaskId?: unknown; contactId?: unknown; companyId?: unknown };
   const str = (v: unknown) => (v === null || v === undefined || v === '' ? null : String(v));
   let ref;
-  if (body.taskId !== undefined) {
+  if (body.repeatTaskId !== undefined) {
+    // Окно задачи канбана повторных (ТЗ 03.12, п. 3) — доступ как к задаче повторки, заказчик из её сделки.
+    try { ref = clientRefOf(await dealContacts((await repeatTaskForViewer(g.session, Number(body.repeatTaskId))).dealId)); } catch (e) {
+      if (e instanceof TaskWindowError) return NextResponse.json({ error: e.message }, { status: e.status });
+      throw e;
+    }
+    if (!ref) return NextResponse.json({ error: 'У сделки задачи нет заказчика' }, { status: 400 });
+  } else if (body.taskId !== undefined) {
     try { ref = await taskClientRef(g.session, Number(body.taskId)); } catch (e) {
       if (e instanceof BigActionError) return NextResponse.json({ error: e.message }, { status: e.status });
       throw e;
