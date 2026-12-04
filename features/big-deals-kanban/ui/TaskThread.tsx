@@ -104,8 +104,10 @@ export function buildItems(messages: BigChatMessage[], viewerId: string | null, 
 const ICON = { done: CheckCircle2, back: CornerUpLeft, late: AlertTriangle, user: UserRoundCog, auto: Zap, other: Settings } as const;
 const ICON_CLS = { done: 'text-[var(--color-positive)]', back: 'text-[var(--color-warning)]', late: 'text-[var(--color-negative)]', user: 'text-[var(--color-accent)]', auto: 'text-[var(--color-accent)]', other: 'text-[var(--color-text-muted)]' } as const;
 
-export function TaskThread({ messages, viewerId, roles = {}, lastSeenAt = null, loading = false, emptyText = 'Сообщений пока нет', className = '', fileHref, onEdit }: {
+export function TaskThread({ messages, viewerId, roles = {}, lastSeenAt = null, loading = false, emptyText = 'Сообщений пока нет', className = '', fileHref, onEdit, marks }: {
   messages: BigChatMessage[] | null; viewerId: string | null;
+  /** id сообщения → метка над пузырём (логисты v2: «Результат» — сообщение помечено результатом задачи). */
+  marks?: Record<number, string>;
   /** Правка своего сообщения (action edit_comment); нет — карандаш не показываем. true — сохранено. */
   onEdit?: (messageId: number, text: string) => Promise<boolean>;
   /** Ссылка на файл через сервер приложения (роут task/{id}/file/{fileId}); нет — ссылка в Битрикс. */
@@ -174,8 +176,13 @@ export function TaskThread({ messages, viewerId, roles = {}, lastSeenAt = null, 
               <MessageEditForm initial={editing.text} onCancel={() => setEditing(null)} onSave={t => onEdit(m.id, t)} />
             ) : (
               <div className={`group flex min-w-0 max-w-full items-end gap-1 ${it.mine ? 'flex-row-reverse' : ''}`}>
-                <div className={`min-w-0 max-w-full rounded-2xl px-3 py-1.5 ${it.mine ? 'rounded-tr-md bg-[var(--color-accent-soft)]' : 'rounded-tl-md'}`}
+                <div className={`min-w-0 max-w-full rounded-2xl px-3 py-1.5 ${it.mine ? 'rounded-tr-md bg-[var(--color-accent-soft)]' : 'rounded-tl-md'} ${marks?.[m.id] ? 'border-2 border-[var(--color-positive)]' : ''}`}
                   style={hue ? { background: `color-mix(in srgb, ${hue} 13%, var(--color-bg-surface))` } : undefined} title={it.head ? undefined : fullDT(m.at)}>
+                  {marks?.[m.id] && (
+                    <span className="mb-0.5 inline-flex items-center gap-1 rounded bg-[var(--color-positive)] px-1.5 py-px text-[10.5px] font-semibold uppercase tracking-wide text-[var(--color-text-inverse)]">
+                      <CheckCircle2 size={11} aria-hidden />{marks[m.id]}
+                    </span>
+                  )}
                   {it.bb && <BbText text={it.bb} />}
                   {m.files && m.files.length > 0 && (
                     <div className="mt-1 flex flex-wrap gap-1.5">
@@ -283,7 +290,11 @@ function MentionPicker({ open, onOpenChange, targets, people, onPick, trigger }:
 }
 
 /** Поле ответа. onSend бросает ошибку — текст остаётся, ошибка показывается. */
-export function ThreadComposer({ onSend, placeholder, mentions = [], people, participants, canAddAuditor = false, questions, deal, mock = false, inject, compact = false }: {
+export function ThreadComposer({ onSend, placeholder, mentions = [], people, participants, canAddAuditor = false, questions, deal, mock = false, inject, compact = false, uploadUrl, sendLabel }: {
+  /** Роут загрузки файлов (по умолчанию — повторки); логисты v2 — /api/logist-kanban/v2/upload. */
+  uploadUrl?: string;
+  /** Подпись кнопки отправки рядом со стрелкой (логисты: «Ответить»); нет — только стрелка. */
+  sendLabel?: string;
   /** extra.addAuditors — отмеченные не-участники, которых добавить наблюдателями перед отправкой (иначе Битрикс не уведомит). */
   onSend: (text: string, attachments: string[], extra: { addAuditors: string[] }) => Promise<string[] | void>;
   placeholder: string;
@@ -313,7 +324,7 @@ export function ThreadComposer({ onSend, placeholder, mentions = [], people, par
   const atPos = useRef<number | null>(null);
   /** Отмеченные не-участники: id → имя и «добавить наблюдателем» (галочка, по умолчанию да). */
   const [outsiders, setOutsiders] = useState<{ id: string; name: string; add: boolean }[]>([]);
-  const att = useAttachments();
+  const att = useAttachments(uploadUrl);
   const ta = useRef<HTMLTextAreaElement>(null);
   const t = useBigTemplates(mock);
   const best = !compact && t.data ? suggestTemplate(t.data, deal) : null;
@@ -399,7 +410,7 @@ export function ThreadComposer({ onSend, placeholder, mentions = [], people, par
           className="min-h-9 w-full min-w-0 flex-1 resize-none bg-transparent px-1.5 py-1.5 text-base outline-none sm:text-sm" />
         <button type="button" onClick={() => void send()} disabled={!can} aria-label="Отправить" title="Отправить (Enter)"
           className="inline-flex h-9 min-w-9 shrink-0 items-center justify-center gap-1 rounded-lg bg-[var(--color-accent)] px-2.5 text-[var(--color-text-inverse)] disabled:opacity-40">
-          {busy ? <span className="text-[12px]">…</span> : <Send size={15} />}
+          {busy ? <span className="text-[12px]">…</span> : <><Send size={15} />{sendLabel && <span className="hidden text-[12.5px] font-medium sm:inline">{sendLabel}</span>}</>}
         </button>
       </div>
       {liveOutsiders.map(o => (

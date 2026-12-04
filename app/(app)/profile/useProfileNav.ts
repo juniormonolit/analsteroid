@@ -141,15 +141,17 @@ export function useProfileNav({ mode, canManageRequests = false, restricted = fa
     });
   }
 
-  // «Запросы логистам» (S5): счётчик — сколько запросов ждут менеджера (пришёл ответ / новое в чате). Тот же queryKey
-  // инвалидирует страница раздела после действий. Ошибка (нет таблиц на стенде) — просто без счётчика.
+  // «Запросы логистам» (v2, 04.12 — задачи Битрикса): счётчик — сколько запросов ждут менеджера (ответ ждёт контроля
+  // или логист задал вопрос) = counts.waitingMe из /v2/my. Ключ начинается с 'logist-v2' — действия в карточке задачи
+  // обновляют и его. days=1: закрытая история для счётчика не нужна. Ошибка — просто без счётчика.
   const withLogist = mode === 'manager' || mode === 'department';
   const { data: logistCount } = useQuery<{ attention: number }>({
-    queryKey: ['logist-my-count'],
+    queryKey: ['logist-v2', 'my-count'],
     queryFn: async () => {
-      const res = await fetch('/api/logist-kanban/my?count=1');
+      const res = await fetch('/api/logist-kanban/v2/my?days=1');
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return res.json();
+      const j = await res.json() as { counts?: { waitingMe?: number } };
+      return { attention: j.counts?.waitingMe ?? 0 };
     },
     enabled: withLogist,
     staleTime: 60 * 1000,

@@ -1,0 +1,155 @@
+// Мок API канбана логистов v2 для превью вёрстки без входа, БД и Битрикса — ТОЛЬКО dev-сборка (?mock=1, см.
+// /bx/deal-requests и страницы, которые его включают). Подменяет window.fetch для /api/logist-kanban/v2/* и шаблонов;
+// данные — по контракту engine/tasks/contract.ts. Действия ничего не отправляют, только меняют мок в памяти;
+// первый «Ответить результатом» отдаёт 409 no_token (проверить плашку «откройте Монолитику из Битрикса»), второй проходит.
+import type {
+  BxTaskStatus, LogistBoardResponse, LogistCan, LogistChatMessage, LogistDealResponse, LogistMyResponse, LogistTask,
+  LogistTaskAction, LogistTaskDetailsResponse, LogistViewer,
+} from '../../engine/tasks/contract';
+import { LOGIST_COLUMNS, LOGIST_DEAL_COLUMNS } from '../../engine/tasks/contract';
+
+const H = 3600_000;
+const ago = (h: number) => new Date(Date.now() - h * H).toISOString();
+const PORTAL = 'https://td.monolit-crm.ru';
+const MGR = { id: '1', name: 'Иван Гаврилов' };
+const LOG = { id: '2', name: 'Анна Петрова' };
+const LOG2 = { id: '3', name: 'Олег Смирнов' };
+
+/** Кто смотрит: ?as=manager — менеджер (постановщик), иначе — логист-руководитель. */
+const asManager = () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('as') === 'manager';
+const viewer = (): LogistViewer => (asManager()
+  ? { bitrixId: MGR.id, isLogist: false, isLogistLead: false, all: false }
+  : { bitrixId: LOG.id, isLogist: true, isLogistLead: true, all: false });
+
+const COL = (s: BxTaskStatus) => (LOGIST_COLUMNS.find(c => (c.statuses as readonly number[]).includes(s))?.key ?? 'new');
+
+function canFor(t: Pick<LogistTask, 'bxStatus' | 'logist' | 'manager'>): LogistCan {
+  const me = viewer().bitrixId;
+  const mine = t.logist?.id === me;
+  const workable = [1, 2, 3, 6].includes(t.bxStatus);
+  const creator = t.manager?.id === me;
+  const lead = viewer().isLogistLead;
+  return {
+    take: !mine && workable && viewer().isLogist, message: true, answer: mine && workable, ask: mine && workable,
+    return: creator && t.bxStatus === 4, accept: creator && t.bxStatus === 4, reassign: lead && t.bxStatus !== 5 && t.bxStatus !== 7,
+  };
+}
+
+let seq = 0;
+function mk(o: Partial<LogistTask> & { id: number; bxStatus: BxTaskStatus; titleRaw: string; group: string; volume: string | null; address: string | null }): LogistTask {
+  const { titleRaw, group, volume, address, ...rest } = o;
+  const t: LogistTask = {
+    url: `${PORTAL}/workgroups/group/101/tasks/task/view/${o.id}/`,
+    project: { id: 101 + (seq++ % 3), name: ['мск_Газобетон, кирпич и прочие стеновые', 'Кирпич', 'мск_Кровля, забор и фасад'][seq % 3], region: 'МСК' },
+    title: { raw: titleRaw, productGroup: group, volume, address, pickup: /^париж/i.test(address ?? ''), free: false },
+    deal: { id: 50_000 + o.id % 1000, url: `${PORTAL}/crm/deal/details/${50_000 + o.id % 1000}/`, title: 'ООО «СтройДом Истра»', amount: 486_300, stageName: 'Сделал запрос снабженцу', outcome: null, outcomeAt: null },
+    client: 'ООО «СтройДом Истра»', manager: MGR, logist: LOG, auditors: [], accomplices: [],
+    column: COL(o.bxStatus), taskControl: true,
+    deadlineAt: ago(-6), overdue: false, createdAt: ago(30), changedAt: ago(1), closedAt: null, activityAt: ago(1),
+    cycles: { n: 1, returns: 0, firstAnswerAt: null, lastAnswerAt: null },
+    waitingManager: false, result: null, source: 'live',
+    can: { take: false, message: true, answer: false, ask: false, return: false, accept: false, reassign: false },
+    ...rest,
+  };
+  return t;
+}
+
+const tasks: LogistTask[] = [
+  mk({ id: 190001, bxStatus: 2, titleRaw: 'Газобетон | 24 м3 | Московская обл., г. Истра, ул. Первомайская, 12…', group: 'Газобетон', volume: '24 м3', address: 'Московская обл., г. Истра, ул. Первомайская, 12…', createdAt: ago(2) }),
+  mk({ id: 190002, bxStatus: 3, titleRaw: 'Кирпич облицовочный | 3 000 шт | Париж, самовывоз', group: 'Кирпич облицовочный', volume: '3 000 шт', address: 'Париж, самовывоз', waitingManager: true, deadlineAt: ago(3), overdue: true, createdAt: ago(28) }),
+  mk({ id: 190003, bxStatus: 3, titleRaw: 'Металлочерепица | 420 м2 | Солнечногорск, СНТ Ромашка, уч. 44…', group: 'Металлочерепица', volume: '420 м2', address: 'Солнечногорск, СНТ Ромашка, уч. 44…', logist: LOG2, cycles: { n: 2, returns: 1, firstAnswerAt: ago(20), lastAnswerAt: ago(20) } }),
+  mk({ id: 190004, bxStatus: 4, titleRaw: 'Газобетон | Не назвал объём | Дмитров…', group: 'Газобетон', volume: 'Не назвал объём', address: 'Дмитров…', cycles: { n: 1, returns: 0, firstAnswerAt: ago(3), lastAnswerAt: ago(3) }, result: { text: 'D500 Бонолит — 5 600 ₽/м3, доставка 2 машины 48 000 ₽, срок — 2 дня.', at: ago(3), authorId: LOG.id } }),
+  mk({ id: 190005, bxStatus: 5, titleRaw: 'Нужна цена на плитку тротуарную, клиент торгуется', group: null as unknown as string, volume: null, address: null, closedAt: ago(40), createdAt: ago(70) }),
+];
+tasks[4].title = { raw: tasks[4].title.raw, productGroup: null, volume: null, address: null, pickup: false, free: true };
+tasks[4].deal = { ...tasks[4].deal!, outcome: 'sold', outcomeAt: ago(30) };
+
+const chats: Record<number, LogistChatMessage[]> = {};
+const chatOf = (t: LogistTask): LogistChatMessage[] => (chats[t.id] ??= [
+  { id: t.id * 10 + 1, authorId: '0', author: null, at: ago(30), text: 'Задача создана бизнес-процессом', bb: 'Задача создана бизнес-процессом', system: true, isResult: false },
+  { id: t.id * 10 + 2, authorId: MGR.id, author: MGR.name, at: ago(29), text: 'Клиент просит доставку до 10 утра, разгрузка манипулятором.', bb: 'Клиент просит доставку до 10 утра, разгрузка манипулятором.', system: false, isResult: false },
+  ...(t.waitingManager ? [{ id: t.id * 10 + 3, authorId: LOG.id, author: LOG.name, at: ago(2), text: 'Иван, уточните точный адрес — вплоть до дома или координаты.', bb: '[USER=1]Иван[/USER], уточните точный адрес — вплоть до дома или координаты.', system: false, isResult: false }] : []),
+  ...(t.result ? [
+    { id: t.id * 10 + 4, authorId: LOG.id, author: LOG.name, at: t.result.at!, text: t.result.text, bb: t.result.text, system: false, isResult: true, files: [{ id: '777', name: 'Расчёт доставки.pdf', url: '#' }] },
+    { id: t.id * 10 + 5, authorId: '0', author: null, at: t.result.at!, text: 'Анна Петрова отметил сообщение как результат', bb: '', system: true, isResult: false },
+  ] : []),
+]);
+
+const withCan = (t: LogistTask): LogistTask => ({ ...t, column: COL(t.bxStatus), can: canFor(t) });
+
+function board(url: URL): LogistBoardResponse {
+  const view = url.searchParams.get('view') === 'deals' ? 'deals' : 'board';
+  const q = (url.searchParams.get('q') ?? '').toLowerCase();
+  const list = tasks.map(withCan).filter(t => !q || t.title.raw.toLowerCase().includes(q) || String(t.id) === q);
+  const columns = view === 'board'
+    ? LOGIST_COLUMNS.map(c => { const ts = list.filter(t => t.column === c.key); return { key: c.key, title: c.title, count: ts.length, tasks: ts }; })
+    : LOGIST_DEAL_COLUMNS.map(c => { const ts = list.filter(t => t.deal?.outcome === c.key); return { key: c.key, title: c.title, count: ts.length, tasks: ts }; });
+  return {
+    view, columns, filters: { from: ago(24 * 7).slice(0, 10), to: ago(0).slice(0, 10) },
+    options: { projects: [{ id: 101, name: 'мск_Газобетон, кирпич и прочие стеновые', region: 'МСК' }, { id: 102, name: 'Кирпич', region: 'МСК' }], logists: [LOG, LOG2], managers: [MGR] },
+    viewer: viewer(), snapshotAt: ago(0.03), stale: false,
+  } as LogistBoardResponse;
+}
+
+let answerTries = 0;
+function act(id: number, a: LogistTaskAction): { status: number; body: unknown } {
+  const t = tasks.find(x => x.id === id);
+  if (!t) return { status: 404, body: { error: 'Задача не найдена', code: 'not_found' } };
+  const me = viewer().bitrixId!;
+  const push = (text: string, isResult = false) => chatOf(t).push({ id: Date.now(), authorId: me, author: me === MGR.id ? MGR.name : LOG.name, at: new Date().toISOString(), text, bb: text, system: false, isResult });
+  switch (a.type) {
+    case 'take': t.logist = me === LOG.id ? LOG : LOG2; t.bxStatus = 3; break;
+    case 'message': case 'ask': push(a.text ?? ''); break;
+    case 'answer':
+      if (answerTries++ === 0) return { status: 409, body: { error: 'Ответ-результат пишется только от вашего имени, а Битрикс сейчас не дал вашего входа. Откройте Монолитику из Битрикса (левое меню портала) и повторите — ответ не отправлен.', code: 'no_token' } };
+      push(a.text, true); t.result = { text: a.text, at: new Date().toISOString(), authorId: me }; t.bxStatus = 4; break;
+    case 'accept': t.bxStatus = 5; t.closedAt = new Date().toISOString(); if (a.text) push(a.text); break;
+    case 'return': t.bxStatus = 3; t.cycles = { ...t.cycles, n: t.cycles.n + 1, returns: (t.cycles.returns ?? 0) + 1 }; if (a.text) push(a.text); break;
+    case 'reassign': t.logist = [LOG, LOG2].find(l => l.id === a.logistId) ?? t.logist; break;
+  }
+  return { status: 200, body: { ok: true, task: withCan(t) } };
+}
+
+const TEMPLATES = [
+  { id: 1, scope: 'shared', kind: 'question', name: 'Нужен точный адрес', body: '{manager_name}, по сделке {deal_id} нужен точный адрес доставки — вплоть до дома или координаты.', groupIds: [], active: true, sort: 1 },
+  { id: 2, scope: 'shared', kind: 'result', name: 'Расчёт готов', body: '{manager_name}, расчёт по сделке {deal_id} ({product_group}, {volume}):\nЦена: …\nДоставка: …\nСрок: …', groupIds: [], active: true, sort: 2 },
+  { id: 3, scope: 'personal', kind: 'result', name: 'Мой: самовывоз', body: '{manager_name}, {product_group} — самовывоз со склада, цена …', groupIds: [], active: true, sort: 3 },
+];
+
+export function installLogistV2Mock() {
+  const w = window as unknown as { __logistV2Mock?: boolean };
+  if (w.__logistV2Mock) return;
+  w.__logistV2Mock = true;
+  const orig = window.fetch.bind(window);
+  const json = (body: unknown, status = 200) => new Promise<Response>(res => setTimeout(() => res(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })), 250));
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, window.location.origin);
+    const p = url.pathname;
+    if (p.startsWith('/api/logist-kanban/templates')) {
+      const kind = url.searchParams.get('kind');
+      return json({ templates: TEMPLATES.filter(t => !kind || t.kind === kind), canManageShared: true, projects: [] });
+    }
+    if (p === '/api/logist-kanban/v2/board') return json(board(url));
+    if (p === '/api/logist-kanban/v2/my') {
+      const mine = tasks.map(withCan);
+      return json({ tasks: mine, days: 90, counts: { new: 1, in_work: 2, control: 1, done: 1, waitingMe: 2 }, viewer: viewer() } satisfies LogistMyResponse);
+    }
+    let m = p.match(/^\/api\/logist-kanban\/v2\/deal\/(\d+)$/);
+    if (m) return json({ dealId: Number(m[1]), tasks: tasks.slice(1, 5).map(withCan), hidden: 1, viewer: viewer() } satisfies LogistDealResponse);
+    m = p.match(/^\/api\/logist-kanban\/v2\/task\/(\d+)\/action$/);
+    if (m) { const r = act(Number(m[1]), JSON.parse(String(init?.body ?? '{}'))); return json(r.body, r.status); }
+    m = p.match(/^\/api\/logist-kanban\/v2\/task\/(\d+)$/);
+    if (m) {
+      const t = tasks.find(x => x.id === Number(m![1]));
+      if (!t) return json({ error: 'Задача не найдена', code: 'not_found' }, 404);
+      return json({
+        task: withCan(t), viewer: viewer(), chatId: 1, chat: chatOf(t),
+        description: 'Менеджер: Иван Гаврилов\nКлиент: ООО «СтройДом Истра»\nТовары: Газобетон D500 600×300×200 — 24 м3\nКомментарий: клиент сравнивает с конкурентом, у него 5 400 ₽/м3',
+        fields: [{ label: 'Клиент', value: 'ООО «СтройДом Истра»' }, { label: 'Товары', value: 'Газобетон D500 600×300×200 — 24 м3' }, { label: 'Форма оплаты', value: 'Безнал с НДС' }],
+        results: t.result ? [t.result] : [],
+      } satisfies LogistTaskDetailsResponse);
+    }
+    if (p === '/api/logist-kanban/v2/upload') return json({ files: [{ token: 'mock', name: 'файл' }] });
+    return orig(input, init);
+  };
+}

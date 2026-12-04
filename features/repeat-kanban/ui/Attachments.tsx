@@ -11,7 +11,8 @@ const MAX_COUNT = 6;
 const MAX_BYTES = 9.5 * 1024 * 1024;
 const mb = (n: number) => `${(n / 1024 / 1024).toLocaleString('ru-RU', { maximumFractionDigits: 1 })} МБ`;
 
-export function useAttachments() {
+/** uploadUrl — роут загрузки (по умолчанию повторки; у логистов свой /api/logist-kanban/v2/upload — без гейта раздела). */
+export function useAttachments(uploadUrl = '/api/repeat-kanban/attachments') {
   const [files, setFiles] = useState<File[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -59,7 +60,7 @@ export function useAttachments() {
     for (const f of files) {
       const fd = new FormData();
       fd.append('files', f);
-      const r = await fetch('/api/repeat-kanban/attachments', { method: 'POST', body: fd }).catch(() => null);
+      const r = await fetch(uploadUrl, { method: 'POST', body: fd }).catch(() => null);
       if (!r) throw new Error(`Файл «${f.name}» не загрузился: нет связи с сервером. Проверьте интернет и отправьте ещё раз.`);
       const j = await r.json().catch(() => ({}));
       if (!r.ok) {

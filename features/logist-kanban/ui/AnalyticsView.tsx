@@ -7,11 +7,10 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronRight, RefreshCw } from 'lucide-react';
-import type { AnalyticsResponse, AnalyticsRow } from '../engine/requests/contract';
+import type { AnalyticsResponse, AnalyticsRow, Tiles } from '../engine/requests/contract';
 import { defaultPeriod } from '../engine/requests/tiles';
 import { lkFetch, type LogistApiError } from './api';
 import { ActiveChips, FiltersButton, ResetAllButton } from './FiltersPanel';
-import { TilesRow } from './LogistKanbanPage';
 import { hours, moneyShort } from './format';
 import { useLogistFilters } from './useLogistFilters';
 
@@ -143,5 +142,32 @@ function Row({ r, bold, expandable, open, onToggle }: { r: AnalyticsRow; bold?: 
       <td className={td} title={t.salesCount ? `сделок: ${t.salesCount}` : undefined}>{t.salesSum ? moneyShort(t.salesSum) : '—'}</td>
       <td className={td}>{r.openNow}{r.overdueNow ? <span className="text-[var(--color-negative)]"> / {r.overdueNow}</span> : ''}</td>
     </tr>
+  );
+}
+
+// Плитки за период — жили в LogistKanbanPage черновика; доска v2 их не показывает, перенесены сюда (единственный потребитель).
+const pDate = (ymd: string) => ymd.slice(0, 10).split('-').reverse().slice(0, 2).join('.');
+
+export function TilesRow({ tiles: t }: { tiles: Tiles }) {
+  const items: { label: string; short: string; value: string; hint: string }[] = [
+    { label: 'Новые', short: 'Новые', value: String(t.newCount), hint: 'Отправлено запросов за период' },
+    { label: 'Возобновлённые', short: 'Возвраты', value: String(t.reopenedCount), hint: 'Возвратов на доработку за период' },
+    { label: 'Скорость взятия', short: 'Взятие', value: hours(t.takeSpeedH), hint: 'Скорость взятия — медиана: старт цикла → «Взять», рабочие часы 9–18 МСК' },
+    { label: 'Скорость ответа', short: 'Ответ', value: hours(t.answerSpeedH), hint: 'Скорость ответа — медиана: старт цикла → первый вариант' },
+    { label: 'Скорость выполнения', short: 'Выполнение', value: hours(t.execSpeedH), hint: 'Скорость выполнения — медиана: «Взять» → ответ' },
+    { label: 'Сумма продаж', short: 'Продажи', value: t.salesSum ? moneyShort(t.salesSum) : '—', hint: `Сумма продаж — проданные сделки по запросам периода: ${t.salesCount}` },
+  ];
+  return (
+    <section aria-label="Показатели за период" className="flex min-w-0 flex-col gap-1">
+      <div className="text-[11px] text-[var(--color-text-muted)]">За период {pDate(t.periodFrom)}–{pDate(t.periodTo)} · с учётом фильтров</div>
+      <div className="grid min-w-0 grid-cols-3 gap-1.5 sm:gap-2 lg:grid-cols-6">
+        {items.map(i => (
+          <div key={i.label} title={i.hint} className="min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-2 py-1.5 sm:px-3 sm:py-2">
+            <div className="truncate text-[11px] text-[var(--color-text-muted)] sm:text-[11.5px]"><span className="sm:hidden">{i.short}</span><span className="hidden sm:inline">{i.label}</span></div>
+            <div className="truncate text-[15px] font-semibold tabular-nums text-[var(--color-text)] sm:text-lg">{i.value}</div>
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }

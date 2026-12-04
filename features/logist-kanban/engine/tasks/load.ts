@@ -14,6 +14,7 @@ import { dealIdOf, fetchDeals, loadNames, personOf, rememberName } from '@/featu
 import type { BigDealInfo } from '@/features/big-deals-kanban/engine/types';
 import type { LogistDealOutcome, LogistProjectRef, LogistResult, LogistTask } from './contract';
 import { columnOf, cyclesOf, isClosed, normStatus, parseTitle, waitingManagerOf, type ChatTailMsg, type StatusMove } from './mapper';
+import { onLogistTaskChanged, type LogistTaskChange } from '../events/hooks';
 
 /** Задача без прав смотрящего — `can` считается на запрос (canOf). */
 export type TaskCore = Omit<LogistTask, 'can'>;
@@ -313,3 +314,39 @@ export async function refreshLiveTask(taskId: number): Promise<TaskCore | null> 
 export function liveTask(taskId: number): TaskCore | null {
   return mem?.tasks.find(x => x.id === taskId) ?? null;
 }
+
+// ── свежесть: события задач → снимок ────────────────────────────────────────
+// Модуль событий (engine/events: вебхук Битрикса, payload_raw, опрос чатов) сообщает «задача изменилась» через
+// onLogistTaskChanged. Изменённые задачи копим 1,5 с и перечитываем точечно (refreshLiveTask); пачка больше
+// DIRTY_MAX (первая дозаливка, массовая сверка) — снимок помечается устаревшим, следующий запрос доски пересоберёт
+// его в фоне. Своё действие (source 'action') снимок уже обновило — пропускаем. Без снимка в памяти — нечего сбрасывать.
+// Подписка — на каждый экземпляр модуля (у каждого свой снимок mem); чужие не отписываем: если бандлер дал два
+// экземпляра (роуты и instrumentation), отписка по общему ключу оставила бы один снимок без сброса. В dev после
+// перезагрузки модуля старый слушатель остаётся, но его снимок никто не читает.
+const DIRTY_MAX = 15;
+const dirty = new Set<number>();
+let dirtyTimer: ReturnType<typeof setTimeout> | null = null;
+
+async function flushDirty(): Promise<void> {
+  dirtyTimer = null;
+  const ids = [...dirty];
+  dirty.clear();
+  if (!mem || !ids.length) return;
+  if (ids.length > DIRTY_MAX) { mem = { ...mem, at: 0 }; return; }
+  for (const id of ids) {
+    await refreshLiveTask(id).catch(e => {
+      console.warn(`[logist-v2] перечитать задачу ${id} после события:`, e instanceof Error ? e.message : e);
+      if (mem) mem = { ...mem, at: 0 };
+    });
+  }
+}
+
+export function invalidateBoardSnapshot(c: Pick<LogistTaskChange, 'taskId' | 'source'>): void {
+  if (c.source === 'action' || !mem) return;
+  if (!Number.isInteger(c.taskId) || c.taskId <= 0) return;
+  dirty.add(c.taskId);
+  dirtyTimer ??= setTimeout(() => { void flushDirty(); }, 1500);
+}
+
+onLogistTaskChanged(invalidateBoardSnapshot);
+

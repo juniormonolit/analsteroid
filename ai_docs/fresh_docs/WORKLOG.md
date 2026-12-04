@@ -5,6 +5,36 @@
 > изменение кода/конфига/инфраструктуры или принятое решение → запись сюда.
 
 ---
+## 2026-12-04 — Логисты v2: интерфейс (доска, карточка, ЛК менеджера, вкладка сделки, гид) — на прод не выкачено
+Сессия «UI логистов v2» (ветка claude/logist-ui-c3bc90). Сервер — движок `engine/tasks` и роуты `/api/logist-kanban/v2/*`.
+- **Доска** `/logist-kanban` (`ui/LogistKanbanPage.tsx`) переведена с черновика (engine/requests) на `/v2/board`: колонки
+  Новые / В работе / Ждут контроля / Завершены за период + вкладка «Сделки». Фильтры в URL (`ui/tasks/BoardFilters.tsx`:
+  project, logist, manager, status, from/to, q — только SearchSelect/SearchMultiSelect; на телефоне Modal, на десктопе Popover).
+  На телефоне колонки — чипы `?col=` с переносом строки (без ленты, правило 12). Время снимка — у заголовка.
+- **Карточка** — одна на всех: `ui/tasks/LogistTaskDrawer.tsx` (доска, ЛК менеджера, вкладка сделки). Слева сделка,
+  заказчик, менеджер, разобранный заголовок (группа/объём/адрес, «Париж» = самовывоз), срок, циклы, результаты, поля
+  описания; справа чат задачи (TaskThread) с файлами, сообщения-результаты помечены «Результат». Ниже lg — переключатель
+  «Чат | Задача». Действия строго по `can`: взять, сообщение, «Вопрос менеджеру», «Ответить результатом» (подтверждение
+  «задача завершится»), вернуть (причина обязательна), принять, переназначить (SearchSelect логистов). 409 `no_token` —
+  плашка «Откройте Монолитику из Битрикса» (в iframe — «откройте из меню портала», иначе ссылка на портал), текст в поле
+  сохраняется; 504 unsure / noop / warnings — человеческими словами. TemplatePicker (kind question/result) в поле ответа,
+  подстановка данных задачи (`format.ts` → templateContext).
+- **Общие компоненты:** `TaskThread` — проп `marks` (метки сообщений); `ThreadComposer` — `uploadUrl`, `sendLabel`;
+  `useAttachments(uploadUrl)` (по умолчанию прежний URL повторки).
+- **Настройки** (`ui/tasks/SettingsPanel.tsx`): `<OrgSettings />` + ссылка на `/logist-kanban/templates`. Старые блоки
+  черновика из интерфейса убраны; файлы черновика (RequestDrawer, SettingsDrawer, FiltersPanel, useLogistFilters,
+  RequestCardView, engine/requests, form/) НЕ удалены — больше нигде не импортируются, кроме `canManageLogistKanban`.
+- **Менеджер:** ЛК `MyRequestsPage` на `/v2/my?days=90`, группы «Ждут меня» / «У логиста» / «Закрытые» / «Все»;
+  вкладка сделки `DealRequestsTab` (`/bx/deal-requests`) на `/v2/deal/[id]`. Счётчик ЛК (`useProfileNav`) — `counts.waitingMe`
+  из `/v2/my?days=1` вместо старого `/api/logist-kanban/my?count=1`. placement.bind не делали (нужно согласие владельца).
+- **Свежесть:** `engine/tasks/load.ts` подписан на `onLogistTaskChanged`: события (кроме source=action) копятся 1,5 с,
+  ≤15 задач — точечный `refreshLiveTask`, больше или ошибка — сброс снимка (`mem.at = 0`).
+- **Гид** `guide/content.ts` переписан под v2 (логист, шаблоны, руководитель, менеджер, FAQ), updated 2026-12-04.
+- **Проверка:** только на моках (`ui/tasks/mock.ts`, dev + `?mock=1` на `/bx/logist-kanban`, `?as=manager`) — 375/768/1366:
+  ответ результатом с шаблоном и подтверждением, no_token → повтор, возврат менеджером (цикл 2), без горизонтального
+  скролла. Живые данные/Битрикс НЕ проверены (миграции 312–314 не накатаны). typecheck чистый, тесты 24+20+57+83 ok,
+  lint:responsive — новых нарушений от этой работы нет (3 новых в dashboard-test — чужие).
+
 ## 2026-12-04 — Канбан логистов v2: влиты движок, оргструктура, шаблоны, события (на прод не выкачено)
 - Ветки claude/lucid-cori-9aca85 (движок), claude/logist-org-v2 (оргструктура), claude/nervous-babbage-f9acfb (шаблоны),
   claude/logist-task-events (события). Конфликты только WORKLOG.
