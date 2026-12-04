@@ -1,0 +1,285 @@
+// Контракт движка канбана запросов логистам v2 — ПОВЕРХ ЗАДАЧ БИТРИКСА (LOGIST_REQUESTS_SPEC.md, «v2 (04.12)»).
+// Только типы и константы без зависимостей: модуль импортирует UI (клиентский код).
+//
+// Запрос = задача Битрикса, которую создаёт бизнес-процесс в одном из проектов снабжения (logist_queues.group_id).
+// Статус храним НЕ у себя — читаем из Битрикса: открытые живьём (REST, снимок 2–3 мин), закрытые — копия
+// sa.bitrix_task_current. Колонки доски = статусы Битрикса.
+//
+// Роуты (app/api/logist-kanban/v2/*):
+//   GET  /board?project=&logist=&manager=&status=&from=&to=&q=&view=board|deals  → LogistBoardResponse
+//   GET  /my?days=90                                                               → LogistMyResponse
+//   GET  /deal/{dealId}                                                            → LogistDealResponse
+//   GET  /task/{id}                                                                → LogistTaskDetailsResponse
+//   GET  /task/{id}/file/{fileId}                                                  → файл из чата задачи (поток)
+//   POST /task/{id}/action   body LogistTaskAction                                 → LogistActionResponse
+//   POST /upload             multipart files                                       → { files: { token, name }[] }
+// Ошибки — { error: string, code?: LogistErrorCode } c HTTP-статусом.
+
+// ── статусы Битрикса и колонки ───────────────────────────────────────────────
+
+/** STATUS задачи Битрикса: 1 новая, 2 ждёт выполнения, 3 выполняется, 4 ждёт контроля, 5 завершена, 6 отложена, 7 отклонена. */
+export type BxTaskStatus = 1 | 2 | 3 | 4 | 5 | 6 | 7;
+
+/** Колонки доски по статусам Битрикса. */
+export type LogistColumnKey = 'new' | 'in_work' | 'control' | 'done';
+
+export const LOGIST_COLUMNS: readonly { key: LogistColumnKey; title: string; statuses: readonly BxTaskStatus[] }[] = [
+  { key: 'new', title: 'Новые / не начатые', statuses: [1, 2] },
+  { key: 'in_work', title: 'В работе', statuses: [3, 6] },
+  { key: 'control', title: 'Ждут контроля', statuses: [4] },
+  { key: 'done', title: 'Завершены за период', statuses: [5, 7] },
+] as const;
+
+/** Вкладка «Сделки»: исход сделки задачи из sa.deals (sold_at → проданы, lost_at без sold_at → забракованы). */
+export type LogistDealOutcome = 'sold' | 'lost';
+export const LOGIST_DEAL_COLUMNS: readonly { key: LogistDealOutcome; title: string }[] = [
+  { key: 'sold', title: 'Проданы' },
+  { key: 'lost', title: 'Забракованы' },
+] as const;
+
+export type LogistView = 'board' | 'deals';
+
+// ── люди, сделка ────────────────────────────────────────────────────────────
+
+export interface LogistPerson { id: string; name: string }
+
+export interface LogistDealRef {
+  id: number;
+  url: string;
+  /** Название сделки в Битриксе (обычно — имя заказчика). */
+  title: string | null;
+  amount: number | null;
+  stageName: string | null;
+  /** Исход по sa.deals; null — сделка открыта (или sa.deals недоступна). */
+  outcome: LogistDealOutcome | null;
+  outcomeAt: string | null;
+}
+
+// ── заголовок задачи БП ─────────────────────────────────────────────────────
+
+/** Разобранный заголовок «Товарная группа | объём | адрес…» (бизнес-процесс режет адрес «…»).
+ *  Бывает свободный текст (менеджер переписал) — тогда free = true, productGroup/volume/address = null. */
+export interface LogistTitle {
+  /** Исходный заголовок целиком. ПДн (адрес, бывает телефон) — только в ответах API, не в логах/снимке/боте. */
+  raw: string;
+  productGroup: string | null;
+  /** «24 м3», «500 шт», «Не назвал объём»… */
+  volume: string | null;
+  address: string | null;
+  /** Адрес «Париж…» — самовывоз (правило проекта), не адрес доставки. */
+  pickup: boolean;
+  free: boolean;
+}
+
+// ── задача-запрос ───────────────────────────────────────────────────────────
+
+/** Какие действия доступны смотрящему над задачей (считает движок, UI только рисует кнопки). */
+export interface LogistCan {
+  /** Стать исполнителем: логист проекта задачи / руководитель логистов; задача не завершена и не на нём. */
+  take: boolean;
+  /** Сообщение в чат (и файлы): любой, кто видит задачу. */
+  message: boolean;
+  /** Ответ-результат (сообщение → результат → завершить): исполнитель, задача открыта и не «ждёт контроля». */
+  answer: boolean;
+  /** Вопрос менеджеру (просто сообщение, статус не меняется): исполнитель, задача открыта. */
+  ask: boolean;
+  /** Вернуть на доработку: постановщик, задача «ждёт контроля». */
+  return: boolean;
+  /** Принять ответ (закрыть): постановщик, задача «ждёт контроля». */
+  accept: boolean;
+  /** Переназначить на другого логиста: руководитель логистов, задача не завершена. */
+  reassign: boolean;
+}
+
+export interface LogistCycles {
+  /** Номер текущего цикла: 1 + число возвратов. */
+  n: number;
+  /** Возвраты «ждёт контроля → в работу» (по событиям Битрикса). null — событий нет/недоступны. */
+  returns: number | null;
+  /** Первый переход в «ждёт контроля» (первый ответ) и последний. */
+  firstAnswerAt: string | null;
+  lastAnswerAt: string | null;
+}
+
+export interface LogistResult {
+  text: string;
+  at: string | null;
+  authorId: string | null;
+}
+
+export interface LogistTask {
+  id: number;
+  url: string;
+  /** Проект Битрикса (= очередь снабжения). */
+  project: { id: number; name: string; region: string | null };
+  title: LogistTitle;
+  deal: LogistDealRef | null;
+  /** Заказчик — название компании/контакта, если известно (в карточке точнее, на доске — из сделки). */
+  client: string | null;
+  /** Постановщик — менеджер (BP ставит от его имени). */
+  manager: LogistPerson | null;
+  /** Исполнитель — логист. */
+  logist: LogistPerson | null;
+  auditors: string[];
+  accomplices: string[];
+  bxStatus: BxTaskStatus;
+  column: LogistColumnKey;
+  /** Контроль постановщика (TASK_CONTROL=Y): complete от исполнителя → «ждёт контроля». */
+  taskControl: boolean;
+  deadlineAt: string | null;
+  overdue: boolean;
+  createdAt: string;
+  changedAt: string | null;
+  closedAt: string | null;
+  /** Последняя активность (в т.ч. чат) — индикатор «новое». */
+  activityAt: string | null;
+  cycles: LogistCycles;
+  /** Последнее живое сообщение чата — от исполнителя (вопрос), постановщик ещё не ответил. Только у открытых. */
+  waitingManager: boolean;
+  /** Последний результат задачи (tasks.task.result / results копии). Только у ответивших. */
+  result: LogistResult | null;
+  /** Откуда строка: живой снимок REST или копия БД (закрытые/история). */
+  source: 'live' | 'history';
+  can: LogistCan;
+}
+
+// ── доска ───────────────────────────────────────────────────────────────────
+
+export interface LogistBoardFilters {
+  /** group_id проектов. */
+  projects?: number[];
+  /** bitrix id исполнителей. */
+  logists?: string[];
+  /** bitrix id постановщиков. */
+  managers?: string[];
+  statuses?: LogistColumnKey[];
+  /** Период для «Завершены за период» и вкладки «Сделки» (YYYY-MM-DD, МСК). По умолчанию — последние 7 дней. */
+  from?: string;
+  to?: string;
+  /** Поиск: id задачи, id сделки, подстрока заголовка. */
+  q?: string;
+}
+
+export interface LogistColumnData<K extends string = LogistColumnKey> {
+  key: K;
+  title: string;
+  count: number;
+  tasks: LogistTask[];
+}
+
+export interface LogistViewer {
+  bitrixId: string | null;
+  isLogist: boolean;
+  isLogistLead: boolean;
+  /** Видит все задачи (руководство/админ). */
+  all: boolean;
+}
+
+export interface LogistProjectRef { id: number; name: string; region: string | null }
+
+export interface LogistBoardResponse {
+  view: LogistView;
+  columns: LogistColumnData<LogistColumnKey>[] | LogistColumnData<LogistDealOutcome>[];
+  filters: Required<Pick<LogistBoardFilters, 'from' | 'to'>> & LogistBoardFilters;
+  /** Варианты для фильтров: только то, что видно смотрящему. */
+  options: { projects: LogistProjectRef[]; logists: LogistPerson[]; managers: LogistPerson[] };
+  viewer: LogistViewer;
+  /** Время снимка открытых задач и признак, что он старше 3 мин (идёт фоновая пересборка). */
+  snapshotAt: string;
+  stale: boolean;
+}
+
+// ── «мои» (менеджер), задачи сделки ─────────────────────────────────────────
+
+export interface LogistMyResponse {
+  /** Все задачи, где смотрящий — постановщик: открытые + закрытые за `days` дней. Новые сверху. */
+  tasks: LogistTask[];
+  days: number;
+  counts: Record<LogistColumnKey, number> & { waitingMe: number };
+  viewer: LogistViewer;
+}
+
+export interface LogistDealResponse {
+  dealId: number;
+  /** Задачи проектов снабжения по сделке, видимые смотрящему. Новые сверху. */
+  tasks: LogistTask[];
+  /** Сколько задач по сделке скрыто видимостью (чтобы не думали, что их нет). */
+  hidden: number;
+  viewer: LogistViewer;
+}
+
+// ── карточка задачи ─────────────────────────────────────────────────────────
+
+export interface LogistChatFile {
+  /** id файла Диска. */
+  id: string;
+  name: string;
+  /** Открыть через Монолитику: /api/logist-kanban/v2/task/{taskId}/file/{id}. */
+  url: string;
+}
+
+export interface LogistChatMessage {
+  id: number;
+  authorId: string;
+  author: string | null;
+  at: string;
+  /** Текст без BB-кодов. */
+  text: string;
+  /** BB-исходник (даты подставлены) — для BbText в UI. */
+  bb: string;
+  system: boolean;
+  /** Сообщение помечено результатом задачи (tasks.task.result.addfromchatmessage). */
+  isResult: boolean;
+  edited?: boolean;
+  files?: LogistChatFile[];
+}
+
+export interface LogistTaskDetails {
+  task: LogistTask;
+  /** Описание задачи без BB (ПДн — не логировать). */
+  description: string;
+  /** Поля описания БП: «Клиент», «Товары», «Адрес»… */
+  fields: { label: string; value: string }[];
+  /** Все результаты задачи, старые сверху. */
+  results: LogistResult[];
+  /** Лента чата задачи (последние 50 сообщений), старые сверху. Пусто — у задачи нет чата (старый вид). */
+  chat: LogistChatMessage[];
+  chatId: number | null;
+}
+
+export interface LogistTaskDetailsResponse extends LogistTaskDetails { viewer: LogistViewer }
+
+// ── действия ────────────────────────────────────────────────────────────────
+
+/** attachments — токены из POST /v2/upload (живут 30 мин). */
+export type LogistTaskAction =
+  | { type: 'take' }
+  | { type: 'message'; text?: string; attachments?: string[] }
+  | { type: 'answer'; text: string; attachments?: string[] }
+  | { type: 'ask'; text: string; attachments?: string[] }
+  | { type: 'return'; text?: string; attachments?: string[] }
+  | { type: 'accept'; text?: string }
+  | { type: 'reassign'; logistId: string; text?: string };
+
+export type LogistActionType = LogistTaskAction['type'];
+
+export type LogistErrorCode =
+  /** Нет OAuth-токена нажавшего: «откройте Монолитику из Битрикса» (ответ-результат вебхуком не пишем). */
+  | 'no_token'
+  | 'forbidden'
+  | 'not_found'
+  | 'invalid'
+  /** Битрикс не ответил вовремя: запрос мог пройти — сначала обновить карточку. */
+  | 'unsure'
+  | 'bitrix';
+
+export interface LogistActionResponse {
+  ok: true;
+  /** Свежая задача после действия (null — не удалось перечитать). */
+  task: LogistTask | null;
+  /** Действие не понадобилось: статус уже сменили в Битриксе (например, задачу уже закрыли). */
+  noop?: string;
+  warnings?: string[];
+}
+
+export interface LogistApiError { error: string; code?: LogistErrorCode }
