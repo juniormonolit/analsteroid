@@ -196,6 +196,7 @@ export async function buildRopContext(period: BbPeriod, blindWeeks: number, now 
   const journalAge = journalSince ? (now - journalSince) / 86_400_000 : 0;
   notes.push(
     'Это контекст, не баллы: в рейтинг не суммируется.',
+    'Автозадачи робота Битрикса от имени РОПа (пачка задач за секунды) не считаются: раньше они шли в «вслепую» и «до журнала» (собрание 03.12: у РОПов больших чеков утренние пачки робота занижали долю «по цифрам»).',
     `Журнал просмотров ведётся с ${journalSince ? new Date(journalSince).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', dateStyle: 'short', timeStyle: 'short' }) : '—'} МСК; задачи раньше — «до журнала», не классифицируются.`,
     since.origin_first
       ? `Источник задачи (строка отчёта / карточка) пишется с ${new Date(since.origin_first).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', dateStyle: 'short', timeStyle: 'short' })} и только в Задачнике; всё остальное — по эвристике: просмотр отчёта или карточки этого менеджера за 30 мин до постановки.`

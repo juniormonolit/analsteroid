@@ -4,6 +4,8 @@
 // (каждое число — фильтр списка), события по времени со ссылками на задачу / сделку, команда за день, лента по минутам.
 // GET /api/big-brother/rop/day?date&id → RopDayResponse. Состояние — в URL (?date, ?rop, ?ev), «назад» возвращает к списку.
 // Собрание 30.11: «прочих действий в канбанах N» с подсказкой, из чего они; переключатель «События: по времени / по сделкам».
+// Собрание 03.12: однотипные события подряд склеены в одну строку с раскрытием (foldRuns), автозадачи робота — отдельным
+// серым числом, «не продано / брак» — отдельно от «проверил», собрания — отдельно от разборов, с опросом «ответили N из M».
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, ExternalLink, Info } from 'lucide-react';
@@ -13,6 +15,7 @@ import { stringParam, useUrlState } from '@/lib/hooks/useUrlState';
 import type { PeopleResponse, PersonDayResponse } from '../../engine/daily/types';
 import type { RopDayDeal, RopDayItem, RopDayKind, RopDayPerson, RopDayResponse, RopDaySummary } from '../../engine/rop/types';
 import { fmtMoney } from './format';
+import { foldRuns, type FoldedItem } from '../../engine/rop/merge';
 import { DateBar } from '../people/DateBar';
 import { DayTimeline } from '../people/DayTimeline';
 import { CARD, callsOf, dealsOf, fmtDateLong, fmtMin, fmtTime, tasksOf, todayMsk } from '../people/shared';
@@ -28,7 +31,8 @@ async function getJson<T>(url: string): Promise<T> {
 
 const KIND_DOT: Record<RopDayKind, string> = {
   task_set: 'bg-violet-500', training: 'bg-fuchsia-500', task_done: 'bg-slate-400', task_accept: 'bg-emerald-500',
-  task_return: 'bg-orange-500', meeting: 'bg-sky-500', kanban: 'bg-amber-400', calls: 'bg-teal-500',
+  task_return: 'bg-orange-500', task_lost: 'bg-rose-500', meeting: 'bg-sky-500', gathering: 'bg-cyan-600',
+  auto: 'bg-[var(--color-border-strong)]', kanban: 'bg-amber-400', calls: 'bg-teal-500',
 };
 
 /** Части итога дня: [ключ фильтра, текст]. Нулевые не показываются. */
@@ -39,9 +43,12 @@ function summaryParts(s: RopDaySummary): [RopDayKind, string][] {
   if (s.accepted) out.push(['task_accept', `проверил ${s.accepted}`]);
   if (s.done) out.push(['task_done', `закрыл ${s.done}`]);
   if (s.returned) out.push(['task_return', `вернул ${s.returned}`]);
+  if (s.lost) out.push(['task_lost', `не продано / брак ${s.lost}`]);
   if (s.meetings) out.push(['meeting', `провёл ${s.meetings} ${plural(s.meetings, 'разбор', 'разбора', 'разборов')}${s.meetingMin ? ` (${fmtMin(s.meetingMin)})` : ''}`]);
+  if (s.gatherings) out.push(['gathering', `${s.gatherings} ${plural(s.gatherings, 'собрание', 'собрания', 'собраний')}${s.gatheringMin ? ` (${fmtMin(s.gatheringMin)})` : ''}${s.pollAsked ? `, опрос: ответили ${s.pollAnswered} из ${s.pollAsked}` : ''}`]);
   if (s.calls) out.push(['calls', `${s.calls} ${plural(s.calls, 'звонок', 'звонка', 'звонков')}, ${fmtMin(s.callMin)}`]);
   if (s.kanban) out.push(['kanban', `прочих действий в канбанах ${s.kanban}`]);
+  if (s.auto) out.push(['auto', `автозадачи робота ${s.auto}`]);
   return out;
 }
 
@@ -51,7 +58,7 @@ function plural(n: number, one: string, few: string, many: string): string {
   return b === 1 ? one : b >= 2 && b <= 4 ? few : many;
 }
 
-const weight = (s: RopDaySummary) => s.set + s.accepted + s.done + s.returned + s.meetings * 2 + s.kanban;
+const weight = (s: RopDaySummary) => s.set + s.accepted + s.done + s.returned + s.lost + s.meetings * 2 + s.gatherings * 2 + s.kanban;
 
 export function RopDayView() {
   const [dateRaw, setDate] = useUrlState('date', stringParam(''));
@@ -131,8 +138,16 @@ function RopList({ rops, date, onOpen }: { rops: RopDayPerson[]; date: string; o
 }
 
 /** Подсказка к «поставил» (собрание 30.11). */
-const SET_HINT = 'Поставил — создал задачу (Задачник, канбан повторки, прямо в Битриксе) или назначил исполнителя в канбане больших; '
-  + 'раздача карточки из «Новых» переносом — с 01.12. Одна задача за день — одно «поставил».';
+const SET_HINT = 'Поставил — создал задачу (Задачник, канбан повторки, прямо в Битриксе) или назначил исполнителя в канбане больших '
+  + 'или прямо в Битриксе; раздача карточки из «Новых» переносом — с 01.12. Одна задача за день — одно «поставил». '
+  + 'Автозадачи робота Битрикса от его имени сюда не входят.';
+const KIND_HINT: Partial<Record<RopDayKind, string>> = {
+  task_set: SET_HINT,
+  auto: 'Задачи, которые робот Битрикса поставил от его имени пачкой (три и больше за секунды) — не его действие, в «поставил» не входят.',
+  task_lost: 'Закрыл задачу кнопкой «Не продано → завершить» или перенёс карточку в «Не продано» в канбане больших.',
+  task_return: 'Вернул на доработку в канбане или прямо в Битриксе (из «ждёт контроля» обратно в работу), возобновил закрытую задачу.',
+  gathering: 'Регулярное собрание Задачника, где он организатор; опрос — сколько участников ответили на вопросы после встречи.',
+};
 
 /** Подсказка к «прочим действиям в канбанах»: из чего число. */
 function kanbanHint(s: RopDaySummary): string | null {
@@ -177,10 +192,10 @@ function RopDetail({ person, items, deals, date, notes, pollStats }: {
           <div className="flex min-w-0 flex-wrap gap-1.5">
             {parts.map(([k, text]) => (
               <button key={k} type="button" aria-pressed={only === k} onClick={() => setOnly(o => (o === k ? null : k))}
-                title={k === 'task_set' ? SET_HINT : k === 'kanban' ? kanbanHint(s) ?? undefined : undefined}
+                title={k === 'kanban' ? kanbanHint(s) ?? undefined : KIND_HINT[k]}
                 className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 text-sm ${only === k
                   ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)]'
-                  : 'border-[var(--color-border)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
+                  : `border-[var(--color-border)] hover:bg-[var(--color-bg-hover)] ${k === 'auto' ? 'text-[var(--color-text-muted)]' : 'text-[var(--color-text)]'}`}`}>
                 <span aria-hidden className={`inline-block h-2 w-2 rounded-full ${KIND_DOT[k]}`} />{text}
               </button>
             ))}
@@ -228,7 +243,7 @@ function RopDetail({ person, items, deals, date, notes, pollStats }: {
             </div>
           </div>
           {ev === 'time'
-            ? <ul className="mt-2">{shown.map(it => <EventRow key={it.key} it={it} nowIso={nowIso} />)}</ul>
+            ? <ul className="mt-2">{foldRuns(shown).map(it => <EventRow key={it.key} it={it} nowIso={nowIso} />)}</ul>
             : <ByDeals items={shown} deals={deals} nowIso={nowIso} />}
         </section>
       )}
@@ -249,8 +264,10 @@ function pollLine(s: PollOrganizerStats, label: string): string {
   return `${label} 🟢 ${s.green} из ${s.total - s.none}${s.greenPct != null ? ` (${s.greenPct} %)` : ''}${s.none ? `, без ответов ${s.none}` : ''}`;
 }
 
-/** Строка события: время, точка вида, что сделал → кому, подробности, ссылки. */
-function EventRow({ it, nowIso }: { it: RopDayItem; nowIso: string }) {
+/** Строка события: время, точка вида, что сделал → кому, подробности, ссылки. Склеенная пачка (runOf) — «×N · с–по»
+ *  и список событий пачки под «показать». */
+function EventRow({ it, nowIso }: { it: FoldedItem; nowIso: string }) {
+  if (it.runOf) return <RunRow it={it} run={it.runOf} nowIso={nowIso} />;
   return (
     <li className={`flex min-w-0 gap-2 border-t border-[var(--color-border)] px-3 py-2 ${it.at > nowIso ? 'opacity-60' : ''}`}>
       <span className="w-11 shrink-0 pt-0.5 text-sm tabular-nums text-[var(--color-text-secondary)]">{fmtTime(it.at)}</span>
@@ -285,6 +302,38 @@ function EventRow({ it, nowIso }: { it: RopDayItem; nowIso: string }) {
             })}
           </span>
         )}
+      </div>
+    </li>
+  );
+}
+
+/** Пачка однотипных событий подряд (собрание 03.12, пп. 1 и 4): одна строка, раскрытие — все события. */
+function RunRow({ it, run, nowIso }: { it: RopDayItem; run: RopDayItem[]; nowIso: string }) {
+  const last = run[run.length - 1];
+  const sameTask = run.every(x => x.taskId && x.taskId === run[0].taskId);
+  const whos = [...new Set(run.map(x => x.who).filter((v): v is string => !!v))];
+  const from = fmtTime(it.at), to = fmtTime(last.at);
+  return (
+    <li className={`flex min-w-0 gap-2 border-t border-[var(--color-border)] px-3 py-2 ${it.at > nowIso ? 'opacity-60' : ''}`}>
+      <span className="w-11 shrink-0 pt-0.5 text-sm tabular-nums text-[var(--color-text-secondary)]">{from}</span>
+      <span aria-hidden className={`mt-2 inline-block h-2 w-2 shrink-0 rounded-full ${KIND_DOT[it.kind]}`} />
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="text-sm text-[var(--color-text)]">
+          {it.title}
+          <span className="ml-1 rounded bg-[var(--color-bg-hover)] px-1.5 text-xs tabular-nums text-[var(--color-text-secondary)]">
+            {sameTask ? `${run.length} ${plural(run.length, 'раз', 'раза', 'раз')}` : `×${run.length}`}{from !== to ? ` · ${from}–${to}` : ''}
+          </span>
+          {whos.length > 0 && <span className="text-[var(--color-text-secondary)]"> → {whos.length > 3 ? `${whos.slice(0, 3).join(', ')} и ещё ${whos.length - 3}` : whos.join(', ')}</span>}
+        </span>
+        {sameTask && it.detail && <span className="break-words text-xs text-[var(--color-text-muted)]">{it.detail}</span>}
+        <details className="min-w-0">
+          <summary className="inline-flex min-h-11 cursor-pointer items-center text-xs text-[var(--color-accent)] sm:min-h-0 sm:py-0.5">
+            показать {run.length} {plural(run.length, 'событие', 'события', 'событий')}
+          </summary>
+          <ul className="mt-1 rounded-lg border border-[var(--color-border)]">
+            {run.map(x => <EventRow key={x.key} it={x} nowIso={nowIso} />)}
+          </ul>
+        </details>
       </div>
     </li>
   );

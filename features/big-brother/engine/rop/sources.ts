@@ -13,6 +13,8 @@ import { loadAccountLogins } from '@/features/reports/engine/byManagers';
 import { loadSettings } from '@/features/tasker/engine/config';
 import { BIG_DEALS_GROUP_IDS } from '@/features/big-deals-kanban/engine/config';
 import { REPEAT_PROJECT_GROUP_ID } from '@/features/repeat-kanban/engine/config';
+import { dedupeTransitions, MONO_ECHO_MS, splitRobotBatches, type BxTransition } from './robot';
+export type { BxTransition } from './robot';
 import type { RopService, RopTask } from './types';
 
 export interface OrgPerson {
@@ -93,22 +95,28 @@ const BX_COLS = `task_id::text, group_id, created_by::text, responsible_id::text
 const iso = (d: Date | null | undefined) => (d ? new Date(d).toISOString() : null);
 
 export interface RopActivity {
+  /** Задачи, поставленные людьми (без автозадач робота). */
   tasks: RopTask[];
+  /** Автозадачи: пакет «прямо в Битриксе» от одного постановщика за секунды (робот Битрикса ставит от имени РОПа,
+   *  собрание 03.12 п. 1) — не действие РОПа, в «поставил» / рейтинг / «Отчёт → задача» не входят. */
+  autoTasks: RopTask[];
   /** Приёмки задач в канбане повторки, по актёру. */
   repeatAccepted: Map<string, number>;
   /** Возвраты на доработку в канбане повторки, по актёру. */
   repeatReturned: Map<string, number>;
+  /** Возвраты на доработку в канбане больших (op return), по актёру (собрание 03.12 п. 2: раньше не считались). */
+  bigReturned: Map<string, number>;
 }
 
 /** Все задачи, поставленные людьми из creatorIds за [fromIso, toExclIso), по трём сервисам. */
 export async function loadRopTasks(creatorIds: string[], fromIso: string, toExclIso: string): Promise<RopActivity> {
-  const empty: RopActivity = { tasks: [], repeatAccepted: new Map(), repeatReturned: new Map() };
+  const empty: RopActivity = { tasks: [], autoTasks: [], repeatAccepted: new Map(), repeatReturned: new Map(), bigReturned: new Map() };
   if (!creatorIds.length) return empty;
   const groups = await serviceGroups();
   const groupIds = [...(groups.tasker != null ? [groups.tasker] : []), ...groups.big, groups.repeat];
   const creatorInts = creatorIds.map(Number).filter(Number.isFinite);
 
-  const [tasker, repeatEv, bx] = await Promise.all([
+  const [tasker, repeatEv, bx, bigRet] = await Promise.all([
     systemDb().query<{
       id: string; bitrix_task_id: string | null; creator: string; manager: string | null; created_at: Date;
       bitrix_status: number | null; closed_at: Date | null; done_at: Date | null; deadline: Date | null; verdict: string | null;
@@ -136,6 +144,12 @@ export async function loadRopTasks(creatorIds: string[], fromIso: string, toExcl
         [groupIds, creatorInts, fromIso, toExclIso],
       ).then(r => r.rows)
       : Promise.resolve([] as BxRow[]),
+    systemDb().query<{ who: string; n: number }>(
+      `SELECT bitrix_user_id AS who, count(*)::int AS n FROM activity_events
+        WHERE kind = 'mono_action' AND section = 'big_deals' AND payload->>'op' = 'return'
+          AND bitrix_user_id = ANY($1::text[]) AND ts >= $2::timestamptz AND ts < $3::timestamptz
+        GROUP BY 1`, [creatorIds, fromIso, toExclIso],
+    ).then(r => new Map(r.rows.map(x => [x.who, x.n]))).catch(() => new Map<string, number>()),
   ]);
 
   // Задачи Монолитики → их bitrix id; состояние подтягиваем из копии Битрикса отдельным запросом.
@@ -194,15 +208,97 @@ export async function loadRopTasks(creatorIds: string[], fromIso: string, toExcl
       status: b?.status ?? null, closedAt: iso(b?.closed_at), closedBy: b?.closed_by ?? null, deadlineAt: iso(b?.deadline_at), verdict: null,
     });
   }
+  const direct: RopTask[] = [];
   for (const b of bx) {
     if (monoBxIds.has(b.task_id) || foreignMono.has(b.task_id)) continue;
     const service = serviceOfGroup(groups, b.group_id);
     if (!service || !b.created_by) continue;
-    tasks.push({
+    direct.push({
       key: `bx:${b.task_id}`, service, via: 'direct', creatorId: b.created_by, assigneeId: b.responsible_id,
       createdAt: iso(b.created_at)!, bitrixTaskId: Number(b.task_id), status: b.status, closedAt: iso(b.closed_at),
       closedBy: b.closed_by, deadlineAt: iso(b.deadline_at), verdict: null,
     });
   }
-  return { tasks, repeatAccepted, repeatReturned };
+  const { manual, auto } = splitRobotBatches(direct);
+  tasks.push(...manual);
+  return { tasks, autoTasks: auto, repeatAccepted, repeatReturned, bigReturned: bigRet };
+}
+
+/** Владелец вебхука портала: действие Монолитики без токена сотрудника пишется в Битриксе от его имени (lib/bitrix/userTokens.ts). */
+export const WEBHOOK_OWNER_ID = '2098';
+const OPEN_STATUS = new Set(['1', '2', '3', '-1', '-2', '-3']); // −1/−2/−3 — мета-статусы открытой задачи
+
+/**
+ * Возвраты / возобновления / смены исполнителя, которые люди из actorIds сделали ПРЯМО В БИТРИКСЕ за [from, to)
+ * (собрание 03.12 п. 2: «вернул 8 — точно не 8, десятками вернул» — возвраты в самом Битриксе раньше не читались:
+ * в копии задачи нет автора перехода, а в событиях ONTASKUPDATE он есть — task.STATUS_CHANGED_BY / CHANGED_BY,
+ * так же их читает журнал логистов, features/logist-kanban/engine/events/snapshot.ts).
+ * Следы кнопок Монолитики (канбаны больших / повторки сами вызывают disapprove/renew/update) — отброшены: переход по задаче,
+ * у которой в журнале Монолитики есть действие (любого человека) в пределах MONO_ECHO_MS. Действия от вебхука
+ * (WEBHOOK_OWNER_ID) — тоже: это чужие кнопки, ушедшие без токена.
+ */
+export async function loadBitrixTransitions(actorIds: string[], fromIso: string, toExclIso: string): Promise<BxTransition[]> {
+  const actors = actorIds.filter(id => id !== WEBHOOK_OWNER_ID);
+  if (!actors.length) return [];
+  const k = (side: 'prev' | 'task', ...keys: string[]) => `coalesce(${keys.map(x => `p.payload#>>'{${side},${x}}'`).join(', ')})`;
+  const r = await analyticsDb().query<{
+    task_id: string; at: Date; st_from: string | null; st_to: string | null; st_by: string | null; ch_by: string | null;
+    resp_from: string | null; resp_to: string | null; st_changed: boolean; resp_changed: boolean;
+    group_id: number | null; deal_id: string | null; title: string | null; responsible_id: string | null; responsible_name: string | null;
+  }>(
+    `SELECT * FROM (
+       SELECT p.task_id::text, p.received_at AS at,
+              ${k('prev', 'REAL_STATUS', 'STATUS', 'status')} AS st_from, ${k('task', 'REAL_STATUS', 'STATUS', 'status')} AS st_to,
+              ${k('task', 'STATUS_CHANGED_BY', 'statusChangedBy')} AS st_by, ${k('task', 'CHANGED_BY', 'changedBy')} AS ch_by,
+              ${k('prev', 'RESPONSIBLE_ID', 'responsibleId')} AS resp_from, ${k('task', 'RESPONSIBLE_ID', 'responsibleId')} AS resp_to,
+              coalesce((p.payload->'changed') ?| array['STATUS', 'REAL_STATUS', 'status'], false) AS st_changed,
+              coalesce((p.payload->'changed') ?| array['RESPONSIBLE_ID', 'responsibleId'], false) AS resp_changed,
+              t.group_id, t.deal_id::text, t.title, t.responsible_id::text, t.responsible_name
+         FROM sa.bitrix_task_payload_raw p
+         JOIN sa.bitrix_task_current t ON t.task_id = p.task_id AND NOT t.is_deleted
+        WHERE p.received_at >= $2::timestamptz AND p.received_at < $3::timestamptz AND upper(p.event) = 'ONTASKUPDATE'
+          AND (p.payload->'changed') ?| array['STATUS', 'REAL_STATUS', 'status', 'RESPONSIBLE_ID', 'responsibleId']
+     ) x
+     WHERE coalesce(x.st_by, x.ch_by) = ANY($1::text[]) OR x.ch_by = ANY($1::text[])
+     ORDER BY x.at`, [actors, fromIso, toExclIso],
+  );
+  const out: BxTransition[] = [];
+  const actorSet = new Set(actors);
+  for (const x of r.rows) {
+    const at = new Date(x.at).toISOString();
+    const base = {
+      taskId: x.task_id, at, groupId: x.group_id, dealId: x.deal_id, title: x.title,
+      responsibleId: x.responsible_id, responsibleName: x.responsible_name,
+    };
+    const stBy = x.st_by ?? x.ch_by;
+    if (x.st_changed && stBy && actorSet.has(stBy) && x.st_to && OPEN_STATUS.has(x.st_to)) {
+      // Возобновить свою же задачу (он исполнитель) — не «вернул кому-то».
+      if (x.st_from === '4') out.push({ ...base, actor: stBy, kind: 'return', toId: null });
+      else if ((x.st_from === '5' || x.st_from === '7') && x.responsible_id !== stBy) out.push({ ...base, actor: stBy, kind: 'renew', toId: null });
+    }
+    if (x.resp_changed && x.ch_by && actorSet.has(x.ch_by) && x.resp_to && x.resp_to !== x.resp_from && x.resp_to !== x.ch_by) {
+      out.push({ ...base, actor: x.ch_by, kind: 'reassign', toId: x.resp_to });
+    }
+  }
+  if (!out.length) return out;
+
+  // Следы кнопок Монолитики по тем же задачам (любой нажавший) — ±MONO_ECHO_MS.
+  const taskIds = [...new Set(out.map(t => t.taskId))];
+  const pad = (iso: string, ms: number) => new Date(Date.parse(iso) + ms).toISOString();
+  const [big, rep] = await Promise.all([
+    systemDb().query<{ task_id: string; ts: Date }>(
+      `SELECT entity_id AS task_id, ts FROM activity_events
+        WHERE kind = 'mono_action' AND section = 'big_deals' AND entity_id = ANY($1::text[]) AND ts >= $2 AND ts < $3`,
+      [taskIds, pad(fromIso, -MONO_ECHO_MS), pad(toExclIso, MONO_ECHO_MS)]).then(q => q.rows).catch(() => []),
+    systemDb().query<{ task_id: string; ts: Date }>(
+      `SELECT task_id::text, ts FROM repeat_kanban_events WHERE task_id = ANY($1::bigint[]) AND ts >= $2 AND ts < $3`,
+      [taskIds.map(Number), pad(fromIso, -MONO_ECHO_MS), pad(toExclIso, MONO_ECHO_MS)]).then(q => q.rows).catch(() => []),
+  ]);
+  const monoAt = new Map<string, number[]>();
+  for (const e of [...big, ...rep]) {
+    const l = monoAt.get(e.task_id) ?? [];
+    l.push(new Date(e.ts).getTime());
+    monoAt.set(e.task_id, l);
+  }
+  return dedupeTransitions(out, monoAt);
 }

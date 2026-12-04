@@ -22,6 +22,16 @@
 //  - «прочие действия в канбанах» — только kind 'kanban' (уже посчитанное и склеенное туда не входит), разбивка —
 //    summary.kanbanParts;
 //  - у каждого события dealId — для вида «по сделкам»; сделки (название, сумма, стадия) — detail.deals из sa.deals.
+// Собрание 03.12 (ТЗ tz/2026-12-03_big-brother.md):
+//  - п. 1 «Поставил 19 в 09:01» — это робот Битрикса: задачи больших чеков он ставит пачкой от имени РОПа (постановщик = РОП).
+//    Пакет «прямо в Битриксе» за секунды (robot.ts) — kind 'auto', в «поставил» не входит, итог «автозадачи N».
+//    Настоящее действие РОПа по таким задачам — назначение исполнителя; прямо в Битриксе оно теперь видно из событий
+//    ONTASKUPDATE (CHANGED_BY) — loadBitrixTransitions, правило «раз на задачу за день» то же, что у канбана;
+//  - п. 2 «вернул 8» — возвраты прямо в Битриксе (disapprove 4 → в работу, renew закрытой) из тех же событий
+//    (STATUS_CHANGED_BY); следы кнопок Монолитики отброшены. Исход приёмки в канбане больших — словами: accept «принял
+//    ответ, работаем дальше», approve «принял и закрыл», complete и перенос в «Не продано» — kind 'task_lost' (брак);
+//  - п. 3 регулярные собрания Задачника — kind 'gathering' («собрание, опрос: ответили 1 из 3»), не «разбор».
+//  Склейка однотипных подряд (пакеты и повторы по одной задаче) — в UI, foldRuns (merge.ts): счётчики итога — по событиям.
 // Сбой источника не роняет ответ: имя попадает в failed, остальное показывается.
 import { analyticsDb, systemDb } from '@/lib/db/clients';
 import { bitrixTaskUrl, portalBaseUrl } from '@/features/tasker/engine/config';
@@ -29,7 +39,11 @@ import { REPEAT_PROJECT_GROUP_ID } from '@/features/repeat-kanban/engine/config'
 import { loadMonitoredPeople } from '../daily/people';
 import { ROLE_LABEL } from '../daily/types';
 import { dayBounds } from '../daily/time';
-import { loadRopTasks, loadTeams, REPEAT_ACCEPT_EVENTS, REPEAT_CREATE_EVENTS } from './sources';
+import {
+  loadBitrixTransitions, loadRopTasks, loadTeams, REPEAT_ACCEPT_EVENTS, REPEAT_CREATE_EVENTS, serviceGroups, serviceOfGroup,
+  type BxTransition,
+} from './sources';
+import { BIG_COLUMNS } from '@/features/big-deals-kanban/engine/config';
 import { mergeComments, type Draft } from './merge';
 import { MEETING_SELECT, seriesOf, type MeetingRow } from '@/features/tasker/meetings/engine/store';
 import { expandDates, occurrenceStart } from '@/features/tasker/meetings/engine/recurrence';
@@ -40,7 +54,8 @@ import {
 } from './types';
 
 const zero = (): RopDaySummary => ({
-  set: 0, training: 0, done: 0, accepted: 0, returned: 0, meetings: 0, meetingMin: 0, kanban: 0, kanbanParts: [], calls: 0, callsReached: 0, callMin: 0,
+  set: 0, training: 0, done: 0, accepted: 0, returned: 0, lost: 0, meetings: 0, meetingMin: 0,
+  gatherings: 0, gatheringMin: 0, pollAnswered: 0, pollAsked: 0, auto: 0, kanban: 0, kanbanParts: [], calls: 0, callsReached: 0, callMin: 0,
 });
 
 const iso = (d: Date | string | null | undefined) => (d ? new Date(d).toISOString() : null);
@@ -55,9 +70,17 @@ const KANBAN_LABEL: Record<string, string> = {
 const BIG_OP_LABEL: Record<string, string> = {
   move: 'перенёс карточку', reassign: 'назначил исполнителя', participants: 'изменил участников', comment: 'комментарий',
   related_comment: 'комментарий', deadline: 'перенёс срок', renew: 'продлил задачу', note: 'заметка к карточке', mass_close: 'массово закрыл',
-  accept: 'принял', approve: 'утвердил', complete: 'завершил', return: 'вернул на доработку',
+  accept: 'принял ответ', approve: 'принял и закрыл', complete: 'закрыл — не продано', return: 'вернул на доработку',
 };
-const BIG_ACCEPT_OPS = new Set(['accept', 'approve', 'complete']);
+/** Исход приёмки в канбане больших — словами (собрание 03.12 п. 2: «утвердил — положительно, завершил — отрицательно?»). */
+const BIG_ACCEPT_TITLE: Record<string, string> = {
+  accept: 'Принял ответ — Большие чеки, работаем дальше (задача не закрыта)',
+  approve: 'Принял и закрыл — Большие чеки',
+};
+const BIG_ACCEPT_OPS = new Set(['accept', 'approve']);
+/** Колонки «Не продано»: перенос туда и complete — «закрыл — не продано / в брак». */
+const LOST_COLUMNS = new Set(['lost_check', 'lost_done']);
+const COLUMN_TITLE = new Map(BIG_COLUMNS.map(c => [c.key as string, c.title]));
 const BIG_COMMENT_OPS = new Set(['comment', 'related_comment']); // note — заметка к карточке, не чат задачи
 async function safe<T>(name: string, failed: string[], fallback: T, run: () => Promise<T>): Promise<T> {
   try {
@@ -99,9 +122,11 @@ export async function buildRopDay(date: string, detailId: string | null, now = D
   };
 
   const sys = systemDb(), an = analyticsDb();
-  const [act, closures, repeatEv, bigEv, sessions, solo, calls] = await Promise.all([
-    safe('задачи РОПов', failed, { tasks: [], repeatAccepted: new Map(), repeatReturned: new Map() } as Awaited<ReturnType<typeof loadRopTasks>>,
-      () => loadRopTasks(ids, fromIso, toIso)),
+  const [act, closures, repeatEv, bigEv, sessions, solo, calls, bxMoves, groups] = await Promise.all([
+    safe('задачи РОПов', failed, {
+      tasks: [], autoTasks: [], repeatAccepted: new Map(), repeatReturned: new Map(), bigReturned: new Map(),
+    } as Awaited<ReturnType<typeof loadRopTasks>>,
+    () => loadRopTasks(ids, fromIso, toIso)),
     safe('sa.bitrix_task_current (закрытия)', failed, [] as {
       task_id: string; title: string | null; deal_id: string | null; group_id: number | null; created_by: string | null;
       responsible_id: string | null; responsible_name: string | null; closed_by: string; closed_at: Date;
@@ -122,12 +147,12 @@ export async function buildRopDay(date: string, detailId: string | null, now = D
         ORDER BY ts`, [ids, fromIso, toIso]).then(r => r.rows)),
     safe('activity_events (канбан больших)', failed, [] as {
       who: string; ts: Date; op: string | null; task_id: string | null; deal_id: string | null; text: string | null; to_id: string | null;
-      from_col: string | null; unassigned: boolean | null;
+      from_col: string | null; to_col: string | null; unassigned: boolean | null;
     }[],
       () => sys.query(
         `SELECT bitrix_user_id AS who, ts, payload->>'op' AS op, entity_id AS task_id, deal_id::text,
                 nullif(btrim(payload->>'text'), '') AS text, payload->>'to' AS to_id,
-                payload->>'from' AS from_col, (payload->>'unassigned')::boolean AS unassigned
+                payload->>'from' AS from_col, payload->>'column' AS to_col, (payload->>'unassigned')::boolean AS unassigned
            FROM activity_events
           WHERE kind = 'mono_action' AND section = 'big_deals' AND bitrix_user_id = ANY($1::text[]) AND ts >= $2 AND ts < $3
           ORDER BY ts`, [ids, fromIso, toIso]).then(r => r.rows)),
@@ -159,11 +184,14 @@ export async function buildRopDay(date: string, detailId: string | null, now = D
           AND c.called_at >= $2 AND c.called_at < $3 AND c.manager_id::text = ANY($1)
           AND NOT (c.direction::text <> 'outbound' AND coalesce(c.result::text, '') = 'missed')
         GROUP BY 1`, [ids, fromIso, toIso]).then(r => r.rows)),
+    safe('события Битрикса (возвраты, назначения прямо в Битриксе)', failed, [] as BxTransition[],
+      () => loadBitrixTransitions(ids, fromIso, toIso)),
+    serviceGroups(),
   ]);
 
   // Подробности задач: название / сделка / группа из копии Битрикса, тип и тема — из Задачника.
   const bxIds = new Set<number>();
-  for (const t of act.tasks) if (t.bitrixTaskId) bxIds.add(t.bitrixTaskId);
+  for (const t of [...act.tasks, ...act.autoTasks]) if (t.bitrixTaskId) bxIds.add(t.bitrixTaskId);
   for (const e of repeatEv) if (e.task_id) bxIds.add(Number(e.task_id));
   for (const e of bigEv) if (e.task_id && /^\d+$/.test(e.task_id)) bxIds.add(Number(e.task_id));
   const taskerIds = act.tasks.filter(t => t.service === 'tasker').map(t => t.key.slice('tasker:'.length));
@@ -195,7 +223,8 @@ export async function buildRopDay(date: string, detailId: string | null, now = D
   };
 
   const items = new Map<string, Draft[]>(ids.map(id => [id, []]));
-  const meetingMin = new Map<string, number>(); // ключ события → длительность разбора
+  const meetingMin = new Map<string, number>(); // ключ события → длительность разбора / собрания
+  const pollCount = new Map<string, { answered: number; asked: number }>(); // ключ собрания → опрос после него
   const push = (id: string, it: Draft) => items.get(id)?.push(it);
   const dealOf = (taskId: string | number | null | undefined, dealId: string | number | null | undefined) =>
     (dealId != null ? String(dealId) : null) ?? (taskId != null ? bxInfo.get(String(taskId))?.deal_id ?? null : null);
@@ -222,6 +251,18 @@ export async function buildRopDay(date: string, detailId: string | null, now = D
     });
     if (t.bitrixTaskId) setTasks.add(`${t.creatorId}:${t.bitrixTaskId}`);
   }
+  // Автозадачи робота от его имени (собрание 03.12 п. 1): видны, но не «поставил». Назначение исполнителя по ним — ниже.
+  for (const t of act.autoTasks) {
+    const bx = t.bitrixTaskId ? bxInfo.get(String(t.bitrixTaskId)) : undefined;
+    push(t.creatorId, {
+      key: `auto:${t.key}`, at: t.createdAt, kind: 'auto',
+      title: `Автозадача робота Битрикса — ${SERVICE_LABEL[t.service]} (поставлена от его имени)`,
+      detail: bx?.title ?? null, service: t.service, via: 'direct',
+      who: nameOf(t.assigneeId) ?? bx?.responsible_name ?? null,
+      links: taskLinks(t.bitrixTaskId, bx?.deal_id ?? null),
+      dealId: dealOf(t.bitrixTaskId, bx?.deal_id ?? null), taskId: strId(t.bitrixTaskId),
+    });
+  }
 
   // Канбан повторки: приёмки, возвраты, прочее (постановки уже выше — из loadRopTasks).
   const seenAcceptTask = new Set<string>(); // `${actor}:${taskId}` — закрытие Битрикса по ней второй раз не показываем
@@ -233,7 +274,7 @@ export async function buildRopDay(date: string, detailId: string | null, now = D
     const bx = e.task_id ? bxInfo.get(e.task_id) : undefined;
     const isComment = e.event_type === 'task_comment_posted';
     const label = KANBAN_LABEL[e.event_type] ?? e.event_type;
-    const base = accept ? `Принял задачу — Повторка${e.event_type === 'task_accepted_deal_closed' ? ', сделка закрыта' : e.event_type === 'task_accepted_postponed' ? ', отложено' : ''}`
+    const base = accept ? `Принял задачу — Повторка${e.event_type === 'task_accepted_deal_closed' ? ', сделка закрыта' : e.event_type === 'task_accepted_postponed' ? ', клиент отложен' : ', работаем дальше'}`
       : ret ? 'Вернул на доработку — Повторка'
         : `Канбан повторки: ${label}`;
     push(e.actor, {
@@ -254,7 +295,9 @@ export async function buildRopDay(date: string, detailId: string | null, now = D
     const op = e.op ?? 'other';
     const tid = e.task_id && /^\d+$/.test(e.task_id) ? e.task_id : null;
     const accept = BIG_ACCEPT_OPS.has(op), ret = op === 'return';
-    if ((accept || ret) && tid) seenAcceptTask.add(`${e.who}:${tid}`);
+    // «Не продано» / брак: кнопка «Не продано → завершить» или перенос карточки в колонку «Не продано» (column — с 01.12).
+    const lost = op === 'complete' || (op === 'move' && !!e.to_col && LOST_COLUMNS.has(e.to_col));
+    if ((accept || ret || lost) && tid) seenAcceptTask.add(`${e.who}:${tid}`);
     const bx = tid ? bxInfo.get(tid) : undefined;
     const label = BIG_OP_LABEL[op] ?? op;
     const isComment = BIG_COMMENT_OPS.has(op);
@@ -265,7 +308,7 @@ export async function buildRopDay(date: string, detailId: string | null, now = D
     const withText = (t: string) => (e.text ? `${t}: «${e.text.slice(0, 300)}»` : t);
     // Раздача карточки: перенос из «Новых» / нераспределённой задачи, при котором ей назначен исполнитель. Пишется в журнал
     // с 01.12 (payload.from/unassigned/to); у более ранних переносов этого нет — постановкой не считаем, без догадок.
-    const handout = op === 'move' && !!e.to_id && (e.from_col === 'new' || e.unassigned === true);
+    const handout = !lost && op === 'move' && !!e.to_id && (e.from_col === 'new' || e.unassigned === true);
     if ((op === 'reassign' || handout) && tid) {
       // Назначение исполнителя = постановка (собрание 30.11, п. 1): раз на задачу за день и не поверх своей постановки.
       const k = `${e.who}:${tid}`;
@@ -278,11 +321,15 @@ export async function buildRopDay(date: string, detailId: string | null, now = D
       });
       continue;
     }
+    const toCol = e.to_col ? COLUMN_TITLE.get(e.to_col) ?? null : null;
     push(e.who, {
       ...common, key: `bd:${e.who}:${op}:${new Date(e.ts).getTime()}:${tid ?? ''}`,
-      kind: accept ? 'task_accept' : ret ? 'task_return' : 'kanban',
+      kind: lost ? 'task_lost' : accept ? 'task_accept' : ret ? 'task_return' : 'kanban',
       title: isComment ? `Канбан больших: ${label}`
-        : withText(accept ? `Принял задачу — Большие чеки (${label})` : ret ? 'Вернул на доработку — Большие чеки' : `Канбан больших: ${label}`),
+        : withText(lost ? (op === 'complete' ? 'Закрыл — не продано (Большие чеки)' : `Отправил в «${toCol ?? 'Не продано'}» — Большие чеки`)
+          : accept ? BIG_ACCEPT_TITLE[op] ?? `Принял — Большие чеки (${label})`
+            : ret ? 'Вернул на доработку — Большие чеки'
+              : `Канбан больших: ${label}${op === 'move' && toCol ? ` → «${toCol}»` : ''}`),
       who: bx?.responsible_name ?? null,
       comment: isComment ? { text: e.text } : undefined, part: `большие: ${label}`,
     });
@@ -299,6 +346,34 @@ export async function buildRopDay(date: string, detailId: string | null, now = D
       detail: c.title, service: groupsSvc(c.group_id), via: null,
       who: checked ? (nameOf(c.responsible_id) ?? c.responsible_name) : null,
       links: taskLinks(c.task_id, c.deal_id, c.group_id), dealId: dealOf(c.task_id, c.deal_id), taskId: c.task_id,
+    });
+  }
+
+  // Прямо в Битриксе (события ONTASKUPDATE с автором): возвраты / возобновления и назначение исполнителя в больших.
+  for (const t of bxMoves) {
+    const svc = serviceOfGroup(groups, t.groupId);
+    const common = {
+      at: t.at, detail: t.title, service: svc, via: 'direct' as const,
+      links: taskLinks(t.taskId, t.dealId, t.groupId), dealId: dealOf(t.taskId, t.dealId), taskId: t.taskId,
+    };
+    if (t.kind === 'reassign') {
+      // Как «назначил исполнителя» в канбане (собрание 30.11 п. 1) — только проекты больших, раз на задачу за день.
+      const k = `${t.actor}:${t.taskId}`;
+      if (svc !== 'big' || setTasks.has(k)) continue;
+      setTasks.add(k);
+      push(t.actor, {
+        ...common, key: `bxr:${t.actor}:${t.taskId}`, kind: 'task_set',
+        title: 'Поставил задачу — Большие чеки, назначил исполнителя (прямо в Битриксе)',
+        who: nameOf(t.toId) ?? t.responsibleName,
+      });
+      continue;
+    }
+    // Задачник возвращает задачу своей кнопкой тем же переходом в Битриксе (токен РОПа) — отличить нельзя, поэтому у его
+    // проекта без «прямо в Битриксе»; канбаны больших / повторки отсеяны как следы своих кнопок (loadBitrixTransitions).
+    push(t.actor, {
+      ...common, key: `bxs:${t.actor}:${t.taskId}:${Date.parse(t.at)}`, kind: 'task_return', via: svc === 'tasker' ? null : 'direct',
+      title: `${t.kind === 'return' ? 'Вернул на доработку' : 'Возобновил закрытую задачу'}${svc ? ` — ${SERVICE_LABEL[svc]}` : ''}${svc === 'tasker' ? '' : ' (прямо в Битриксе)'}`,
+      who: nameOf(t.responsibleId) ?? t.responsibleName,
     });
   }
 
@@ -339,9 +414,12 @@ export async function buildRopDay(date: string, detailId: string | null, now = D
     const poll = pollOf.get(`${m.id}:${date}`) ?? null;
     const key = `mtg:${m.id}:${date}`;
     meetingMin.set(key, m.duration_min);
+    // Собрание — не разбор (собрание 03.12 п. 3: «это собрание-минутка, на которое я приглашал, один из трёх ответили»).
+    const answered = poll ? poll.respondents.filter(r => r.answers.some(a => !a.skipped)).length : 0;
+    if (poll && started) pollCount.set(key, { answered, asked: poll.respondents.length || poll.candidates });
     push(m.organizer_bitrix_id, {
-      key, at: start, kind: 'meeting',
-      title: `${started ? 'Собрание' : 'Собрание запланировано'}: ${m.title} · ${m.duration_min} мин`,
+      key, at: start, kind: 'gathering',
+      title: `${started ? 'Собрание' : 'Собрание запланировано'}: ${m.title} · ${m.duration_min} мин${poll ? ` · опрос: ответили ${answered} из ${poll.respondents.length || poll.candidates}` : ''}`,
       detail: poll ? `Опрос менеджеров — ${poll.summary}` : null, service: 'tasker', via: 'mono', who: null,
       links: [{ label: 'собрание', href: `/tasker/meetings?meeting=${m.id}` }], dealId: null, taskId: null, poll,
     });
@@ -371,15 +449,23 @@ export async function buildRopDay(date: string, detailId: string | null, now = D
       else if (it.kind === 'task_done') s.done++;
       else if (it.kind === 'task_accept') s.accepted++;
       else if (it.kind === 'task_return') s.returned++;
+      else if (it.kind === 'task_lost') s.lost++;
+      else if (it.kind === 'auto') s.auto++;
       else if (it.kind === 'kanban') s.kanban++;
       else if (it.kind === 'meeting' && Date.parse(it.at) <= now) {
         s.meetings++;
         s.meetingMin += meetingMin.get(it.key) ?? 0;
+      } else if (it.kind === 'gathering' && Date.parse(it.at) <= now) {
+        s.gatherings++;
+        s.gatheringMin += meetingMin.get(it.key) ?? 0;
+        const pc = pollCount.get(it.key);
+        if (pc) { s.pollAnswered += pc.answered; s.pollAsked += pc.asked; }
       }
     }
     const c = calls.find(x => x.mid === id);
     if (c) { s.calls = c.n; s.callsReached = c.reached; s.callMin = Math.round(c.sec / 60); }
-    const acts = list.filter(it => it.kind !== 'meeting' || Date.parse(it.at) <= now);
+    // Первое / последнее действие — без запланированного и без автозадач робота (09:01 у Осипова — не его действие).
+    const acts = list.filter(it => it.kind !== 'auto' && ((it.kind !== 'meeting' && it.kind !== 'gathering') || Date.parse(it.at) <= now));
     const team = teams.get(id) ?? [];
     return {
       id, name: nameOf(id) ?? `#${id}`, role: roleOf.get(id) ?? 'РОП',
@@ -418,7 +504,10 @@ export async function buildRopDay(date: string, detailId: string | null, now = D
       'Правки сделок без задач (смена стадии, даты) не показываются: в копии сделок нет автора правки — только ответственный.',
       '«Проверил» — закрыл задачу, которую ставил сам (исполнитель другой), или принял её в канбане повторки / больших. «Закрыл» — прочие закрытия, где он закрывающий (в т.ч. свои «Практики» — с 279 их исполнитель РОП).',
       'Разбор — сессия Задачника или «Практика» один на один по слоту в календаре; «отмечен «Провёл»» — РОП нажал кнопку. Собрание — регулярное собрание Задачника, где он организатор; светофор — опрос 2–3 участников-менеджеров после встречи (🟢 от 75 %, 🟡 40–75 % или ответы расходятся, 🔴 ниже 40 % или «не было», ⚫ никто не ответил).',
-      'Возвраты на доработку прямо в Битриксе (без канбана) не видны: в копии Битрикса у перехода статуса нет автора.',
+      'Автозадачи — задачи «прямо в Битриксе», поставленные от его имени пачкой: три и больше в одном сервисе с разрывом не больше 20 секунд (так их ставит робот больших чеков утром). В «поставил», рейтинг и «Отчёт → задача» не входят; действие РОПа по ним — назначение исполнителя (в канбане или прямо в Битриксе).',
+      'Возвраты и назначения прямо в Битриксе — из событий Битрикса (автор перехода статуса / смены исполнителя): «вернул» — из «ждёт контроля» обратно в работу, «возобновил» — закрытую задачу снова открыл. Переход в пределах 10 минут от кнопки Монолитики по той же задаче — след этой кнопки, второй раз не считается. Действия, ушедшие от служебной учётки (вебхук), не видны.',
+      'Исход приёмки в канбане больших: «принял ответ — работаем дальше» (задача не закрыта), «принял и закрыл», «не продано» — кнопка «Не продано → завершить» или перенос в колонку «Не продано» (перенос считается с 01.12). Закрытия прямо в Битриксе по исходу не делятся — «закрыл» / «проверил».',
+      'Собрание — регулярное собрание Задачника, где он организатор, с опросом участников после встречи; разбор — сессия Задачника или «Практика» один на один. Считаются отдельно.',
       'Звонки — без пропущенных входящих и служебных строк обработчика.',
     ],
   };

@@ -83,11 +83,14 @@ export function DayTimeline({ data }: { data: PersonDayResponse }) {
         <details className="mt-1">
           <summary className="min-h-11 cursor-pointer py-2 text-sm text-[var(--color-accent)]">Все события ({data.events.filter(e => e.kind !== 'mono_minute').length})</summary>
           <ul className="max-h-96 overflow-y-auto text-sm">
-            {data.events.filter(e => e.kind !== 'mono_minute').map((ev, i) => (
-              <li key={i} className={`flex gap-2 border-t border-[var(--color-border)] py-1 ${ev.weak ? 'text-[var(--color-text-muted)]' : 'text-[var(--color-text)]'}`}>
-                <span className="w-11 shrink-0 tabular-nums">{fmtTime(ev.at)}</span>
-                <span aria-hidden className={`mt-1.5 inline-block h-2 w-2 shrink-0 rounded-full ${BAND_COLOR[ev.band]}`} />
-                <span className="min-w-0 break-words">{eventLabel(ev.kind, ev.action)}{ev.n > 1 ? ` ×${ev.n}` : ''}</span>
+            {foldSame(data.events.filter(e => e.kind !== 'mono_minute')).map((g, i) => (
+              <li key={i} className={`flex gap-2 border-t border-[var(--color-border)] py-1 ${g.ev.weak ? 'text-[var(--color-text-muted)]' : 'text-[var(--color-text)]'}`}>
+                <span className="w-11 shrink-0 tabular-nums">{fmtTime(g.ev.at)}</span>
+                <span aria-hidden className={`mt-1.5 inline-block h-2 w-2 shrink-0 rounded-full ${BAND_COLOR[g.ev.band]}`} />
+                <span className="min-w-0 break-words">
+                  {eventLabel(g.ev.kind, g.ev.action)}{g.n > 1 ? ` ×${g.n}` : ''}
+                  {g.lastAt !== g.ev.at && fmtTime(g.lastAt) !== fmtTime(g.ev.at) && <span className="text-[var(--color-text-muted)]"> · до {fmtTime(g.lastAt)}</span>}
+                </span>
               </li>
             ))}
           </ul>
@@ -95,4 +98,19 @@ export function DayTimeline({ data }: { data: PersonDayResponse }) {
       )}
     </div>
   );
+}
+
+type Ev = PersonDayResponse['events'][number];
+/** Подряд идущие одинаковые события (тот же вид и действие) — одна строка «×N · до ЧЧ:ММ» (собрание 03.12 п. 4:
+ *  «зашёл, посмотрел» дублями). Отметки на шкале выше не склеиваются — только список. */
+function foldSame(list: Ev[]): { ev: Ev; n: number; lastAt: string }[] {
+  const out: { ev: Ev; n: number; lastAt: string }[] = [];
+  for (const ev of list) {
+    const prev = out[out.length - 1];
+    if (prev && prev.ev.kind === ev.kind && prev.ev.action === ev.action && prev.ev.band === ev.band && prev.ev.weak === ev.weak) {
+      prev.n += ev.n;
+      prev.lastAt = ev.at;
+    } else out.push({ ev, n: ev.n, lastAt: ev.at });
+  }
+  return out;
 }

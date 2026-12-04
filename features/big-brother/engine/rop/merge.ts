@@ -49,3 +49,39 @@ export function mergeComments(list: Draft[]): Draft[] {
   }
   return out;
 }
+
+/** Окно пакета однотипных событий по РАЗНЫМ задачам (собрание 03.12 п. 1: «схлопнуть подобные с подобными»). */
+export const RUN_MS = 2 * 60_000;
+/** Не склеиваются: у каждого свой смысл и длительность. */
+const NO_FOLD = new Set(['meeting', 'gathering', 'calls']);
+
+/** Строка ленты после склейки: первое событие пачки + вся пачка (runOf, если в ней больше одного). */
+export interface FoldedItem extends RopDayItem { runOf?: RopDayItem[] }
+
+/**
+ * Склейка подряд идущих однотипных событий (собрание 03.12, пп. 1 и 4) — для вида «по времени»:
+ *  - то же событие по той же задаче подряд (тот же вид, подпись и задача) — в одну строку при любом разрыве
+ *    («смотрел 4 раза, 09:10–09:40»);
+ *  - тот же вид и подпись по разным задачам, каждое не дальше RUN_MS от предыдущего — пакет («Поставил ×19 · 09:01»).
+ * Подряд — значит без других событий между ними. Счётчики итога дня считаются по событиям, не по строкам.
+ */
+export function foldRuns(list: RopDayItem[]): FoldedItem[] {
+  const out: FoldedItem[] = [];
+  let run: RopDayItem[] = [];
+  const flush = () => {
+    if (!run.length) return;
+    out.push(run.length > 1 ? { ...run[0], key: `run:${run[0].key}`, runOf: run } : run[0]);
+    run = [];
+  };
+  for (const it of list) {
+    const prev = run[run.length - 1];
+    const same = !!prev && !NO_FOLD.has(it.kind) && prev.kind === it.kind && prev.title === it.title
+      && prev.service === it.service && prev.via === it.via;
+    const sameTask = same && !!it.taskId && run.every(x => x.taskId === it.taskId);
+    const packet = same && Date.parse(it.at) - Date.parse(prev.at) <= RUN_MS;
+    if (!sameTask && !packet) flush();
+    run.push(it);
+  }
+  flush();
+  return out;
+}
