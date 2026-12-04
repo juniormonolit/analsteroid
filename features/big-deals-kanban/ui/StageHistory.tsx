@@ -33,17 +33,18 @@ function mockSteps(deal: BigDealInfo): BigStageStep[] {
     { ...s(2, deal.stageName || 'Текущая', deal.stageColor ?? null) }];
 }
 
-export function StageBadge({ deal, taskId, mock = false }: { deal: BigDealInfo; taskId: number; mock?: boolean }) {
+export function StageBadge({ deal, taskId, mock = false, stagesUrl }: { deal: BigDealInfo; taskId: number; mock?: boolean;
+  /** Откуда брать историю (повторка — свой роут с проверкой доступа повторки); по умолчанию — роут больших. */ stagesUrl?: string }) {
   const label = deal.stageName || (deal.closed === 'won' ? 'сделка выиграна' : deal.closed === 'lost' ? 'сделка проиграна' : '—');
   const since = deal.stageAt ?? null;
   const q = useQuery<{ steps: BigStageStep[] }>({
-    queryKey: ['big-deals-stages', taskId, mock],
+    queryKey: ['big-deals-stages', taskId, mock, stagesUrl ?? ''],
     enabled: false, // грузим по открытию поповера
     staleTime: 60_000,
     retry: 1,
     queryFn: async () => {
       if (mock) return { steps: mockSteps(deal) };
-      const r = await fetch(`/api/big-deals-kanban/task/${taskId}/stages`);
+      const r = await fetch(stagesUrl ?? `/api/big-deals-kanban/task/${taskId}/stages`);
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error ?? 'Не удалось загрузить историю стадий');
       return j;

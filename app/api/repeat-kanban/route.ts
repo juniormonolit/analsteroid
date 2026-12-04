@@ -27,7 +27,7 @@ import { resolvePeriod } from '@/features/repeat-kanban/engine/shippedGroups';
 import { setCustomerTags, TagError } from '@/features/repeat-kanban/engine/tags';
 import { normalizeParticipants } from '@/features/repeat-kanban/engine/participants';
 import { acceptTask, checkTask, closeReplacedTask, closeTasksOnBrak, commentTask, rescheduleTask, returnTask, setTaskAuditors, taskDealState, TaskReviewError } from '@/features/repeat-kanban/engine/taskReview';
-import { repeatTaskForViewer, TaskWindowError } from '@/features/repeat-kanban/engine/taskWindow';
+import { relatedForViewer, repeatTaskForViewer, TaskWindowError } from '@/features/repeat-kanban/engine/taskWindow';
 import { takeAttachments } from '@/features/repeat-kanban/engine/attachments';
 import { NO_TAG } from '@/features/repeat-kanban/engine/tagColors';
 
@@ -382,6 +382,16 @@ export async function POST(req: NextRequest) {
     if (body.action === 'task_comment' || body.action === 'task_auditors') {
       const taskId = Number(body.taskId);
       const a = await repeatTaskForViewer(session, taskId);
+      if (body.action === 'task_comment' && body.relatedTaskId !== undefined) {
+        // Сообщение в другую задачу по той же сделке (вкладки задач над чатом, как у больших) — тот же postToTaskChat
+        // от имени нажавшего; связанная должна быть привязана к сделке задачи повторки (relatedForViewer).
+        const relId = Number(body.relatedTaskId);
+        await relatedForViewer(session, taskId, relId);
+        const text = typeof body.text === 'string' ? body.text : '';
+        const res = await commentTask({ taskId: relId, authorId: session.bitrixUserId, text, files, current: { responsibleId: null, createdById: null, auditors: [], accomplices: [] }, canManage: false });
+        await logEvent(session, { type: 'task_chat_message', requestId: rid, clientKey, managerId, columnBefore, dealId: a.dealId || null, taskId, payload: { chars: text.length, files: files.length, relatedTaskId: relId } });
+        return NextResponse.json({ ok: true, ...res });
+      }
       if (body.action === 'task_comment') {
         const text = typeof body.text === 'string' ? body.text : '';
         const addAuditors = Array.isArray(body.addAuditors) ? body.addAuditors.map(String) : [];

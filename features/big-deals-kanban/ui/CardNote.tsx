@@ -3,14 +3,16 @@
 // Заметка РОПа на доске: в Битрикс не уходит, видна всем, кто видит задачу. PUT /api/big-deals-kanban/task/{id}/note.
 import { useEffect, useState } from 'react';
 import { StickyNote } from 'lucide-react';
-import type { BigTaskCard, BigTaskNote } from '../engine/types';
+import type { BigTaskNote } from '../engine/types';
 import { fmtDT } from './format';
 import { Section } from './TaskDrawerShared';
 
 const MAX = 2000;
 
-export function CardNoteField({ card, canEdit, onSaved, mock = false }: {
-  card: BigTaskCard; canEdit: boolean; onSaved: (card: BigTaskCard) => void; mock?: boolean;
+export function CardNoteField<C extends { id: number; note?: BigTaskNote | null }>({ card, canEdit, onSaved, mock = false, saveUrl }: {
+  card: C; canEdit: boolean; onSaved: (card: C) => void; mock?: boolean;
+  /** Куда сохранять (повторка — свой роут, та же таблица big_task_notes по id задачи); по умолчанию — роут больших. */
+  saveUrl?: string;
 }) {
   const saved = card.note?.text ?? '';
   const [text, setText] = useState(saved);
@@ -28,7 +30,7 @@ export function CardNoteField({ card, canEdit, onSaved, mock = false }: {
       let note: BigTaskNote | null;
       if (mock) note = text.trim() ? { text: text.trim(), author: 'Вы', at: new Date().toISOString() } : null;
       else {
-        const r = await fetch(`/api/big-deals-kanban/task/${card.id}/note`, {
+        const r = await fetch(saveUrl ?? `/api/big-deals-kanban/task/${card.id}/note`, {
           method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }),
         });
         const j = await r.json().catch(() => ({}));

@@ -7,7 +7,12 @@ import type { SessionUser } from '@/lib/auth/session';
 import { hasPerm } from '@/lib/auth/perms';
 import { ropScope } from '@/features/tv/engine/access';
 import { scopeManagers } from '@/features/rop-kanban/engine/kanban';
-import { fetchChat, type BigChatMessage } from '@/features/big-deals-kanban/engine/taskDetails';
+import { fetchChat, fetchTaskDetails, type BigChatMessage, type BigDealCard, type BigDealProduct, type BxTaskFull } from '@/features/big-deals-kanban/engine/taskDetails';
+import type { BigTaskBrief } from '@/features/big-deals-kanban/engine/taskBrief';
+import { dealStageNames, fetchRelated, loadNames, personOf } from '@/features/big-deals-kanban/engine/enrich';
+import { noteOf } from '@/features/big-deals-kanban/engine/taskNotes';
+import { dealUrl as bigDealUrl } from '@/features/big-deals-kanban/engine/config';
+import type { BigDealInfo, BigRelatedTask, BigTaskNote } from '@/features/big-deals-kanban/engine/types';
 import { bx } from '@/lib/bitrix/notify';
 import { read } from './createDeal';
 import { REPEAT_PROJECT_GROUP_ID } from './config';
@@ -20,7 +25,7 @@ export class TaskWindowError extends Error {
 interface BxTask {
   id?: string; title?: string; status?: string; groupId?: string; ufCrmTask?: string[] | null;
   responsibleId?: string; createdBy?: string; auditors?: (string | number)[]; accomplices?: (string | number)[];
-  chatId?: string | number | null; deadline?: string | null; createdDate?: string | null;
+  chatId?: string | number | null; deadline?: string | null; createdDate?: string | null; description?: string | null;
 }
 
 export interface RepeatTaskAccess {
@@ -30,6 +35,8 @@ export interface RepeatTaskAccess {
   viewerId: string | null;
   /** Смотрящий — РОП исполнителя (исполнитель в его зоне и зона шире «только я»): может добавлять наблюдателей. */
   canManage: boolean;
+  /** Задача как её отдал Битрикс (с описанием) — для разбора описания тем же кодом, что у больших. */
+  raw: BxTask;
 }
 
 const ids = (v: unknown) => (Array.isArray(v) ? v.map(String).filter(x => /^\d+$/.test(x)) : []);
@@ -39,7 +46,7 @@ export async function repeatTaskForViewer(session: SessionUser, taskId: number):
   if (!hasPerm(session, 'section.repeat_kanban')) throw new TaskWindowError('Нет доступа к канбану повторных', 403);
   if (!Number.isInteger(taskId) || taskId <= 0) throw new TaskWindowError('Некорректная задача');
   const r = await read<{ task?: BxTask }>('tasks.task.get', {
-    taskId, select: ['ID', 'TITLE', 'STATUS', 'GROUP_ID', 'UF_CRM_TASK', 'RESPONSIBLE_ID', 'CREATED_BY', 'AUDITORS', 'ACCOMPLICES', 'CHAT_ID', 'DEADLINE', 'CREATED_DATE'],
+    taskId, select: ['ID', 'TITLE', 'STATUS', 'GROUP_ID', 'UF_CRM_TASK', 'RESPONSIBLE_ID', 'CREATED_BY', 'AUDITORS', 'ACCOMPLICES', 'CHAT_ID', 'DEADLINE', 'CREATED_DATE', 'DESCRIPTION'],
   }).catch(e => { throw new TaskWindowError(`Битрикс не отдал задачу: ${e instanceof Error ? e.message : e}`, 502); });
   const t = r?.task;
   if (!t?.id) throw new TaskWindowError('Задача удалена в Битриксе', 404);
@@ -58,6 +65,7 @@ export async function repeatTaskForViewer(session: SessionUser, taskId: number):
     taskId, dealId, title: t.title ?? '', status: String(t.status ?? ''), responsibleId, createdById, auditors, accomplices,
     chatId: t.chatId ? Number(t.chatId) : null, viewerId,
     canManage: !scope.selfOnly && inZone && responsibleId !== viewerId,
+    raw: t,
   };
 }
 
@@ -99,16 +107,81 @@ export interface RepeatTaskDetails {
   chat: BigChatMessage[];
   contacts: RepeatClientContacts;
   viewer: { id: string | null; canManage: boolean };
+  /** Окно «как у больших» (владелец 04.12): сделка для шапки (стадия чипом, сумма, «с даты»), блоки «Сделка», «Задача»,
+   *  «Товары» — тем же разбором, что у больших (fetchTaskDetails), связанные задачи по сделке, заметка к карточке. */
+  deal: BigDealInfo | null;
+  dealCard: BigDealCard | null;
+  dealProducts: BigDealProduct[] | null;
+  brief: BigTaskBrief | null;
+  related: BigRelatedTask[];
+  note: BigTaskNote | null;
+  /** Имена участников (Bitrix id → ФИО) — для наблюдателей и «@». */
+  people: Record<string, string>;
+}
+
+type DealRowLite = { TITLE?: string; OPPORTUNITY?: string | number; STAGE_ID?: string; CATEGORY_ID?: string | number; DATE_CREATE?: string; MOVED_TIME?: string;
+  ASSIGNED_BY_ID?: string | number; STAGE_SEMANTIC_ID?: string; CLOSED?: string; CONTACT_ID?: string | null; COMPANY_ID?: string | null };
+
+async function dealInfoOf(dealId: number): Promise<BigDealInfo | null> {
+  const w = crmWebhook();
+  if (!w || !dealId) return null;
+  const [r, names] = await Promise.all([
+    (bx(w, 'crm.deal.get', { id: dealId }) as Promise<{ result?: DealRowLite }>).catch(() => null),
+    dealStageNames().catch(() => new Map<string, { name: string; color: string | null }>()),
+  ]);
+  const d = r?.result;
+  if (!d) return null;
+  const stageId = String(d.STAGE_ID ?? '');
+  const sem = String(d.STAGE_SEMANTIC_ID ?? '');
+  const assignedId = d.ASSIGNED_BY_ID ? String(d.ASSIGNED_BY_ID) : null;
+  if (assignedId) await loadNames([assignedId]).catch(() => {});
+  return {
+    id: dealId, title: String(d.TITLE ?? ''), amount: Number(d.OPPORTUNITY) || 0, stageId,
+    stageName: names.get(stageId)?.name ?? stageId, stageColor: names.get(stageId)?.color ?? null,
+    categoryId: d.CATEGORY_ID != null ? Number(d.CATEGORY_ID) : null,
+    createdAt: d.DATE_CREATE ? new Date(d.DATE_CREATE).toISOString() : null,
+    stageAt: d.MOVED_TIME ? new Date(d.MOVED_TIME).toISOString() : null,
+    closed: sem === 'S' ? 'won' : sem === 'F' ? 'lost' : null,
+    assigned: personOf(assignedId),
+    contactId: Number(d.CONTACT_ID) || null, companyId: Number(d.COMPANY_ID) || null,
+    url: bigDealUrl(dealId),
+  };
 }
 
 export async function repeatTaskDetails(session: SessionUser, taskId: number): Promise<RepeatTaskDetails> {
   const a = await repeatTaskForViewer(session, taskId);
-  const [chat, contacts] = await Promise.all([
-    a.chatId ? fetchChat(a.chatId).catch(e => { console.warn('[repeat task window] чат', e instanceof Error ? e.message : e); return [] as BigChatMessage[]; }) : Promise.resolve([] as BigChatMessage[]),
+  const full: BxTaskFull = { ...(a.raw as unknown as BxTaskFull), chatId: a.chatId };
+  const [det, contacts, deal, rel, note] = await Promise.all([
+    fetchTaskDetails(full, a.dealId || null).catch(e => { console.warn('[repeat task window] детали', e instanceof Error ? e.message : e); return null; }),
     dealContacts(a.dealId),
+    dealInfoOf(a.dealId).catch(() => null),
+    a.dealId ? fetchRelated([`D_${a.dealId}`]).catch(() => new Map<string, BigRelatedTask[]>()) : Promise.resolve(new Map<string, BigRelatedTask[]>()),
+    noteOf(taskId).catch(() => null),
   ]);
+  const ppl = [a.responsibleId, a.createdById, ...a.auditors, ...a.accomplices].filter((x): x is string => !!x);
+  await loadNames(ppl).catch(() => {});
+  const people: Record<string, string> = {};
+  for (const id of ppl) { const p = personOf(id); if (p && !p.name.startsWith('#')) people[id] = p.name; }
   return {
     taskId, dealId: a.dealId, status: a.status, responsibleId: a.responsibleId, createdById: a.createdById,
-    auditors: a.auditors, accomplices: a.accomplices, chat, contacts, viewer: { id: a.viewerId, canManage: a.canManage },
+    auditors: a.auditors, accomplices: a.accomplices, chat: det?.chat ?? [], contacts, viewer: { id: a.viewerId, canManage: a.canManage },
+    deal, dealCard: det?.dealCard ?? null, dealProducts: det?.dealProducts ?? null, brief: det?.brief ?? null,
+    related: (rel.get(`D_${a.dealId}`) ?? []).filter(r => r.id !== taskId).sort((x, y) => (y.changedAt ?? '').localeCompare(x.changedAt ?? '')),
+    note, people,
   };
+}
+
+/** Связанная задача читается из окна повторки, только если она по той же сделке, что и задача повторки. */
+export async function relatedForViewer(session: SessionUser, taskId: number, relId: number): Promise<{ chat: BigChatMessage[] | null; description: string; descriptionBb: string; viewerId: string | null }> {
+  const a = await repeatTaskForViewer(session, taskId);
+  if (!Number.isInteger(relId) || relId <= 0 || relId === taskId) throw new TaskWindowError('Некорректная задача');
+  if (!a.dealId) throw new TaskWindowError('У задачи нет сделки', 404);
+  const r = await read<{ task?: BxTask }>('tasks.task.get', { taskId: relId, select: ['ID', 'UF_CRM_TASK', 'DESCRIPTION', 'CHAT_ID'] })
+    .catch(e => { throw new TaskWindowError(`Битрикс не отдал задачу: ${e instanceof Error ? e.message : e}`, 502); });
+  const t = r?.task;
+  if (!t?.id) throw new TaskWindowError('Задача не найдена в Битриксе', 404);
+  if (!(t.ufCrmTask ?? []).map(String).includes(`D_${a.dealId}`)) throw new TaskWindowError('Задача не по этой сделке', 403);
+  const chat = t.chatId ? await fetchChat(Number(t.chatId)).catch(() => null) : null;
+  const raw = String(t.description ?? '');
+  return { chat, description: raw.replace(/\[[^\]]+\]/g, '').trim().slice(0, 3000), descriptionBb: raw.slice(0, 12000), viewerId: a.viewerId };
 }
