@@ -21,7 +21,18 @@ export interface CDeal {
   lastCall: string | null;
   calledToday: boolean;
   url: string;
+  /** Только брони (reservations / reserveShare): вид брони — 'r' обычная, 'c' подтверждённая, 'rc' — вчера прошла
+   *  обе (фильтр «Бронь / Подтверждённая» на экране, ТЗ 03.12). Для текущих броней — по стадии сейчас. */
+  resKind?: ResKind;
+  /** Только текущие брони: ближайшее открытое дело (ISO) — «Дело на», как в отчётах (lib/reports/nextActivity). */
+  nextAt?: string | null;
+  /** Только текущие брони: «бронь на сегодня» — ближайшее дело на сегодня или просрочено (ТЗ 03.12). */
+  dueToday?: boolean;
 }
+export type ResKind = 'r' | 'c' | 'rc';
+export type ResFilter = 'all' | 'r' | 'c';
+/** Фильтр «Все / Бронь / Подтверждённая» (общий для экрана и, при надобности, бота). */
+export const resKindMatch = (f: ResFilter, k: ResKind | undefined) => f === 'all' || !k || k.includes(f);
 export interface CUnprocDeal extends CDeal { bucket: Bucket }
 
 /** Менеджер отдела продаж (итерация 3: только они) — иерархия как в отчёте «По менеджерам»: филиал → отдел (РОП). */
@@ -45,7 +56,8 @@ export interface ControlReport {
   unprocessed: CUnprocDeal[];
   repeatNew: CUnprocDeal[];
   reservations: CDeal[];
-  /** Переведены в бронь в прошлый рабочий день (стадия сейчас — любая). */
+  /** Переведены в бронь или подтверждённую бронь в прошлый рабочий день (стадия сейчас — любая, кроме проданных
+   *  после перевода: прозванивать нечего — ТЗ 03.12 п.3). */
   reserveShare: CDeal[];
   priced: CDeal[];
   betterPrice: CDeal[];
