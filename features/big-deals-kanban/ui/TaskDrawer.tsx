@@ -109,7 +109,7 @@ export function TaskDrawer(props: { card: BigTaskCard; canManage: boolean; manag
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
             {amount != null && <span className="text-[17px] font-bold tabular-nums">{money(amount)}</span>}
             {card.productGroup && <span className="min-w-0 truncate font-semibold">{card.productGroup}</span>}
-            {deal && <StageBadge deal={deal} taskId={card.id} mock={mock} />}
+            {deal && <StageBadge deal={deal} taskId={card.id} mock={mock} onChanged={changed} />}
             {deal && <BxLink href={deal.url} title="Сделка в Битриксе">Сделка № {deal.id}</BxLink>}
             <span className={`rounded px-1.5 py-0.5 text-[12px] font-medium ${st.cls}`} title={`Статус задачи · проект ${card.groupShort} · колонка «${card.stageTitle}»`}>{st.label}</span>
             {card.deadlineAt && (

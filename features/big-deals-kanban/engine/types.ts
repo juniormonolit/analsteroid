@@ -253,7 +253,21 @@ export type BigAction =
   /** Возобновить завершённую задачу (РОП 18.11): tasks.task.renew + обязательный новый срок, комментарий кто и до какого. */
   | { type: 'renew'; taskId: number; deadline: string; comment?: string }
   /** Поставить/перенести срок открытой задачи (tasks.task.update DEADLINE). */
-  | { type: 'deadline'; taskId: number; deadline: string };
+  | { type: 'deadline'; taskId: number; deadline: string }
+  /** Сменить стадию СДЕЛКИ задачи (Попов 07.12): crm.deal.update STAGE_ID токеном нажавшего, без вебхука (engine/dealStage.ts). */
+  | { type: 'deal_stage'; taskId: number; stageId: string };
+
+/** Выбор стадии сделки в окне задачи (GET …/task/{id}/stages → change). */
+export interface BigDealStageOptions {
+  dealId: number;
+  /** STAGE_ID сделки сейчас. */
+  current: string;
+  /** Стадии воронки сделки по порядку; semantic won/lost — финальные, отсюда не выбираются. */
+  stages: { id: string; name: string; color: string | null; semantic: 'won' | 'lost' | null }[];
+  canChange: boolean;
+  /** Почему нельзя (подсказка вместо списка). */
+  reason: string | null;
+}
 
 /** Шаг истории стадий сделки (crm.stagehistory.list) — по нажатию на стадию в карточке задачи. */
 export interface BigStageStep {

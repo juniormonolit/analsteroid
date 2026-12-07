@@ -69,7 +69,7 @@ export async function logTaskerMeeting(s: S, id: number, op: 'create' | 'update'
 const BIG_ACTIONS: Record<string, MonoAction> = {
   move: 'deal_move', reassign: 'task_update', participants: 'task_update', comment: 'task_comment',
   related_comment: 'task_comment', accept: 'task_close', approve: 'task_close', complete: 'task_close',
-  return: 'task_return', renew: 'task_create', deadline: 'task_reschedule',
+  return: 'task_return', renew: 'task_create', deadline: 'task_reschedule', deal_stage: 'deal_update',
 };
 
 /** POST /api/big-deals-kanban/action. payload.text — текст комментария / возврата / приёмки (первые 500 знаков,
@@ -78,7 +78,7 @@ const BIG_ACTIONS: Record<string, MonoAction> = {
  *  column (куда) и unassigned (задача висела на постановщике/нажавшем): «День РОПа» считает раздачу карточки постановкой. */
 export async function logBigAction(s: S, body: {
   type: string; taskId?: unknown; column?: unknown; toColumn?: unknown; comment?: unknown; text?: unknown; responsibleId?: unknown;
-}, dealId?: number | null, run?: { from: string | null; unassigned: boolean; assignedTo: string | null }): Promise<void> {
+}, dealId?: number | null, run?: { from: string | null; unassigned: boolean; assignedTo: string | null; stage?: { from: string; to: string } }): Promise<void> {
   const raw = typeof body.text === 'string' ? body.text : typeof body.comment === 'string' ? body.comment : '';
   const text = raw.trim().slice(0, 500);
   const picked = body.type === 'reassign' && /^\d{1,10}$/.test(String(body.responsibleId ?? '')) ? String(body.responsibleId) : null;
@@ -89,7 +89,9 @@ export async function logBigAction(s: S, body: {
   await logActivity(s, {
     kind: 'mono_action', section: 'big_deals', action: BIG_ACTIONS[body.type] ?? 'other',
     entityType: 'bitrix_task', entityId: Number(body.taskId) || null, dealId: dealId ?? null,
-    payload: { op: body.type, ...(text ? { text } : {}), ...(to ? { to } : {}), ...move },
+    payload: { op: body.type, ...(text ? { text } : {}), ...(to ? { to } : {}), ...move,
+      // Смена стадии сделки (07.12): коды стадий Битрикса до/после.
+      ...(body.type === 'deal_stage' && run?.stage ? { stage_from: run.stage.from, stage_to: run.stage.to } : {}) },
   });
 }
 

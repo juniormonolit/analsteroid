@@ -32,7 +32,8 @@ import { markColumn } from './stageSince';
 import { bx } from '@/lib/bitrix/notify';
 import { crmReadWebhook } from './rest';
 import { DealCreateError, postToTaskChat, read, ropOfManager, taskWebhook, writeOnce } from '@/features/repeat-kanban/engine/createDeal';
-import { callAsUser, UserCallUnsure } from '@/lib/bitrix/userTokens';
+import { callAsUser, callAsUserDetailed, UserCallUnsure } from '@/lib/bitrix/userTokens';
+import { dealFunnelStages, dealIsClosed, freshDeal, stageBlockReason } from './dealStage';
 import { updateImMessageAsAuthor } from '@/lib/bitrix/editAsAuthor';
 import { uploadLink } from './files';
 import { fetchChat } from './taskDetails';
@@ -80,7 +81,9 @@ export interface RunResult {
   card: BigTaskCard | null; calls: PlannedCall[]; warnings: string[]; viaWebhook: boolean;
   /** Для журнала действий (lib/activity/services.ts → «День РОПа», собрание 30.11): колонка до действия, была ли задача
    *  нераспределённой (исполнитель — постановщик или нажавший), кому назначена этим действием. */
-  log?: { from: BigColumnKey | null; unassigned: boolean; assignedTo: string | null };
+  log?: { from: BigColumnKey | null; unassigned: boolean; assignedTo: string | null;
+    /** deal_stage: стадия сделки до и после (коды Битрикса) — «Большой брат». */
+    stage?: { from: string; to: string } };
 }
 
 const TASK_SELECT = ['ID', 'TITLE', 'STATUS', 'GROUP_ID', 'STAGE_ID', 'RESPONSIBLE_ID', 'CREATED_BY', 'AUDITORS', 'ACCOMPLICES', 'TASK_CONTROL', 'UF_CRM_TASK'];
@@ -242,7 +245,8 @@ export async function runBigAction(action: BigAction, actor: BigActor, opts: Run
   if (!BIG_DEALS_GROUP_IDS.includes(groupId)) throw new BigActionError('Задача не из проектов больших сделок', 403);
   const people = await taskPeople(t);
   if (!canSeeTask(people, actor)) throw new BigActionError('Задача не в вашей зоне', 403);
-  const manageOnly = action.type !== 'comment' && action.type !== 'related_comment' && action.type !== 'edit_comment';
+  // Стадию сделки меняет и сам менеджер своей сделки (не только РОП) — проверка ниже, в case 'deal_stage'.
+  const manageOnly = action.type !== 'comment' && action.type !== 'related_comment' && action.type !== 'edit_comment' && action.type !== 'deal_stage';
   if (manageOnly && !canManageTask(people, actor)) throw new BigActionError('Двигать, переназначать, принимать задачи и менять участников может только РОП', 403);
 
   const run = new Runner(actor, !!opts.dryRun, opts.fileNames);
@@ -446,7 +450,43 @@ export async function runBigAction(action: BigAction, actor: BigActor, opts: Run
       if (run.viaWebhook || opts.dryRun) await run.comment(taskId, `Срок задачи изменён из Монолитики${who}: ${fmtDeadline(deadline)}.`);
       break;
     }
-    case 'edit_comment': {
+    case 'deal_stage': {
+      // Попов 07.12. Логика и выбор «без вебхука» — engine/dealStage.ts.
+      const dealId = Number((t.ufCrmTask ?? []).map(String).find(x => /^D_\d+$/.test(x))?.slice(2)) || 0;
+      if (!dealId) throw new BigActionError('К задаче не привязана сделка');
+      const deal = await freshDeal(dealId).catch(e => { throw new BigActionError(`Битрикс не отдал сделку: ${humanBx(e)}`, 502); });
+      if (!deal) throw new BigActionError('Сделка не найдена в Битриксе', 404);
+      const owner = deal.ASSIGNED_BY_ID ? String(deal.ASSIGNED_BY_ID) : null;
+      if (!canManageTask({ ...people, dealAssignedId: owner ?? people.dealAssignedId }, actor) && !(actor.userId && actor.userId === owner)) {
+        throw new BigActionError('Стадию сделки отсюда меняет ответственный по сделке или РОП', 403);
+      }
+      if (dealIsClosed(deal)) throw new BigActionError('Сделка уже закрыта — стадию меняют в Битриксе');
+      const stages = await dealFunnelStages(Number(deal.CATEGORY_ID)).catch(e => { throw new BigActionError(`Битрикс не отдал стадии воронки: ${humanBx(e)}`, 502); });
+      const target = stages.find(x => x.id === String(action.stageId ?? ''));
+      const block = stageBlockReason(target, deal.STAGE_ID);
+      if (block) throw new BigActionError(block, target?.id === deal.STAGE_ID ? 409 : 400);
+      if (!actor.userId) throw new BigActionError('Аккаунт не привязан к Битриксу — стадию сделки можно поменять только в Битриксе', 403);
+      const params = { id: dealId, fields: { STAGE_ID: target!.id }, params: { REGISTER_SONET_EVENT: 'Y' } };
+      run.calls.push({ as: 'user', method: 'crm.deal.update', params, note: 'токеном нажавшего, без вебхука' });
+      if (!opts.dryRun) {
+        let r;
+        try { r = await callAsUserDetailed<boolean>(actor.userId, 'crm.deal.update', params); } catch (e) {
+          if (e instanceof UserCallUnsure) throw new BigActionError('Битрикс не ответил вовремя — откройте сделку и проверьте стадию, прежде чем повторять', 504);
+          throw e;
+        }
+        if (!r.ok) {
+          if (r.reason === 'no_token' || r.reason === 'no_portal') throw new BigActionError('Нет вашего доступа к Битриксу: откройте Монолитику из Битрикса (левое меню) и повторите — стадия меняется от вашего имени', 403);
+          if (r.error === 'insufficient_scope') throw new BigActionError('У приложения Монолитики в Битриксе нет прав на CRM — сообщите администратору', 403);
+          if (/ACCESS|DENIED|PERMISSION/i.test(`${r.error} ${r.description}`)) throw new BigActionError('Битрикс не дал вам прав менять эту сделку', 403);
+          throw new BigActionError(`Битрикс не сменил стадию: ${r.description || r.error}`, 502);
+        }
+      }
+      const fromName = stages.find(x => x.id === deal.STAGE_ID)?.name ?? deal.STAGE_ID ?? '—';
+      log.stage = { from: String(deal.STAGE_ID ?? ''), to: target!.id };
+      await run.comment(taskId, `Стадия сделки № ${dealId}: ${fromName} → [b]${target!.name}[/b] (Монолитика${who}).`);
+      break;
+    }
+        case 'edit_comment': {
       // Правка своего сообщения (жалоба 01.12 «в чате карточки не могу редактировать сообщения»). Лента — IM-чат задачи
       // (im.dialog.messages.get), поэтому правим IM-сообщение: im.message.update. Битрикс даёт править только АВТОРУ —
       // от его OAuth-токена (callAsUser). Вебхук владельца портала чужое сообщение не исправит, а task.commentitem.update

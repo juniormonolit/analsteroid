@@ -9,18 +9,44 @@ import type { ClientRef } from '@/features/client-module/engine/types';
 import { bigActor } from './actor';
 import { BigActionError, fetchBigTask, taskPeople } from './actions';
 import { BIG_DEALS_GROUP_IDS } from './config';
-import { canSeeTask } from './visibility';
+import { canManageTask, canSeeTask } from './visibility';
+import { dealFunnelStages, dealIsClosed, freshDeal } from './dealStage';
+import type { BigDealStageOptions } from './types';
 import { crmReadWebhook } from './rest';
 
-/** Задача видна сессии (те же проверки, что у звонков) → id её сделки; 0 — сделки нет. */
-export async function visibleTaskDealId(session: Session, taskId: number): Promise<number> {
+async function visibleTask(session: Session, taskId: number) {
   if (!hasPerm(session, 'section.repeat_kanban')) throw new BigActionError('Нет доступа к канбану', 403);
   if (!Number.isInteger(taskId) || taskId <= 0) throw new BigActionError('Некорректная задача', 400);
   const t = await fetchBigTask(taskId);
   if (!t) throw new BigActionError('Задача не найдена в Битриксе', 404);
   if (!BIG_DEALS_GROUP_IDS.includes(Number(t.groupId))) throw new BigActionError('Задача не из проектов больших сделок', 403);
-  if (!canSeeTask(await taskPeople(t), await bigActor(session))) throw new BigActionError('Задача не в вашей зоне', 403);
-  return Number((t.ufCrmTask ?? []).map(String).find(x => /^D_\d+$/.test(x))?.slice(2)) || 0;
+  const [people, actor] = await Promise.all([taskPeople(t), bigActor(session)]);
+  if (!canSeeTask(people, actor)) throw new BigActionError('Задача не в вашей зоне', 403);
+  const dealId = Number((t.ufCrmTask ?? []).map(String).find(x => /^D_\d+$/.test(x))?.slice(2)) || 0;
+  return { people, actor, dealId };
+}
+
+/** Задача видна сессии (те же проверки, что у звонков) → id её сделки; 0 — сделки нет. */
+export async function visibleTaskDealId(session: Session, taskId: number): Promise<number> {
+  return (await visibleTask(session, taskId)).dealId;
+}
+
+/** Выбор стадии сделки в окне задачи (Попов 07.12): стадии воронки, текущая и можно ли менять ЭТОМУ пользователю.
+ *  Те же проверки, что у действия deal_stage (actions.ts), — чтобы не предлагать выбор, который сервер отклонит.
+ *  null — у задачи нет сделки. */
+export async function taskDealStageOptions(session: Session, taskId: number): Promise<BigDealStageOptions | null> {
+  const { people, actor, dealId } = await visibleTask(session, taskId);
+  if (!dealId) return null;
+  const deal = await freshDeal(dealId);
+  if (!deal) return null;
+  const owner = deal.ASSIGNED_BY_ID ? String(deal.ASSIGNED_BY_ID) : null;
+  const allowed = canManageTask({ ...people, dealAssignedId: owner ?? people.dealAssignedId }, actor) || (!!actor.userId && actor.userId === owner);
+  const stages = await dealFunnelStages(Number(deal.CATEGORY_ID));
+  const reason = !allowed ? 'Стадию сделки отсюда меняет ответственный по сделке или РОП'
+    : dealIsClosed(deal) ? 'Сделка закрыта — стадию меняют в Битриксе'
+    : !actor.userId ? 'Аккаунт не привязан к Битриксу — стадию меняют в Битриксе'
+    : null;
+  return { dealId, current: String(deal.STAGE_ID ?? ''), stages, canChange: !reason, reason };
 }
 
 /** Задача видна сессии → заказчик её сделки (компания, иначе контакт); null — у сделки нет заказчика. */
