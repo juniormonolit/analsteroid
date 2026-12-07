@@ -28,7 +28,7 @@ const ddmm = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}`;
 const RED = 'var(--color-negative)';
 
 type Drill = { title: string; calls?: { out: boolean }; items?: RItem[] } | null;
-type DealsDrill = { name: string; metric?: string; ids: number[] } | null;
+type DealsDrill = { name: string; metric?: string; ids: number[]; mark?: { ids: number[]; title: string } } | null;
 
 const ids = (l: CDeal[]) => l.map(d => d.id);
 /** Сгруппировать сделки по менеджеру один раз (ячейки таблиц считаются по этому индексу). */
@@ -42,14 +42,17 @@ const UNPROC_COLS: Col[] = [
   { id: 'all', name: 'Всего' }, { id: 'over', name: '> 1 ч' }, { id: 'noAnswer', name: 'Недозвон' },
   { id: 'untouched', name: 'Не трогали' }, { id: 'talked', name: 'Разговор, стадия не сменена' },
 ];
-// ТЗ 03.12 (Осипов): «брони все не нужны — нужны брони на сегодня, которые сегодня не прозвонены». Две пары
-// «всего → из них прозвонено сегодня» + доли; «Броней всего» и «Без звонка сегодня» — под «ещё».
+// ТЗ 03.12 + правка Осипова 04.12: «брони на сегодня и прозвоненные сегодня, брони поставленные вчера и прозвоненные
+// со вчера, и чтоб было понятно, какие со вчера не прозвонены». «Броней всего» и «Без звонка сегодня» — под «ещё».
 const RESERVE_COLS: Col[] = [
-  { id: 'moved', name: 'Переведено вчера' }, { id: 'movedCalled', name: 'Из них прозвонено сегодня' },
-  { id: 'movedShare', name: 'Доля прозвона (вчера)', type: 'percent', pct: ['movedCalled', 'moved'] },
-  { id: 'due', name: 'Брони на сегодня' }, { id: 'dueCalled', name: 'Из них прозвонено сегодня' },
+  { id: 'due', name: 'Брони на сегодня' }, { id: 'dueCalled', name: 'Прозвонено сегодня' },
   { id: 'dueShare', name: 'Доля прозвона (сегодня)', type: 'percent', pct: ['dueCalled', 'due'] },
+  { id: 'moved', name: 'Поставлено вчера' }, { id: 'movedCalled', name: 'Прозвонено со вчера' },
+  { id: 'movedMissed', name: 'Не прозвонено со вчера' },
+  { id: 'movedShare', name: 'Доля прозвона (вчера)', type: 'percent', pct: ['movedCalled', 'moved'] },
 ];
+const NOT_CALLED_SINCE = 'Не прозвонены с перевода в бронь';
+const NOT_CALLED_TODAY = 'Не прозвонены сегодня';
 const RESERVE_MORE_COLS: Col[] = [
   ...RESERVE_COLS, { id: 'all', name: 'Броней всего' }, { id: 'noCall', name: 'Без звонка сегодня' },
 ];
@@ -105,7 +108,7 @@ export function ControlView({ headerExtra, canSettings }: { headerExtra?: React.
   const keep = useCallback((mid: string) => (!rop || people[mid]?.ropId === rop) && (selSet.size === 0 || selSet.has(mid)), [rop, selSet, people]);
   const scopeIds = useMemo(() => Object.keys(people).filter(keep), [people, keep]);
   const onDrill = useCallback((t: DrillTarget) => {
-    if (t.cell.ids) setDealsDrill({ name: t.rowName, metric: t.colName, ids: t.cell.ids });
+    if (t.cell.ids) setDealsDrill({ name: t.rowName, metric: t.colName, ids: t.cell.ids, mark: t.cell.mark });
     else if (t.cell.items) setDrill({ title: t.title, items: t.cell.items });
   }, []);
 
@@ -120,10 +123,12 @@ export function ControlView({ headerExtra, canSettings }: { headerExtra?: React.
     if (!m) return {};
     const r = m.res.get(mid) ?? [], s = m.share.get(mid) ?? [];
     const due = r.filter(d => d.dueToday);
+    const sinceMissed = ids(s.filter(d => !d.calledSince)), dueMissed = ids(due.filter(d => !d.calledToday));
     return {
-      moved: { ids: ids(s) }, movedCalled: { ids: ids(s.filter(d => d.calledToday)) },
-      due: { ids: ids(due) }, dueCalled: { ids: ids(due.filter(d => d.calledToday)) },
-      all: { ids: ids(r) }, noCall: { ids: ids(r.filter(d => !d.calledToday)) },
+      due: { ids: ids(due), mark: { ids: dueMissed, title: NOT_CALLED_TODAY } }, dueCalled: { ids: ids(due.filter(d => d.calledToday)) },
+      moved: { ids: ids(s), mark: { ids: sinceMissed, title: NOT_CALLED_SINCE } }, movedCalled: { ids: ids(s.filter(d => d.calledSince)) },
+      movedMissed: { ids: sinceMissed, mark: { ids: sinceMissed, title: NOT_CALLED_SINCE } },
+      all: { ids: ids(r), mark: { ids: ids(r.filter(d => !d.calledToday)), title: NOT_CALLED_TODAY } }, noCall: { ids: ids(r.filter(d => !d.calledToday)) },
     };
   }, [m]);
   const pricedCells = useCallback((mid: string): Record<string, Cell> => {
@@ -202,7 +207,7 @@ export function ControlView({ headerExtra, canSettings }: { headerExtra?: React.
             <Section title="Необработанные" sub={`«Срочно обработать» ЧЛ и ЮЛ. > 1 ч — рабочих; недозвон — исходящие без разговора > ${TALK_SEC} с; не трогали — ни одного исходящего`}>
               <HierTable people={people} managerIds={scopeIds} cols={UNPROC_COLS} cells={unCells} onDrill={onDrill} />
             </Section>
-            <Section title="Прозвон броней" sub={`Звонок сегодня — по сделке или контакту. «Переведено вчера» — в бронь за ${ddmm(data.reserveDay)}, кроме уже проданных; «Брони на сегодня» — текущие брони с делом на сегодня или просроченным`}>
+            <Section title="Прозвон броней" sub={`Звонок — по сделке или контакту. «Брони на сегодня» — текущие брони с делом на сегодня или просроченным, прозвон — сегодня. «Поставлено вчера» — в бронь за ${ddmm(data.reserveDay)}, кроме уже проданных; прозвон — любой звонок с момента перевода. В списке сделок непрозвоненные — красным`}>
               <div className="mb-2 flex min-w-0 flex-wrap items-center gap-2">
                 <Seg tall options={[...RES_FILTERS]} labels={RES_FILTER_LABEL} value={resF} onChange={setResF} />
                 <button type="button" onClick={() => setResMore(!resMore)} aria-pressed={resMore}
@@ -223,7 +228,7 @@ export function ControlView({ headerExtra, canSettings }: { headerExtra?: React.
         )}
       </div>
       <DrillModal drill={drill} onClose={() => setDrill(null)} name={name} managerIds={sel.length || rop ? scopeIds : []} />
-      {dealsDrill && <DealsPanel name={dealsDrill.name} metricName={dealsDrill.metric} ids={dealsDrill.ids} onClose={() => setDealsDrill(null)} />}
+      {dealsDrill && <DealsPanel name={dealsDrill.name} metricName={dealsDrill.metric} ids={dealsDrill.ids} mark={dealsDrill.mark} onClose={() => setDealsDrill(null)} />}
     </div>
   );
 }

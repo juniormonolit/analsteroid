@@ -28,6 +28,8 @@ export interface CDeal {
   nextAt?: string | null;
   /** Только текущие брони: «бронь на сегодня» — ближайшее дело на сегодня или просрочено (ТЗ 03.12). */
   dueToday?: boolean;
+  /** Только reserveShare: был звонок (исх. или принятый вх.) с момента перевода в бронь — «прозвонена со вчера». */
+  calledSince?: boolean;
 }
 export type ResKind = 'r' | 'c' | 'rc';
 export type ResFilter = 'all' | 'r' | 'c';

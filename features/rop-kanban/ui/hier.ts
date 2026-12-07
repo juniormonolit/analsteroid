@@ -7,7 +7,11 @@ import type { CPerson } from '../engine/controlShared';
 import type { RItem } from '../engine/resultsShared';
 
 /** Содержимое ячейки: сделки (id), записи без сделки (items) и/или число (сумма). */
-export interface Cell { ids?: number[]; items?: RItem[]; value?: number }
+export interface Cell {
+  ids?: number[]; items?: RItem[]; value?: number;
+  /** Подсветить в списке сделок (подмножество ids) с подписью — напр. «Не прозвонены». */
+  mark?: { ids: number[]; title: string };
+}
 export interface Col {
   id: string;
   name: string;
@@ -38,6 +42,7 @@ const merge = (cells: (Cell | undefined)[]): Cell => {
     if (c.ids) out.ids = [...(out.ids ?? []), ...c.ids];
     if (c.items) out.items = [...(out.items ?? []), ...c.items];
     if (c.value != null) out.value = (out.value ?? 0) + c.value;
+    if (c.mark) out.mark = { title: c.mark.title, ids: [...(out.mark?.ids ?? []), ...c.mark.ids] };
   }
   return out;
 };
