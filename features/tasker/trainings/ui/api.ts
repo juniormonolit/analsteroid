@@ -74,3 +74,12 @@ export const createClosure = (input: TrainingClosureInput) =>
 
 export const deleteClosure = (id: number) =>
   call<{ ok: true }>(`/api/tasker/trainings/closures/${id}`, { method: 'DELETE' });
+
+/** «Проведено» (317): задачи «был» закрываются, неотмеченные → «не был» (задача снова в очереди тренера). */
+export interface TrainingHeldResponse extends TrainingEventResponse { closed: number; missed: number; skipped: number; failed: { taskId: number; error: string }[] }
+export const markTrainingHeld = (id: number) =>
+  call<TrainingHeldResponse>(`/api/tasker/trainings/${id}/held`, { method: 'POST' });
+
+/** «Объединить»: занятие sourceId (тот же тренер) сливается в id — записи и задачи переезжают, исходное отменяется. */
+export const mergeTraining = (id: number, sourceId: number) =>
+  call<TrainingEventResponse & { moved: number }>(`/api/tasker/trainings/${id}/merge`, { method: 'POST', body: JSON.stringify({ sourceId }) });

@@ -36,6 +36,7 @@ export interface TaskRow {
   slot_start: Date | null; slot_end: Date | null; control_date: string; bitrix_status: number | null; closed_at: Date | null;
   verdict: TaskerVerdict | null; measured_value: string | null; measured_at: Date | null;
   session_id: string | null; training_event_id: string | null; checklist: TaskerChecklistItem[];
+  training_missed_at?: Date | null; // 317
   sync_state: TaskerSyncState; sync_error: string | null; created_at: Date; updated_at: Date;
   // 279
   kind: TaskerTaskKind | null; executor_bitrix_id: string | null; executor_name: string | null; auditor_ids: string[] | null;
@@ -186,6 +187,7 @@ export function mapTask(
     measuredAt: r.verdict ? isoOf(r.measured_at) : null,
     sessionId: num(r.session_id),
     trainingEventId: num(r.training_event_id),
+    trainingMissedAt: r.training_missed_at && !closed ? isoOf(r.training_missed_at) : null,
     checklist: r.checklist ?? [],
     dealId: num(r.deal_id),
     deal: r.kind === 'deal' ? r.deal_snapshot ?? null : null,

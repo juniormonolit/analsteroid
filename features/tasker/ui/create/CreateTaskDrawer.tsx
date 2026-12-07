@@ -48,6 +48,11 @@ export interface CreateTaskDrawerProps {
   metricCandidates?: string[];
   /** Тип задачи при открытии: 'theory' — «Отправить на обучение» (исполнитель — тренер). Нет — «Практика». */
   kind?: TaskerTaskKind;
+  /** Время занятия при открытии ('YYYY-MM-DDTHH:MM' МСК, как в выборе слота) — постановка из расписания обучений
+   *  (правка 07.12: «тыкнул в свободное окно — открывается постановка, как с „Доски“»). Вместе с kind='theory'. */
+  theorySlot?: string;
+  /** Длительность слота сетки, мин. */
+  theoryDurationMin?: number;
 }
 
 export function CreateTaskDrawer(props: CreateTaskDrawerProps) {
@@ -112,7 +117,7 @@ const DURATIONS = [15, 30, 45, 60, 90];
 
 // ── форма ───────────────────────────────────────────────────────────────────
 
-function CreateTaskForm({ onClose, managerIds: initialManagers, metricId: initialMetric, period, onCreated, managerOptions: extraManagers, metricCandidates, kind: initialKind }: CreateTaskDrawerProps) {
+function CreateTaskForm({ onClose, managerIds: initialManagers, metricId: initialMetric, period, onCreated, managerOptions: extraManagers, metricCandidates, kind: initialKind, theorySlot, theoryDurationMin }: CreateTaskDrawerProps) {
   const today = ymd(new Date());
 
   const metricsQ = useQuery({ queryKey: ['tasker', 'metrics'], queryFn: fetchMetrics, staleTime: 5 * 60_000 });
@@ -139,8 +144,8 @@ function CreateTaskForm({ onClose, managerIds: initialManagers, metricId: initia
   const [uncheckedCustomers, setUncheckedCustomers] = useState<Set<string>>(new Set());
 
   const [deadline, setDeadline] = useState(addDays(today, 7));
-  const [durationMin, setDurationMin] = useState(30);
-  const [slot, setSlot] = useState('');
+  const [durationMin, setDurationMin] = useState(theoryDurationMin && DURATIONS.includes(theoryDurationMin) ? theoryDurationMin : 30);
+  const [slot, setSlot] = useState(theorySlot ?? '');
   const [sessionId, setSessionId] = useState<number | null>(null);
   const [newSession, setNewSession] = useState(true);
   const [controlDate, setControlDate] = useState(addDays(addDays(today, 7), 7));

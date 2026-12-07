@@ -274,6 +274,8 @@ export interface TaskerTask {
 
   sessionId: number | null;
   trainingEventId: number | null;
+  /** Не был на занятии (317, «Проведено»): задача не закрыта и снова в очереди тренера. Только у открытых. */
+  trainingMissedAt?: string | null;
   checklist: TaskerChecklistItem[];
 
   /** Задача по сделке (kind = deal): сделка и снимок при постановке; результат проверки — dealResult. */

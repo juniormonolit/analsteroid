@@ -79,6 +79,7 @@ interface EventRow {
   calendar_event_id: string | null; calendar_sync_state: string; calendar_sync_error: string | null;
   metric_ids: string[]; measure_before_days: number; measure_after_days: number;
   slot_id: string | null; department_label: string | null; approved_at: string | null; approved_by: string | null;
+  held_at: string | null; held_by: string | null; merged_into: string | null;
 }
 interface EnrollRow {
   event_id: string; manager_bitrix_user_id: string; enrolled_by_name: string | null;
@@ -116,6 +117,7 @@ export async function listEvents(actor: TrainingActor, p: ListEventsParams = {})
             -- колонки 281 через to_jsonb: до наката миграции расписание продолжает работать
             to_jsonb(e) ->> 'slot_id' AS slot_id, to_jsonb(e) ->> 'department_label' AS department_label,
             to_jsonb(e) ->> 'approved_at' AS approved_at, to_jsonb(e) ->> 'approved_by' AS approved_by, -- 302
+            to_jsonb(e) ->> 'held_at' AS held_at, to_jsonb(e) ->> 'held_by' AS held_by, to_jsonb(e) ->> 'merged_into' AS merged_into, -- 317
             (SELECT count(*) FROM tasker_training_enrollments x WHERE x.event_id = e.id) AS enrolled_count
        FROM tasker_training_events e
       ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
@@ -194,6 +196,9 @@ export async function listEvents(actor: TrainingActor, p: ListEventsParams = {})
     departmentLabel: r.department_label,
     approvedAt: r.approved_at ? new Date(r.approved_at).toISOString() : null,
     approvedBy: r.approved_by,
+    heldAt: r.held_at ? new Date(r.held_at).toISOString() : null,
+    heldBy: r.held_by,
+    mergedInto: r.merged_into ? Number(r.merged_into) : null,
     canEdit: !r.cancelled_at && canEditEvent(actor, enrolledByEvent.get(r.id) ?? []),
     effect: summarize(
       (byEvent.get(r.id) ?? []).map(a => ({
@@ -710,6 +715,11 @@ export async function setAttendance(actor: TrainingActor, eventId: number, rawMa
       action: attended === null ? 'attendance_cleared' : attended ? 'attended' : 'absent',
     });
     if (attended !== true) await db.query('DELETE FROM tasker_training_results WHERE event_id = $1 AND manager_bitrix_user_id = $2', [eventId, managerId]);
+    // Отметка после «Проведено» (317) — сразу закрыть/пометить задачу этого человека (иначе ждала бы повторного нажатия).
+    if (attended !== null) {
+      const { applyHeldFor } = await import('./held');
+      await applyHeldFor(actor, eventId, [managerId]).catch(e => { if (!(e instanceof TrainingError)) console.error('[trainings held]', e instanceof Error ? e.message : e); }); // до 317 — молча
+    }
   }
   return getEvent(actor, eventId);
 }
