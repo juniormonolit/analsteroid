@@ -183,7 +183,7 @@ export function RepeatTaskDrawer({ card, name, note, canManage, checkState, rend
       {manage && control && <button type="button" className={primary} onClick={() => setDecide(acceptMode ?? 'pool')} title="Принять задачу: закрыть, закрыть со сделкой или отложить">Принять</button>}
       {manage && control && canClose && <button type="button" className={btn} onClick={() => setDecide('close')} title={dealState === 'lost' ? 'Задача завершится, заказчик — в «Брак»' : 'Задача завершится, сделка закроется в отказ, заказчик — в «Брак»'}>{dealState === 'lost' ? 'Принять в брак' : 'Принять и закрыть'}</button>}
       {manage && control && <button type="button" className={btn} onClick={() => setDecide(returnMode)}
-        title={returnMode === 'return' ? 'Вернуть менеджеру на доработку' : 'Сделка откатится в работу, менеджеру — новая задача'}>Вернуть</button>}
+        title={returnMode === 'return' ? 'Вернуть менеджеру на доработку' : 'Сделка откатится в работу, менеджеру — новая задача'}>На доработку</button>}
       {manage && !closed && renderReassign && <button type="button" className={btn} onClick={() => setDecide('reassign')} title="Эта задача закроется, другому менеджеру — новая задача по заказчику">Сменить менеджера</button>}
       {manage && !closed && !control && onReschedule && <button type="button" className={btn} onClick={onReschedule} title={task.deadlineAt ? `Сейчас: ${fmtDT(task.deadlineAt)}` : 'Срок не задан'}>Срок</button>}
       <DealTaskButton dealId={task.dealId} className={btn} />
@@ -387,7 +387,7 @@ export function RepeatTaskDrawer({ card, name, note, canManage, checkState, rend
         <CustomerCardLoader contactId={contactId} companyId={companyId} initialTab={fullClient} zIndex={70} onClose={() => setFullClient(null)} />
       )}
       {/* Решение по задаче (принять / закрыть сделку / отложить / вернуть / откатить) — модалкой, как формы действий больших. */}
-      <Modal open={decide !== null} onOpenChange={o => { if (!o) setDecide(null); }} title={`${decide === 'reassign' ? 'Сменить менеджера' : decide && RETURN_MODES.includes(decide) ? 'Вернуть' : 'Решение по задаче'} · ${name}`} desktopWidth="sm:max-w-2xl">
+      <Modal open={decide !== null} onOpenChange={o => { if (!o) setDecide(null); }} title={`${decide === 'reassign' ? 'Сменить менеджера' : decide && RETURN_MODES.includes(decide) ? 'На доработку' : 'Решение по задаче'} · ${name}`} desktopWidth="sm:max-w-2xl">
         {decide !== null && (
           <TaskDecision key={decide} card={card} note={note} renderReassign={renderReassign} initialMode={decide}
             onDone={i => { setDecide(null); setInfo(i ?? 'Готово — решение ушло в задачу.'); onChanged(true); refresh(); }} />
