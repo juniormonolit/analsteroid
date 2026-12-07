@@ -126,4 +126,13 @@ ok('фильтр броней «Все / Бронь / Подтверждённа
   assert.ok(resKindMatch('r', 'rc') && resKindMatch('c', 'rc'), 'вчера прошла обе — видна в обоих фильтрах');
 });
 
+ok('подсветка «не прозвонены» (mark) суммируется по иерархии', () => {
+  const P = { name: 'А', teamId: 't', teamName: 'Отдел', branch: 'СПб', ropId: 'r', ropName: 'РОП' };
+  const cols = [{ id: 'moved', name: 'Поставлено вчера' }];
+  const h = buildHier({ a: P, b: { ...P, name: 'Б' } }, ['a', 'b'], cols, mid => ({
+    moved: mid === 'a' ? { ids: [1, 2], mark: { ids: [2], title: 'Не прозвонены' } } : { ids: [3], mark: { ids: [3], title: 'Не прозвонены' } },
+  }));
+  assert.deepEqual(h.index.get('t:t|moved')?.mark?.ids, [2, 3], 'отдел — подсветка всех непрозвоненных менеджеров');
+});
+
 console.log(`\nВсе ${n} проверок пройдены.`);

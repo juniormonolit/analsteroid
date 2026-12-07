@@ -69,7 +69,11 @@ const unLine = (l: CUnprocDeal[]) => {
   const s = summarizeUnproc(l);
   return `не трогали ${s.untouched}, недозвон ${s.noAnswer}${s.talked ? `, разговор без смены стадии ${s.talked}` : ''}`;
 };
-const pct = (l: CDeal[]) => (l.length ? `${Math.round((l.filter(d => d.calledToday).length / l.length) * 100)}% (${l.filter(d => d.calledToday).length} из ${l.length})` : '—');
+// Прозвон броней за вчера — звонок с момента перевода в бронь (правка Осипова 04.12); calledToday — фолбэк старых данных.
+const pct = (l: CDeal[]) => {
+  const n = l.filter(d => d.calledSince ?? d.calledToday).length;
+  return l.length ? `${Math.round((n / l.length) * 100)}% (${n} из ${l.length})` : '—';
+};
 
 function teamLine(a: TeamAgg, idx: number, b: typeof BLOCKS['c12'], prevMain: number | undefined): string {
   const who = `${a.name}${a.ropId ? ` ([USER=${a.ropId}]${a.ropName}[/USER])` : ''}`;

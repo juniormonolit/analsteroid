@@ -87,6 +87,7 @@ export const C_CALLS_DEAL_SQL = `SELECT k.id::text AS k,
             max(c.called_at) FILTER (WHERE ${OK}) AS last_call,
             bool_or(c.direction::text = 'outbound' AND c.called_at >= k.since) AS out_since,
             bool_or(${TALK} AND c.called_at >= k.since) AS talk_since,
+            bool_or(${OK} AND c.called_at >= k.since) AS ok_since,
             bool_or(${OK} AND c.called_at >= $3::timestamptz) AS today
        FROM unnest($1::bigint[], $2::timestamptz[]) AS k(id, since)
        JOIN va.calls c ON c.deal_id = k.id
@@ -98,6 +99,7 @@ export const C_CALLS_CONTACT_SQL = `SELECT k.id::text AS k,
             max(c.called_at) FILTER (WHERE ${OK}) AS last_call,
             bool_or(c.direction::text = 'outbound' AND c.called_at >= k.since) AS out_since,
             bool_or(${TALK} AND c.called_at >= k.since) AS talk_since,
+            bool_or(${OK} AND c.called_at >= k.since) AS ok_since,
             bool_or(${OK} AND c.called_at >= $4::timestamptz) AS today
        FROM unnest($1::bigint[], $2::int[], $3::timestamptz[]) AS k(id, cid, since)
        JOIN va.calls c ON c.contact_id = k.cid
@@ -119,24 +121,27 @@ interface Row {
   deal_id: number; deal_name: string | null; amount: string | null; stage_id: string; stage_name: string | null;
   contact_id: number | null; manager_id: string | null; since: string; sold?: boolean; kr?: boolean; kc?: boolean;
 }
-interface CallAgg { last: number | null; outSince: boolean; talkSince: boolean; today: boolean }
+interface CallAgg { last: number | null; outSince: boolean; talkSince: boolean; okSince: boolean; today: boolean }
 
 const money = (v: string | null) => { const n = Number(v); return Number.isFinite(n) && n > 0 && n < 1e9 ? n : 0; };
 
 async function callAggs(q: Q, rows: Row[], dayStartIso: string, evalIso: string, mark: (n: string) => void = () => {}): Promise<Map<number, CallAgg>> {
+  // Дубли по сделке схлопываются в ПОСЛЕДНЮЮ строку: resDay идёт в needCalls последним, поэтому «since» брони,
+  // переведённой вчера, — момент перевода (на нём держится calledSince).
   const uniq = [...new Map(rows.map(r => [r.deal_id, r])).values()];
   const out = new Map<number, CallAgg>();
   if (!uniq.length) return out;
-  const merge = (r: { k: string; last_call: string | null; out_since: boolean; talk_since: boolean; today: boolean }) => {
+  const merge = (r: { k: string; last_call: string | null; out_since: boolean; talk_since: boolean; ok_since: boolean; today: boolean }) => {
     const id = Number(r.k);
-    const cur = out.get(id) ?? { last: null, outSince: false, talkSince: false, today: false };
+    const cur = out.get(id) ?? { last: null, outSince: false, talkSince: false, okSince: false, today: false };
     const last = r.last_call ? new Date(r.last_call).getTime() : null;
     out.set(id, {
       last: last != null && (cur.last == null || last > cur.last) ? last : cur.last,
-      outSince: cur.outSince || !!r.out_since, talkSince: cur.talkSince || !!r.talk_since, today: cur.today || !!r.today,
+      outSince: cur.outSince || !!r.out_since, talkSince: cur.talkSince || !!r.talk_since, okSince: cur.okSince || !!r.ok_since,
+      today: cur.today || !!r.today,
     });
   };
-  type R = { k: string; last_call: string | null; out_since: boolean; talk_since: boolean; today: boolean };
+  type R = { k: string; last_call: string | null; out_since: boolean; talk_since: boolean; ok_since: boolean; today: boolean };
   const byDeal = await q.query<R>(C_CALLS_DEAL_SQL, [uniq.map(r => r.deal_id), uniq.map(r => r.since), dayStartIso, evalIso]);
   byDeal.rows.forEach(merge);
   mark('V4 звонки по сделке');
@@ -238,7 +243,9 @@ async function buildNow(now: number): Promise<ControlReport> {
     }).sort((a, b) => Number(a.calledToday) - Number(b.calledToday) || b.days - a.days),
     reserveShare: resDay.filter(r => sales.has(r.manager_id ?? '')).map(r => ({
       ...toDeal(r, aggs.get(r.deal_id), evalMs), resKind: r.kr && r.kc ? 'rc' as const : r.kc ? 'c' as const : 'r' as const,
-    })).sort((a, b) => Number(a.calledToday) - Number(b.calledToday)),
+      // Правка Осипова 04.12: «прозвоненные со вчера» — любой звонок с момента перевода в бронь (вчерашний вечер тоже).
+      calledSince: !!aggs.get(r.deal_id)?.okSince,
+    })).sort((a, b) => Number(a.calledSince) - Number(b.calledSince)),
     priced: plain(deals.filter(inSet(PRICED))).sort((a, b) => b.days - a.days),
     betterPrice: plain(deals.filter(inSet(BETTER_PRICE_STAGES))),
     logistRequest: plain(deals.filter(inSet(LOGIST_REQUEST_STAGES))),
