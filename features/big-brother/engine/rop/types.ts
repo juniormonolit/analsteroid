@@ -24,6 +24,8 @@ export interface RopTask {
   deadlineAt: string | null;
   /** Задачник: вердикт автозамера. */
   verdict: string | null;
+  /** Автозадача робота Битрикса (пакет за секунды от имени постановщика, robot.ts) — не действие человека. */
+  auto?: boolean;
 }
 
 export interface ServiceCounts { tasker: number; big: number; repeat: number }
@@ -201,14 +203,17 @@ export type RopDayKind =
   | 'training'      // отправил на обучение — задача Задачника «Теория»
   | 'task_done'     // закрыл задачу (свою или ту, где он исполнитель)
   | 'task_accept'   // проверил и принял: закрыл задачу, которую ставил сам, / приёмка в канбане
-  | 'task_return'   // вернул на доработку (канбан повторки / больших)
+  | 'task_return'   // вернул на доработку (канбан повторки / больших, прямо в Битриксе)
+  | 'task_lost'     // закрыл как «не продано» / отправил в брак (канбан больших, собрание 03.12 п. 2)
   | 'meeting'       // разбор: сессия Задачника или «Практика» один на один
+  | 'gathering'     // собрание Задачника (регулярное, он организатор) — не разбор (собрание 03.12 п. 3)
+  | 'auto'          // автозадача робота Битрикса от его имени — не его действие (собрание 03.12 п. 1)
   | 'kanban'        // прочие действия в канбанах повторки и больших
   | 'calls';        // звонки за день (одна строка на день)
 
 export const ROP_DAY_KIND_LABEL: Record<RopDayKind, string> = {
   task_set: 'поставил', training: 'на обучение', task_done: 'закрыл', task_accept: 'проверил', task_return: 'вернул',
-  meeting: 'разбор', kanban: 'канбан', calls: 'звонки',
+  task_lost: 'не продано', meeting: 'разбор', gathering: 'собрание', auto: 'автозадачи', kanban: 'канбан', calls: 'звонки',
 };
 
 export interface RopDayLink { label: string; href: string }
@@ -251,8 +256,18 @@ export interface RopDaySummary {
   done: number;
   accepted: number;
   returned: number;
+  /** Закрыл как «не продано» / отправил в «Не продано» (брак) — канбан больших. */
+  lost: number;
+  /** Разборы: сессии Задачника и «Практики» один на один. */
   meetings: number;
   meetingMin: number;
+  /** Собрания Задачника (он организатор), наступившие; опрос после них: ответили / спросили. */
+  gatherings: number;
+  gatheringMin: number;
+  pollAnswered: number;
+  pollAsked: number;
+  /** Автозадачи робота Битрикса от его имени (в «поставил» не входят). */
+  auto: number;
   /** Прочие действия в канбанах — без уже посчитанных «поставил / проверил / вернул» и без комментариев,
    *  склеенных с действием (собрание 30.11: «в канбанах 47» оказалось непонятным). */
   kanban: number;
