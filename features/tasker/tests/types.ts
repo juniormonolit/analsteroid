@@ -23,6 +23,8 @@ export interface TestSettings {
   shuffleQuestions: boolean;
   shuffleOptions: boolean;
   isCertification: boolean;
+  /** Сколько раз менеджер может сдавать сам, пока не сдал (319; 1–5, по умолчанию 1). Пересдачи тренера — сверх. */
+  maxAttempts: number;
 }
 
 /** Строка списка тестов. */
@@ -86,8 +88,13 @@ export interface TestAssignmentRow {
   retakesAllowed: number;
   state: AssignmentState;
   attempts: TestAttemptResult[];
-  /** Последняя завершённая попытка — она идёт в результаты. */
+  /** Последняя завершённая попытка (разбор ошибок у менеджера). */
   last: TestAttemptResult | null;
+  /** Засчитанная — лучшая завершённая (319): сдана, если сдана хоть одна; балл — максимальный. Она идёт в результаты. */
+  best: TestAttemptResult | null;
+  /** Всего попыток с учётом пересдач тренера и сколько использовано. */
+  attemptsLimit: number;
+  attemptsUsed: number;
   canRetake: boolean;
   /** Задача Битрикса «Пройти тест» (миграция 309): менеджер — исполнитель, РОП — соисполнитель. */
   taskUrl: string | null;
@@ -144,6 +151,10 @@ export interface MyTestRow {
   state: AssignmentState;
   trainingTitle: string | null;
   last: TestAttemptResult | null;
+  /** Засчитанная (лучшая) попытка. */
+  best: TestAttemptResult | null;
+  attemptsLimit: number;
+  attemptsUsed: number;
   canStart: boolean;
 }
 export interface MyTestsResponse { rows: MyTestRow[]; pending: number }

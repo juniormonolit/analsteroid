@@ -18,6 +18,9 @@ const blankQuestion = (): TestQuestion => ({
  * Редактор теста (тренер): настройки + вопросы. «Сохранить» пишет рабочую копию; «Опубликовать» — снимок-версию
  * (по старой версии уже проходили — появится новая, старые результаты остаются на своей).
  */
+// 1–5: «без ограничений» нет — после отправки менеджер видит номера ошибок, бесконечные попытки = перебор ответов.
+const ATTEMPT_OPTIONS = [1, 2, 3, 4, 5].map(n => ({ value: String(n), label: String(n) }));
+
 export function TestEditor({ test, metrics, busy, error, onSave }: {
   test: TestFull;
   metrics: TaskerMetric[];
@@ -28,7 +31,7 @@ export function TestEditor({ test, metrics, busy, error, onSave }: {
   const [s, setS] = useState<TestSettings>({
     title: test.title, description: test.description, metricId: test.metricId, passPercent: test.passPercent,
     timeLimitMin: test.timeLimitMin, shuffleQuestions: test.shuffleQuestions, shuffleOptions: test.shuffleOptions,
-    isCertification: test.isCertification,
+    isCertification: test.isCertification, maxAttempts: test.maxAttempts ?? 1,
   });
   const [qs, setQs] = useState<TestQuestion[]>(test.questions.length ? test.questions : [blankQuestion()]);
   const [uploadErr, setUploadErr] = useState<string | null>(null);
@@ -73,7 +76,13 @@ export function TestEditor({ test, metrics, busy, error, onSave }: {
               onChange={e => setS({ ...s, timeLimitMin: e.target.value ? Number(e.target.value) : null })} className={INPUT} />
           </label>
         </div>
-        <div className="flex min-w-0 flex-wrap gap-x-5 gap-y-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1">
+          {/* Попытки (правка РОПа 07.12): сколько раз менеджер сдаёт сам, пока не сдал; засчитывается лучшая. */}
+          <label className="inline-flex min-h-11 items-center gap-2" title="Сколько раз менеджер может сдавать сам, пока не сдал. Засчитывается лучшая попытка. Пересдачу сверх этого разрешает тренер в результатах.">
+            Попыток
+            <SearchSelect options={ATTEMPT_OPTIONS} value={String(s.maxAttempts)} onChange={v => setS({ ...s, maxAttempts: Number(v) || 1 })}
+              ariaLabel="Сколько попыток на сдачу" className="min-h-11 w-20" />
+          </label>
           {([['shuffleQuestions', 'Перемешивать вопросы'], ['shuffleOptions', 'Перемешивать варианты'], ['isCertification', 'Аттестационный (для грейдов)']] as const).map(([k, label]) => (
             <label key={k} className="inline-flex min-h-11 items-center gap-2">
               <input type="checkbox" checked={s[k]} onChange={e => setS({ ...s, [k]: e.target.checked })} className="size-4 accent-[var(--color-accent)]" />

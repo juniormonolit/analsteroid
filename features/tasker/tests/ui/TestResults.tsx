@@ -84,7 +84,7 @@ export function TestResults({ testId, canManage }: { testId: number; canManage: 
   if (q.isError) return <p className="text-sm text-[var(--color-negative)]">{(q.error as Error).message}</p>;
   const d = q.data!;
   const active = d.rows.filter(r => r.state !== 'cancelled');
-  const done = active.filter(r => r.last);
+  const done = active.filter(r => r.best); // засчитывается лучшая попытка (319)
 
   return (
     <div className="flex min-w-0 flex-col gap-4 text-sm">
@@ -92,8 +92,8 @@ export function TestResults({ testId, canManage }: { testId: number; canManage: 
       <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-4">
         <Kpi label="Назначено" value={String(active.length)} />
         <Kpi label="Прошли" value={`${done.length}`} hint={pctOf(done.length, active.length)} />
-        <Kpi label="Сдали" value={pctOf(done.filter(r => r.last?.passed).length, done.length)} hint={`порог ${d.test.passPercent}%`} />
-        <Kpi label="Средний балл" value={fmtScore(done.length ? done.reduce((s, r) => s + (r.last?.scorePercent ?? 0), 0) / done.length : null)} />
+        <Kpi label="Сдали" value={pctOf(done.filter(r => r.best?.passed).length, done.length)} hint={`порог ${d.test.passPercent}%`} />
+        <Kpi label="Средний балл" value={fmtScore(done.length ? done.reduce((s, r) => s + (r.best?.scorePercent ?? 0), 0) / done.length : null)} />
       </div>
 
       {d.hardest.length > 0 && (
@@ -129,8 +129,20 @@ export function TestResults({ testId, canManage }: { testId: number; canManage: 
                   </span>
                 </span>
                 <span className={`rounded px-1.5 py-0.5 text-[12px] font-medium ${STATE_CLS[r.state]}`}>{STATE_LABEL[r.state]}</span>
-                <span className="w-12 text-right tabular-nums">{r.last ? fmtScore(r.last.scorePercent) : ''}</span>
-                {r.attempts.length > 1 && <span className="text-[12px] text-[var(--color-text-muted)]">попыток: {r.attempts.filter(a => a.submittedAt).length}</span>}
+                <span className="w-12 text-right tabular-nums" title={r.attemptsUsed > 1 ? 'Лучшая попытка — она и засчитана' : undefined}>{r.best ? fmtScore(r.best.scorePercent) : ''}</span>
+                {r.attemptsLimit > 1 && <span className="text-[12px] text-[var(--color-text-muted)]">попыток {r.attemptsUsed} из {r.attemptsLimit}</span>}
+                {r.attemptsUsed > 1 && (
+                  // Все попытки по порядку; засчитанная (лучшая) — с обводкой.
+                  <span className="flex w-full min-w-0 flex-wrap items-center gap-1 text-[12px]">
+                    {r.attempts.filter(a => a.submittedAt).map((a, i) => (
+                      <span key={a.id} title={`${i + 1}-я попытка${a.submittedAt ? `, ${fmtDay(a.submittedAt)}` : ''}${a.id === r.best?.id ? ' — засчитана' : ''}`}
+                        className={`rounded px-1.5 py-0.5 tabular-nums ${a.passed ? STATE_CLS.passed : STATE_CLS.failed} ${a.id === r.best?.id ? 'ring-1 ring-[var(--color-accent)]' : 'opacity-70'}`}>
+                        {i + 1}: {fmtScore(a.scorePercent)}
+                      </span>
+                    ))}
+                    <span className="text-[var(--color-text-muted)]">засчитана лучшая</span>
+                  </span>
+                )}
                 <span className="flex items-center gap-1">
                   {r.taskUrl && (
                     <a href={r.taskUrl} target={linkTarget} rel="noopener noreferrer" title="Задача в Битриксе: менеджер — исполнитель, РОП — соисполнитель"

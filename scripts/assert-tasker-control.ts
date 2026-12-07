@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { bxHistoryDate, workDaysBetween } from '../features/tasker/engine/deadlineMath';
 import { TASKER_POSTPONE_PLATE_WORKDAYS, type TaskerTask } from '../features/tasker/types';
 import { submitsForReview } from '../features/tasker/engine/control';
+import { bestOf, mayStartAnother } from '../features/tasker/tests/engine/attempts';
 import { boardColumn, dayColumn, moveTargets } from '../features/tasker/ui/shared/format';
 
 const msk = (ymd: string, hm = '19:00') => new Date(Date.parse(`${ymd}T${hm}:00+03:00`)).toISOString();
@@ -60,3 +61,25 @@ assert.deepEqual(moveTargets(tk({})), ['done']);
 assert.deepEqual(moveTargets(tk({ status: 'new' })), ['in_progress', 'done']);
 
 console.log('assert-tasker-control: OK');
+
+// ── Попытки теста (миграция 319) ──
+{
+  // 3 попытки, не сдал: 0,1,2 использовано — можно; 3 — нельзя
+  assert.equal(mayStartAnother(0, 3, 0, false), true);
+  assert.equal(mayStartAnother(2, 3, 0, false), true);
+  assert.equal(mayStartAnother(3, 3, 0, false), false);
+  // сдал со 2-й — свои попытки кончились
+  assert.equal(mayStartAnother(2, 3, 0, true), false);
+  // по умолчанию одна попытка
+  assert.equal(mayStartAnother(1, 1, 0, false), false);
+  // тренер разрешил пересдачу сверх своих — доступна, даже если уже сдал
+  assert.equal(mayStartAnother(1, 1, 1, true), true);
+  assert.equal(mayStartAnother(2, 1, 1, true), false);
+  // лучшая: сданная выше несданной с большим баллом, при равенстве — более ранняя
+  const a = (id: number, passed: boolean, score: number) => ({ id, passed, score_percent: score });
+  assert.equal(bestOf([a(1, false, 70), a(2, true, 60), a(3, false, 90)])?.id, 2);
+  assert.equal(bestOf([a(1, false, 40), a(2, false, 55)])?.id, 2);
+  assert.equal(bestOf([a(1, true, 80), a(2, true, 80)])?.id, 1);
+  assert.equal(bestOf([]), null);
+  console.log('tasker tests attempts: ok');
+}

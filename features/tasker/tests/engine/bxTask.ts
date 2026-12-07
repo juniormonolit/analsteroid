@@ -18,7 +18,7 @@ const missingColumn = (e: unknown) => ['42703', '42P01'].includes((e as { code?:
 
 interface Row {
   id: string; manager_bitrix_user_id: string; due_at: Date; assigned_at: Date; source: string;
-  test_title: string; n: number; time_limit_min: number | null; training_title: string | null; trainer: string | null;
+  test_title: string; n: number; time_limit_min: number | null; max_attempts: number; training_title: string | null; trainer: string | null;
   bitrix_task_id: string | null; task_attempts: number;
 }
 
@@ -27,6 +27,7 @@ async function loadRow(assignmentId: string): Promise<Row | null> {
     `SELECT a.id, a.manager_bitrix_user_id, a.due_at, a.assigned_at, a.source, a.bitrix_task_id, a.task_attempts,
             COALESCE(v.title, t.title) AS test_title, jsonb_array_length(COALESCE(v.questions, t.questions)) AS n,
             COALESCE(v.time_limit_min, t.time_limit_min) AS time_limit_min,
+            COALESCE((to_jsonb(t) ->> 'max_attempts')::int, 1) AS max_attempts, -- 319
             e.title AS training_title, e.trainer_bitrix_user_id AS trainer
        FROM tasker_test_assignments a
        JOIN tasker_tests t ON t.id = a.test_id
@@ -72,11 +73,11 @@ export async function createAssignmentTask(assignmentId: string): Promise<number
         row.training_title
           ? `Тест по материалам обучения «${row.training_title}». Пройдите его в Монолитике до срока задачи.`
           : 'Вам назначен тест. Пройдите его в Монолитике до срока задачи.',
-        `Вопросов: ${row.n}${row.time_limit_min ? ` · на всё ${row.time_limit_min} мин.` : ''} · попытка одна.`,
+        `Вопросов: ${row.n}${row.time_limit_min ? ` · на всё ${row.time_limit_min} мин.` : ''} · ${(row.max_attempts ?? 1) > 1 ? `попыток: ${row.max_attempts}, засчитывается лучшая` : 'попытка одна'}.`,
         `[URL=${link}]Пройти тест[/URL]`,
         '',
         accomplices.length ? 'РОП — соисполнитель: видит результат и помогает разобрать ошибки.' : '',
-        'Задача закроется сама, когда тест будет отправлен.',
+        (row.max_attempts ?? 1) > 1 ? 'Задача закроется сама, когда тест будет сдан или кончатся попытки.' : 'Задача закроется сама, когда тест будет отправлен.',
         `[COLOR=#999999]${markerOf(row.id)}[/COLOR]`,
       ].filter((x, i, a) => x !== '' || a[i - 1] !== '').join('\n');
       const fields: Record<string, unknown> = {
@@ -134,6 +135,17 @@ export async function closeAssignmentTask(assignmentId: string, comment: string)
     await systemDb().query(`UPDATE tasker_test_assignments SET task_closed_at = now() WHERE id = $1`, [assignmentId]);
   } catch (e) {
     console.warn(`[tasker/tests] закрыть задачу по назначению ${assignmentId}:`, e instanceof Error ? e.message : e);
+  }
+}
+
+/** Комментарий в задачу «Пройти тест» без закрытия (не сдан, попытки ещё есть — 319). */
+export async function commentAssignmentTask(assignmentId: string, comment: string): Promise<void> {
+  try {
+    const id = await taskOf(assignmentId);
+    if (!id) return;
+    await writeOnce(taskWebhook(), 'task.commentitem.add', { TASKID: id, FIELDS: { POST_MESSAGE: comment } });
+  } catch (e) {
+    console.warn(`[tasker/tests] комментарий в задачу по назначению ${assignmentId}:`, e instanceof Error ? e.message : e);
   }
 }
 

@@ -60,11 +60,12 @@ function Group({ title, rows }: { title: string; rows: MyTestRow[] }) {
                 <span className="min-w-0 break-words font-medium">{r.testTitle}</span>
                 <span className="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-[12.5px] text-[var(--color-text-muted)]">
                   <span className={`rounded px-1.5 text-[11.5px] font-medium ${STATE_CLS[r.state]}`}>{STATE_LABEL[r.state]}</span>
-                  {r.last ? <span>балл {fmtScore(r.last.scorePercent)} · {r.last.submittedAt ? fmtDay(r.last.submittedAt) : ''}</span>
+                  {r.best ? <span>{r.attemptsUsed > 1 ? 'лучший балл' : 'балл'} {fmtScore(r.best.scorePercent)} · {r.best.submittedAt ? fmtDay(r.best.submittedAt) : ''}</span>
                     : <span>до {fmtDayTime(r.dueAt)}</span>}
                   <span>{r.questionCount} вопр.{r.timeLimitMin ? ` · ${r.timeLimitMin} мин` : ''}</span>
                   {r.trainingTitle && <span className="min-w-0 truncate">обучение «{r.trainingTitle}»</span>}
-                  {r.canStart && r.last && <span className="text-[var(--color-accent)]">пересдача разрешена</span>}
+                  {r.attemptsLimit > 1 && <span>попыток {r.attemptsUsed} из {r.attemptsLimit}</span>}
+                  {r.canStart && r.last && <span className="text-[var(--color-accent)]">можно пересдать до {fmtDayTime(r.dueAt)}</span>}
                 </span>
               </span>
               <ChevronRight size={18} className="shrink-0 text-[var(--color-text-muted)]" aria-hidden />

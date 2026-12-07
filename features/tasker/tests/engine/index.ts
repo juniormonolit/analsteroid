@@ -9,6 +9,8 @@
 // Правильные ответы и пояснения уходят только тем, кто ведёт тесты; менеджер после отправки видит балл и номера
 // вопросов с ошибкой (не сами ответы — чтобы не утекали коллегам).
 import 'server-only';
+import { MAX_ATTEMPTS, bestOf, mayStartAnother } from './attempts';
+export { MAX_ATTEMPTS, bestOf, mayStartAnother };
 import { randomUUID } from 'node:crypto';
 import type { SessionUser } from '@/lib/auth/session';
 import { hasPerm } from '@/lib/auth/perms';
@@ -17,7 +19,7 @@ import { getEmployeeDirectory } from '@/lib/org/employeeDirectory';
 import { getSalesDepartmentOptions, resolveManagersForDepartments } from '@/lib/org/teamRoster';
 import { canSeeDept, canSeeManager, getSessionScope, type SessionScope } from '@/lib/org/sessionScope';
 import { appBaseUrl, bitrixTaskUrl, loadSettings } from '../../engine/config';
-import { closeAssignmentTask, createAssignmentTask, reopenAssignmentTask, retryAssignmentTasks } from './bxTask';
+import { closeAssignmentTask, commentAssignmentTask, createAssignmentTask, reopenAssignmentTask, retryAssignmentTasks } from './bxTask';
 import type {
   AssignmentState, MyTestDetailResponse, MyTestRow, TakeQuestion, TestAssignOptionsResponse, TestAssignRequest,
   TestAssignResponse, TestAssignmentRow, TestAttemptResult, TestFull, TestQuestion, TestQuestionStat, TestResultsResponse,
@@ -48,6 +50,7 @@ export async function getTestActor(session: SessionUser): Promise<TestActor> {
 
 const canTouch = (a: TestActor, managerId: string) => a.canManage || canSeeManager(a.scope, managerId);
 const DAY = 86_400_000;
+/** Предел настройки «Попыток» (319). */
 /** Запас на сеть при отправке по таймеру: ответы, пришедшие чуть позже лимита, ещё принимаются. */
 const GRACE_MS = 60_000;
 
@@ -128,6 +131,12 @@ function cleanSettings(raw: Record<string, unknown>): Partial<TestSettings> {
   for (const k of ['shuffleQuestions', 'shuffleOptions', 'isCertification'] as const) {
     if (k in raw) out[k] = raw[k] === true;
   }
+  if ('maxAttempts' in raw) {
+    // Без «без ограничений»: после отправки менеджер видит номера вопросов с ошибкой — бесконечные попытки = перебор.
+    const n = Number(raw.maxAttempts);
+    if (!Number.isInteger(n) || n < 1 || n > MAX_ATTEMPTS) throw new TestError(`Попыток — от 1 до ${MAX_ATTEMPTS}`);
+    out.maxAttempts = n;
+  }
   return out;
 }
 
@@ -136,7 +145,7 @@ function cleanSettings(raw: Record<string, unknown>): Partial<TestSettings> {
 interface TestRow {
   id: string; title: string; description: string; metric_id: string | null; pass_percent: number;
   time_limit_min: number | null; shuffle_questions: boolean; shuffle_options: boolean; is_certification: boolean;
-  status: TestStatus; questions: TestQuestion[]; current_version_id: string | null; updated_at: Date;
+  status: TestStatus; questions: TestQuestion[]; current_version_id: string | null; updated_at: Date; max_attempts: number;
   v_version: number | null; v_title: string | null; v_pass: number | null; v_limit: number | null;
   v_sq: boolean | null; v_so: boolean | null; v_questions: TestQuestion[] | null;
 }
@@ -144,6 +153,7 @@ interface TestRow {
 const TEST_SELECT = `
   SELECT t.id, t.title, t.description, t.metric_id, t.pass_percent, t.time_limit_min, t.shuffle_questions,
          t.shuffle_options, t.is_certification, t.status, t.questions, t.current_version_id, t.updated_at,
+         COALESCE((to_jsonb(t) ->> 'max_attempts')::int, 1) AS max_attempts, -- 319; до миграции — 1
          v.version AS v_version, v.title AS v_title, v.pass_percent AS v_pass, v.time_limit_min AS v_limit,
          v.shuffle_questions AS v_sq, v.shuffle_options AS v_so, v.questions AS v_questions
     FROM tasker_tests t
@@ -154,6 +164,7 @@ function settingsOf(r: TestRow): TestSettings {
     title: r.title, description: r.description, metricId: r.metric_id, passPercent: r.pass_percent,
     timeLimitMin: r.time_limit_min, shuffleQuestions: r.shuffle_questions, shuffleOptions: r.shuffle_options,
     isCertification: r.is_certification,
+    maxAttempts: r.max_attempts ?? 1,
   };
 }
 
@@ -174,7 +185,8 @@ async function testAggregates(actor: TestActor, testIds: string[]): Promise<Map<
        FROM tasker_test_assignments a
        LEFT JOIN LATERAL (SELECT x.id, x.score_percent, x.passed FROM tasker_test_attempts x
                            WHERE x.assignment_id = a.id AND x.submitted_at IS NOT NULL
-                           ORDER BY x.submitted_at DESC LIMIT 1) l ON true
+                           -- засчитанная — лучшая попытка (319), как bestOf
+                           ORDER BY x.passed DESC NULLS LAST, x.score_percent DESC NULLS LAST, x.submitted_at LIMIT 1) l ON true
       WHERE a.test_id = ANY($1::bigint[]) AND a.cancelled_at IS NULL`,
     [testIds],
   );
@@ -246,6 +258,9 @@ export async function createTest(actor: TestActor, raw: unknown): Promise<TestFu
     [s.title, s.description ?? '', s.metricId ?? null, s.passPercent ?? null, s.timeLimitMin ?? null,
       s.shuffleQuestions ?? null, s.shuffleOptions ?? null, s.isCertification ?? null, JSON.stringify(qs), actor.session.id],
   );
+  if (s.maxAttempts !== undefined && s.maxAttempts !== 1) {
+    await systemDb().query('UPDATE tasker_tests SET max_attempts = $2 WHERE id = $1', [r.rows[0].id, s.maxAttempts]);
+  }
   return getTest(actor, Number(r.rows[0].id));
 }
 
@@ -266,6 +281,7 @@ export async function updateTest(actor: TestActor, id: number, raw: unknown): Pr
   if (s.shuffleQuestions !== undefined) set('shuffle_questions', s.shuffleQuestions);
   if (s.shuffleOptions !== undefined) set('shuffle_options', s.shuffleOptions);
   if (s.isCertification !== undefined) set('is_certification', s.isCertification);
+  if (s.maxAttempts !== undefined) set('max_attempts', s.maxAttempts);
   if (b.questions !== undefined) set('questions', JSON.stringify(normalizeQuestions(b.questions)));
   if (b.action === 'archive') set('status', 'archived');
   if (sets.length) {
@@ -374,8 +390,9 @@ async function insertAssignments(
     if (r.rows[0]) created.push(r.rows[0]); else skipped++;
   }
   if (created.length) {
-    const t = await db.query<{ title: string; n: number; time_limit_min: number | null }>(
-      `SELECT t.title, jsonb_array_length(COALESCE(v.questions, t.questions)) AS n, COALESCE(v.time_limit_min, t.time_limit_min) AS time_limit_min
+    const t = await db.query<{ title: string; n: number; time_limit_min: number | null; max_attempts: number }>(
+      `SELECT t.title, jsonb_array_length(COALESCE(v.questions, t.questions)) AS n, COALESCE(v.time_limit_min, t.time_limit_min) AS time_limit_min,
+              COALESCE((to_jsonb(t) ->> 'max_attempts')::int, 1) AS max_attempts
          FROM tasker_tests t LEFT JOIN tasker_test_versions v ON v.id = t.current_version_id WHERE t.id = $1`, [testId]);
     const info = t.rows[0];
     // Уведомления — параллельно, ошибка бота не отменяет назначение (пишется в notify_error).
@@ -387,10 +404,15 @@ async function insertAssignments(
   return { created: created.length, skipped };
 }
 
+/** Строка про попытки в сообщении менеджеру. */
+const attemptsLine = (max: number, retake: boolean) => retake ? 'Пересдача — одна попытка; проходите, когда будет 10–15 спокойных минут.'
+  : max > 1 ? `Попыток: ${max}, засчитывается лучшая; после сдачи тест закрывается. Проходите, когда будет 10–15 спокойных минут.`
+  : 'Попытка одна — проходите, когда будет 10–15 спокойных минут.';
+
 const fmtDue = (d: Date) => d.toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
 async function notifyAssigned(
-  assignmentId: string, managerId: string, info: { title: string; n: number; time_limit_min: number | null } | undefined, due: Date,
+  assignmentId: string, managerId: string, info: { title: string; n: number; time_limit_min: number | null; max_attempts?: number } | undefined, due: Date,
   retake = false,
 ): Promise<void> {
   const db = systemDb();
@@ -400,7 +422,7 @@ async function notifyAssigned(
     const lines = [
       retake ? `[B]Разрешена пересдача теста[/B] «${info?.title ?? 'Тест'}»` : `[B]Вам назначен тест[/B] «${info?.title ?? 'Тест'}»`,
       `Пройти до ${fmtDue(due)} МСК · вопросов: ${info?.n ?? '?'}${info?.time_limit_min ? ` · на всё ${info.time_limit_min} мин.` : ''}`,
-      'Попытка одна — проходите, когда будет 10–15 спокойных минут.',
+      attemptsLine(info?.max_attempts ?? 1, retake),
       `[URL=${link}]Открыть тест[/URL]`,
     ];
     const sent = await sendBitrixBotMessage(managerId, lines.join('\n'), undefined, 'tasker_tests',
@@ -473,8 +495,8 @@ export async function allowRetake(actor: TestActor, id: number, rawDueDays: unkn
   const r = await systemDb().query(
     `UPDATE tasker_test_assignments SET retakes_allowed = retakes_allowed + 1, due_at = $2
       WHERE id = $1 AND retakes_allowed < 10
-        AND (SELECT count(*) FROM tasker_test_attempts x WHERE x.assignment_id = $1 AND x.submitted_at IS NOT NULL) >= retakes_allowed + 1`,
-    [id, due]);
+        AND (SELECT count(*) FROM tasker_test_attempts x WHERE x.assignment_id = $1 AND x.submitted_at IS NOT NULL) >= retakes_allowed + $3`,
+    [id, due, a.max_attempts ?? 1]);
   if (!r.rowCount) throw new TestError('Пересдача уже доступна (или лимит 10 исчерпан)');
   const t = await systemDb().query<{ title: string; n: number; time_limit_min: number | null }>(
     `SELECT t.title, jsonb_array_length(v.questions) AS n, v.time_limit_min
@@ -491,7 +513,7 @@ interface AssignmentDb {
   cancelled_at: Date | null; assigned_by_name: string | null;
   title: string; description: string; current_version_id: string | null;
   n: number; time_limit_min: number | null; pass_percent: number; training_title: string | null;
-  bitrix_task_id: string | null;
+  bitrix_task_id: string | null; max_attempts: number;
 }
 
 const ASSIGNMENT_SELECT = `
@@ -502,7 +524,8 @@ const ASSIGNMENT_SELECT = `
          COALESCE(v.time_limit_min, t.time_limit_min) AS time_limit_min, COALESCE(v.pass_percent, t.pass_percent) AS pass_percent,
          e.title AS training_title,
          -- миграция 309; через to_jsonb — код переживает порядок «код раньше миграции»
-         (to_jsonb(a) ->> 'bitrix_task_id') AS bitrix_task_id
+         (to_jsonb(a) ->> 'bitrix_task_id') AS bitrix_task_id,
+         COALESCE((to_jsonb(t) ->> 'max_attempts')::int, 1) AS max_attempts -- 319
     FROM tasker_test_assignments a
     JOIN tasker_tests t ON t.id = a.test_id
     LEFT JOIN tasker_test_versions v ON v.id = t.current_version_id
@@ -539,15 +562,24 @@ const attemptResult = (x: AttemptDb): TestAttemptResult => ({
   correct: x.correct_count, total: x.total_count, passed: x.passed,
 });
 
-function stateOf(a: AssignmentDb, attempts: AttemptDb[]): { state: AssignmentState; last: AttemptDb | null; open: AttemptDb | null; used: number } {
+/** Всего попыток назначения: свои по настройке теста (319) + пересдачи, разрешённые тренером. */
+export const attemptsLimit = (a: Pick<AssignmentDb, 'max_attempts' | 'retakes_allowed'>) => (a.max_attempts ?? 1) + a.retakes_allowed;
+
+
+function stateOf(a: AssignmentDb, attempts: AttemptDb[]): {
+  state: AssignmentState; last: AttemptDb | null; best: AttemptDb | null; open: AttemptDb | null; used: number; limit: number; canStart: boolean;
+} {
   const open = attempts.find(x => !x.submitted_at) ?? null;
   const done = attempts.filter(x => x.submitted_at);
   const last = done.length ? done[done.length - 1] : null;
+  const best = bestOf(done);
   const state: AssignmentState = a.cancelled_at ? 'cancelled'
     : open ? 'in_progress'
-    : last ? (last.passed ? 'passed' : 'failed')
+    : best ? (best.passed ? 'passed' : 'failed')
     : a.due_at.getTime() < Date.now() ? 'overdue' : 'assigned';
-  return { state, last, open, used: done.length };
+  const canStart = !a.cancelled_at && !!a.current_version_id
+    && (!!open || mayStartAnother(done.length, a.max_attempts ?? 1, a.retakes_allowed, done.some(x => x.passed)));
+  return { state, last, best, open, used: done.length, limit: attemptsLimit(a), canStart };
 }
 
 /** Закрыть попытки с истёкшим временем (сохранёнными ответами) — лениво при чтении и в тике. */
@@ -585,11 +617,22 @@ async function scoreAndClose(attemptId: string, auto: boolean): Promise<void> {
     [attemptId, auto, correct, total, score, score >= row.pass_percent, wrong]);
   if (upd.rowCount) {
     const passed = score >= row.pass_percent;
-    await closeAssignmentTask(row.assignment_id, [
-      `[B]Тест ${auto ? 'отправлен автоматически (вышло время)' : 'отправлен'}: ${score}% — ${passed ? 'сдан' : 'не сдан'}[/B]`,
-      `Верно ${correct} из ${total}, порог ${row.pass_percent}%.`,
-      `[URL=${appBaseUrl()}/tasker/trainings?tab=tests]Результаты в Монолитике[/URL]`,
-    ].join('\n'));
+    // Задача «Пройти тест» закрывается, когда тест сдан ИЛИ попытки кончились (319); иначе — комментарий «осталось N».
+    const a = await loadAssignment(Number(row.assignment_id));
+    const done = ((await loadAttempts([a.id])).get(a.id) ?? []).filter(x => x.submitted_at);
+    const best = bestOf(done);
+    const more = mayStartAnother(done.length, a.max_attempts ?? 1, a.retakes_allowed, done.some(x => x.passed));
+    const limit = attemptsLimit(a);
+    const head = `[B]Тест ${auto ? 'отправлен автоматически (вышло время)' : 'отправлен'}${limit > 1 ? ` (попытка ${done.length} из ${limit})` : ''}: ${score}% — ${passed ? 'сдан' : 'не сдан'}[/B]`;
+    const tail = `[URL=${appBaseUrl()}/tasker/trainings?tab=tests]Результаты в Монолитике[/URL]`;
+    if (more && !passed) {
+      await commentAssignmentTask(row.assignment_id, [head, `Верно ${correct} из ${total}, порог ${row.pass_percent}%.`,
+        `Осталось попыток: ${limit - done.length} — пересдайте до ${fmtDue(a.due_at)} МСК: [URL=${appBaseUrl()}/profile/tests/${a.id}]открыть тест[/URL].`].join('\n'));
+    } else {
+      await closeAssignmentTask(row.assignment_id, [head, `Верно ${correct} из ${total}, порог ${row.pass_percent}%.`,
+        ...(limit > 1 && best ? [`Засчитана лучшая попытка: ${Number(best.score_percent ?? 0)}% — ${best.passed ? 'сдан' : 'не сдан (попытки кончились)'}.`] : []),
+        tail].join('\n'));
+    }
   }
 }
 
@@ -618,7 +661,10 @@ function myRow(a: AssignmentDb, attempts: AttemptDb[]): MyTestRow {
     state: s.state,
     trainingTitle: a.training_title,
     last: s.last ? attemptResult(s.last) : null,
-    canStart: !a.cancelled_at && !!a.current_version_id && (!!s.open || s.used < 1 + a.retakes_allowed),
+    best: s.best ? attemptResult(s.best) : null,
+    attemptsLimit: s.limit,
+    attemptsUsed: s.used,
+    canStart: s.canStart,
   };
 }
 
@@ -674,7 +720,10 @@ export async function startAttempt(session: SessionUser, id: number): Promise<My
   const s = stateOf(a, attempts);
   if (s.open) return myTestDetail(session, id);
   if (a.cancelled_at) throw new TestError('Назначение отменено');
-  if (s.used >= 1 + a.retakes_allowed) throw new TestError('Попытка уже использована. Пересдачу может разрешить тренер.');
+  if (!s.canStart) {
+    throw new TestError(s.best?.passed ? 'Тест уже сдан' : s.limit > 1 ? `Все попытки (${s.limit}) использованы. Пересдачу может разрешить тренер.`
+      : 'Попытка уже использована. Пересдачу может разрешить тренер.');
+  }
   if (!a.current_version_id) throw new TestError('Тест ещё не опубликован');
   const v = await systemDb().query<{ questions: TestQuestion[]; time_limit_min: number | null; shuffle_questions: boolean; shuffle_options: boolean }>(
     `SELECT questions, time_limit_min, shuffle_questions, shuffle_options FROM tasker_test_versions WHERE id = $1`, [a.current_version_id]);
@@ -739,7 +788,10 @@ async function assignmentRows(actor: TestActor, where: string, args: unknown[]):
       assignedBy: a.assigned_by_name, assignedAt: a.assigned_at.toISOString(), dueAt: a.due_at.toISOString(),
       retakesAllowed: a.retakes_allowed, state: s.state, attempts: list.map(attemptResult),
       last: s.last ? attemptResult(s.last) : null,
-      canRetake: actor.canManage && !a.cancelled_at && !s.open && s.used >= 1 + a.retakes_allowed,
+      best: s.best ? attemptResult(s.best) : null,
+      attemptsLimit: s.limit,
+      attemptsUsed: s.used,
+      canRetake: actor.canManage && !a.cancelled_at && !s.open && s.used >= s.limit,
       taskUrl: a.bitrix_task_id ? bitrixTaskUrl(Number(a.bitrix_task_id), settings?.groupId ?? null) : null,
     };
   });
@@ -807,7 +859,8 @@ async function statsForEvents(actor: TestActor, eventIds: number[]): Promise<Map
          FROM tasker_test_assignments a
          JOIN tasker_tests t ON t.id = a.test_id
          LEFT JOIN LATERAL (SELECT x.id, x.score_percent, x.passed FROM tasker_test_attempts x
-                             WHERE x.assignment_id = a.id AND x.submitted_at IS NOT NULL ORDER BY x.submitted_at DESC LIMIT 1) l ON true
+                             WHERE x.assignment_id = a.id AND x.submitted_at IS NOT NULL
+                             ORDER BY x.passed DESC NULLS LAST, x.score_percent DESC NULLS LAST, x.submitted_at LIMIT 1) l ON true -- лучшая (319)
         WHERE a.training_event_id = ANY($1::bigint[]) AND a.cancelled_at IS NULL`, [eventIds]),
   ]);
   const get = (id: number) => {
