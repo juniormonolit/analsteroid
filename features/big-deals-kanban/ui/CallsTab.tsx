@@ -7,6 +7,10 @@
 // (Осипов 19.11: директор по продажам видел «Звонки видят только РОПы» — раньше шло через ИИ-анализ с правом action.ai_call_analysis).
 // Расшифровка — POST /api/big-deals-kanban/transcribe (общая очередь сервера транскрибации), готовность —
 // опрос раз в 10 с, не дольше 10 минут.
+// 07.12 (баг РОПа, задача 185076: «звонков нет», а в Битриксе звонок есть): списки окон задач отдают и звонки с метками
+// n8n (CallListItem.flag, CLAUDE.md «Звонки: va.calls», исключение окон задач): not_cached с текстом — как обычный звонок
+// (у 185076 расшифровка есть), без текста — «без записи», кнопки расшифровки нет (transcribeCandidates берёт только
+// failed_at_stage IS NULL); not_owner — «звонил: …» (manager_id = звонивший). Счётчик «после постановки» их считает.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, FileAudio, Loader2, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing } from 'lucide-react';
@@ -31,6 +35,8 @@ const dayTitle = (iso: string) => new Date(iso).toLocaleDateString('ru-RU', { ..
 const timeOf = (iso: string) => new Date(iso).toLocaleTimeString('ru-RU', { ...tz, hour: '2-digit', minute: '2-digit' });
 const dur = (s: number | null) => (s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : '—');
 const isTalk = (c: CallListItem) => c.result === 'completed' && (c.durationSec ?? 0) > 15;
+/** Расшифровать по кнопке можно только обычный звонок: очередь (transcribeCandidates) звонки с метками n8n не берёт. */
+const canTranscribe = (c: CallListItem) => !c.flag && !c.hasText && isTalk(c);
 
 // ── Мок: показ вкладки локально без БД ─────────────────────────────────────
 const MOCK_TEXT_1 = [
@@ -57,10 +63,12 @@ function mockCalls(transcribed: boolean): CallListItem[] {
   const base = { manager: 'Иванова Анна', dealId: 412233 };
   return [
     { ...base, id: 'mock-4', calledAt: new Date(now - 2 * 3_600_000).toISOString(), direction: 'outbound', result: 'completed', durationSec: 95, hasText: true, textChars: MOCK_TEXT_3.length, text: MOCK_TEXT_3, hasRoles: true },
+    { ...base, id: 'mock-5', calledAt: new Date(now - 3 * 3_600_000).toISOString(), direction: 'outbound', result: 'completed', durationSec: 41, hasText: false, textChars: 0, flag: 'not_cached' },
     { ...base, id: 'mock-3', calledAt: new Date(now - 1 * d).toISOString(), direction: 'outbound', result: 'completed', durationSec: 212,
       ...(transcribed
         ? { hasText: true, textChars: 60, text: 'Добрый день, по оплате счёта всё прошло, ждём машину к восьми, спасибо, до свидания.', hasRoles: false }
         : { hasText: false, textChars: 0 }) },
+    { ...base, id: 'mock-6', manager: 'Петров Олег', calledAt: new Date(now - 2 * d).toISOString(), direction: 'inbound', result: 'completed', durationSec: 77, hasText: false, textChars: 0, flag: 'not_owner' },
     { ...base, id: 'mock-2', calledAt: new Date(now - 3 * d).toISOString(), direction: 'inbound', result: 'completed', durationSec: 64, hasText: true, textChars: MOCK_TEXT_2.length, text: MOCK_TEXT_2, hasRoles: true },
     { ...base, id: 'mock-0', calledAt: new Date(now - 6 * d + 3_600_000).toISOString(), direction: 'outbound', result: 'missed', durationSec: 0, hasText: false, textChars: 0 },
     { ...base, id: 'mock-1', calledAt: new Date(now - 6 * d).toISOString(), direction: 'outbound', result: 'completed', durationSec: 183, hasText: true, textChars: MOCK_TEXT_1.length, text: MOCK_TEXT_1, hasRoles: true },
@@ -166,7 +174,7 @@ export function CallsTab({ taskId, contactId, companyId, mock, listUrl, transcri
   const [job, setJob] = useState<TrJob | null>(null);
   const [trMsg, setTrMsg] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  const noText = calls.filter(c => !c.hasText && isTalk(c)).length;
+  const noText = calls.filter(canTranscribe).length;
 
   const state = useQuery<TrState>({
     queryKey: ['big-deals-transcribe', job?.ids.join(',')],
@@ -284,9 +292,12 @@ export function CallsTab({ taskId, contactId, companyId, mock, listUrl, transcri
                     {c.direction === 'inbound' ? 'Входящий' : 'Исходящий'}
                     {c.result !== 'completed' ? ' · не дозвонились' : ` · ${dur(c.durationSec)}`}
                     {' · '}#{c.dealId}
-                    {c.manager && <span className="text-[var(--color-text-muted)]"> · {c.manager}</span>}
+                    {c.manager && <span className="text-[var(--color-text-muted)]"> · {c.flag === 'not_owner' ? `звонил: ${c.manager}` : c.manager}</span>}
+                    {c.flag === 'not_owner' && !c.manager && <span className="text-[var(--color-text-muted)]"> · звонил не ответственный</span>}
                     {/* Собрание 30.11: «где-то не было раскрыть» — у звонка без текста явная подпись, а не пустая строка. */}
-                    {!c.hasText && c.result === 'completed' && <span className="text-[var(--color-text-muted)]"> · {isTalk(c) ? 'нет расшифровки' : 'короткий, без расшифровки'}</span>}
+                    {c.flag === 'not_cached' && !c.hasText
+                      ? <span className="ml-1 rounded bg-[var(--color-bg-hover)] px-1 text-[11.5px] text-[var(--color-text-muted)]" title="Звонок был, но запись в систему не попала — текста нет, расшифровать по кнопке нельзя">без записи</span>
+                      : !c.hasText && c.result === 'completed' && <span className="text-[var(--color-text-muted)]"> · {isTalk(c) ? 'нет расшифровки' : 'короткий, без расшифровки'}</span>}
                   </span>
                 </>
               );

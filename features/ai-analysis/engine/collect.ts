@@ -139,17 +139,30 @@ export async function collectClientData(ref: ClientRef): Promise<ClientCallData>
   };
 }
 
+/** Метки n8n (`va.calls.failed_at_stage`), которые окна задач показывают (решение владельца 07.12):
+ *  not_cached — n8n не закэшировал запись (текст при этом бывает: задача 185076 — not_cached с расшифровкой;
+ *  без текста — «без записи», расшифровку по кнопке не заказать); not_owner — звонил не ответственный
+ *  по сделке (manager_id = звонивший). contact/company и прочие — не звонки по сделке, не показываем нигде. */
+export type CallFlag = 'not_cached' | 'not_owner';
+export const TASK_WINDOW_CALL_FLAGS: CallFlag[] = ['not_cached', 'not_owner'];
+
 export interface CallListItem {
   id: string; calledAt: string; dealId: number; direction: string | null; result: string | null;
   durationSec: number | null; manager: string | null; hasText: boolean; textChars: number; text?: string; hasRoles?: boolean;
+  /** Только при includeFlagged: метка n8n; null — обычный звонок. */
+  flag?: CallFlag | null;
 }
 
-/** Все звонки склеенного заказчика для вкладки: без текста — список, с текстом — для просмотра. */
-export async function listClientCalls(ref: ClientRef, withText: boolean): Promise<CallListItem[]> {
+/** Все звонки склеенного заказчика для вкладки: без текста — список, с текстом — для просмотра.
+ *  includeFlagged — ТОЛЬКО окна задач (повторка, большие): ещё и звонки с метками not_cached/not_owner
+ *  (CLAUDE.md, «Звонки: va.calls», исключение 07.12). Карточка клиента / ИИ-анализ — без них, как раньше. */
+export async function listClientCalls(ref: ClientRef, withText: boolean, opts: { includeFlagged?: boolean } = {}): Promise<CallListItem[]> {
   const db = analyticsDb();
   const keys = await clientKeys(ref);
-  const r = await db.query<{ id: string; called_at: Date; deal_id: number; direction: string | null; result: string | null; dur: number | null; manager: string | null; txt: string | null; len: number | null; roles: boolean | null }>(
+  const flags = opts.includeFlagged ? TASK_WINDOW_CALL_FLAGS : [];
+  const r = await db.query<{ id: string; called_at: Date; deal_id: number; direction: string | null; result: string | null; dur: number | null; manager: string | null; txt: string | null; len: number | null; roles: boolean | null; flag: CallFlag | null }>(
     `SELECT c.id::text, c.called_at, c.deal_id, c.direction::text, c.result::text, c.duration_seconds AS dur, coalesce(org.manager_name, e.full_name) AS manager,
+            c.failed_at_stage::text AS flag,
             ${withText ? 'coalesce(t.formatted_dialogue, t.raw_text)' : 'NULL::text'} AS txt,
             length(coalesce(t.formatted_dialogue, t.raw_text))::int AS len,
             (t.formatted_dialogue IS NOT NULL) AS roles
@@ -157,9 +170,11 @@ export async function listClientCalls(ref: ClientRef, withText: boolean): Promis
        LEFT JOIN va.transcriptions t ON t.call_id = c.id
        LEFT JOIN sa.employees e ON e.bitrix_id = c.manager_id
        LEFT JOIN sa.org_resolved_hierarchy org ON org.manager_bitrix_user_id = c.manager_id::text
-      WHERE c.failed_at_stage IS NULL AND c.deal_id IN (SELECT d.deal_id FROM sa.deals d WHERE d.funnel_id IN (0,1,2,3) AND (${CLIENT_KEY_SQL}) = ANY($1::text[]))
+      -- #10823: без флага — только failed_at_stage IS NULL; с includeFlagged ($2) — ещё not_cached/not_owner (окна задач, 07.12).
+      WHERE (c.failed_at_stage IS NULL OR c.failed_at_stage::text = ANY($2::text[]))
+        AND c.deal_id IN (SELECT d.deal_id FROM sa.deals d WHERE d.funnel_id IN (0,1,2,3) AND (${CLIENT_KEY_SQL}) = ANY($1::text[]))
       ORDER BY c.called_at DESC`,
-    [keys],
+    [keys, flags],
   );
   return r.rows.map(x => {
     // «null» строкой — битая расшифровка (встречается в va.transcriptions), за текст не считаем.
@@ -168,6 +183,7 @@ export async function listClientCalls(ref: ClientRef, withText: boolean): Promis
       id: x.id, calledAt: new Date(x.called_at).toISOString(), dealId: Number(x.deal_id), direction: x.direction, result: x.result,
       durationSec: x.dur, manager: x.manager, hasText: has, textChars: has ? x.len! : 0,
       ...(withText && has ? { text: x.txt!, hasRoles: !!x.roles } : {}),
+      ...(opts.includeFlagged ? { flag: x.flag } : {}),
     };
   });
 }
