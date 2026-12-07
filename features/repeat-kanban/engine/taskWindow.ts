@@ -9,7 +9,7 @@ import { ropScope } from '@/features/tv/engine/access';
 import { scopeManagers } from '@/features/rop-kanban/engine/kanban';
 import { fetchChat, fetchTaskDetails, type BigChatMessage, type BigDealCard, type BigDealProduct, type BxTaskFull } from '@/features/big-deals-kanban/engine/taskDetails';
 import type { BigTaskBrief } from '@/features/big-deals-kanban/engine/taskBrief';
-import { dealStageNames, loadNames, personOf } from '@/features/big-deals-kanban/engine/enrich';
+import { dealStageNames, fetchNextActivities, loadNames, personOf } from '@/features/big-deals-kanban/engine/enrich';
 import { clientOwns, clientScopeOf, clientTasks } from './clientTasks';
 import { noteOf } from '@/features/big-deals-kanban/engine/taskNotes';
 import { dealUrl as bigDealUrl } from '@/features/big-deals-kanban/engine/config';
@@ -126,9 +126,11 @@ type DealRowLite = { TITLE?: string; OPPORTUNITY?: string | number; STAGE_ID?: s
 async function dealInfoOf(dealId: number): Promise<BigDealInfo | null> {
   const w = crmWebhook();
   if (!w || !dealId) return null;
-  const [r, names] = await Promise.all([
+  const [r, names, next] = await Promise.all([
     (bx(w, 'crm.deal.get', { id: dealId }) as Promise<{ result?: DealRowLite }>).catch(() => null),
     dealStageNames().catch(() => new Map<string, { name: string; color: string | null }>()),
+    // «Дело на» (собрание 07.12, п. 9) — то же определение, что у больших и отчётов (lib/reports/nextActivity.ts).
+    fetchNextActivities([dealId]).catch(() => null),
   ]);
   const d = r?.result;
   if (!d) return null;
@@ -146,6 +148,7 @@ async function dealInfoOf(dealId: number): Promise<BigDealInfo | null> {
     assigned: personOf(assignedId),
     contactId: Number(d.CONTACT_ID) || null, companyId: Number(d.COMPANY_ID) || null,
     url: bigDealUrl(dealId),
+    nextActivity: next ? next.get(dealId) ?? null : null,
   };
 }
 

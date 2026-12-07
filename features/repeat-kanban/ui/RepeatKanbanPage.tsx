@@ -11,6 +11,8 @@ import Link from 'next/link';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { BarChart3, CheckSquare, PhoneCall, Moon, ChevronsDown, ChevronsUp, HelpCircle, ChevronLeft, ChevronRight, ExternalLink, MoreHorizontal, RefreshCw, Phone, PhoneMissed, ClipboardList, AlertTriangle, Plus, Search, SlidersHorizontal, X, CalendarDays, UserCheck } from 'lucide-react';
 import { listParam, stringParam, useUrlState } from '@/lib/hooks/useUrlState';
+import { NextActivityChip } from '@/features/big-deals-kanban/ui/NextActivity';
+import type { BigDealInfo } from '@/features/big-deals-kanban/engine/types';
 import { DepartmentPicker } from '@/features/reports/ui/FilterBar';
 import { AccessDenied } from '@/components/ui/AccessDenied';
 import { Modal } from '@/components/ui/Modal';
@@ -201,7 +203,8 @@ export function RepeatKanbanPage() {
   const [tagsFor, setTagsFor] = useState<KanbanCard | null>(null);
   const [rescheduleFor, setRescheduleFor] = useState<KanbanCard | null>(null);
   // Окно задачи (ТЗ 03.12, п. 1): открытая задача — в адресе (?task=<id>, как у больших): ссылкой можно поделиться.
-  const [taskParam, setTaskParam] = useUrlState('task', stringParam(''));
+  // Открытая задача — шаг истории (push, как у больших): браузерное «Назад» возвращает к прошлой задаче (собрание 07.12, п. 8).
+  const [taskParam, setTaskParam] = useUrlState('task', { ...stringParam(''), mode: 'push' });
   const [gone, setGone] = useState<Set<number>>(new Set());
   // Подтверждения и сообщения — Modal и строка-уведомление вместо confirm()/alert() (ТЗ 03.12, п. 10).
   const [ask, setAsk] = useState<{ title: string; text: string; run: () => Promise<void> } | null>(null);
@@ -344,8 +347,13 @@ export function RepeatKanbanPage() {
   const openCard = cardKey ? [...(data?.columns ?? []).flatMap(x => x.cards), ...(data?.today ?? []).flatMap(t => t.cards)]
     .find(x => x.clientKey === cardKey || x.members.some(m => m.key === cardKey)) ?? null : null;
   const viewerId = data?.viewerBitrixId ?? null;
-  const taskCard = taskParam ? [...(data?.columns ?? []).flatMap(x => x.cards), ...(data?.today ?? []).flatMap(t => t.cards)]
+  const liveTaskCard = taskParam ? [...(data?.columns ?? []).flatMap(x => x.cards), ...(data?.today ?? []).flatMap(t => t.cards)]
     .find(x => x.task?.id === Number(taskParam)) ?? null : null;
+  // Окно не «улетает» после решения (собрание 07.12, п. 8): карточка ушла с доски — держим её последний снимок,
+  // окно открыто для чтения, пока пользователь сам не закроет.
+  const [stickyTask, setStickyTask] = useState<KanbanCard | null>(null);
+  useEffect(() => { if (liveTaskCard) setStickyTask(liveTaskCard); }, [liveTaskCard]);
+  const taskCard = liveTaskCard ?? (stickyTask?.task && String(stickyTask.task.id) === taskParam ? stickyTask : null);
   // Отмеченные «На разборе» — под массовый разбор; остальные — под задачи/брак.
   const selReview = [...selected.values()].filter(c => c.column === 'review');
   const selWork = [...selected.values()].filter(c => c.column !== 'review');
@@ -744,7 +752,8 @@ export function RepeatKanbanPage() {
       {taskCard?.task && (
         <RepeatTaskDrawer key={taskCard.task.id} card={taskCard} name={cardName(taskCard)} note={notes?.[String(taskCard.task.id)] ?? null} canManage={canManage}
           checkState={data?.aiCounts ? taskChecks?.[String(taskCard.task.id)] ?? { hasCall: false, check: null } : null}
-          renderReassign={reassignOpts ? (v, set) => <ReassignPicker opts={reassignOpts} currentId={taskCard.managerId} value={v} onChange={set} /> : null}
+          renderReassign={reassignOpts ? (v, set, req) => <ReassignPicker opts={reassignOpts} currentId={taskCard.managerId} value={v} onChange={set} required={req} /> : null}
+          stale={!liveTaskCard}
           onReschedule={() => setRescheduleFor(taskCard)}
           aside={<TagDefsCtx.Provider value={tagDefMap}><TaskChecksCtx.Provider value={taskChecks ?? {}}><TaskNotesCtx.Provider value={notes ?? {}}><CardFor c={taskCard} h={{ ...handlers, select: null }} /></TaskNotesCtx.Provider></TaskChecksCtx.Provider></TagDefsCtx.Provider>}
           menu={cardMenuItems(taskCard, taskCard.column, { canManage, isOwn: !!viewerId && taskCard.managerId === viewerId, canMerge: handlers.canMerge }).filter(m => m.act !== 'reschedule')}
@@ -1530,6 +1539,12 @@ function Card({ c, col, canManage, canMerge, onUnmerge, isOwn, selected, onSelec
               {c.attempts.reached && <span className="font-semibold text-[var(--color-positive)]">дозвон</span>}
             </TapTip>
           )}
+          {/* После первого дозвона кружки — заново (собрание 07.12, п. 2); серия до дозвона — мелко. */}
+          {c.attempts?.contactAt && (
+            <span className="text-[10.5px] text-[var(--color-text-muted)]" title={`Дозвонились ${fmtDT(c.attempts.contactAt)} — дальше попытки считаются заново`}>
+              после дозвона {fmtDT(c.attempts.contactAt).slice(0, 5)} · до: {'●'.repeat(Math.min(c.attempts.before?.count ?? 0, TOUCHES))}{'○'.repeat(TOUCHES - Math.min(c.attempts.before?.count ?? 0, TOUCHES))} {Math.min(c.attempts.before?.count ?? 0, TOUCHES)}/{TOUCHES}
+            </span>
+          )}
           {/* После возврата на доработку кружки — заново (ТЗ 03.12, п. 7); старая серия — мелко. */}
           {c.attempts?.returnedAt && (
             <span className="text-[10.5px] text-[var(--color-text-muted)]" title={`Вернули на доработку ${fmtDT(c.attempts.returnedAt)} — попытки считаются заново`}>
@@ -1560,6 +1575,10 @@ function Card({ c, col, canManage, canMerge, onUnmerge, isOwn, selected, onSelec
             <span className="min-w-0 truncate group-hover/task:text-[var(--color-accent)] group-hover/task:underline">{shortName(t.createdByName)} → {shortName(t.responsibleName)}</span>
             <ExternalLink size={10} className="hover-reveal shrink-0" />
           </a>
+          {/* «Дело на» по сделке задачи (собрание 07.12, п. 9) — тот же чип, что у больших. */}
+          {c.deal && c.deal.dealId === t.dealId && c.deal.nextActivity !== undefined && !LOST_STAGES.has(c.deal.stageId) && !WON_STAGES.has(c.deal.stageId) && (
+            <span className="text-[11.5px]"><NextActivityChip deal={{ closed: null, nextActivity: c.deal.nextActivity } as unknown as BigDealInfo} /></span>
+          )}
           <TaskCheckChip taskId={t.id} onOpen={() => onAct('task_check')} />
           {note && <NoteBlock note={note} />}
           {cardNote && <CardNoteLine note={cardNote} />}
@@ -1739,32 +1758,31 @@ function OverloadNote({ name, load, limit }: { name: string; load: number; limit
   );
 }
 
-interface ReassignOpts { managers: { id: string; name: string }[]; loadOf: (id: string) => number }
+export interface ReassignOpts { managers: { id: string; name: string }[]; loadOf: (id: string) => number }
 
-/** «И сменить менеджера на …» — смена ответственного бизнес-процессом Битрикса «Сменить
- *  ответственного» (он перепривязывает сделку, контакт, почту); задача — уже новому менеджеру. */
-function ReassignPicker({ opts, currentId, value, onChange }: { opts: ReassignOpts; currentId: string | null; value: string; onChange: (v: string) => void }) {
-  const [on, setOn] = useState(!!value);
+/** «Менеджер: [текущий ▾]» — смена ответственного бизнес-процессом Битрикса «Сменить ответственного» (он перепривязывает
+ *  сделку, контакт, почту); задача — уже новому менеджеру. Собрание 07.12, п. 6: был чекбокс «И сменить менеджера на…»
+ *  внутри <label> на всю строку — клик рядом снимал галочку и стирал выбор («нажал рядом — и всё сбросилось»). Теперь
+ *  одно поле: по умолчанию текущий менеджер, выбрали другого — значит, сменить; сбрасывать нечего. */
+export function ReassignPicker({ opts, currentId, value, onChange, required = false }: { opts: ReassignOpts; currentId: string | null; value: string; onChange: (v: string) => void;
+  /** Окно «Сменить менеджера»: текущего в списке нет, без выбора отправить нельзя. */
+  required?: boolean }) {
   // Все действующие менеджеры компании с отделом (11.11, Коваленко: «список даёт только менеджеров того же отдела»).
   const people = usePeople().data?.people ?? [];
   const all = people.filter(p => p.manager);
   const list = all.length ? all.map(p => ({ id: p.id, name: p.name, dept: p.dept })) : opts.managers.map(m => ({ ...m, dept: null as string | null }));
+  const current = list.find(m => m.id === currentId)?.name ?? opts.managers.find(m => m.id === currentId)?.name ?? 'текущий менеджер';
   return (
     <div className="flex flex-col gap-1.5">
-      <label className="flex min-h-11 cursor-pointer items-center gap-2 text-[var(--color-text-secondary)]">
-        <input type="checkbox" checked={on} onChange={e => { setOn(e.target.checked); if (!e.target.checked) onChange(''); }} className="h-4 w-4" />
-        И сменить менеджера на…
-      </label>
-      {on && (
-        <>
-          <SearchSelect ariaLabel="Новый менеджер" value={value} onChange={onChange} searchable
-            options={[{ value: '', label: 'Выберите менеджера' }, ...list.filter(m => m.id !== currentId)
-              .map(m => ({ value: m.id, label: m.name, hint: [m.dept, opts.managers.some(x => x.id === m.id) ? `${opts.loadOf(m.id)} активных задач` : null].filter(Boolean).join(' · ') || undefined }))]}
-            className={`${value ? BTN_ACTIVE : BTN_IDLE} w-full justify-start`} />
-          <p className="text-xs text-[var(--color-text-muted)]">
-            Ответственный сменится бизнес-процессом Битрикса «Сменить ответственного» (сделка, контакт, почта), задача уйдёт новому менеджеру.
-          </p>
-        </>
+      <span className="text-[var(--color-text-secondary)]">{required ? 'Новый менеджер' : 'Менеджер'}</span>
+      <SearchSelect ariaLabel={required ? 'Новый менеджер' : 'Менеджер'} value={value} onChange={onChange} searchable
+        options={[{ value: '', label: required ? 'Выберите менеджера' : `${current} (без смены)` }, ...list.filter(m => m.id !== currentId)
+          .map(m => ({ value: m.id, label: m.name, hint: [m.dept, opts.managers.some(x => x.id === m.id) ? `${opts.loadOf(m.id)} активных задач` : null].filter(Boolean).join(' · ') || undefined }))]}
+        className={`${value ? BTN_ACTIVE : BTN_IDLE} w-full justify-start`} />
+      {value && (
+        <p className="text-xs text-[var(--color-text-muted)]">
+          Ответственный сменится бизнес-процессом Битрикса «Сменить ответственного» (сделка, контакт, почта), задача уйдёт новому менеджеру.
+        </p>
       )}
     </div>
   );

@@ -104,7 +104,9 @@ export function buildItems(messages: BigChatMessage[], viewerId: string | null, 
 const ICON = { done: CheckCircle2, back: CornerUpLeft, late: AlertTriangle, user: UserRoundCog, auto: Zap, other: Settings } as const;
 const ICON_CLS = { done: 'text-[var(--color-positive)]', back: 'text-[var(--color-warning)]', late: 'text-[var(--color-negative)]', user: 'text-[var(--color-accent)]', auto: 'text-[var(--color-accent)]', other: 'text-[var(--color-text-muted)]' } as const;
 
-export function TaskThread({ messages, viewerId, roles = {}, lastSeenAt = null, loading = false, emptyText = 'Сообщений пока нет', className = '', fileHref, onEdit, marks, emphasize }: {
+export function TaskThread({ messages, viewerId, roles = {}, lastSeenAt = null, loading = false, emptyText = 'Сообщений пока нет', className = '', fileHref, onEdit, marks, emphasize, thinDivider = false }: {
+  /** Разделитель «новое» тонкой серой линией без даты (повторка, собрание 07.12 п. 11: «это всё сбивает»). */
+  thinDivider?: boolean;
   messages: BigChatMessage[] | null; viewerId: string | null;
   /** id сообщения → метка над пузырём (логисты v2: «Результат» — сообщение помечено результатом задачи). */
   marks?: Record<number, string>;
@@ -138,6 +140,11 @@ export function TaskThread({ messages, viewerId, roles = {}, lastSeenAt = null, 
       {!loading && messages && !messages.length && <p className="text-[var(--color-text-muted)]">{emptyText}</p>}
       {items.map(it => {
         if (it.k === 'day') return <div key={it.key} className="sticky top-0 z-[1] mx-auto my-1 rounded-full bg-[var(--color-bg-surface)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--color-text-muted)] shadow-sm">{it.label}</div>;
+        if (it.k === 'new' && thinDivider) return (
+          <div key={it.key} data-new-divider className="flex items-center gap-2 text-[10px] text-[var(--color-text-muted)]" title={`Новое с прошлого открытия (${fullDT(it.since)})`}>
+            <span className="h-px flex-1 bg-[var(--color-border)]" />непрочитанное<span className="h-px flex-1 bg-[var(--color-border)]" />
+          </div>
+        );
         if (it.k === 'new') return (
           <div key={it.key} data-new-divider className="my-1 flex items-center gap-2 text-[11px] font-semibold text-[var(--color-accent)]">
             <span className="h-px flex-1 bg-[var(--color-accent)]" />новое с прошлого раза ({fullDT(it.since)})<span className="h-px flex-1 bg-[var(--color-accent)]" />
