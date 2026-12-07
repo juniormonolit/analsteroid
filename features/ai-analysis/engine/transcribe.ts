@@ -54,7 +54,7 @@ export async function transcribeCandidates(ref: ClientRef): Promise<{ send: stri
        FROM va.calls c
       WHERE c.failed_at_stage IS NULL AND c.result = 'completed' AND coalesce(c.duration_seconds, 0) > $3
         AND c.called_at >= now() - make_interval(months => $2)
-        AND coalesce(c.transcribe_error, '') <> 'no_recording'
+        AND coalesce(c.error_message, '') NOT ILIKE '%no_recording%'  -- колонки transcribe_error в va.calls нет (07.12)
         AND NOT EXISTS (SELECT 1 FROM va.transcriptions t WHERE t.call_id = c.id)
         AND c.deal_id IN (SELECT d.deal_id FROM sa.deals d WHERE d.funnel_id IN (0,1,2,3) AND (${CLIENT_KEY_SQL}) = ANY($1::text[]))
       ORDER BY c.called_at DESC LIMIT $4`,
@@ -104,7 +104,7 @@ export async function requestTranscription(ids: string[], requestedBy: string, s
 export async function transcriptionState(ids: string[]): Promise<{ ready: string[]; failed: string[]; pending: string[] }> {
   if (!ids.length) return { ready: [], failed: [], pending: [] };
   const r = await analyticsDb().query<{ id: string; status: string | null; err: string | null; has_text: boolean }>(
-    `SELECT c.id::text, c.status::text, c.transcribe_error AS err,
+    `SELECT c.id::text, c.status::text, c.error_message AS err,
             EXISTS (SELECT 1 FROM va.transcriptions t WHERE t.call_id = c.id) AS has_text
        FROM va.calls c WHERE c.id = ANY($1::uuid[])`,
     [ids],
