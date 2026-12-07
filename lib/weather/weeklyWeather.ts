@@ -1,6 +1,7 @@
 import { systemDb, analyticsDb } from '@/lib/db/clients';
 import { sendBitrixBotMessage } from '@/lib/bitrix/notify';
 import { fetchWeekWeather, WEATHER_CITIES, type WeatherCity } from './openMeteo';
+import { addDaysYmd, fmtRu, pickAnswerTarget, weekOfFridayAsk, weekOfMondayAsk } from './weekMath';
 
 // Погодный контур спец-отчёта «Данные по годам» (решения владельца 28.08,
 // дословно в BACKLOG): каждый понедельник в 09:00 МСК бот «Аналитик» спрашивает
@@ -108,24 +109,7 @@ export async function setWeatherResponsible(city: WeatherCity, bitrixUserId: str
   );
 }
 
-// ── недели (МСК, пн–вс) ──────────────────────────────────────────────────────
-
-function mskToday(): string {
-  return new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Moscow' });
-}
-/** Понедельник недели, которой принадлежит дата YYYY-MM-DD. */
-export function mondayOf(ymd: string): string {
-  const [y, m, d] = ymd.split('-').map(Number);
-  const t = new Date(Date.UTC(y, m - 1, d));
-  t.setUTCDate(t.getUTCDate() - ((t.getUTCDay() + 6) % 7));
-  return t.toISOString().slice(0, 10);
-}
-function addDaysYmd(ymd: string, days: number): string {
-  const [y, m, d] = ymd.split('-').map(Number);
-  const t = new Date(Date.UTC(y, m - 1, d + days));
-  return t.toISOString().slice(0, 10);
-}
-const fmtRu = (ymd: string): string => `${ymd.slice(8, 10)}.${ymd.slice(5, 7)}`;
+// Недели (МСК, пн–вс) — арифметика в weekMath.ts (тест: npm run test:weather-week).
 
 // ── понедельничный опрос ─────────────────────────────────────────────────────
 
@@ -137,7 +121,7 @@ const fmtRu = (ymd: string): string => `${ymd.slice(8, 10)}.${ymd.slice(5, 7)}`;
  */
 export async function askWeeklyWeatherAll(): Promise<{ asked: number; autoFilled: number }> {
   const db = systemDb();
-  const weekStart = mondayOf(addDaysYmd(mskToday(), -7)); // прошлая неделя
+  const weekStart = weekOfMondayAsk(new Date()); // прошлая неделя (МСК)
   const weekEnd = addDaysYmd(weekStart, 6);
   const all = await getWeatherResponsibles();
   const responsibles = new Map(all.map(r => [r.city, r.bitrixUserId]));
@@ -232,7 +216,7 @@ export async function askWeeklyWeatherAll(): Promise<{ asked: number; autoFilled
  */
 export async function askWeekdaysWeather(): Promise<{ asked: number }> {
   const db = systemDb();
-  const weekStart = mondayOf(mskToday());
+  const weekStart = weekOfFridayAsk(new Date()); // текущая неделя (МСК)
   const fri = addDaysYmd(weekStart, 4);
   let asked = 0;
   for (const r of (await getWeatherResponsibles()).filter(isSplit)) {
@@ -255,28 +239,31 @@ export async function askWeekdaysWeather(): Promise<{ asked: number }> {
 // ── приём ответа ─────────────────────────────────────────────────────────────
 
 /**
- * Ответ человека боту: самый СТАРЫЙ неотвеченный вопрос этого человека (если он
- * ответственный за два города — сообщения закрывают вопросы по очереди).
+ * Ответ человека боту ложится в неделю ПОСЛЕДНЕГО заданного ему вопроса (pickAnswerTarget); если он
+ * ответственный за два города и вопросы ушли одним тиком — сообщения закрывают их по очереди.
  * Возвращает null, если вопросов не было — событие не наше (Phase 2 бота).
  */
 export async function recordWeatherAnswer(fromUserId: string, text: string): Promise<{ city: WeatherCity; weekStart: string } | null> {
   const clean = text.trim();
   if (!clean) return null;
   const db = systemDb();
-  const target = (await db.query<{ id: string; city: WeatherCity; week_start: string; manual_text: string | null }>(
-    `SELECT id::text, city, to_char(week_start, 'YYYY-MM-DD') AS week_start, manual_text FROM weekly_weather
-      WHERE asked_bitrix_id = $1 AND answered_at IS NULL
-        AND asked_at > now() - interval '10 days' -- вопрос 05.10 без ответа не должен съесть ответ про текущую неделю
-      ORDER BY week_start ASC, city ASC LIMIT 1`,
+  const pending = (await db.query<{ id: string; city: WeatherCity; week_start: string; manual_text: string | null; asked_at: Date }>(
+    `SELECT id::text, city, to_char(week_start, 'YYYY-MM-DD') AS week_start, manual_text, asked_at FROM weekly_weather
+      WHERE asked_bitrix_id = $1 AND answered_at IS NULL AND asked_at IS NOT NULL
+        AND asked_at > now() - interval '10 days'`,
     [fromUserId],
-  )).rows[0];
+  )).rows;
+  // Отвечают на ПОСЛЕДНИЙ заданный вопрос, а не на самый старый неотвеченный (инцидент 04.12, weekMath.ts).
+  const target = pickAnswerTarget(pending.map(r => ({ ...r, weekStart: r.week_start, askedAt: new Date(r.asked_at) })));
   if (!target) return null;
   // Осипов (две части недели) — склеиваем: «Пн–Пт: …» из пятницы + «Сб–Вс: …» из понедельника.
   const part = await getPart(target.city, target.week_start);
   const body = clean.slice(0, 2000);
   const text2 = part === 'weekdays' ? `Пн–Пт: ${body}`
     : part === 'weekend' ? `${target.manual_text ? `${target.manual_text}\n` : ''}Сб–Вс: ${body}`
-    : body;
+    // Без метки части: если в строке уже есть текст (например, перенесённый пятничный ответ при починке
+    // данных 07.12), дописываем, а не затираем — живой ответ человека никогда не теряется.
+    : target.manual_text ? `${target.manual_text}\n${body}` : body;
   const res = await db.query<{ city: WeatherCity; week_start: string }>(
     `UPDATE weekly_weather SET manual_text = $2, manual_author_bitrix_id = $3, answered_at = now(), updated_at = now()
       WHERE id = $1 AND answered_at IS NULL
