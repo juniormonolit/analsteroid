@@ -19,6 +19,7 @@ import { REPEAT_SPLIT_GAP_DAYS } from '@/lib/metrics/repeatRule';
 import { WINDOW_DAYS } from './config';
 import { PLACEHOLDER_RE, placeholderKey } from './templatePlaceholders';
 import { bx } from '@/lib/bitrix/notify';
+import { parseAutoIssue, type AutoIssueDept } from './autoIssueRule';
 
 export class SettingsError extends Error {}
 
@@ -32,9 +33,11 @@ export interface KanbanSettings {
   reassignEnabled: boolean;
   /** Очередь задач (миграция 237): сколько новых задач из очереди выдавать менеджеру в день. */
   queueDailyLimit: number;
+  /** Автопостановка по минимуму задач (ТЗ 07.12, п. 10): по отделам (РОП), ключ auto_issue. Пусто — выключена. */
+  autoIssue: AutoIssueDept[];
 }
 
-export const DEFAULT_SETTINGS: KanbanSettings = { managerTaskLimit: 10, reassignEnabled: true, queueDailyLimit: 3 };
+export const DEFAULT_SETTINGS: KanbanSettings = { managerTaskLimit: 10, reassignEnabled: true, queueDailyLimit: 3, autoIssue: [] };
 export const TASK_LIMIT_MIN = 1;
 export const TASK_LIMIT_MAX = 200;
 
@@ -56,6 +59,7 @@ export async function fetchKanbanSettings(): Promise<KanbanSettings> {
       managerTaskLimit: parseTaskLimit(map.get('manager_task_limit')) ?? DEFAULT_SETTINGS.managerTaskLimit,
       reassignEnabled: map.get('reassign_enabled') !== false,
       queueDailyLimit: parseTaskLimit(map.get('queue_daily_limit')) ?? DEFAULT_SETTINGS.queueDailyLimit,
+      autoIssue: parseAutoIssue(map.get('auto_issue')),
     };
     settingsCache = { at: Date.now(), value };
     return value;
@@ -78,6 +82,11 @@ export async function saveKanbanSettings(patch: Partial<Record<keyof KanbanSetti
     const n = parseTaskLimit(patch.queueDailyLimit);
     if (n === null) throw new SettingsError(`Выдача из очереди в день — целое число от ${TASK_LIMIT_MIN} до ${TASK_LIMIT_MAX}`);
     rows.push(['queue_daily_limit', n]);
+  }
+  if (patch.autoIssue !== undefined) {
+    let depts: AutoIssueDept[];
+    try { depts = parseAutoIssue(patch.autoIssue ?? [], true); } catch (e) { throw new SettingsError(e instanceof Error ? e.message : 'Автопостановка: неверная настройка'); }
+    rows.push(['auto_issue', { departments: depts }]);
   }
   if (!rows.length) throw new SettingsError('Нечего сохранять');
   const db = systemDb();

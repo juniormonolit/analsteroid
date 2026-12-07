@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession, type SessionUser } from '@/lib/auth/session';
+import { analyticsDb } from '@/lib/db/clients';
 import { hasPerm } from '@/lib/auth/perms';
 import { canManageRepeatKanbanSettings } from '@/lib/auth/modulesAccess';
 import {
@@ -15,11 +16,25 @@ export const dynamic = 'force-dynamic';
 const NO_STORE = { 'Cache-Control': 'no-store' };
 
 async function state(session: SessionUser) {
-  const [settings, templates] = await Promise.all([fetchKanbanSettings(), listTemplates().catch(e => {
+  const canManage = canManageRepeatKanbanSettings(session);
+  const [settings, templates, rops] = await Promise.all([fetchKanbanSettings(), listTemplates().catch(e => {
     console.warn('[repeat-kanban settings] шаблоны недоступны:', e instanceof Error ? e.message : e);
     return [];
-  })]);
-  return { settings, templates, canManage: canManageRepeatKanbanSettings(session) };
+  }), canManage ? listRopsForAutoIssue() : Promise.resolve([])]);
+  return { settings, templates, canManage, rops };
+}
+
+/** РОПы (отделы) для настройки автопостановки (ТЗ 07.12, п. 10): кому подчинены активные менеджеры. */
+async function listRopsForAutoIssue(): Promise<{ id: string; name: string; managers: number }[]> {
+  const r = await analyticsDb().query<{ id: string; name: string | null; n: string }>(
+    `SELECT o.rop_bitrix_user_id::text AS id,
+            (SELECT x.manager_name FROM sa.org_resolved_hierarchy x WHERE x.manager_bitrix_user_id::text = o.rop_bitrix_user_id::text LIMIT 1) AS name,
+            count(DISTINCT o.manager_bitrix_user_id)::text AS n
+       FROM sa.org_resolved_hierarchy o
+      WHERE o.is_active AND o.rop_bitrix_user_id IS NOT NULL AND o.manager_bitrix_user_id::text <> o.rop_bitrix_user_id::text
+      GROUP BY 1 ORDER BY 2 NULLS LAST`,
+  ).catch(e => { console.warn('[repeat-kanban settings] РОПы:', e instanceof Error ? e.message : e); return { rows: [] as { id: string; name: string | null; n: string }[] }; });
+  return r.rows.map(x => ({ id: x.id, name: x.name ?? `РОП ${x.id}`, managers: Number(x.n) }));
 }
 
 function fail(e: unknown, what: string) {
