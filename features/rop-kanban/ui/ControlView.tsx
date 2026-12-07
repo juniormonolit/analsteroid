@@ -7,12 +7,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { ExternalLink, Filter, RefreshCw, Search, Send } from 'lucide-react';
-import { enumParam, listParam, stringParam, useUrlState } from '@/lib/hooks/useUrlState';
+import { boolParam, enumParam, listParam, stringParam, useUrlState } from '@/lib/hooks/useUrlState';
 import { AccessDenied } from '@/components/ui/AccessDenied';
 import { Modal } from '@/components/ui/Modal';
 import { Popover } from '@/components/ui/Popover';
 import { OrgNodeRow, nodeMatches, subtreeManagerIds, type OrgTreeNode } from '@/components/org/OrgTreeChecklist';
-import { TALK_SEC, tilesFor, type CCall, type CDeal, type CPerson, type ControlReport, type CTiles } from '../engine/controlShared';
+import { TALK_SEC, resKindMatch, tilesFor, type ResFilter, type CCall, type CDeal, type CPerson, type ControlReport, type CTiles } from '../engine/controlShared';
 import { OUTCOME_LABEL, R_PERIODS, R_PERIOD_LABEL, type RItem, type RPeriod, type ResultsReport } from '../engine/resultsShared';
 import { SettingsCard } from './StaleSettingsCard';
 import { Seg } from '@/features/reports/ui/FiltersMenu';
@@ -42,10 +42,19 @@ const UNPROC_COLS: Col[] = [
   { id: 'all', name: 'Всего' }, { id: 'over', name: '> 1 ч' }, { id: 'noAnswer', name: 'Недозвон' },
   { id: 'untouched', name: 'Не трогали' }, { id: 'talked', name: 'Разговор, стадия не сменена' },
 ];
+// ТЗ 03.12 (Осипов): «брони все не нужны — нужны брони на сегодня, которые сегодня не прозвонены». Две пары
+// «всего → из них прозвонено сегодня» + доли; «Броней всего» и «Без звонка сегодня» — под «ещё».
 const RESERVE_COLS: Col[] = [
-  { id: 'all', name: 'Броней всего' }, { id: 'noCall', name: 'Без звонка сегодня' }, { id: 'moved', name: 'Переведено вчера' },
-  { id: 'movedCalled', name: 'Из них прозвонено' }, { id: 'share', name: 'Доля прозвона', type: 'percent', pct: ['movedCalled', 'moved'] },
+  { id: 'moved', name: 'Переведено вчера' }, { id: 'movedCalled', name: 'Из них прозвонено сегодня' },
+  { id: 'movedShare', name: 'Доля прозвона (вчера)', type: 'percent', pct: ['movedCalled', 'moved'] },
+  { id: 'due', name: 'Брони на сегодня' }, { id: 'dueCalled', name: 'Из них прозвонено сегодня' },
+  { id: 'dueShare', name: 'Доля прозвона (сегодня)', type: 'percent', pct: ['dueCalled', 'due'] },
 ];
+const RESERVE_MORE_COLS: Col[] = [
+  ...RESERVE_COLS, { id: 'all', name: 'Броней всего' }, { id: 'noCall', name: 'Без звонка сегодня' },
+];
+const RES_FILTERS = ['all', 'r', 'c'] as const satisfies readonly ResFilter[];
+const RES_FILTER_LABEL: Record<ResFilter, string> = { all: 'Все', r: 'Бронь', c: 'Подтверждённая' };
 const PRICED_COLS: Col[] = [
   { id: 'all', name: 'Всего' }, { id: 'd1', name: '≤ 1 дн.' }, { id: 'd7', name: '2–7 дн.' }, { id: 'd30', name: '8–30 дн.' },
   { id: 'dx', name: '> 30 дн.' }, { id: 'noCall', name: 'Без звонка сегодня' },
@@ -62,6 +71,8 @@ function unprocCells(m: Map<string, (CDeal & { bucket: string })[]>) {
 export function ControlView({ headerExtra, canSettings }: { headerExtra?: React.ReactNode; canSettings: boolean }) {
   const [sel, setSel] = useUrlState('m', listParam([]));
   const [rop, setRop] = useUrlState('rop', stringParam(''));
+  const [resF, setResF] = useUrlState('rk', enumParam(RES_FILTERS, 'all'));
+  const [resMore, setResMore] = useUrlState('rmore', boolParam(false));
   const [drill, setDrill] = useState<Drill>(null);
   const [dealsDrill, setDealsDrill] = useState<DealsDrill>(null);
   const [sendMsg, setSendMsg] = useState<string | null>(null);
@@ -99,14 +110,21 @@ export function ControlView({ headerExtra, canSettings }: { headerExtra?: React.
   }, []);
 
   const m = useMemo(() => data ? {
-    un: byMgr(data.unprocessed), rep: byMgr(data.repeatNew), res: byMgr(data.reservations), share: byMgr(data.reserveShare), priced: byMgr(data.priced),
-  } : null, [data]);
+    un: byMgr(data.unprocessed), rep: byMgr(data.repeatNew), priced: byMgr(data.priced),
+    res: byMgr(data.reservations.filter(d => resKindMatch(resF, d.resKind))),
+    share: byMgr(data.reserveShare.filter(d => resKindMatch(resF, d.resKind))),
+  } : null, [data, resF]);
   const unCells = useMemo(() => (m ? unprocCells(m.un) : () => ({})), [m]);
   const repCells = useMemo(() => (m ? unprocCells(m.rep) : () => ({})), [m]);
   const resCells = useCallback((mid: string): Record<string, Cell> => {
     if (!m) return {};
     const r = m.res.get(mid) ?? [], s = m.share.get(mid) ?? [];
-    return { all: { ids: ids(r) }, noCall: { ids: ids(r.filter(d => !d.calledToday)) }, moved: { ids: ids(s) }, movedCalled: { ids: ids(s.filter(d => d.calledToday)) } };
+    const due = r.filter(d => d.dueToday);
+    return {
+      moved: { ids: ids(s) }, movedCalled: { ids: ids(s.filter(d => d.calledToday)) },
+      due: { ids: ids(due) }, dueCalled: { ids: ids(due.filter(d => d.calledToday)) },
+      all: { ids: ids(r) }, noCall: { ids: ids(r.filter(d => !d.calledToday)) },
+    };
   }, [m]);
   const pricedCells = useCallback((mid: string): Record<string, Cell> => {
     if (!m) return {};
@@ -184,8 +202,15 @@ export function ControlView({ headerExtra, canSettings }: { headerExtra?: React.
             <Section title="Необработанные" sub={`«Срочно обработать» ЧЛ и ЮЛ. > 1 ч — рабочих; недозвон — исходящие без разговора > ${TALK_SEC} с; не трогали — ни одного исходящего`}>
               <HierTable people={people} managerIds={scopeIds} cols={UNPROC_COLS} cells={unCells} onDrill={onDrill} />
             </Section>
-            <Section title="Прозвон броней" sub={`Бронь и подтверждённая бронь; звонок сегодня — по сделке или контакту. «Переведено вчера» — в бронь за ${ddmm(data.reserveDay)}`}>
-              <HierTable people={people} managerIds={scopeIds} cols={RESERVE_COLS} cells={resCells} onDrill={onDrill} />
+            <Section title="Прозвон броней" sub={`Звонок сегодня — по сделке или контакту. «Переведено вчера» — в бронь за ${ddmm(data.reserveDay)}, кроме уже проданных; «Брони на сегодня» — текущие брони с делом на сегодня или просроченным`}>
+              <div className="mb-2 flex min-w-0 flex-wrap items-center gap-2">
+                <Seg tall options={[...RES_FILTERS]} labels={RES_FILTER_LABEL} value={resF} onChange={setResF} />
+                <button type="button" onClick={() => setResMore(!resMore)} aria-pressed={resMore}
+                  className="min-h-11 rounded-lg px-3 text-sm text-[var(--color-accent)] hover:bg-[var(--color-bg-hover)]">
+                  {resMore ? 'Скрыть «всего» и «без звонка»' : 'Ещё: броней всего, без звонка'}
+                </button>
+              </div>
+              <HierTable people={people} managerIds={scopeIds} cols={resMore ? RESERVE_MORE_COLS : RESERVE_COLS} cells={resCells} onDrill={onDrill} />
             </Section>
             <Section title="Зависшие в «Созвонился и озвучил»" sub="ЧЛ «Созвонился и озвучил цены» + ЮЛ/B2B «Отправил КП и позвонил»; дни — с попадания в стадию">
               <HierTable people={people} managerIds={scopeIds} cols={PRICED_COLS} cells={pricedCells} onDrill={onDrill} />

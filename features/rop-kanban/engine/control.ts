@@ -1,8 +1,8 @@
 // «Висяки по РОПам», итерация 2 (требования владельца 01.12): контроль циклов одним расчётом на всю компанию.
 //  1) Необработанные (NEW, C1:NEW) — все текущие; > 1 рабочего часа — «не трогали» (ни одного исходящего с попадания
 //     в стадию) / «недозвон» (исходящие были, разговора > 20 с нет) / «разговор был, стадию не сменили».
-//  2) Брони — все текущие (бронь + подтверждённая), был ли звонок сегодня; доля прозвона: переведённые в бронь в прошлый
-//     рабочий день → сколько прозвонены сегодня.
+//  2) Брони — все текущие (бронь + подтверждённая), был ли звонок сегодня, «на сегодня» (дело на сегодня/просрочено);
+//     доля прозвона: переведённые в бронь в прошлый рабочий день (без проданных после перевода) → прозвонены ли сегодня.
 //  3) Плитки за сегодня по менеджерам (клиент суммирует по выбранной структуре): необработанные, цена дешевле, запрос
 //     логисту, звонки (все/исх./время), продажи и брони (шт., сумма — как у ТВ: sold_at / reserved_at сегодня).
 //  4) «Созвонился и озвучил» / «Отправил КП и позвонил» — все зависшие, дни в стадии.
@@ -23,6 +23,7 @@ import {
   CALLS_MARGIN_MS, CALLS_STALE_MS, callsFrontier, loadOrg, ropOf, serial, withStaleDb, type OrgRow, type Q,
 } from './stale';
 import { mskAtMinutes, mskDateOf, prevWorkingDate, workingMinutes } from './staleRules';
+import { nextActivityAtSql } from '@/lib/reports/nextActivity';
 
 export const UNPROCESSED = ['NEW', 'C1:NEW'] as const;
 export const REPEAT_NEW = ['C2:NEW', 'C3:NEW'] as const;
@@ -30,6 +31,8 @@ export const REPEAT_NEW = ['C2:NEW', 'C3:NEW'] as const;
 export const CONFIRMED_RESERVE = ['1', 'C2:5', 'C1:2', 'C3:FINAL_INVOICE'] as const;
 export const PRICED = ['FINAL_INVOICE', 'C1:FINAL_INVOICE', 'C3:PREPAYMENT_INVOICE'] as const;
 const CONTACT_CALLS_DAYS = 120;
+/** Все стадии броней: обычная + подтверждённая. */
+const ALL_RESERVE: string[] = [...RESERVED_STAGES, ...CONFIRMED_RESERVE];
 const DAY_MS = 86_400_000;
 
 // ── SQL ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -48,14 +51,24 @@ export const C_DEALS_SQL = `WITH d AS (
        FROM d LEFT JOIN ev ON ev.deal_id = d.deal_id AND ev.stage_id = d.stage_id
        LEFT JOIN sa.stages s ON s.id = d.stage_id`;
 
-/** Переведены в бронь в прошлый рабочий день [$2, $3) — сделки в любой текущей стадии. */
+/** Переведены в бронь или подтверждённую бронь ($1 — все стадии броней) в прошлый рабочий день [$2, $3) — сделки в
+ *  любой текущей стадии; kr / kc — в какие из них заходила ($4 — стадии обычной брони). ТЗ 03.12 п.3: проданные после
+ *  перевода (sold_at ≥ момента перевода) не считаются — прозванивать нечего (пример Осипова: «в больших уже продажа»). */
 export const C_RESERVE_DAY_SQL = `SELECT d.deal_id, d.deal_name, d.amount::text AS amount, d.stage_id, s.name AS stage_name, d.contact_id,
-            d.current_manager_id::text AS manager_id, x.at AS since
-       FROM (SELECT e.deal_id, min(e.event_at) AS at FROM sa.deal_events e
+            d.current_manager_id::text AS manager_id, x.at AS since, x.kr, x.kc
+       FROM (SELECT e.deal_id, min(e.event_at) AS at,
+                    bool_or(e.stage_id = ANY($4::text[])) AS kr, bool_or(NOT (e.stage_id = ANY($4::text[]))) AS kc
+               FROM sa.deal_events e
               WHERE e.stage_id = ANY($1::text[]) AND e.event_at >= $2::timestamptz AND e.event_at < $3::timestamptz
               GROUP BY 1) x
        JOIN sa.deals d ON d.deal_id = x.deal_id
-       LEFT JOIN sa.stages s ON s.id = d.stage_id`;
+       LEFT JOIN sa.stages s ON s.id = d.stage_id
+      WHERE NOT coalesce(d.sold_at >= x.at, false)`;
+
+/** «Дело на» текущих броней — то же определение, что колонка отчётов (lib/reports/nextActivity.ts). */
+export const C_RESERVE_NEXT_SQL = `SELECT d.deal_id::text AS k, ${nextActivityAtSql('d', 's')} AS next_at
+       FROM sa.deals d LEFT JOIN sa.stages s ON s.id = d.stage_id
+      WHERE d.deal_id = ANY($1::bigint[])`;
 
 /** Продажи и брони сегодня — как у ТВ (features/tv/engine/feed.ts): sold_at / reserved_at с полуночи МСК. */
 export const C_TODAY_DEALS_SQL = `SELECT d.deal_id, d.deal_name, d.amount::text AS amount, d.stage_id, s.name AS stage_name, d.contact_id,
@@ -104,7 +117,7 @@ export const C_CALLS_TODAY_SQL = `SELECT c.manager_id::text AS mid, count(*)::in
 
 interface Row {
   deal_id: number; deal_name: string | null; amount: string | null; stage_id: string; stage_name: string | null;
-  contact_id: number | null; manager_id: string | null; since: string; sold?: boolean;
+  contact_id: number | null; manager_id: string | null; since: string; sold?: boolean; kr?: boolean; kc?: boolean;
 }
 interface CallAgg { last: number | null; outSince: boolean; talkSince: boolean; today: boolean }
 
@@ -176,9 +189,17 @@ async function buildNow(now: number): Promise<ControlReport> {
     const reserveDay = prevWorkingDate(today);
     const deals = (await q.query<Row>(C_DEALS_SQL, [allStages])).rows;
     mark('V1 сделки');
-    const resDay = (await q.query<Row>(C_RESERVE_DAY_SQL, [[...RESERVED_STAGES],
-      new Date(mskAtMinutes(reserveDay, 0)).toISOString(), new Date(mskAtMinutes(reserveDay, 24 * 60)).toISOString()])).rows;
+    const resDay = (await q.query<Row>(C_RESERVE_DAY_SQL, [ALL_RESERVE,
+      new Date(mskAtMinutes(reserveDay, 0)).toISOString(), new Date(mskAtMinutes(reserveDay, 24 * 60)).toISOString(), [...RESERVED_STAGES]])).rows;
     mark('V2 брони вчера');
+    const resIds = deals.filter(r => ALL_RESERVE.includes(r.stage_id) && sales.has(r.manager_id ?? '')).map(r => r.deal_id);
+    const nextAt = new Map<number, number>();
+    if (resIds.length) {
+      for (const r of (await q.query<{ k: string; next_at: string | null }>(C_RESERVE_NEXT_SQL, [resIds])).rows) {
+        if (r.next_at) nextAt.set(Number(r.k), new Date(r.next_at).getTime());
+      }
+    }
+    mark('V2b дела броней');
     const todayDeals = (await q.query<Row>(C_TODAY_DEALS_SQL, [dayStart])).rows;
     mark('V3 сегодня');
     // Звонки нужны необработанным, повторным, броням, доле прозвона и «Озвучил»; плиточным спискам — нет.
@@ -189,9 +210,10 @@ async function buildNow(now: number): Promise<ControlReport> {
     mark('V6 звонки сегодня');
     const org = await loadOrg(q);
     mark('оргструктура');
-    return { frontier, evalMs, dayStart, reserveDay, deals, resDay, todayDeals, aggs, calls, org, needCallsCount: needCalls.length };
+    const dayEnd = mskAtMinutes(today, 24 * 60);
+    return { frontier, evalMs, dayStart, dayEnd, reserveDay, deals, resDay, nextAt, todayDeals, aggs, calls, org, needCallsCount: needCalls.length };
   });
-  const { frontier, evalMs, reserveDay, deals, resDay, todayDeals, aggs, calls, org, needCallsCount } = res;
+  const { frontier, evalMs, dayEnd, reserveDay, deals, resDay, nextAt, todayDeals, aggs, calls, org, needCallsCount } = res;
 
   const inSet = (set: readonly string[]) => (r: Row) => set.includes(r.stage_id) && sales.has(r.manager_id ?? '');
   const unproc = (set: readonly string[]): CUnprocDeal[] => deals.filter(inSet(set)).map(r => {
@@ -208,8 +230,15 @@ async function buildNow(now: number): Promise<ControlReport> {
     people: {},
     unprocessed: unproc(UNPROCESSED),
     repeatNew: unproc(REPEAT_NEW),
-    reservations: plain(deals.filter(inSet([...RESERVED_STAGES, ...CONFIRMED_RESERVE]))).sort((a, b) => Number(a.calledToday) - Number(b.calledToday) || b.days - a.days),
-    reserveShare: plain(resDay).sort((a, b) => Number(a.calledToday) - Number(b.calledToday)),
+    reservations: plain(deals.filter(inSet(ALL_RESERVE))).map(d => {
+      const na = nextAt.get(d.id);
+      // «Бронь на сегодня» — ближайшее открытое дело на сегодня или уже просрочено (до конца дня МСК).
+      return { ...d, resKind: (RESERVED_STAGES as readonly string[]).includes(d.stageId) ? 'r' as const : 'c' as const,
+        nextAt: na != null ? new Date(na).toISOString() : null, dueToday: na != null && na < dayEnd };
+    }).sort((a, b) => Number(a.calledToday) - Number(b.calledToday) || b.days - a.days),
+    reserveShare: resDay.filter(r => sales.has(r.manager_id ?? '')).map(r => ({
+      ...toDeal(r, aggs.get(r.deal_id), evalMs), resKind: r.kr && r.kc ? 'rc' as const : r.kc ? 'c' as const : 'r' as const,
+    })).sort((a, b) => Number(a.calledToday) - Number(b.calledToday)),
     priced: plain(deals.filter(inSet(PRICED))).sort((a, b) => b.days - a.days),
     betterPrice: plain(deals.filter(inSet(BETTER_PRICE_STAGES))),
     logistRequest: plain(deals.filter(inSet(LOGIST_REQUEST_STAGES))),

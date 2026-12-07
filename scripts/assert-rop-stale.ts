@@ -5,7 +5,7 @@ import {
   callBaseMs, inWindow, isStale, isUnprocessedOverdue, mskAtMinutes, prevWorkingDate, workingMinutes,
 } from '../features/rop-kanban/engine/staleRules.ts';
 import { buildCycleText, chunkText, dueCheck } from '../lib/jobs/ropCycles.ts';
-import { bucketOf, summarizeUnproc } from '../features/rop-kanban/engine/controlShared.ts';
+import { bucketOf, resKindMatch, summarizeUnproc } from '../features/rop-kanban/engine/controlShared.ts';
 import { buildHier } from '../features/rop-kanban/ui/hier.ts';
 
 const at = (date: string, hh: number, mm = 0) => mskAtMinutes(date, hh * 60 + mm);
@@ -117,6 +117,13 @@ ok('таблица-иерархия: филиал → отдел → менед�
   assert.equal(h.totals.pct.current, 50);
   assert.deepEqual(h.index.get('t:t1|moved')?.ids, [1, 2, 3], 'дрилл-даун отдела — сделки всех менеджеров');
   assert.deepEqual(h.teamIds.sort(), ['t:t1', 't:t2']);
+});
+
+ok('фильтр броней «Все / Бронь / Подтверждённая» (ТЗ 03.12)', () => {
+  assert.ok(resKindMatch('all', 'c') && resKindMatch('all', undefined));
+  assert.ok(resKindMatch('r', 'r') && !resKindMatch('r', 'c'));
+  assert.ok(resKindMatch('c', 'c') && !resKindMatch('c', 'r'));
+  assert.ok(resKindMatch('r', 'rc') && resKindMatch('c', 'rc'), 'вчера прошла обе — видна в обоих фильтрах');
 });
 
 console.log(`\nВсе ${n} проверок пройдены.`);
