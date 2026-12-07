@@ -18,6 +18,7 @@ import { fetchCrossSellMatrix, fetchCrossSellPriorities, recommendFor } from '@/
 import { REPEAT_SPLIT_GAP_DAYS } from '@/lib/metrics/repeatRule';
 import { WINDOW_DAYS } from './config';
 import { PLACEHOLDER_RE, placeholderKey } from './templatePlaceholders';
+import { bx } from '@/lib/bitrix/notify';
 
 export class SettingsError extends Error {}
 
@@ -332,6 +333,48 @@ async function managerName(managerId: string): Promise<string | null> {
   return r.rows[0]?.manager_name?.trim() || null;
 }
 
+// Имя менеджера для обращения «{{manager_first_name}}, сделай звонок» (владелец 07.12: подставлялась фамилия —
+// «Чичерина, сделай звонок»). В оргструктуре manager_name бывает и «Фамилия Имя», и «Имя Фамилия», порядок не угадать —
+// поэтому имя берём из Битрикса (user.get, поле NAME отдельно от LAST_NAME), кэш на сутки в памяти процесса.
+// Битрикс не ответил — разбор строки оргструктуры (firstNameFromFull).
+const FIRST_NAME_TTL_MS = 24 * 3600_000;
+const firstNames = new Map<string, { at: number; name: string | null }>();
+
+async function bitrixFirstName(managerId: string): Promise<string | null> {
+  const hit = firstNames.get(managerId);
+  if (hit && Date.now() - hit.at < FIRST_NAME_TTL_MS) return hit.name;
+  const webhook = (process.env.BITRIX_WEBHOOK_URL || '').replace(/\/+$/, '');
+  if (!webhook) return null;
+  const body = await withTimeout(
+    (bx(webhook, 'user.get', { ID: managerId }) as Promise<{ result?: { NAME?: string | null }[] }>).catch(() => null), 5000, null);
+  if (!body) return null; // сбой — не кэшируем, в следующий раз спросим снова
+  const name = String(body.result?.[0]?.NAME ?? '').trim().split(/\s+/)[0] || null;
+  firstNames.set(managerId, { at: Date.now(), name });
+  return name;
+}
+
+/** Типичные окончания фамилий — чтобы в «X Y» без Битрикса понять, какое слово фамилия. */
+const SURNAME_RE = /(ов|ова|ев|ева|ёв|ёва|ин|ина|ын|ына|ский|ская|цкий|цкая|ской|ко|ук|юк|чук|ян|янц|дзе|швили|их|ых)$/i;
+
+/** Имя из ФИО одной строкой: три слова — «Фамилия Имя Отчество» (имя второе); два — то, что не похоже на фамилию
+ *  (при сомнении — первое: «Анна Чичерина» дала «Чичерина», значит в оргструктуре «Имя Фамилия»); одно — оно и есть. */
+export function firstNameFromFull(full: string | null | undefined): string | null {
+  const w = (full ?? '').trim().split(/\s+/).filter(Boolean);
+  if (!w.length) return null;
+  if (w.length >= 3) return w[1];
+  if (w.length === 2) {
+    const [a, b] = w;
+    if (SURNAME_RE.test(a) && !SURNAME_RE.test(b)) return b;
+    return a;
+  }
+  return w[0];
+}
+
+async function managerFirstName(managerId: string): Promise<string | null> {
+  if (!MANAGER_ID_RE.test(managerId)) return null;
+  return (await bitrixFirstName(managerId)) ?? firstNameFromFull(await managerName(managerId));
+}
+
 async function clientName(clientKey: string): Promise<string | null> {
   const names = await withTimeout(resolveClientNames([clientKey]), 5000, null)
     ?? await getCachedClientNames([clientKey]).catch(() => new Map<string, string | null>());
@@ -349,8 +392,8 @@ function contextFor(clientKey: string, managerId: string): Map<string, () => Pro
   return new Map<string, () => Promise<string>>([
     ['client', memo(async () => (await clientName(clientKey)) ?? 'заказчик')],
     ['manager', memo(async () => (await managerName(managerId)) ?? 'менеджер')],
-    // В оргструктуре «Фамилия Имя» — имя второе слово (одно слово — оно и есть).
-    ['manager_first_name', memo(async () => { const n = (await managerName(managerId))?.split(/\s+/) ?? []; return n[1] ?? n[0] ?? 'Коллега'; })],
+    // Имя — из Битрикса (NAME), не из строки оргструктуры: порядок «Фамилия Имя» там не гарантирован (07.12).
+    ['manager_first_name', memo(async () => (await managerFirstName(managerId)) ?? 'Коллега')],
     ['last_purchase', memo(async () => {
       const s = await last();
       if (!s) return 'материалы (отгрузок в базе не нашли)';
