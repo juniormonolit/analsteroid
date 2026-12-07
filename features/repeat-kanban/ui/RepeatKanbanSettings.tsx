@@ -12,8 +12,9 @@ import { SearchSelect } from '@/components/ui/SearchSelect';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { PLACEHOLDERS, toDisplayBody, toStoredBody } from '../engine/templatePlaceholders';
 import type { KanbanSettings, MessageTemplate } from '../engine/settings';
+import { RepeatAutoIssueTab, type RopOption } from './RepeatAutoIssueSettings';
 
-interface SettingsState { settings: KanbanSettings; templates: MessageTemplate[]; canManage: boolean }
+interface SettingsState { settings: KanbanSettings; templates: MessageTemplate[]; canManage: boolean; rops?: RopOption[] }
 interface RenderResult { text: string; templateId: number | null; clientKey: string; managerId: string }
 
 const QK = ['repeat-kanban-settings'] as const;
@@ -63,17 +64,18 @@ export function RepeatKanbanSettingsButton({ className }: { className?: string }
   );
 }
 
-type Tab = 'general' | 'templates';
+type Tab = 'general' | 'templates' | 'auto';
 const TABS: { key: Tab; label: string }[] = [
   { key: 'general', label: 'Общие' },
   { key: 'templates', label: 'Шаблоны сообщений' },
+  { key: 'auto', label: 'Автопостановка' },
 ];
 
 function SettingsPanel({ state }: { state: SettingsState }) {
   const [tab, setTab] = useState<Tab>('general');
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      {/* Две вкладки — переносом (flex-wrap), без горизонтальной ленты (CLAUDE.md, п.12). */}
+      {/* Вкладки — переносом (flex-wrap), без горизонтальной ленты (CLAUDE.md, п.12). */}
       <div className="flex flex-wrap gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-1" role="tablist">
         {TABS.map(t => (
           <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)}
@@ -82,7 +84,9 @@ function SettingsPanel({ state }: { state: SettingsState }) {
           </button>
         ))}
       </div>
-      {tab === 'general' ? <GeneralTab settings={state.settings} /> : <TemplatesTab templates={state.templates} />}
+      {tab === 'general' ? <GeneralTab settings={state.settings} />
+        : tab === 'auto' ? <RepeatAutoIssueTab settings={state.settings} templates={state.templates} rops={state.rops ?? []} />
+        : <TemplatesTab templates={state.templates} />}
     </div>
   );
 }

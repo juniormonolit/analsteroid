@@ -17,6 +17,7 @@ import { createRepeatTask, DealCreateError } from './createDeal';
 import { fetchKanbanSettings, getTemplate, renderTemplate } from './settings';
 import { newRequestId } from './log';
 import { WINDOW_DAYS } from './config';
+import { queueScore } from './autoIssueRule';
 import { rememberDealClient } from './dealFixes';
 import { normalizeParticipants, type TaskParticipants } from './participants';
 
@@ -34,6 +35,8 @@ export interface QueueItem {
   participants: TaskParticipants | null;
   /** Выдать не раньше этой даты, YYYY-MM-DD МСК (миграция 263); null — как освободится место. */
   notBefore: string | null;
+  /** manual — поставил РОП; auto — автопостановка по минимуму задач (миграция 320). */
+  source: 'manual' | 'auto';
 }
 
 const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
@@ -52,18 +55,22 @@ function rowToItem(x: Record<string, unknown>): QueueItem {
     issuedAt: iso(x.issued_at), removedReason: (x.removed_reason as string | null) ?? null, removedAt: iso(x.removed_at),
     createdAt: iso(x.created_at)!,
     participants: normalizeParticipants(x.participants),
+    source: x.source === 'auto' ? 'auto' : 'manual',
     notBefore: x.not_before ? (x.not_before instanceof Date ? new Date(x.not_before.getTime() - x.not_before.getTimezoneOffset() * 60_000).toISOString().slice(0, 10) : String(x.not_before).slice(0, 10)) : null,
   };
 }
 
-// ── Журнал: события очереди пишутся от имени поставившего (РОПа) — его действие, отложенное. ──
-async function logQueue(type: string, item: { clientKey: string; managerId: string; queuedBy: string; queuedByName: string | null }, extra: { dealId?: number | null; taskId?: number | null; payload?: Record<string, unknown> } = {}) {
+// ── Журнал: события очереди пишутся от имени поставившего (РОПа) — его действие, отложенное;
+//    автопостановка (source='auto') — actor_type='system', actor_bitrix_id = РОП отдела. ──
+export async function logQueue(type: string, item: { clientKey: string; managerId: string; queuedBy: string; queuedByName: string | null; source?: 'manual' | 'auto' }, extra: { dealId?: number | null; taskId?: number | null; payload?: Record<string, unknown> } = {}) {
   await systemDb().query(
     `INSERT INTO repeat_kanban_events (request_id, actor_type, actor_login, actor_name, actor_bitrix_id, actor_role,
                                        event_type, client_key, manager_id, column_before, deal_id, task_id, payload)
-     VALUES ($1, 'user', NULL, $2, $3, NULL, $4, $5, $6, NULL, $7, $8, $9)`,
+     VALUES ($1, $10, NULL, $2, $3, NULL, $4, $5, $6, NULL, $7, $8, $9)`,
     [newRequestId(), item.queuedByName, item.queuedBy, type, item.clientKey, item.managerId, extra.dealId ?? null, extra.taskId ?? null,
-     JSON.stringify({ via: 'queue', ...(extra.payload ?? {}) })],
+     JSON.stringify({ via: item.source === 'auto' ? 'auto' : 'queue', ...(extra.payload ?? {}) }),
+     // Автопостановка — действие системы, не клик РОПа: 'system' не попадает в активность РОПа (Большой брат, idleWatch).
+     item.source === 'auto' ? 'system' : 'user'],
   ).catch(e => console.warn('[repeat-queue] журнал:', e instanceof Error ? e.message : e));
 }
 
@@ -145,17 +152,8 @@ export async function fetchQueue(managerIds: string[] | null, opts: { includeDon
 
 // ── Порядок ───────────────────────────────────────────────────────────────────
 
-/** Score позиции (гипотеза Fable 22.10, калибровать по «Результат: задача → отгрузка»). */
-export function queueScore(c: KanbanCard | null, boost: number): number {
-  if (!c) return -100;
-  const left = c.freshDays !== null ? WINDOW_DAYS - c.freshDays : null;
-  const fWindow = left === null ? 0 : left <= 2 ? 1 : left <= 5 ? 0.7 : left <= 10 ? 0.4 : 0.25;
-  const pot = c.potential && c.potential > 0 ? Math.min(1, Math.log10(c.potential) / 7) : 0; // 10 млн ₽ ≈ 1
-  const out = c.lastOutcome === 'won' ? 1 : 0.3;
-  const ret = c.returned ? 1 : 0;
-  const type = c.profileType === 'foreman' || c.profileType === 'construction_org' ? 1 : c.profileType ? 0.6 : 0.4;
-  return Math.round((3 * fWindow + 2 * pot + 1 * out + 2.5 * ret + 1 * type + 1.5 * boost) * 1000) / 1000;
-}
+/** Score позиции — в autoIssueRule.ts (без БД, его же берёт автопостановка); реэкспорт для старых импортов. */
+export { queueScore };
 
 /** Срок задачи по правилу позиции — в момент выдачи (как в окне задачи: «до конца окна» = отгрузка +
  *  22 дня, если до этого ≥ 2 дней; иначе новое окно от сегодня). */
@@ -172,7 +170,7 @@ export function deadlineFor(rule: DeadlineRule, card: KanbanCard | null, now = D
 
 // ── Выдача ────────────────────────────────────────────────────────────────────
 
-async function boardCardsOf(managerId: string, managerName: string): Promise<Map<string, KanbanCard>> {
+export async function boardCardsOf(managerId: string, managerName: string): Promise<Map<string, KanbanCard>> {
   const big = Object.fromEntries(['pool_hot', 'pool_1', 'pool_2_4', 'pool_5', 'touch_0', 'touch_1', 'touch_2', 'touch_3',
     'st_called', 'st_supply', 'st_offer', 'st_cheaper', 'st_reserved', 'st_sold', 'review', 'brak', 'hidden'].map(k => [k, 5000]));
   const b = await buildRepeatBoard({ managers: [{ id: managerId, name: managerName }], selectedManagers: [], typeFilter: null, canManage: false, skipNames: true, limits: big });
@@ -244,7 +242,7 @@ export function inWorkHours(ms = Date.now()): boolean {
   return day >= 1 && day <= 5 && h >= 9 && h < 18;
 }
 
-export interface IssueRunResult { managers: number; issued: number; removed: number; failed: number; skipped: string | null }
+export interface IssueRunResult { managers: number; issued: number; removed: number; failed: number; auto?: number; skipped: string | null }
 
 /** Один прогон джоба. Без рабочего времени ничего не делает (кроме зависших). */
 export async function runQueueIssue(opts: { force?: boolean } = {}): Promise<IssueRunResult> {
@@ -258,7 +256,6 @@ export async function runQueueIssue(opts: { force?: boolean } = {}): Promise<Iss
 
   const settings = await fetchKanbanSettings();
   const queued = (await db.query(`SELECT * FROM repeat_task_queue WHERE status = 'queued'`)).rows.map(rowToItem);
-  if (!queued.length) return { managers: 0, issued: 0, removed: 0, failed: 0, skipped: 'очередь пуста' };
   const byMgr = new Map<string, QueueItem[]>();
   for (const q of queued) byMgr.set(q.managerId, [...(byMgr.get(q.managerId) ?? []), q]);
   const mgrIds = [...byMgr.keys()];
@@ -274,6 +271,8 @@ export async function runQueueIssue(opts: { force?: boolean } = {}): Promise<Iss
 
   let issued = 0, removed = 0, failed = 0;
   const RUN_CAP = 5;
+  /** Менеджеры, у кого в этом прогоне есть готовая позиция очереди РОПа — автопостановка их не трогает. */
+  const readyQueue = new Set<string>();
   for (const [mid, items] of byMgr) {
     const info = names.get(mid);
     if (!info?.active) continue; // уволен/неактивен — очередь заморожена (видно РОПу)
@@ -293,13 +292,22 @@ export async function runQueueIssue(opts: { force?: boolean } = {}): Promise<Iss
     // Отложенные до даты (миграция 263): раньше даты не выдаём; в день даты — первыми (РОП назначил день сам).
     const todayMsk = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
     const ready = alive.filter(a => !a.item.notBefore || a.item.notBefore <= todayMsk);
+    if (ready.length) readyQueue.add(mid);
     if (slots <= 0 || issued >= RUN_CAP || !ready.length) continue;
     ready.sort((a, b) => Number(!!b.item.notBefore) - Number(!!a.item.notBefore) || b.score - a.score || a.item.createdAt.localeCompare(b.item.createdAt));
     const top = ready[0];
     const r = await issueItem(top.item, top.card);
     if (r.ok) issued++; else if (r.removed) removed++; else failed++;
   }
-  return { managers: byMgr.size, issued, removed, failed, skipped: null };
+  // Автопостановка (ТЗ 07.12, п. 10): отделам с включённым правилом — добрать до минимума из пула.
+  let auto = 0;
+  if (issued < RUN_CAP && settings.autoIssue.some(d => d.enabled)) {
+    const { runAutoIssue } = await import('./autoIssue');
+    const a = await runAutoIssue({ depts: settings.autoIssue.filter(d => d.enabled), readyQueue, budget: RUN_CAP - issued })
+      .catch(e => { console.warn('[repeat-auto] прогон:', e instanceof Error ? e.message : e); return { issued: 0, failed: 0 }; });
+    auto = a.issued; issued += a.issued; failed += a.failed;
+  }
+  return { managers: byMgr.size, issued, removed, failed, auto, skipped: null };
 }
 
 export async function fetchQueueItem(id: number): Promise<QueueItem | null> {
