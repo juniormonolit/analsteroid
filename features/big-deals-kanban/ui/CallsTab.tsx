@@ -8,8 +8,9 @@
 // Расшифровка — POST /api/big-deals-kanban/transcribe (общая очередь сервера транскрибации), готовность —
 // опрос раз в 10 с, не дольше 10 минут.
 // 07.12 (баг РОПа, задача 185076: «звонков нет», а в Битриксе звонок есть): списки окон задач отдают и звонки с метками
-// n8n (CallListItem.flag, CLAUDE.md «Звонки: va.calls», исключение окон задач): not_cached — «без записи», кнопки
-// расшифровки нет; not_owner — «звонил: …» (manager_id = звонивший, не ответственный). Счётчик «после постановки» их считает.
+// n8n (CallListItem.flag, CLAUDE.md «Звонки: va.calls», исключение окон задач): not_cached с текстом — как обычный звонок
+// (у 185076 расшифровка есть), без текста — «без записи», кнопки расшифровки нет (transcribeCandidates берёт только
+// failed_at_stage IS NULL); not_owner — «звонил: …» (manager_id = звонивший). Счётчик «после постановки» их считает.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, FileAudio, Loader2, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing } from 'lucide-react';
@@ -34,7 +35,7 @@ const dayTitle = (iso: string) => new Date(iso).toLocaleDateString('ru-RU', { ..
 const timeOf = (iso: string) => new Date(iso).toLocaleTimeString('ru-RU', { ...tz, hour: '2-digit', minute: '2-digit' });
 const dur = (s: number | null) => (s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : '—');
 const isTalk = (c: CallListItem) => c.result === 'completed' && (c.durationSec ?? 0) > 15;
-/** Расшифровать можно только обычный звонок: у not_cached нет записи, звонки с метками сервер расшифровки не берёт. */
+/** Расшифровать по кнопке можно только обычный звонок: очередь (transcribeCandidates) звонки с метками n8n не берёт. */
 const canTranscribe = (c: CallListItem) => !c.flag && !c.hasText && isTalk(c);
 
 // ── Мок: показ вкладки локально без БД ─────────────────────────────────────
@@ -294,8 +295,8 @@ export function CallsTab({ taskId, contactId, companyId, mock, listUrl, transcri
                     {c.manager && <span className="text-[var(--color-text-muted)]"> · {c.flag === 'not_owner' ? `звонил: ${c.manager}` : c.manager}</span>}
                     {c.flag === 'not_owner' && !c.manager && <span className="text-[var(--color-text-muted)]"> · звонил не ответственный</span>}
                     {/* Собрание 30.11: «где-то не было раскрыть» — у звонка без текста явная подпись, а не пустая строка. */}
-                    {c.flag === 'not_cached'
-                      ? <span className="ml-1 rounded bg-[var(--color-bg-hover)] px-1 text-[11.5px] text-[var(--color-text-muted)]" title="Звонок был, но запись не сохранилась — расшифровать нельзя">без записи</span>
+                    {c.flag === 'not_cached' && !c.hasText
+                      ? <span className="ml-1 rounded bg-[var(--color-bg-hover)] px-1 text-[11.5px] text-[var(--color-text-muted)]" title="Звонок был, но запись в систему не попала — текста нет, расшифровать по кнопке нельзя">без записи</span>
                       : !c.hasText && c.result === 'completed' && <span className="text-[var(--color-text-muted)]"> · {isTalk(c) ? 'нет расшифровки' : 'короткий, без расшифровки'}</span>}
                   </span>
                 </>

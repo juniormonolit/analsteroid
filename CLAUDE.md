@@ -147,9 +147,9 @@ BI-дашборд продаж (Next.js 16 App Router, React 19, Tailwind v4, Ta
 не входят. Новый запрос к `va.calls` без этого условия — только осознанно и с пометкой в коде. (#10823)
 
 **Исключение — окна задач (решение владельца 07.12).** Список звонков окна задачи читает ещё и `not_cached`
-(звонок был, записи нет → «без записи») и `not_owner` (звонил не ответственный → «звонил: …»):
+(n8n не закэшировал запись; с текстом — обычный звонок, без текста — «без записи») и `not_owner` (звонил не ответственный → «звонил: …»):
 `/api/repeat-kanban/task/[id]/calls` и `/api/big-deals-kanban/task/[id]/calls` через
 `listClientCalls(…, { includeFlagged: true })` (`features/ai-analysis/engine/collect.ts`); проверка звонка по
-задаче (`callsAfterTask` в `features/ai-analysis/engine/taskCheck.ts`) — ещё и `not_owner` с расшифровкой.
+задаче (`callsAfterTask` в `features/ai-analysis/engine/taskCheck.ts`) — ещё и `not_owner`/`not_cached` с расшифровкой.
 Каждое такое место — с комментарием-пометкой. `contact`/`company` не показываются нигде; метрики, отчёты,
 бот «Контроль звонков», доски и счётчики (в т.ч. `fetchTaskCheckState`) — по-прежнему `IS NULL`.

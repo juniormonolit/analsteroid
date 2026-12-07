@@ -140,7 +140,8 @@ export async function collectClientData(ref: ClientRef): Promise<ClientCallData>
 }
 
 /** Метки n8n (`va.calls.failed_at_stage`), которые окна задач показывают (решение владельца 07.12):
- *  not_cached — звонок был, но запись не закэширована (расшифровать нельзя); not_owner — звонил не ответственный
+ *  not_cached — n8n не закэшировал запись (текст при этом бывает: задача 185076 — not_cached с расшифровкой;
+ *  без текста — «без записи», расшифровку по кнопке не заказать); not_owner — звонил не ответственный
  *  по сделке (manager_id = звонивший). contact/company и прочие — не звонки по сделке, не показываем нигде. */
 export type CallFlag = 'not_cached' | 'not_owner';
 export const TASK_WINDOW_CALL_FLAGS: CallFlag[] = ['not_cached', 'not_owner'];
