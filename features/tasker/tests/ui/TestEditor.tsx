@@ -1,11 +1,12 @@
 'use client';
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, ClipboardPaste, ImagePlus, Plus, Trash2, X } from 'lucide-react';
 import { SearchSelect } from '@/components/ui/SearchSelect';
 import type { TaskerMetric } from '../../types';
-import type { TestFull, TestQuestion, TestSaveRequest, TestSettings } from '../types';
+import type { TestFull, TestQuestion, TestResponse, TestSaveRequest, TestSettings } from '../types';
+import { readDraft, writeDraft } from '@/lib/hooks/useStoredDraft';
 import { parseQuestionsText } from '../importText';
-import { uploadTestImage } from './api';
+import { saveTest, uploadTestImage } from './api';
 import { BTN, BTN_PRIMARY, INPUT } from './format';
 
 const newId = () => Math.random().toString(36).slice(2, 10);
@@ -15,25 +16,45 @@ const blankQuestion = (): TestQuestion => ({
 });
 
 /**
- * Редактор теста (тренер): настройки + вопросы. «Сохранить» пишет рабочую копию; «Опубликовать» — снимок-версию
- * (по старой версии уже проходили — появится новая, старые результаты остаются на своей).
+ * Редактор теста (тренер): настройки + вопросы. Рабочая копия сохраняется сама (собрание 07.12: «вышел из меню —
+ * всё пропало»): через 2 с после правки, при уходе (размонтирование, вкладка скрыта, pagehide) и кнопкой «Сохранить».
+ * Подстраховка — localStorage `draft:tasker-test:<id>`: не дошло до сервера — при следующем открытии черновик
+ * восстанавливается с плашкой. Менеджеров это не задевает: прохождение идёт по опубликованной версии
+ * (tasker_test_versions), рабочая копия уходит к ним только по «Опубликовать» (снимок-версия; по старой уже
+ * проходили — появится новая, старые результаты остаются на своей).
  */
 // 1–5: «без ограничений» нет — после отправки менеджер видит номера ошибок, бесконечные попытки = перебор ответов.
 const ATTEMPT_OPTIONS = [1, 2, 3, 4, 5].map(n => ({ value: String(n), label: String(n) }));
 
-export function TestEditor({ test, metrics, busy, error, onSave }: {
+export function TestEditor({ test, metrics, busy, error, onSave, onSaved }: {
   test: TestFull;
   metrics: TaskerMetric[];
   busy: boolean;
   error: string | null;
-  onSave: (req: TestSaveRequest) => void;
+  onSave: (req: TestSaveRequest) => Promise<unknown>;
+  onSaved: (r: TestResponse) => void;
 }) {
-  const [s, setS] = useState<TestSettings>({
-    title: test.title, description: test.description, metricId: test.metricId, passPercent: test.passPercent,
-    timeLimitMin: test.timeLimitMin, shuffleQuestions: test.shuffleQuestions, shuffleOptions: test.shuffleOptions,
-    isCertification: test.isCertification, maxAttempts: test.maxAttempts ?? 1,
+  const draftKey = `tasker-test:${test.id}`;
+  // Снимок сервера на момент открытия и локальный черновик, если он новее (не дошёл до сервера).
+  const [boot] = useState(() => {
+    const server: Snap = {
+      s: {
+        title: test.title, description: test.description, metricId: test.metricId, passPercent: test.passPercent,
+        timeLimitMin: test.timeLimitMin, shuffleQuestions: test.shuffleQuestions, shuffleOptions: test.shuffleOptions,
+        isCertification: test.isCertification, maxAttempts: test.maxAttempts ?? 1,
+      },
+      qs: test.questions.length ? test.questions : [blankQuestion()],
+    };
+    const local = typeof window === 'undefined' ? null : readDraft<Snap & { at: number }>(draftKey);
+    const fresh = local && local.at > Date.parse(test.updatedAt) && JSON.stringify(snapOf(local)) !== JSON.stringify(server) ? local : null;
+    if (local && !fresh) writeDraft(draftKey, null);
+    return { server, local: fresh };
   });
-  const [qs, setQs] = useState<TestQuestion[]>(test.questions.length ? test.questions : [blankQuestion()]);
+  const [s, setS] = useState<TestSettings>(boot.local?.s ?? boot.server.s);
+  const [qs, setQs] = useState<TestQuestion[]>(boot.local?.qs ?? boot.server.qs);
+  // Плашка «восстановлен черновик»: пока не решили, на сервер не пишем (иначе «Отбросить» нечего было бы отбрасывать).
+  const [restoredAt, setRestoredAt] = useState<number | null>(boot.local?.at ?? null);
+  const auto = useAutosave(test.id, draftKey, { s, qs }, JSON.stringify(boot.server), restoredAt === null, onSaved);
   const [uploadErr, setUploadErr] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const metricOptions = [{ value: '', label: 'Без темы' }, ...metrics.filter(m => m.active !== false && m.kind !== 'deal').map(m => ({ value: m.id, label: m.label }))];
@@ -45,10 +66,20 @@ export function TestEditor({ test, metrics, busy, error, onSave }: {
     [x[i], x[j]] = [x[j], x[i]]; return x;
   });
   const payload = (): TestSaveRequest => ({ ...s, questions: qs });
+  // Опубликовать / в архив — через родителя; успех = рабочая копия на сервере.
+  const act = (req: TestSaveRequest) => onSave(req).then(() => auto.markSaved(JSON.stringify({ s, qs }))).catch(() => {});
   const archived = test.status === 'archived';
 
   return (
     <div className="flex min-w-0 flex-col gap-4 text-sm">
+      {restoredAt !== null && (
+        <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg border border-[var(--color-warning,#d9a400)] px-3 py-2">
+          <span className="min-w-0 flex-1">Восстановлен несохранённый черновик от {hhmm(restoredAt)} — он не успел дойти до сервера.</span>
+          <button type="button" onClick={() => setRestoredAt(null)} className={BTN_PRIMARY}>Оставить</button>
+          <button type="button" onClick={() => { setS(boot.server.s); setQs(boot.server.qs); writeDraft(draftKey, null); setRestoredAt(null); auto.markSaved(JSON.stringify(boot.server)); }}
+            className={BTN}>Отбросить</button>
+        </div>
+      )}
       <section className="flex min-w-0 flex-col gap-3">
         <label className="flex min-w-0 flex-col gap-1">
           <span className="text-[12.5px] text-[var(--color-text-secondary)]">Название</span>
@@ -123,18 +154,132 @@ export function TestEditor({ test, metrics, busy, error, onSave }: {
         </p>
       )}
       <div className="sticky bottom-0 -mx-1 flex min-w-0 flex-wrap gap-2 border-t border-[var(--color-border)] bg-[var(--color-bg-surface,var(--color-bg))] px-1 py-3">
-        <button type="button" disabled={busy} onClick={() => onSave(payload())} className={BTN}>Сохранить</button>
+        <button type="button" disabled={busy || auto.status === 'saving'} onClick={() => { setRestoredAt(null); auto.flushNow(); }} className={BTN}>Сохранить</button>
         {!archived && (
-          <button type="button" disabled={busy} onClick={() => onSave({ ...payload(), action: 'publish' })} className={BTN_PRIMARY}>
+          <button type="button" disabled={busy} onClick={() => { setRestoredAt(null); act({ ...payload(), action: 'publish' }); }} className={BTN_PRIMARY}>
             {test.status === 'published' ? 'Опубликовать правки' : 'Опубликовать'}
           </button>
         )}
         {archived
-          ? <button type="button" disabled={busy} onClick={() => onSave({ action: 'unarchive' })} className={BTN}>Вернуть из архива</button>
-          : <button type="button" disabled={busy} onClick={() => onSave({ action: 'archive' })} className={`${BTN} sm:ml-auto text-[var(--color-text-secondary)]`}>В архив</button>}
+          ? <button type="button" disabled={busy} onClick={() => { setRestoredAt(null); act({ ...payload(), action: 'unarchive' }); }} className={BTN}>Вернуть из архива</button>
+          : <button type="button" disabled={busy} onClick={() => { setRestoredAt(null); act({ ...payload(), action: 'archive' }); }} className={`${BTN} sm:ml-auto text-[var(--color-text-secondary)]`}>В архив</button>}
+        <span role="status" aria-live="polite" className={`flex min-h-11 w-full items-center text-[12.5px] sm:w-auto ${auto.status === 'error' || auto.status === 'offline' ? 'text-[var(--color-negative)]' : 'text-[var(--color-text-muted)]'}`}>
+          {restoredAt !== null ? 'Черновик восстановлен — выберите, оставить ли его'
+            : auto.status === 'saving' ? 'Сохраняю…'
+            : auto.status === 'dirty' ? 'Есть правки — сохраню через пару секунд'
+            : auto.status === 'offline' ? 'Не сохранено — нет связи, повторю (черновик есть на этом устройстве)'
+            : auto.status === 'error' ? `Не сохранено: ${auto.error}`
+            : auto.savedAt ? `Сохранено · ${hhmm(auto.savedAt)}` : 'Сохраняется автоматически'}
+        </span>
       </div>
     </div>
   );
+}
+
+type Snap = { s: TestSettings; qs: TestQuestion[] };
+const snapOf = (x: Snap): Snap => ({ s: x.s, qs: x.qs });
+const hhmm = (ms: number) => new Date(ms).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+const AUTOSAVE_MS = 2000;
+const RETRY_MS = 10_000;
+type AutoStatus = 'idle' | 'dirty' | 'saving' | 'saved' | 'offline' | 'error';
+
+/**
+ * Автосохранение рабочей копии теста. `savedJson` — что сейчас лежит на сервере; правка → черновик в localStorage
+ * сразу (300 мс) и PATCH через 2 с тишины. Нет сети — повтор через 10 с; ошибка проверки (например, проходной балл 0) —
+ * ждём следующей правки. При уходе (размонтирование, вкладка скрыта, pagehide) — сохранить немедленно, keepalive.
+ * `enabled=false` — пока висит плашка восстановленного черновика: локально пишем, на сервер нет.
+ */
+function useAutosave(testId: number, draftKey: string, snap: Snap, initialSavedJson: string, enabled: boolean, onSaved: (r: TestResponse) => void) {
+  const json = JSON.stringify(snap);
+  const savedJson = useRef(initialSavedJson);
+  const latest = useRef({ json, snap, enabled });
+  latest.current = { json, snap, enabled };
+  const inFlight = useRef(false);
+  const onSavedRef = useRef(onSaved);
+  onSavedRef.current = onSaved;
+  const mounted = useRef(true);
+  const [status, setStatus] = useState<AutoStatus>('idle');
+  const [savedAt, setSavedAt] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const retry = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const flush = useCallback((keepalive = false) => {
+    const { json: sent, snap: x, enabled: on } = latest.current;
+    if (!on || sent === savedJson.current) return;
+    if (inFlight.current && !keepalive) return; // догоним после ответа
+    inFlight.current = true;
+    if (mounted.current) setStatus('saving');
+    saveTest(testId, { ...x.s, questions: x.qs }, { keepalive }).then(r => {
+      savedJson.current = sent;
+      if (latest.current.json === sent) writeDraft(draftKey, null);
+      onSavedRef.current(r);
+      if (!mounted.current) return;
+      setSavedAt(Date.now()); setError(null);
+      setStatus(latest.current.json === sent ? 'saved' : 'dirty');
+    }, (e: unknown) => {
+      if (!mounted.current) return;
+      // fetch бросает TypeError, когда нет сети; ответ сервера с ошибкой — Error с текстом.
+      if (e instanceof TypeError) {
+        setStatus('offline');
+        if (retry.current) clearTimeout(retry.current);
+        retry.current = setTimeout(() => flush(), RETRY_MS);
+      } else { setStatus('error'); setError(e instanceof Error ? e.message : String(e)); }
+    }).finally(() => {
+      inFlight.current = false;
+      // Пока сохраняли, успели поправить — следующий заход по таймеру эффекта.
+    });
+  }, [testId, draftKey]);
+
+  // Правка: черновик локально (300 мс) и на сервер через 2 с тишины.
+  useEffect(() => {
+    if (json === savedJson.current) {
+      // Вернули как было — сохранять нечего.
+      setStatus(st => (st === 'dirty' ? 'saved' : st));
+      writeDraft(draftKey, null);
+      return;
+    }
+    setStatus(st => (st === 'saving' ? st : 'dirty'));
+    const local = setTimeout(() => writeDraft(draftKey, { ...snap, at: Date.now() }), 300);
+    const remote = enabled ? setTimeout(() => flush(), AUTOSAVE_MS) : null;
+    return () => { clearTimeout(local); if (remote) clearTimeout(remote); };
+  }, [json, enabled]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Ответ пришёл, а правки за время запроса остались — дожать.
+  useEffect(() => {
+    if (status === 'dirty' && !inFlight.current && enabled) {
+      const t = setTimeout(() => flush(), AUTOSAVE_MS);
+      return () => clearTimeout(t);
+    }
+  }, [status, enabled, flush]);
+
+  // Уход: вкладка скрыта / выгружается / редактор закрыли — сохранить сразу (и локально, и на сервер).
+  useEffect(() => {
+    mounted.current = true;
+    const now = () => {
+      const { json: j, snap: x } = latest.current;
+      if (j !== savedJson.current) writeDraft(draftKey, { ...x, at: Date.now() });
+      flush(true);
+    };
+    const onHide = () => { if (document.visibilityState === 'hidden') now(); };
+    window.addEventListener('pagehide', now);
+    document.addEventListener('visibilitychange', onHide);
+    return () => {
+      window.removeEventListener('pagehide', now);
+      document.removeEventListener('visibilitychange', onHide);
+      if (retry.current) clearTimeout(retry.current);
+      mounted.current = false;
+      now();
+    };
+  }, [draftKey, flush]);
+
+  return {
+    status, savedAt, error,
+    flushNow: () => { latest.current.enabled = true; flush(); },
+    markSaved: (j: string) => {
+      savedJson.current = j;
+      if (latest.current.json === j) { writeDraft(draftKey, null); setStatus('saved'); setSavedAt(Date.now()); setError(null); }
+    },
+  };
 }
 
 /** Пустая заготовка вопроса (новый тест) — при импорте заменяется, а не остаётся висеть первой. */

@@ -99,7 +99,7 @@ export function DealTaskPanel({ task: t, mock, onClose, onStatus, busy: boardBus
   const submit = async () => {
     if (!mode) return;
     const text = comment.trim();
-    if ((mode === 'return' || mode === 'done') && !text) return;
+    if (mode === 'done' && !text) return; // «На доработку» — комментарий необязателен (07.12)
     setBusy(true); setErr(null);
     try {
       if (mode === 'done') {
@@ -163,7 +163,7 @@ export function DealTaskPanel({ task: t, mock, onClose, onStatus, busy: boardBus
                 <div className="flex min-w-0 flex-col gap-1.5">
                   <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                     {canAccept && <button type="button" className={primary} disabled={busy || boardBusy} onClick={() => open('accept')} title="Работа принята — задача закроется в Битриксе">Принять</button>}
-                    {canReturn && <button type="button" className={canAccept ? secondary : primary} disabled={busy || boardBusy} onClick={() => open('return')} title="Вернуть менеджеру на доработку с комментарием">На доработку</button>}
+                    {canReturn && <button type="button" className={canAccept ? secondary : primary} disabled={busy || boardBusy} onClick={() => open('return')} title="Вернуть менеджеру на доработку">На доработку</button>}
                     {canComplete && (t.submitsForReview
                       ? <button type="button" className={primary} disabled={busy || boardBusy} onClick={() => open('done')} title="Отметить результат — задача уйдёт РОПу на проверку">Сдать на проверку</button>
                       : <button type="button" className={secondary} disabled={busy || boardBusy} onClick={() => open('done')} title="Закрыть задачу самому, не дожидаясь менеджера">Завершить</button>)}
@@ -279,7 +279,7 @@ export function DealTaskPanel({ task: t, mock, onClose, onStatus, busy: boardBus
               : 'Закрыть задачу самому, не дожидаясь менеджера: что сделано — уйдёт комментарием в задачу.'}
           </p>
           <textarea value={comment} onChange={e => setComment(e.target.value)} rows={4} autoFocus
-            placeholder={mode === 'accept' ? 'Комментарий менеджеру (необязательно)' : mode === 'return' ? 'Что доделать (обязательно)' : t.submitsForReview ? 'Результат: что сделали по сделке (обязательно)' : 'Что сделано (обязательно)'}
+            placeholder={mode === 'accept' ? 'Комментарий менеджеру (необязательно)' : mode === 'return' ? 'Что доделать (необязательно)' : t.submitsForReview ? 'Результат: что сделали по сделке (обязательно)' : 'Что сделано (обязательно)'}
             aria-label="Комментарий" className={`${input} min-h-[96px] resize-y`} />
           {mode === 'return' && (
             <DeadlineField label={`Новый срок (необязательно, сейчас ${fmtDT(t.deadline)})`} value={deadline} onChange={setDeadline} />
@@ -287,7 +287,7 @@ export function DealTaskPanel({ task: t, mock, onClose, onStatus, busy: boardBus
           {err && <p role="alert" className="text-[var(--color-negative)]">{err}</p>}
           <div className="flex min-w-0 flex-wrap justify-end gap-2">
             <button type="button" className="inline-flex min-h-11 items-center rounded-lg border border-[var(--color-border)] px-4 text-sm hover:bg-[var(--color-bg-hover)]" disabled={busy} onClick={() => { setMode(null); setErr(null); }}>Отмена</button>
-            <button type="button" className={primary} disabled={busy || (mode !== 'accept' && !comment.trim())} onClick={() => void submit()}>
+            <button type="button" className={primary} disabled={busy || (mode === 'done' && !comment.trim())} onClick={() => void submit()}>
               {busy ? 'Отправляю…' : mode === 'accept' ? 'Принять и закрыть' : mode === 'return' ? 'На доработку' : t.submitsForReview ? 'Сдать на проверку' : 'Завершить'}
             </button>
           </div>

@@ -57,7 +57,9 @@ export function TestsView({ metrics }: { metrics: TaskerMetric[] }) {
     return r;
   });
   const open = (t: TestSummary) => { setErr(null); setOpenId(t.id); setPane(canManage && t.status === 'draft' ? 'edit' : 'results'); };
-  const save = (req: TestSaveRequest) => { if (openId) mut.mutate(() => saveTest(openId, req)); };
+  const save = (req: TestSaveRequest) => (openId ? mut.mutateAsync(() => saveTest(openId, req)) : Promise.resolve(null));
+  // Автосохранение редактора: свежий тест в кэш без перемонтирования редактора (ключ — только id).
+  const saved = (r: TestResponse) => { qc.setQueryData([...TESTS_KEY, 'full', r.test.id], r); qc.invalidateQueries({ queryKey: TESTS_KEY, exact: true }); };
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -128,7 +130,7 @@ export function TestsView({ metrics }: { metrics: TaskerMetric[] }) {
               ))}
             </div>
             {pane === 'edit' && canManage && (full.data
-              ? <TestEditor key={`${full.data.test.id}-${full.data.test.updatedAt}`} test={full.data.test} metrics={metrics} busy={mut.isPending} error={err} onSave={save} />
+              ? <TestEditor key={full.data.test.id} test={full.data.test} metrics={metrics} busy={mut.isPending} error={err} onSave={save} onSaved={saved} />
               : <p className="text-sm text-[var(--color-text-muted)]">{full.isError ? (full.error as Error).message : 'Загружаю…'}</p>)}
             {pane === 'assign' && (current ?? full.data?.test) && <TestAssign test={(current ?? full.data?.test)!} />}
             {pane === 'results' && <TestResults testId={openId} canManage={canManage} />}

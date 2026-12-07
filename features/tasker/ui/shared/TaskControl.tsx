@@ -1,7 +1,9 @@
 'use client';
 // Собрание 03.12 (ai_docs/fresh_docs/tz/2026-12-03_tasker.md):
 //  п.1 ReviewActions — «Принять» / «Вернуть» у задачи с контролем постановщика («Практика»; у задач по сделке —
-//      свои кнопки в DealTaskPanel). Вернуть — комментарий обязателен, новый срок по желанию.
+//      свои кнопки в DealTaskPanel). Вернуть — комментарий и новый срок по желанию (тезис владельца 07.12: «при
+//      возвращении задачи на доработку комментарий не обязателен»).
+//  07.12 PracticeOnManagerNote — «Практика» висит на менеджере, а должна быть на РОПе: «Вернуть РОПа».
 //  п.3 DeadlineHistory — история переносов срока (кто, когда, с какой даты на какую) + плашка долгого переноса.
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -26,8 +28,44 @@ export function ReturnedNote({ t }: { t: TaskerTask }) {
       </p>
       {t.returnComment
         ? <p className="whitespace-pre-wrap break-words text-[var(--color-text)]">{t.returnComment}</p>
-        : <p className="text-[var(--color-text-secondary)]">Вернули в Битриксе — что доделать, смотрите в чате задачи.</p>}
+        : <p className="text-[var(--color-text-secondary)]">{t.returnedBy === 'в Битриксе' ? 'Вернули в Битриксе' : 'Вернули без комментария'} — что доделать, смотрите в чате задачи.</p>}
       {t.submitsForReview && <p className="text-[12px] text-[var(--color-text-secondary)]">Доделайте и снова «Сдать на проверку» — задача вернётся РОПу в «Ждёт контроля».</p>}
+    </section>
+  );
+}
+
+/** «Практика» на менеджере (собрание 07.12 п.1): исполнитель практики — РОП, он отвечает за разбор и сдаёт его.
+ *  Исполнителя сменили на менеджера в Битриксе (или так поставили давно) — синк молча не переписывает, а показывает это. */
+export function PracticeOnManagerNote({ t, mock }: { t: TaskerTask; mock: boolean }) {
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const p = t.practiceOnManager;
+  if (!p) return null;
+  const rop = t.rop ? cleanName(t.rop.name) : 'РОП';
+  const fix = async () => {
+    setBusy(true); setErr(null);
+    try {
+      if (!mock) await patchTask(t.id, { restoreRop: true });
+      qc.invalidateQueries({ queryKey: [TASKS_KEY] });
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section aria-label="Исполнитель практики" className="flex min-w-0 flex-col gap-2 rounded-lg border border-[#cc4125]/50 bg-[#cc4125]/10 p-3 text-[13px] leading-snug">
+      <p className="text-[var(--color-text)]">
+        {p.inBitrix ? 'Исполнитель в Битриксе сменён на менеджера' : 'Исполнитель этой практики — сам менеджер'} — практика должна быть
+        на РОПе ({rop}): он разбирает с менеджером и отвечает за результат.
+      </p>
+      {p.canFix && (
+        <button type="button" className={`${primary} self-start`} disabled={busy} onClick={() => void fix()}>
+          {busy ? 'Возвращаю…' : `Вернуть РОПа (${rop})`}
+        </button>
+      )}
+      {err && <p role="alert" className="text-[var(--color-negative)]">{err}</p>}
     </section>
   );
 }
@@ -108,11 +146,12 @@ export function ReviewActions({ t, mock }: { t: TaskerTask; mock: boolean }) {
   const canReturn = !!t.canReview && (review || (closed && !t.verdict));
   if (!canAccept && !canReturn) return null;
   const who = t.assignee ? cleanName(t.assignee.name) : 'исполнителю';
+  // Практика — разбор РОПа: «РОП Дмитрий Новиков сдал разбор» (собрание 07.12).
+  const practiceByRop = t.kind === 'practice' && !!t.assignee && !!t.rop && t.assignee.id === t.rop.id;
 
   const submit = async () => {
     if (!mode) return;
     const text = comment.trim();
-    if (mode === 'return' && !text) return;
     setBusy(true); setErr(null);
     try {
       const dl = mode === 'return' ? mskInputToIso(deadline) : undefined;
@@ -129,7 +168,9 @@ export function ReviewActions({ t, mock }: { t: TaskerTask; mock: boolean }) {
   return (
     <section aria-label="Контроль" className="flex min-w-0 flex-col gap-2 rounded-lg border border-[var(--color-accent)] bg-[var(--color-accent-soft)] p-3">
       <p className="text-[13px] leading-snug text-[var(--color-text)]">
-        {review ? `Исполнитель (${who}) сдал задачу — примите работу или верните с комментарием.` : 'Задача закрыта — можно вернуть исполнителю на доработку с комментарием.'}
+        {review
+          ? (practiceByRop ? `РОП ${who} сдал разбор — примите работу или верните на доработку.` : `Исполнитель (${who}) сдал задачу — примите работу или верните на доработку.`)
+          : 'Задача закрыта — можно вернуть исполнителю на доработку.'}
       </p>
       <div className="flex min-w-0 flex-wrap gap-2">
         {canAccept && <button type="button" className={primary} disabled={busy} onClick={() => { setMode('accept'); setErr(null); }}>Принять</button>}
@@ -143,13 +184,13 @@ export function ReviewActions({ t, mock }: { t: TaskerTask; mock: boolean }) {
               : `Задача уйдёт «На доработку» (${who}), комментарий уйдёт в задачу. Результат напишут заново при повторной сдаче.`}
           </p>
           <textarea value={comment} onChange={e => setComment(e.target.value)} rows={4} autoFocus
-            placeholder={mode === 'accept' ? 'Комментарий (необязательно)' : 'Что доделать (обязательно)'} aria-label="Комментарий"
+            placeholder={mode === 'accept' ? 'Комментарий (необязательно)' : 'Что доделать (необязательно)'} aria-label="Комментарий"
             className="min-h-[96px] w-full min-w-0 resize-y rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-3 py-2 text-base leading-snug text-[var(--color-text)] outline-none focus:border-[var(--color-accent)] sm:text-sm" />
           {mode === 'return' && <DeadlineField label={`Новый срок (необязательно, сейчас ${fmtDT(t.deadline)})`} value={deadline} onChange={setDeadline} />}
           {err && <p role="alert" className="text-[var(--color-negative)]">{err}</p>}
           <div className="flex min-w-0 flex-wrap justify-end gap-2">
             <button type="button" className="inline-flex min-h-11 items-center rounded-lg border border-[var(--color-border)] px-4 text-sm hover:bg-[var(--color-bg-hover)]" disabled={busy} onClick={() => { setMode(null); setErr(null); }}>Отмена</button>
-            <button type="button" className={primary} disabled={busy || (mode === 'return' && !comment.trim())} onClick={() => void submit()}>
+            <button type="button" className={primary} disabled={busy} onClick={() => void submit()}>
               {busy ? 'Отправляю…' : mode === 'accept' ? 'Принять и закрыть' : 'На доработку'}
             </button>
           </div>

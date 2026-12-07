@@ -48,26 +48,15 @@ export interface TaskRow {
   task_control?: boolean | null; deadline_initial?: Date | null;
   // 318 — «На доработку»
   returned_at?: Date | null; returned_by?: string | null; return_comment?: string | null;
+  // 320 — исполнитель в Битриксе (синк)
+  bitrix_responsible_id?: string | null;
 }
 
-export { isControlled, submitsForReview } from './control';
-import { isControlled, submitsForReview } from './control';
+export { canRestoreRopOf, canReviewOf, isControlled, practiceOnManager, submitsForReview } from './control';
+import { canRestoreRopOf, canReviewOf, isControlled, practiceOnManager, submitsForReview } from './control';
 
-/** Принять / вернуть задачу с контролем: суперадмин, постановщик, РОП или директор с правом «ставить задачи».
- *  Не сам менеджер и не исполнитель — иначе контроль постановщика теряет смысл (жалоба 02.12, собрание 03.12).
- *  Исключение — исполнитель, он же постановщик (Битрикс сам закрывает такую задачу без контроля). */
-export function canReviewOf(r: TaskRow, v: TaskViewer): boolean {
-  if (!isControlled(r)) return false;
-  if (v.bitrixId && v.bitrixId === r.manager_bitrix_id) return false;
-  if (v.bitrixId && v.bitrixId === r.executor_bitrix_id && v.bitrixId !== r.creator_bitrix_id) return false;
-  if (v.isSuperadmin) return true;
-  if (!v.canManage) return false;
-  if (r.creator_user_id === v.userId) return true;
-  return !!v.bitrixId && (r.creator_bitrix_id === v.bitrixId || r.rop_bitrix_id === v.bitrixId || r.director_bitrix_id === v.bitrixId);
-}
-
-/** Кто смотрит (для canChangeStatus): Bitrix ID и право «ставить задачи». */
-export interface TaskViewer { bitrixId: string | null; userId: string; canManage: boolean; isSuperadmin?: boolean }
+export type { TaskViewer } from './control';
+import type { TaskViewer } from './control';
 
 export function viewerOf(session: SessionUser): TaskViewer {
   return { bitrixId: session.bitrixUserId ? String(session.bitrixUserId) : null, userId: session.id, canManage: hasPerm(session, 'action.tasker.assign'), isSuperadmin: !!session.isSuperadmin };
@@ -171,6 +160,10 @@ export function mapTask(
     returnedBy: r.returned_at ? r.returned_by ?? null : null,
     returnComment: r.returned_at ? r.return_comment ?? null : null,
     submitsForReview: !!viewer && submitsForReview(r, viewer.bitrixId),
+    // «Практика» на менеджере (07.12): плашка «Вернуть РОПа» в окне задачи.
+    practiceOnManager: practiceOnManager(r)
+      ? { inBitrix: (r.bitrix_responsible_id ?? null) === r.manager_bitrix_id, canFix: !!viewer && canRestoreRopOf(r, viewer) }
+      : null,
     deadlineInitial: initialIso,
     postponedWorkDays: initialIso ? workDaysBetween(initialIso, deadlineIso) : null,
     durationMin: r.duration_min,

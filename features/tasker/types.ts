@@ -267,6 +267,9 @@ export interface TaskerTask {
   returnedBy?: string | null;
   /** Что доделать — комментарий РОПа при возврате (null — вернули в Битриксе без комментария в Задачнике). */
   returnComment?: string | null;
+  /** «Практика» висит на менеджере, а должна быть на РОПе (собрание 07.12 п.1): inBitrix — исполнителя сменили в самом
+   *  Битриксе (иначе так поставили); canFix — текущий пользователь может нажать «Вернуть РОПа» (PATCH restoreRop). */
+  practiceOnManager?: { inBitrix: boolean; canFix: boolean } | null;
   /** Текущий пользователь — исполнитель, который СДАЁТ задачу на проверку («Сдать на проверку»), а не закрывает её. */
   submitsForReview?: boolean;
   /** Срок при постановке (миграция 316); null — неизвестен (старые задачи до 03.12 без истории). */
@@ -477,8 +480,10 @@ export interface TaskerPatchRequest {
   slot?: { start: string } | null;
   deadline?: string;
   /** Приёмка задачи с контролем (по сделке; «Практика» с 03.12) (status='review' / закрытая): accept — закрыть
-   *  (approve из «ждёт контроля»); return — вернуть исполнителю в работу (comment обязателен, deadline — новый срок, необязателен). */
+   *  (approve из «ждёт контроля»); return — вернуть исполнителю в работу (comment и deadline — необязательны; правка владельца 07.12: «комментарий при возврате не обязателен»). */
   review?: { action: 'accept' | 'return'; comment?: string; deadline?: string };
+  /** «Практика» на менеджере → исполнитель снова РОП менеджера (tasks.task.update RESPONSIBLE_ID; 07.12). */
+  restoreRop?: true;
 }
 
 export interface TaskerPatchResponse {

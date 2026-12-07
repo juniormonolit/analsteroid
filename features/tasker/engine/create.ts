@@ -270,6 +270,11 @@ export async function createTasks(
   };
   for (const id of allowed) {
     if (!assigneeOf(id)) throw new TaskerError('Ваш аккаунт не связан с Битриксом — выберите постановщика или исполнителя');
+    // «Практика» — разбор РОПа с менеджером: исполнитель никогда не сам менеджер (собрание 07.12 п.1, Осипов: «задача
+    // не должна быть на Черникова, задача должна быть на Новикова… он ответственный за результаты»).
+    if (kind === 'practice' && assigneeOf(id) === id) {
+      throw new TaskerError(`${nameOf(id) ?? `#${id}`}: исполнитель практики — РОП, не сам менеджер. Выберите исполнителя-РОПа`);
+    }
   }
   const assigneeNameOf = (a: string) => nameOf(a) ?? (a === creatorBx ? creatorName : `#${a}`);
 
@@ -453,7 +458,13 @@ export async function createTasks(
     // Наблюдатели: директор, РОП менеджера (если он не исполнитель/постановщик), нажавший «от чужого имени».
     // Менеджер наблюдателем НЕ ставится (правка 23.11) — он участник события календаря.
     const auditorSet = new Set<string>();
-    const skip = new Set([assignee, creatorBx, managerId].filter((x): x is string => !!x));
+    // РОП ставит практику сам себе (исполнитель = постановщик) — принимать было бы некому, Битрикс закрыл бы её сразу.
+    // Принимает директор (собрание 07.12, Осипов: «это принимать должен директор — либо я, либо Попов»): он —
+    // постановщик в Битриксе, РОП — исполнитель; нажавший остаётся в creator_user_id (свои поставленные, права).
+    const directorAccepts = kind === 'practice' && !!director && assignee === creatorBx && director !== assignee;
+    const taskCreatorBx = directorAccepts ? director : creatorBx;
+    const taskCreatorName = directorAccepts ? nameOf(director) ?? `#${director}` : creatorName;
+    const skip = new Set([assignee, taskCreatorBx, managerId].filter((x): x is string => !!x));
     for (const a of [director, rop, onBehalf ? clickerBx : null]) if (a && !skip.has(a)) auditorSet.add(a);
     const auditors = [...auditorSet];
 
@@ -471,7 +482,7 @@ export async function createTasks(
           $28,$29,$30,$31::text[])
        RETURNING id`,
       [marker, managerId, managerName, rop, nameOf(rop), director, nameOf(director),
-        creatorBx, session.id, creatorName, snap.deptName ?? entry?.departmentName ?? null,
+        taskCreatorBx, session.id, taskCreatorName, snap.deptName ?? entry?.departmentName ?? null,
         metric.id, req.period.from, req.period.to, JSON.stringify(snap), target, req.templateId,
         title, req.body, taskDeadline, req.durationMin, slotStartIso, slotEndIso, req.controlDate, sess?.id ?? null,
         trainingEventId, JSON.stringify(checklist), kind, assignee, assigneeName, auditors]);
@@ -480,7 +491,7 @@ export async function createTasks(
     // Контроль — у «Практики», где сдаёт один, а принимает другой (03.12). Исполнитель = постановщик — Битрикс закрыл бы
     // такую задачу без контроля, а принимать некому (кто принимает за РОПа — вопрос владельцу, BACKLOG).
     // Правка 07.12: задачу, где исполнитель — сам менеджер, закрывает только РОП — контроль у любого типа.
-    const controlled = (kind === 'practice' || assignee === managerId) && !!creatorBx && assignee !== creatorBx;
+    const controlled = (kind === 'practice' || assignee === managerId) && !!taskCreatorBx && assignee !== taskCreatorBx;
     await markCreated(taskId, { control: controlled, deadline: new Date(taskDeadline).toISOString() });
     if (trainingEventId) withEvent.push(taskId);
     if (sess) touchedSessions.set(sess.id, taskId);
@@ -491,7 +502,7 @@ export async function createTasks(
       DESCRIPTION: describe({ metric, snap, target, req: reqT, managerName, taskId, marker, kind, assigneeName, managerId, plan,
         slot: slotStartIso && slotEndIso ? { start: slotStartIso, end: slotEndIso } : null }),
       RESPONSIBLE_ID: Number(assignee),
-      ...(creatorBx ? { CREATED_BY: Number(creatorBx) } : {}),
+      ...(taskCreatorBx ? { CREATED_BY: Number(taskCreatorBx) } : {}),
       ...(auditors.length ? { AUDITORS: auditors.map(Number) } : {}),
       TAGS: [metric.tag],
       ALLOW_TIME_TRACKING: 'Y',
@@ -501,7 +512,7 @@ export async function createTasks(
       TASK_CONTROL: controlled ? 'Y' : 'N',
       ...(crm.length ? { UF_CRM_TASK: crm } : {}),
     };
-    const ops: BxOp[] = [{ op: 'create_task', fields, marker, creatorBitrixId: creatorBx }];
+    const ops: BxOp[] = [{ op: 'create_task', fields, marker, creatorBitrixId: taskCreatorBx }];
     // «Что сделать» в чат задачи (п.2): план разбора темы + рекомендации постановщика; пусто — не пишем.
     const todo = practiceTodo(kind, plan, req.body, { managerName, period: periodLabel(req.period), metric: metric.label });
     if (todo && kind === 'practice') ops.push({ op: 'comment', text: todoMessage(todo, taskDeadline, marker), authorBitrixId: creatorBx, dedupeTag: todoTag(marker) });

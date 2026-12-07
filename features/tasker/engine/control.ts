@@ -18,3 +18,46 @@ export function submitsForReview(r: ControlRow, me: string | null): boolean {
   return isControlled(r) || me === r.manager_bitrix_id;
 }
 
+
+/** Кто смотрит (для canChangeStatus): Bitrix ID и право «ставить задачи». */
+export interface TaskViewer { bitrixId: string | null; userId: string; canManage: boolean; isSuperadmin?: boolean }
+
+/** Поля строки tasker_tasks для правил приёмки (TaskRow их содержит). */
+export interface ReviewRow extends ControlRow {
+  creator_user_id: string | null; rop_bitrix_id: string | null; director_bitrix_id: string | null;
+  bitrix_status: number | null; verdict: string | null; bitrix_responsible_id?: string | null;
+}
+
+/** Принять / вернуть задачу с контролем: суперадмин, постановщик, РОП или директор с правом «ставить задачи».
+ *  Не сам менеджер и не исполнитель — иначе контроль постановщика теряет смысл (жалоба 02.12, собрание 03.12).
+ *  Исключение — исполнитель, он же постановщик (Битрикс сам закрывает такую задачу без контроля). */
+export function canReviewOf(r: ReviewRow, v: TaskViewer): boolean {
+  if (!isControlled(r)) return false;
+  if (v.bitrixId && v.bitrixId === r.manager_bitrix_id) return false;
+  if (v.bitrixId && v.bitrixId === r.executor_bitrix_id && v.bitrixId !== r.creator_bitrix_id) return false;
+  if (v.isSuperadmin) return true;
+  if (!v.canManage) return false;
+  if (r.creator_user_id === v.userId) return true;
+  // «Практику» (разбор РОПа с менеджером) принимает директор или постановщик, не РОП (собрание 07.12, Осипов: «это
+  // принимать должен директор — либо я, либо Попов»). У остальных задач — и РОП менеджера.
+  if (r.kind === 'practice' || r.kind == null) return !!v.bitrixId && (r.creator_bitrix_id === v.bitrixId || r.director_bitrix_id === v.bitrixId);
+  return !!v.bitrixId && (r.creator_bitrix_id === v.bitrixId || r.rop_bitrix_id === v.bitrixId || r.director_bitrix_id === v.bitrixId);
+}
+
+/** «Практика» висит на менеджере (в Битриксе или в Монолитике), а должна быть на РОПе (07.12). Только открытая и с РОПом. */
+export function practiceOnManager(r: ReviewRow): boolean {
+  if ((r.kind ?? 'practice') !== 'practice' || !r.rop_bitrix_id || r.rop_bitrix_id === r.manager_bitrix_id) return false;
+  if ([5, 7].includes(Number(r.bitrix_status ?? 0)) || r.verdict) return false;
+  return (r.bitrix_responsible_id ?? r.executor_bitrix_id) === r.manager_bitrix_id;
+}
+
+/** Вернуть практику РОПу: постановщик, директор, сам РОП (с правом ставить задачи) или суперадмин — не менеджер. */
+export function canRestoreRopOf(r: ReviewRow, v: TaskViewer): boolean {
+  if (!practiceOnManager(r)) return false;
+  if (v.bitrixId && v.bitrixId === r.manager_bitrix_id) return false;
+  if (v.isSuperadmin) return true;
+  if (!v.canManage) return false;
+  if (r.creator_user_id === v.userId) return true;
+  return !!v.bitrixId && (r.creator_bitrix_id === v.bitrixId || r.rop_bitrix_id === v.bitrixId || r.director_bitrix_id === v.bitrixId);
+}
+

@@ -17,8 +17,11 @@ export const getJson = <T,>(url: string) => call<T>(url);
 
 export const createTest = (input: TestSaveRequest) =>
   call<TestResponse>('/api/tasker/tests', { method: 'POST', body: JSON.stringify(input) });
-export const saveTest = (id: number, input: TestSaveRequest) =>
-  call<TestResponse>(`/api/tasker/tests/${id}`, { method: 'PATCH', body: JSON.stringify(input) });
+/** keepalive — для сохранения при уходе со страницы (pagehide): браузер довезёт запрос после выгрузки. Лимит тела 64 КБ. */
+export const saveTest = (id: number, input: TestSaveRequest, opts?: { keepalive?: boolean }) => {
+  const body = JSON.stringify(input);
+  return call<TestResponse>(`/api/tasker/tests/${id}`, { method: 'PATCH', body, keepalive: !!opts?.keepalive && body.length < 60_000 });
+};
 export const assignTest = (id: number, req: TestAssignRequest) =>
   call<TestAssignResponse>(`/api/tasker/tests/${id}/assign`, { method: 'POST', body: JSON.stringify(req) });
 export const allowRetake = (assignmentId: number, dueDays = 3) =>
