@@ -34,8 +34,8 @@ function modesFor(state: DealState, dealId: number): { key: Mode; title: string;
     hint: state === 'open' ? 'Сделка → «Больше ничего не нужно», заказчик в «Скрытые» до даты, потом вернётся в пул' : 'Заказчик в «Скрытые» до даты, потом вернётся в пул' };
   const reassign = { key: 'reassign' as const, title: 'Сменить менеджера', Icon: UserRoundCog, color: '#674ea7',
     hint: 'Эта задача закроется, новому менеджеру уйдёт новая задача по заказчику' };
-  if (state === 'open') return [close, accept, postpone, { key: 'return', title: 'Вернуть', hint: 'Задача вернётся менеджеру в работу (комментарий — по желанию)', Icon: RotateCcw, color: '#b45f06' }, reassign];
-  const rollback = { key: 'rollback' as const, title: 'Вернуть', Icon: History, color: '#b45f06',
+  if (state === 'open') return [close, accept, postpone, { key: 'return', title: 'На доработку', hint: 'Задача вернётся менеджеру в работу (комментарий — по желанию)', Icon: RotateCcw, color: '#b45f06' }, reassign];
+  const rollback = { key: 'rollback' as const, title: 'На доработку', Icon: History, color: '#b45f06',
     hint: state === 'lost'
       ? `Сделка #${dealId} закрыта в отказ: сделка откатится в работу, менеджеру — новая задача, эта закроется`
       : `Сделка #${dealId} уже отгружена: заведём новую сделку, менеджеру — новая задача, эта закроется` };
@@ -134,7 +134,9 @@ export function TaskDecision({ card, note, renderReassign, onDone, initialMode }
   // Окно «Вернуть» / «Сменить менеджера» — одна форма; окно «Принять» — только исходы приёмки.
   const all = modesFor(dealState, task.dealId);
   const single = initialMode && RETURN_MODES.includes(initialMode);
-  const MODES = single ? all.filter(m => m.key === initialMode) : all.filter(m => !RETURN_MODES.includes(m.key));
+  // «На доработку» — и в окне «Принять» тоже (07.12, Осипов/Руденко: плитку искали здесь, а не в ряду кнопок);
+  // «Сменить менеджера» — только своим окном.
+  const MODES = single ? all.filter(m => m.key === initialMode) : all.filter(m => m.key !== 'reassign');
   // Менеджер написал «весной», «осенью», «через 3 месяца» — по умолчанию согласиться: «Отложить» с этой датой.
   const guessed = guessPostpone(note?.text);
   const overdue = !!task.deadlineAt && new Date(task.deadlineAt).getTime() < Date.now() + 3600_000;
