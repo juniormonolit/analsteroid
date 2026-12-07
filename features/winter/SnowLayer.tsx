@@ -15,7 +15,14 @@ import { useWinter } from './WinterProvider';
 import { AMBIENT_SNOW } from './season';
 
 const COLS = 96;
-const CLEAN_MS = 3000;
+// Уборка (просьба РОПа 07.12: «пиздец быстро, я не успел разглядеть»): ~0,4 px/мс вместо
+// прежних ~1, проход туда или обратно — 2,4…4,5 с в зависимости от ширины экрана.
+const RUN_PX_PER_MS = 0.4;
+const PASS_MIN_MS = 2400;
+const PASS_MAX_MS = 4500;
+// Перекур посередине первого прохода (идея владельца 07.12). Маленький сугроб — без перекура.
+const BREAK_MS = 2800;
+const BREAK_MIN_LEVEL = 0.25;
 
 // Неровный, но постоянный профиль сугроба (без Math.random — одинаков после перезагрузки).
 const SHAPE = Array.from({ length: COLS + 1 }, (_, i) =>
@@ -36,6 +43,8 @@ export function SnowLayer() {
   const driftRef = useRef<HTMLCanvasElement>(null);
   const runnerRef = useRef<HTMLDivElement>(null);
   const [cleaning, setCleaning] = useState(false);
+  // фаза уборки для разметки: бег / перекур (сначала «перекур!», потом «щас, щас…»)
+  const [phase, setPhase] = useState<'run' | 'smoke' | 'soon'>('run');
   const [toast, setToast] = useState<string | null>(null);
   const clear = useRef<number[]>(Array(COLS + 1).fill(1));
   const spray = useRef<Spray[]>([]);
@@ -217,12 +226,27 @@ export function SnowLayer() {
     const W = cv.clientWidth;
     const H = cv.clientHeight;
     const step = W / COLS;
+    const span = W + 120;
+    const pass = Math.min(PASS_MAX_MS, Math.max(PASS_MIN_MS, span / RUN_PX_PER_MS));
+    // Таймлайн: [до середины][перекур][от середины до края] = первый проход, затем обратный.
+    // С перекуром каждая половина первого прохода — свой разгон и торможение (останавливается
+    // плавно, а не на полном ходу); без перекура первый проход — одна дуга, как раньше.
+    const brk = levelRef.current >= BREAK_MIN_LEVEL ? BREAK_MS : 0;
+    const total = pass + brk + pass;
+    let shown: typeof phase = 'run';
+    const show = (p: typeof phase) => { if (p !== shown) { shown = p; setPhase(p); } };
     const frame = (now: number) => {
-      const t = Math.min(1, (now - t0) / CLEAN_MS);
+      const e = Math.min(total, now - t0);
       const dt = Math.min(50, now - lastT) / 16; lastT = now;
-      const first = t < 0.5;
-      const k = ease(first ? t / 0.5 : (t - 0.5) / 0.5);
-      const x = first ? -60 + (W + 120) * k : W + 60 - (W + 120) * k;
+      const first = e < pass + brk;
+      let x: number;
+      let resting = false;
+      if (!first) x = W + 60 - span * ease((e - pass - brk) / pass);
+      else if (!brk) x = -60 + span * ease(e / pass);
+      else if (e < pass / 2) x = -60 + (span / 2) * ease(e / (pass / 2));
+      else if (e < pass / 2 + brk) { x = W / 2; resting = true; }
+      else x = W / 2 + (span / 2) * ease((e - pass / 2 - brk) / (pass / 2));
+      show(!resting ? 'run' : e - pass / 2 < brk * 0.5 ? 'smoke' : 'soon');
       runner.style.transform = `translateX(${x - 26}px) scaleX(${first ? 1 : -1})`;
       // первый проход снимает верх, обратный — всё до земли
       for (let i = 0; i <= COLS; i++) {
@@ -230,9 +254,9 @@ export function SnowLayer() {
         if (first && cx < x) clear.current[i] = Math.min(clear.current[i], 0.4);
         if (!first && cx > x) clear.current[i] = 0;
       }
-      // комья из-под лопаты, летят назад
+      // комья из-под лопаты, летят назад (на перекуре лопата стоит)
       const lv = levelRef.current;
-      if (lv > 0.02 && Math.random() < 0.7) {
+      if (!resting && lv > 0.02 && Math.random() < 0.7) {
         const dir = first ? -1 : 1;
         spray.current.push({
           x: x + (first ? 22 : -22), y: H - 6 - Math.random() * 8,
@@ -242,10 +266,11 @@ export function SnowLayer() {
       for (const p of spray.current) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 0.18 * dt; p.life -= 0.025 * dt; }
       spray.current = spray.current.filter(p => p.life > 0 && p.y < H + 5);
       drawRef.current();
-      if (t < 1) raf = requestAnimationFrame(frame);
+      if (e < total) raf = requestAnimationFrame(frame);
       else {
         clear.current = Array(COLS + 1).fill(1);
         spray.current = [];
+        show('run');
         finishClean?.();
         setCleaning(false);
       }
@@ -284,7 +309,16 @@ export function SnowLayer() {
         )}
         <canvas ref={driftRef} className="winter-drift-canvas" />
         {cleaning && (
-          <div ref={runnerRef} className="winter-runner">
+          <div ref={runnerRef} className={`winter-runner${phase === 'run' ? '' : ' is-break'}`}>
+            {phase !== 'run' && (
+              <>
+                {/* пар изо рта — зима же */}
+                <span className="winter-puff" />
+                <span className="winter-puff" />
+                <span className="winter-puff" />
+                <span className="winter-bubble">{phase === 'smoke' ? 'перекур!' : 'щас, щас…'}</span>
+              </>
+            )}
             <div className="winter-runner-bob">
               <Monolitik pose="wink" size={52} animated={false} />
               <svg className="winter-runner-gear" viewBox="0 0 120 150" aria-hidden="true">
@@ -292,9 +326,20 @@ export function SnowLayer() {
                 <path d="M30 74 H90 V84 H30Z" fill="#c62f38" />
                 <path d="M34 82 h12 v26 h-12z" fill="#c62f38" />
                 <path d="M34 98h12M34 103h12" stroke="#fff" strokeWidth="2" />
-                {/* лопата: черенок и ковш у земли впереди */}
-                <path d="M96 96 L136 140" stroke="#8a5a2b" strokeWidth="6" strokeLinecap="round" />
-                <path d="M126 132 L158 132 L154 150 L130 150 Z" fill="#9aa5b1" stroke="#5f6b78" strokeWidth="2" />
+                {phase === 'run' ? (
+                  <>
+                    {/* лопата: черенок и ковш у земли впереди */}
+                    <path d="M96 96 L136 140" stroke="#8a5a2b" strokeWidth="6" strokeLinecap="round" />
+                    <path d="M126 132 L158 132 L154 150 L130 150 Z" fill="#9aa5b1" stroke="#5f6b78" strokeWidth="2" />
+                  </>
+                ) : (
+                  <>
+                    {/* перекур: лопата воткнута в снег, Монолитик опирается на черенок */}
+                    <path d="M104 98 L116 140" stroke="#8a5a2b" strokeWidth="6" strokeLinecap="round" />
+                    <path d="M98 96 h14" stroke="#6e4620" strokeWidth="6" strokeLinecap="round" />
+                    <path d="M106 138 L128 136 L130 152 L110 154 Z" fill="#9aa5b1" stroke="#5f6b78" strokeWidth="2" />
+                  </>
+                )}
               </svg>
             </div>
           </div>
