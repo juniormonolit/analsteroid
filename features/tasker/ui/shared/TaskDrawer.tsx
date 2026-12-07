@@ -235,6 +235,7 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy }: TaskDrawer
           {overdue && <span className="rounded-full bg-[var(--color-negative-soft)] px-2 py-0.5 font-medium text-[var(--color-negative)]">просрочена</span>}
           {t.noReport && <span className="rounded-full bg-[var(--color-negative-soft)] px-2 py-0.5 font-medium text-[var(--color-negative)]">закрыта без отчёта</span>}
           <PostponeBadge t={t} />
+          {t.trainingMissedAt && <span className="rounded-full bg-[var(--color-negative-soft)] px-2 py-0.5 font-medium text-[var(--color-negative)]" title="Задача не закрыта: менеджер снова в очереди тренера на следующее занятие">не был на обучении</span>}
           {t.verdict && <span className={`rounded-full px-2 py-0.5 font-medium ${VERDICT_CLS[t.verdict]}`}>{TASKER_VERDICT_LABELS[t.verdict]}</span>}
         </div>
 

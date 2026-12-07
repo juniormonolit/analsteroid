@@ -1,11 +1,11 @@
 'use client';
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { CalendarClock, CalendarCheck, CalendarX, MapPin, Pencil, RefreshCw, UserPlus, Users, X, Ban, ExternalLink, Target, BadgeCheck, Repeat } from 'lucide-react';
+import { CalendarClock, CalendarCheck, CalendarX, MapPin, Pencil, RefreshCw, UserPlus, Users, X, Ban, ExternalLink, Target, BadgeCheck, Repeat, CheckCheck, Merge } from 'lucide-react';
 import { SearchSelect } from '@/components/ui/SearchSelect';
 import { SearchMultiSelect } from '@/components/ui/SearchMultiSelect';
 import type { TaskerMetric } from '../../types';
-import type { TrainingEvent, TrainingManagersResponse } from '../types';
+import type { TrainingEvent, TrainingManagersResponse, TrainingsResponse } from '../types';
 import { AttendanceBadge, EffectSummaryLine, MetricChips, OutcomeBadge, ResultLines } from './EffectBits';
 import { getJson } from './api';
 import { AvailabilityWarning } from '../../ui/shared/AvailabilityWarning';
@@ -33,6 +33,9 @@ export function TrainingDetails({
   metrics,
   onApprove,
   onRepeat,
+  onHeld,
+  heldNote,
+  onMerge,
 }: {
   event: TrainingEvent;
   canManage: boolean;
@@ -52,6 +55,12 @@ export function TrainingDetails({
   onApprove?: () => void;
   /** «Повторить занятие» — тот же состав и тема в новое время. */
   onRepeat?: (startsAt: string, managerIds: number[]) => void;
+  /** «Проведено» (правка 07.12): задачи отмеченных «был» закрываются, неотмеченные → «не был». */
+  onHeld?: () => void;
+  /** Итог последнего «Проведено» (сколько закрыто/вернулось в очередь). */
+  heldNote?: string | null;
+  /** «Объединить»: присоединить к этому занятие sourceId того же тренера. */
+  onMerge?: (sourceId: number) => void;
 }) {
   const [repeatOpen, setRepeatOpen] = useState(false);
   const [repeatDate, setRepeatDate] = useState('');
@@ -86,6 +95,22 @@ export function TrainingDetails({
     .filter(m => !enrolledIds.has(m.id))
     .map(m => ({ value: String(m.id), label: m.name, hint: m.departmentName }));
   const hidden = event.enrolledCount - event.attendees.length;
+  const held = !!event.heldAt;
+  const [confirmHeld, setConfirmHeld] = useState(false);
+  const [mergePick, setMergePick] = useState('');
+  // «Объединить»: другие занятия того же тренера в этот день (разные РОПы поставили отдельно на одно время/тему).
+  const day = mskDateKey(event.startsAt);
+  const canMerge = canManage && !cancelled && !held && !!onMerge;
+  const sameDay = useQuery({
+    queryKey: ['tasker-trainings', 'merge-candidates', day],
+    queryFn: () => getJson<TrainingsResponse>(`/api/tasker/trainings?from=${day}&to=${day}`),
+    enabled: canMerge,
+    staleTime: 30_000,
+  });
+  const mergeOptions = (sameDay.data?.events ?? [])
+    .filter(e => e.id !== event.id && !e.cancelledAt && !e.heldAt && (e.trainer?.id ?? null) === (event.trainer?.id ?? null))
+    .map(e => ({ value: String(e.id), label: `${mskTime(e.startsAt)} · ${e.title}`, hint: `${e.enrolledCount} ${plural(e.enrolledCount, 'участник', 'участника', 'участников')}` }));
+  const unmarkedNames = event.attendees.filter(a => a.attended === null).map(a => a.manager.name);
 
   return (
     <div className="flex min-w-0 flex-col gap-4 text-sm">
@@ -95,6 +120,62 @@ export function TrainingDetails({
           Отметьте участников: у {event.effect.unmarked} не стоит «был / не был». Ниже по каждому — отметка и комментарий: как прошло, что на доработку.
           РОП и директор видят это в карточке задачи менеджера.
         </p>
+      )}
+      {canManage && started && !cancelled && onHeld && event.enrolledCount > 0 && (
+        <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-[var(--color-border)] px-3 py-2 text-[13px]">
+          {held ? (
+            <p className="flex min-w-0 items-start gap-2">
+              <CheckCheck size={16} className="mt-0.5 shrink-0 text-[var(--color-positive)]" />
+              <span className="min-w-0 break-words">
+                Проведено {mskDayLabel(event.heldAt!).toLowerCase()}{event.heldBy ? ` (${event.heldBy})` : ''}. Задачи отмеченных «был» закрыты успешно;
+                у «не был» задача не закрыта — менеджер снова в очереди тренера. Поправили отметку — задача человека обновится сама.
+              </span>
+            </p>
+          ) : (
+            <p className="text-[var(--color-text-secondary)]">
+              Отметьте, кто был, и нажмите «Проведено»: задачи всех отмеченных закроются успешно — от всех РОПов, кто ставил.
+              Кого не отметили — станут «не был», их задачи не закроются и вернутся в очередь тренера.
+            </p>
+          )}
+          {heldNote && <p className="text-[var(--color-text)]">{heldNote}</p>}
+          {!confirmHeld ? (
+            <button type="button" disabled={busy} onClick={() => (held || unmarkedNames.length === 0 ? onHeld() : setConfirmHeld(true))}
+              className={`inline-flex min-h-11 w-fit items-center gap-1.5 rounded-lg px-3 font-medium disabled:opacity-50 ${held
+                ? 'border border-[var(--color-border)] hover:bg-[var(--color-bg-hover)]'
+                : 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]'}`}>
+              <CheckCheck size={14} /> {held ? 'Проверить задачи ещё раз' : 'Проведено'}
+            </button>
+          ) : (
+            <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-[var(--color-warning)]/50 bg-[var(--color-warning)]/10 px-3 py-2">
+              <p className="break-words">
+                Не отмечены: <b>{unmarkedNames.join(', ')}</b>. Они станут «не был» — их задачи не закроются и вернутся в очередь тренера.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={() => setConfirmHeld(false)}
+                  className="min-h-11 rounded-lg border border-[var(--color-border)] px-3 hover:bg-[var(--color-bg-hover)]">Вернуться к отметкам</button>
+                <button type="button" disabled={busy} onClick={() => { setConfirmHeld(false); onHeld(); }}
+                  className="min-h-11 rounded-lg bg-[var(--color-accent)] px-3 font-medium text-[var(--color-text-inverse)] disabled:opacity-50">Да, провести</button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+      {canMerge && mergeOptions.length > 0 && (
+        <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-dashed border-[var(--color-border)] px-3 py-2 text-[13px]">
+          <p className="text-[var(--color-text-secondary)]">
+            В этот день у тренера есть ещё {mergeOptions.length} {plural(mergeOptions.length, 'занятие', 'занятия', 'занятий')} — если это одно обучение (разные РОПы поставили отдельно),
+            объедините: участники и их задачи переедут сюда, второе занятие отменится.
+          </p>
+          <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
+            <div className="min-w-0 flex-1">
+              <SearchSelect value={mergePick} onChange={setMergePick} options={mergeOptions} placeholder="Какое занятие присоединить" className="w-full" />
+            </div>
+            <button type="button" disabled={!mergePick || busy} onClick={() => { onMerge!(Number(mergePick)); setMergePick(''); }}
+              className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 hover:bg-[var(--color-bg-hover)] disabled:opacity-50">
+              <Merge size={14} /> Объединить
+            </button>
+          </div>
+        </div>
       )}
 
       <div className="flex min-w-0 flex-col gap-1.5">
@@ -269,13 +350,16 @@ export function TrainingDetails({
         ) : (
           <ul className="flex min-w-0 flex-col divide-y divide-[var(--color-border)] rounded-lg border border-[var(--color-border)]">
             {event.attendees.map(a => (
-              <li key={a.manager.id} className="flex min-w-0 items-start justify-between gap-2 px-3 py-2">
+              <li key={a.manager.id} className={`flex min-w-0 items-start justify-between gap-2 px-3 py-2 ${started && !cancelled && a.attended === false ? 'bg-[var(--color-negative)]/5' : ''}`}>
                 <span className="flex min-w-0 flex-1 flex-col gap-1">
                   <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                     <span className="min-w-0 truncate font-medium">{a.manager.name}</span>
                     {started && !cancelled && <AttendanceBadge attended={a.attended} />}
                     {a.outcome && <OutcomeBadge outcome={a.outcome} />}
                   </span>
+                  {held && a.attended === false && a.taskerTaskId && (
+                    <span className="text-[12px] text-[var(--color-negative)]">Не был — задача не закрыта, снова в очереди тренера. Не нужна — РОП снимает её.</span>
+                  )}
                   <span className="block truncate text-[12px] text-[var(--color-text-muted)]">
                     {[a.departmentName, a.enrolledBy ? `записал(а) ${a.enrolledBy}` : null, a.taskerTaskId ? 'из задачи' : null].filter(Boolean).join(' · ')}
                   </span>

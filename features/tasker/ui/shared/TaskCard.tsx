@@ -97,6 +97,9 @@ export function TaskCard({ task: t, onOpen, draggable, dragging, onDragStart, on
             Ведёт: {executor.role === 'менеджер' ? 'сам менеджер' : `${executor.role ? `${executor.role} ` : ''}${shortName(executor.person.name)}`}
           </span>
         )}
+        {t.trainingMissedAt && (
+          <span className="rounded bg-[var(--color-negative-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--color-negative)]" title="Тренер отметил «не был» и провёл занятие: задача не закрыта, менеджер снова в очереди тренера">не был на обучении</span>
+        )}
         {t.verdict && (
           <span className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${VERDICT_CLS[t.verdict]}`} title={kind === 'deal' ? 'Автопроверка сделки к сроку' : undefined}>{TASKER_VERDICT_LABELS[t.verdict]}</span>
         )}

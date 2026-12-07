@@ -8,10 +8,11 @@ import type { TrainingEvent, TrainingEventInput, TrainingEventResponse, Training
 import { TaskerTabs } from '../../ui/shared/TaskerPage';
 import { TabStrip } from '../../ui/shared/TabStrip';
 import {
-  QUEUE_KEY, TRAININGS_KEY, setTrainerFeedback, approveTraining, cancelTraining, createTraining, enrollManager, getJson, repeatTraining, resyncTraining, setAttendance, unenrollManager, updateTraining,
+  QUEUE_KEY, TRAININGS_KEY, setTrainerFeedback, approveTraining, cancelTraining, createTraining, enrollManager, getJson, repeatTraining, resyncTraining, setAttendance, unenrollManager, updateTraining, markTrainingHeld, mergeTraining,
 } from './api';
 import { addDaysKey, durationLabel, endOf, mskDateKey, mskDayLabel, mskTime, plural } from './format';
 import { TrainingDetails } from './TrainingDetails';
+import { CreateTaskDrawer } from '../../ui/create/CreateTaskDrawer';
 import { TrainingForm, type TrainingFormPreset } from './TrainingForm';
 import { EffectivenessView } from './EffectivenessView';
 import { WeekGrid } from './WeekGrid';
@@ -42,6 +43,9 @@ export function TrainingsPage() {
   const [err, setErr] = useState<string | null>(null);
   const [linkManager, setLinkManager] = useState<string | null>(null);
   const [showCancelled, setShowCancelled] = useState(false);
+  // Постановка задачи из свободного окна сетки (РОП, правка 07.12): время слота подставляется в форму «Теория».
+  const [taskSlot, setTaskSlot] = useState<{ slot: string; durationMin: number } | null>(null);
+  const [heldNote, setHeldNote] = useState<{ id: number; text: string } | null>(null);
 
   // Ссылки: ?event=ID (из описания задачи Битрикса), ?tab=effect&manager=ID (история из карточки задачи).
   useEffect(() => {
@@ -207,7 +211,8 @@ export function TrainingsPage() {
         )}
 
         {mode === 'week' ? (
-          <WeekGrid canManage={canManage} canEnroll={canEnroll} onOpenQueue={() => setMode('queue')} onOpenSettings={() => setMode('settings')} onOpen={id => openPanel({ kind: 'view', id })} onCreate={preset => openPanel({ kind: 'create', preset })} />
+          <WeekGrid canManage={canManage} canEnroll={canEnroll} onOpenQueue={() => setMode('queue')} onOpenSettings={() => setMode('settings')} onOpen={id => openPanel({ kind: 'view', id })} onCreate={preset => openPanel({ kind: 'create', preset })}
+            onCreateTask={(slot, durationMin) => setTaskSlot({ slot, durationMin })} />
         ) : mode === 'queue' ? (
           <TrainerQueue onOpenEvent={id => openPanel({ kind: 'view', id })} />
         ) : mode === 'tests' ? (
@@ -280,12 +285,35 @@ export function TrainingsPage() {
               setPanel({ kind: 'view', id: r.event.id });
               if (r.failed.length) setErr(`Не записаны: ${r.failed.map(f => f.reason).join('; ')}`);
             })}
+            heldNote={heldNote?.id === current.id ? heldNote.text : null}
+            onHeld={() => run(async () => {
+              const r = await markTrainingHeld(current.id);
+              const parts = [
+                r.closed ? `закрыто задач: ${r.closed}` : null,
+                r.missed ? `не был — вернулись в очередь: ${r.missed}` : null,
+                r.skipped ? `без изменений: ${r.skipped} (уже закрыты, ждут приёмки РОПа или без задачи)` : null,
+              ].filter(Boolean);
+              setHeldNote({ id: current.id, text: parts.length ? `Готово: ${parts.join('; ')}.` : 'Задач к закрытию нет.' });
+              if (r.failed.length) setErr(`Не удалось обработать задач: ${r.failed.length} — нажмите ещё раз позже`);
+              qc.invalidateQueries({ queryKey: QUEUE_KEY });
+            })}
+            onMerge={sourceId => run(async () => {
+              const r = await mergeTraining(current.id, sourceId);
+              setHeldNote({ id: current.id, text: `Объединено: перенесено задач — ${r.moved}.` });
+              qc.invalidateQueries({ queryKey: QUEUE_KEY });
+            })}
           />
         )}
         {panel && panel.kind !== 'create' && !current && (
           <p className="text-sm text-[var(--color-text-muted)]">{q.isFetching || single.isFetching ? 'Загружаю…' : 'Обучение не найдено.'}</p>
         )}
       </Drawer>
+
+      {canEnroll && (
+        <CreateTaskDrawer open={taskSlot !== null} onClose={() => setTaskSlot(null)} kind="theory"
+          theorySlot={taskSlot?.slot} theoryDurationMin={taskSlot?.durationMin}
+          onCreated={() => { refresh(); qc.invalidateQueries({ queryKey: QUEUE_KEY }); }} />
+      )}
 
       <ConfirmDialog
         open={confirmCancel}

@@ -21,7 +21,7 @@ import { SlotAssemble, type SlotPick } from './SlotAssemble';
  * - над сеткой — полоса «что делать»: сколько ждут в очереди / пустая неделя.
  * lg+ — таблица; уже — карточки по дням (на 768 с сайдбаром 5 колонок не читаются).
  */
-export function WeekGrid({ canManage, canEnroll, onOpen, onCreate, onOpenQueue, onOpenSettings }: {
+export function WeekGrid({ canManage, canEnroll, onOpen, onCreate, onOpenQueue, onOpenSettings, onCreateTask }: {
   canManage: boolean;
   /** Чип закрепления слота (напр. «Москва») у тренера ведёт в «Настройки» — там его меняют (Будковский 30.11). */
   onOpenSettings?: () => void;
@@ -29,6 +29,8 @@ export function WeekGrid({ canManage, canEnroll, onOpen, onCreate, onOpenQueue, 
   onOpen: (id: number) => void;
   onCreate: (preset: TrainingFormPreset) => void;
   onOpenQueue: () => void;
+  /** РОП: тап по свободному окну — постановка задачи «Теория» (как на «Доске») с этим временем (правка 07.12). */
+  onCreateTask?: (slot: string, durationMin: number) => void;
 }) {
   const today = mskDateKey(new Date());
   const [monday, setMonday] = useState(() => weekStart(today));
@@ -193,6 +195,16 @@ export function WeekGrid({ canManage, canEnroll, onOpen, onCreate, onOpenQueue, 
             <span className={`inline-flex min-w-0 items-center gap-1 ${theme ? '' : 'hover-reveal'}`}>
               <Plus size={14} className="shrink-0 opacity-70" />
               <span className={`truncate ${theme ? '' : 'hidden pointer-fine:inline'}`}>{theme ? 'Собрать сюда' : 'Собрать занятие'}</span>
+            </span>
+          </button>
+        ) : canEnroll && onCreateTask ? (
+          // РОП ставит задачу прямо из расписания (правка владельца 07.12): та же форма, что на «Доске», время — этот слот.
+          <button type="button" onClick={() => onCreateTask(`${day}T${time}`, slot.durationMin)}
+            aria-label={`Поставить задачу на обучение: ${WEEKDAYS_SHORT[isoWeekday(day)]} ${ddmm(day)}, ${time}`}
+            className="group inline-flex min-h-11 w-full min-w-0 cursor-pointer items-center justify-center gap-1 rounded-lg px-2 text-[12.5px] text-[var(--color-accent)] outline-none hover:bg-[var(--color-bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]">
+            <span className="hover-reveal inline-flex min-w-0 items-center gap-1">
+              <Plus size={14} className="shrink-0 opacity-70" />
+              <span className="hidden truncate pointer-fine:inline">Поставить задачу</span>
             </span>
           </button>
         ) : (

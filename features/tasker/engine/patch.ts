@@ -185,3 +185,54 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
   if (!task) throw new TaskerError('Задача не найдена', 'forbidden', 404);
   return { task, warning: res.error ? `Битрикс пока не принял изменение (${res.error}) — повторим автоматически` : null };
 }
+
+/**
+ * Закрыть задачу по итогу группового обучения (тренер «Проведено», правка владельца 07.12) — тот же путь, что
+ * «Завершить» в карточке: отчёт «Что сделано» в задачу (комментарий от тренера) + статус «Завершена» его токеном
+ * (без токена — вебхуком, как у одиночной). У задачи с контролем постановщика отметка тренера «был» и есть приёмка —
+ * закрываем до конца (complete + approve). Уже закрытые, отменённые, с вердиктом — не трогаем.
+ */
+export async function completeFromTraining(taskId: number, input: { note: string; who: string; asBitrixId: string | null }): Promise<'closed' | 'skipped'> {
+  const row = await getTaskRow(taskId);
+  if (!row || isClosed(row) || row.verdict) return 'skipped';
+  if (!row.bitrix_task_id && row.sync_state !== 'pending') return 'skipped';
+  await systemDb().query(
+    `UPDATE tasker_tasks SET done_note = COALESCE(done_note, $2), done_at = now(), done_by = $3,
+            training_missed_at = NULL, training_missed_event_id = NULL, updated_at = now() WHERE id = $1`,
+    [taskId, input.note, input.who],
+  ).catch(async e => {
+    if ((e as { code?: string })?.code !== '42703') throw e; // до миграции 317
+    await systemDb().query(`UPDATE tasker_tasks SET done_note = COALESCE(done_note, $2), done_at = now(), done_by = $3, updated_at = now() WHERE id = $1`,
+      [taskId, input.note, input.who]);
+  });
+  await systemDb().query(
+    `UPDATE tasker_tasks SET bitrix_status = 5, closed_at = now(), updated_at = now() WHERE id = $1`, [taskId]);
+  await enqueue(taskId, [
+    { op: 'comment', text: `[B]Что сделано[/B] (${input.who}):\n${input.note}`, authorBitrixId: input.asBitrixId },
+    { op: 'status', target: 'done', asBitrixId: input.asBitrixId },
+  ]);
+  await drainTask(taskId, { force: true }).catch(e => console.warn('[tasker] закрытие по обучению:', e instanceof Error ? e.message : e));
+  return 'closed';
+}
+
+/** Менеджер не был на групповом обучении: задача НЕ закрывается — отвязывается от прошедшего занятия (снова в очереди
+ *  тренера на следующее), помечается «не был на обучении», в задачу — комментарий. */
+export async function markMissedTraining(taskId: number, input: { eventId: number; eventLabel: string; who: string; asBitrixId: string | null }): Promise<'marked' | 'skipped'> {
+  const row = await getTaskRow(taskId);
+  if (!row || isClosed(row) || row.verdict) return 'skipped';
+  const upd = await systemDb().query(
+    `UPDATE tasker_tasks SET training_missed_at = now(), training_missed_event_id = $2,
+            training_event_id = CASE WHEN training_event_id = $2 THEN NULL ELSE training_event_id END,
+            slot_start = CASE WHEN training_event_id = $2 THEN NULL ELSE slot_start END,
+            slot_end = CASE WHEN training_event_id = $2 THEN NULL ELSE slot_end END,
+            updated_at = now()
+      WHERE id = $1 AND training_missed_event_id IS DISTINCT FROM $2`, [taskId, input.eventId],
+  ).catch(e => { if ((e as { code?: string })?.code === '42703') return { rowCount: 0 }; throw e; });
+  if (!upd.rowCount) return 'skipped';
+  if (row.bitrix_task_id || row.sync_state === 'pending') {
+    await enqueue(taskId, [{ op: 'comment', authorBitrixId: input.asBitrixId,
+      text: `[B]Не был на обучении[/B] ${input.eventLabel} (отметил ${input.who}). Задача не закрыта: менеджер снова в очереди тренера на следующее занятие. Не нужно — снимите задачу.` }]);
+    await drainTask(taskId, { force: true }).catch(e => console.warn('[tasker] отметка «не был»:', e instanceof Error ? e.message : e));
+  }
+  return 'marked';
+}
