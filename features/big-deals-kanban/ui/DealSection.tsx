@@ -9,6 +9,7 @@ import type { BigDealCard } from '../engine/taskDetails';
 import type { BigDealInfo } from '../engine/types';
 import { fmtDT, money } from './format';
 import { BxLink, Section } from './TaskDrawerShared';
+import { NextActivityLine, nextActivityView } from './NextActivity';
 
 const mskDay = (iso: string) => new Date(Date.parse(iso) + 3 * 3600_000).toISOString().slice(0, 10);
 const fmtDate = (iso: string) => new Date(iso).toLocaleDateString('ru-RU', { timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', year: 'numeric' });
@@ -57,6 +58,10 @@ export function DealSection({ deal, info, clientUrl, phoneSlot }: {
             </span>
           ) : '—'}
         </Field>
+        {/* «Дело на» (Попов 07.12) — только у больших: повторка отдаёт info без nextActivity, поле не рисуется. */}
+        {nextActivityView(info) && (
+          <Field label="Дело на" wide><NextActivityLine deal={info} label={false} /></Field>
+        )}
         {deal.purpose && <Field label="Для каких целей">{deal.purpose}</Field>}
         {deal.createdAt && <Field label="Создана">{fmtDT(deal.createdAt)}</Field>}
         {deal.lastActivityAt && <Field label="Последняя активность">{fmtDT(deal.lastActivityAt)}</Field>}

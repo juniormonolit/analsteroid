@@ -35,6 +35,7 @@ import { TaskChat } from './TaskDrawerChat';
 import { BxLink, postBigAction } from './TaskDrawerShared';
 import { CardNoteField } from './CardNote';
 import { TaskBriefSection } from './TaskBrief';
+import { NextActivityLine } from './NextActivity';
 import { DealSection } from './DealSection';
 import { TaskActions } from './TaskDrawerActions';
 import { ParticipantsField } from './ParticipantsField';
@@ -117,6 +118,8 @@ export function TaskDrawer(props: { card: BigTaskCard; canManage: boolean; manag
               </span>
             )}
             <span className={`text-[12px] ${card.stuck ? 'font-semibold text-[var(--color-negative)]' : 'text-[var(--color-text-muted)]'}`} title={`Колонка «${card.stageTitle}»`}>· {card.daysInColumn} дн. в колонке</span>
+            {/* «Дело на» (Попов 07.12): на когда менеджер поставил ближайшее дело по сделке. */}
+            <NextActivityLine deal={deal} className="text-[12px]" />
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-[12px] text-[var(--color-text-secondary)]">
             {card.client && (clientUrl

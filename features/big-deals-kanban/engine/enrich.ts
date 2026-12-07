@@ -1,7 +1,9 @@
 // Обогащение задач больших сделок: сделки CRM, имена людей, звонки (va.calls), связанные задачи.
 import { analyticsDb } from '@/lib/db/clients';
 import { BIG_DEALS_GROUP_IDS, dealUrl, taskUrl } from './config';
-import type { BigCallStats, BigDealInfo, BigPerson, BigRelatedTask, BigTaskState } from './types';
+import type { BigCallStats, BigDealInfo, BigNextActivity, BigPerson, BigRelatedTask, BigTaskState } from './types';
+import { nextActivityAtSql, nextActivityKindSql } from '@/lib/reports/nextActivity';
+import { ACTIVITY_TYPE_LABELS } from '@/app/api/reports/deal/activities/route';
 import { bxBatch, crmReadWebhook, taskWebhook, type BatchCmd } from './rest';
 import { bx } from '@/lib/bitrix/notify';
 
@@ -119,6 +121,37 @@ export async function fetchDealGroups(dealIds: number[]): Promise<Map<number, De
     return out;
   } catch (e) {
     console.warn('[big-deals] sa.deals (товарные группы) недоступна:', e instanceof Error ? e.message : e);
+    return null;
+  }
+}
+
+// ── «Дело на» (Попов 07.12: «на какую дату стоит дело у менеджера») ─────────────────────
+// Определение НЕ своё: общие хелперы отчётов (колонка «Дело на», окно приёмки повторки) — снимок открытых дел
+// public.deal_open_activities с фолбэком на sa.deals.activities, без задач модуля «Задачи», закрытая сделка — NULL.
+// Один запрос на всю доску (вместе со сборкой снимка, кэш снимка — 3 мин); null — БД недоступна (локально так всегда).
+export async function fetchNextActivities(dealIds: number[]): Promise<Map<number, BigNextActivity> | null> {
+  const out = new Map<number, BigNextActivity>();
+  if (!dealIds.length) return out;
+  try {
+    const q = analyticsDb().query<{ deal_id: string; at: Date | null; kind: { type: string | null; name: string | null } | null }>(
+      `SELECT d.deal_id::text AS deal_id, ${nextActivityAtSql('d', 's')} AS at, ${nextActivityKindSql('d', 's')} AS kind
+         FROM sa.deals d LEFT JOIN sa.stages s ON s.id = d.stage_id
+        WHERE d.deal_id = ANY($1::bigint[])`,
+      [dealIds],
+    );
+    q.catch(() => {});
+    const res = await Promise.race([q, new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout 8s')), 8000))]);
+    for (const r of res.rows) {
+      const type = r.at ? r.kind?.type ?? null : null;
+      out.set(Number(r.deal_id), {
+        at: r.at ? new Date(r.at).toISOString() : null,
+        type: type ? ACTIVITY_TYPE_LABELS[type] ?? type : null,
+        name: r.at ? r.kind?.name ?? null : null,
+      });
+    }
+    return out;
+  } catch (e) {
+    console.warn('[big-deals] «Дело на» (sa.deals) недоступно:', e instanceof Error ? e.message : e);
     return null;
   }
 }

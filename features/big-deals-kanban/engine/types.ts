@@ -27,9 +27,21 @@ export interface BigDealInfo {
   /** Сделка закрыта: won | lost | null (в работе). */
   closed: 'won' | 'lost' | null;
   assigned: BigPerson | null;
+  /** «Дело на» — ближайшее открытое дело менеджера по сделке (Попов 07.12). Определение — общее с колонкой
+   *  «Дело на» отчётов (lib/reports/nextActivity.ts). undefined/null — неизвестно (БД недоступна, сделки нет в sa.deals). */
+  nextActivity?: BigNextActivity | null;
   contactId: number | null;
   companyId: number | null;
   url: string;
+}
+
+export interface BigNextActivity {
+  /** Срок ближайшего открытого дела (ISO); null — открытых дел со сроком нет (или сделка закрыта). */
+  at: string | null;
+  /** Тип дела по-русски («Звонок», «Дело»…). */
+  type: string | null;
+  /** Тема дела из Битрикса. */
+  name: string | null;
 }
 
 export interface BigCallStats {

@@ -54,6 +54,13 @@ function allCards(): BigTaskCard[] {
       deal: n % 5 === 0 ? null : {
         id: 90_000 + n, title: `Сделка ${n}`, amount, stageId: n % 2 ? 'C1:1' : 'FINAL_INVOICE', stageName: n % 2 ? 'Отправил счет и договор (Бронь)' : 'Созвонился и озвучил цены (ЧЛ)', stageColor: n % 2 ? '#0072BC' : '#FEAD99', categoryId: n % 2 ? 1 : 0, createdAt: new Date(Date.now() - (n % 9 + 2) * 86_400_000).toISOString(), stageAt: new Date(Date.now() - (n % 4 + 1) * 86_400_000 - 3 * 3600_000).toISOString(),
         closed, assigned: resp, contactId: null, companyId: null, url: dealUrl(90_000 + n),
+        // «Дело на»: просрочено / сегодня / через дни / нет дела — все четыре вида на доске.
+        nextActivity: [
+          { at: new Date(Date.now() - (n % 3 + 1) * 86_400_000).toISOString(), type: 'Звонок', name: 'Перезвонить по счёту' },
+          { at: new Date(Date.now() + 2 * 3600_000).toISOString(), type: 'Дело', name: 'Уточнить дату отгрузки' },
+          { at: new Date(Date.now() + (n % 6 + 1) * 86_400_000).toISOString(), type: 'Звонок', name: null },
+          { at: null, type: null, name: null },
+        ][n % 4],
       },
       calls: n % 4 === 3 ? null : { total: n % 3 === 0 ? 0 : n % 6, talks: n % 3, talkSeconds: (n % 5) * 95, lastAt: null },
       related: n % 3 === 1 ? [{ id: 1, title: 'Логист: доставка', groupName: 'Логистика', state: (n % 2 ? 'done' : 'pending') as BigTaskState, responsible: PEOPLE[2], changedAt: null, url: taskUrl(1) }] : [],

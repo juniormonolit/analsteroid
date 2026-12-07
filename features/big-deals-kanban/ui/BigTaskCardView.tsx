@@ -7,6 +7,7 @@ import { ArrowUpRight, Check, Clock, Eye, Link2, MessageCircle, Phone, PhoneOff 
 import type { BigFresh, BigTaskCard } from '../engine/types';
 import { STATE_META, cardAmount, fmtD, money, shortName } from './format';
 import { CardNoteLine } from './CardNote';
+import { NextActivityChip } from './NextActivity';
 
 /** Клиент сделки, если движок его отдаёт (поле может прийти позже контракта: строка или { name }). */
 function clientName(card: BigTaskCard): string | null {
@@ -89,6 +90,8 @@ export function BigTaskCardView({ card, onOpen, draggable, onDragStart, onDragEn
               <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-accent)]" /><span className="truncate">{card.deal.stageName}</span>
             </span>
           )}
+          {/* «Дело на» (Попов 07.12) — справа от стадии: просрочено красным, сегодня акцентом, нет дела серым. */}
+          {card.deal && !closed && <span className="ml-auto shrink-0 pl-1"><NextActivityChip deal={card.deal} /></span>}
         </div>
       )}
 

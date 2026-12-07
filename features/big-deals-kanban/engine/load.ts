@@ -7,7 +7,7 @@ import type { BigDealInfo, BigRelatedTask, BigTaskCard } from './types';
 import { bxBatch, taskWebhook, type BatchCmd } from './rest';
 import { columnOfStage, stagesOfGroup, type BigStage } from './stages';
 import {
-  callStats, clientOf, dealIdOf, fetchCalls, fetchDealGroups, fetchPlainManagers, fetchDeals, fetchRelated, relatedIndex, loadNames, personOf, productGroupOf, rememberName, taskAmountOf, taskState,
+  callStats, clientOf, dealIdOf, fetchCalls, fetchDealGroups, fetchNextActivities, fetchPlainManagers, fetchDeals, fetchRelated, relatedIndex, loadNames, personOf, productGroupOf, rememberName, taskAmountOf, taskState,
 } from './enrich';
 import { resolveSince } from './stageSince';
 
@@ -97,10 +97,11 @@ export async function buildCards(raw: RawTask[]): Promise<BigTaskCard[]> {
   const pDeals = fetchDeals(dealIds).catch(e => { console.warn('[big-deals] deals', e instanceof Error ? e.message : e); return new Map<number, BigDealInfo>(); });
   const pCalls = fetchCalls([...new Set(dealIds)], new Date(minCreated).toISOString());
   const pGroups = fetchDealGroups([...new Set(dealIds)]);
+  const pNext = fetchNextActivities([...new Set(dealIds)]);
   // Одна карточка (refreshTask) — прямой запрос по сделке; вся доска — фоновый индекс.
   const pRel = (raw.length <= 5 ? fetchRelated(dealIds.map(id => `D_${id}`)) : Promise.resolve(relatedIndex())).catch(e => { console.warn('[big-deals] related', e instanceof Error ? e.message : e); return new Map<string, BigRelatedTask[]>(); });
   if (dbg) { dbg('deals')(pDeals); dbg('calls')(pCalls); dbg('related')(pRel); }
-  const [deals, calls, related, dealGroups, plain] = await Promise.all([pDeals, pCalls, pRel, pGroups, fetchPlainManagers()]);
+  const [deals, calls, related, dealGroups, plain, nextActs] = await Promise.all([pDeals, pCalls, pRel, pGroups, fetchPlainManagers(), pNext]);
   // «Постановщики» — кто ставит задачи другим. Считаем по полному набору (пересборка снимка); точечное
   // обновление одной задачи берёт множество с прошлой пересборки.
   if (raw.length > 5) {
@@ -161,7 +162,11 @@ export async function buildCards(raw: RawTask[]): Promise<BigTaskCard[]> {
       })(),
       taskAmount: taskAmountOf(t.description, t.ufAuto593587150308),
       client: clientOf(t.description),
-      deal: dealId ? deals.get(dealId) ?? null : null,
+      deal: (() => {
+        const deal = dealId ? deals.get(dealId) ?? null : null;
+        // «Дело на» — из БД отдельно от crm.deal.list; сделки ещё нет в sa.deals / БД недоступна — null (неизвестно, не «нет дела»).
+        return deal ? { ...deal, nextActivity: nextActs?.get(deal.id) ?? null } : null;
+      })(),
       calls: calls && dealId ? callStats(calls.get(dealId), new Date(createdAt).getTime()) : calls ? callStats([], 0) : null,
       related: dealId ? related.get(`D_${dealId}`) ?? [] : [],
       url: taskUrl(id),
