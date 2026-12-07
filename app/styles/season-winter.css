@@ -180,6 +180,64 @@
 }
 @keyframes w-bob { from { transform: translateY(0); } to { transform: translateY(-4px); } }
 
+/* Перекур посередине уборки (07.12): не подпрыгивает, чуть кренится к воткнутой лопате,
+   изо рта идёт пар, над головой пузырь-реплика. */
+.winter-runner.is-break .winter-runner-bob {
+  animation: none;
+  transform: rotate(4deg);
+  transform-origin: 50% 100%;
+  transition: transform .3s ease-out;
+}
+.winter-puff {
+  position: absolute;
+  left: 26px;
+  top: 22px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--w-drift-top);
+  border: 1.5px solid var(--w-drift-rim);
+  z-index: 1;
+  opacity: 0;
+  pointer-events: none;
+  animation: w-puff 1.5s ease-out infinite;
+}
+.winter-puff:nth-child(2) { animation-delay: .5s; }
+.winter-puff:nth-child(3) { animation-delay: 1s; }
+@keyframes w-puff {
+  0%   { opacity: 0;  transform: translate(0, 0) scale(.5); }
+  20%  { opacity: .9; }
+  100% { opacity: 0;  transform: translate(24px, -36px) scale(1.9); }
+}
+.winter-bubble {
+  position: absolute;
+  left: 36px;
+  bottom: 70px;
+  white-space: nowrap;
+  padding: 3px 9px;
+  border-radius: 10px;
+  background: var(--color-bg-surface, #fff);
+  color: var(--color-text, #111);
+  border: 1px solid var(--color-border, #d0d7de);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  box-shadow: 0 4px 12px -6px rgba(0, 0, 0, .35);
+  pointer-events: none;
+}
+.winter-bubble::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  bottom: -5px;
+  width: 8px;
+  height: 8px;
+  background: inherit;
+  border-right: 1px solid var(--color-border, #d0d7de);
+  border-bottom: 1px solid var(--color-border, #d0d7de);
+  transform: rotate(45deg);
+}
+
 .winter-toast {
   position: fixed;
   left: 50%;
@@ -219,5 +277,5 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .winter-bulb, .winter-runner-bob { animation: none !important; }
+  .winter-bulb, .winter-runner-bob, .winter-puff { animation: none !important; }
 }
