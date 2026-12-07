@@ -10,6 +10,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarClock } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { DeadlineField, mskInputToIso } from '@/features/big-deals-kanban/ui/DeadlineField';
+import { useStoredDraft } from '@/lib/hooks/useStoredDraft';
 import type { TaskerDeadlineChange, TaskerTask } from '../../types';
 import { cleanName, fmtD, fmtDT, isLongPostponed, plural, postponeLabel } from './format';
 import { TASKS_KEY, patchTask } from './api';
@@ -129,17 +130,11 @@ export function DeadlineHistory({ t, mock, className = '' }: { t: TaskerTask; mo
   );
 }
 
-const primary = 'inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-[var(--color-text-inverse)] disabled:opacity-50';
-const secondary = 'inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--color-accent)] bg-[var(--color-accent-soft)] px-3.5 text-sm font-medium text-[var(--color-accent)] disabled:opacity-50';
+const primary = 'inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--color-accent)] px-4 text-[13px] font-semibold shadow-sm text-[var(--color-text-inverse)] disabled:opacity-50';
+const secondary = 'inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--color-accent)] bg-[var(--color-accent-soft)] px-3.5 text-[13px] font-medium text-[var(--color-accent)] disabled:opacity-50';
 
-/** «Принять» / «Вернуть» у задачи с контролем (не по сделке). */
-export function ReviewActions({ t, mock }: { t: TaskerTask; mock: boolean }) {
-  const qc = useQueryClient();
-  const [mode, setMode] = useState<null | 'accept' | 'return'>(null);
-  const [comment, setComment] = useState('');
-  const [deadline, setDeadline] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+/** Подсказка над кнопками приёмки (задача с контролем, не по сделке); null — приёмки нет. */
+export function reviewHint(t: TaskerTask): string | null {
   const review = t.status === 'review';
   const closed = t.status === 'done' || t.status === 'measuring';
   const canAccept = !!t.canReview && review;
@@ -148,6 +143,29 @@ export function ReviewActions({ t, mock }: { t: TaskerTask; mock: boolean }) {
   const who = t.assignee ? cleanName(t.assignee.name) : 'исполнителю';
   // Практика — разбор РОПа: «РОП Дмитрий Новиков сдал разбор» (собрание 07.12).
   const practiceByRop = t.kind === 'practice' && !!t.assignee && !!t.rop && t.assignee.id === t.rop.id;
+  return review
+    ? (practiceByRop ? `РОП ${who} сдал разбор — примите работу или верните на доработку.` : `Исполнитель (${who}) сдал задачу — примите работу или верните на доработку.`)
+    : 'Задача закрыта — можно вернуть исполнителю на доработку.';
+}
+
+type ReviewDraft = { comment: string; deadline: string };
+const EMPTY_REVIEW: ReviewDraft = { comment: '', deadline: '' };
+
+/** «Принять» / «На доработку» у задачи с контролем (не по сделке) — кнопки для ряда действий окна задачи (ТЗ 07.12
+ *  «единое окно»: первичное первым) + форма в Modal. Черновик комментария переживает закрытие окна (useStoredDraft). */
+export function ReviewActions({ t, mock, onDone }: { t: TaskerTask; mock: boolean; onDone?: () => void }) {
+  const qc = useQueryClient();
+  const [mode, setMode] = useState<null | 'accept' | 'return'>(null);
+  const [draft, setDraft, clearDraft] = useStoredDraft<ReviewDraft>(`tasker:${t.id}:review`, EMPTY_REVIEW, d => !d.comment.trim() && !d.deadline);
+  const { comment, deadline } = draft;
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const review = t.status === 'review';
+  const closed = t.status === 'done' || t.status === 'measuring';
+  const canAccept = !!t.canReview && review;
+  const canReturn = !!t.canReview && (review || (closed && !t.verdict));
+  if (!canAccept && !canReturn) return null;
+  const who = t.assignee ? cleanName(t.assignee.name) : 'исполнителю';
 
   const submit = async () => {
     if (!mode) return;
@@ -156,8 +174,9 @@ export function ReviewActions({ t, mock }: { t: TaskerTask; mock: boolean }) {
     try {
       const dl = mode === 'return' ? mskInputToIso(deadline) : undefined;
       if (!mock) await patchTask(t.id, { review: { action: mode, comment: text || undefined, ...(dl ? { deadline: dl } : {}) } });
-      setMode(null); setComment(''); setDeadline('');
+      setMode(null); clearDraft();
       qc.invalidateQueries({ queryKey: [TASKS_KEY] });
+      onDone?.();
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -166,16 +185,9 @@ export function ReviewActions({ t, mock }: { t: TaskerTask; mock: boolean }) {
   };
 
   return (
-    <section aria-label="Контроль" className="flex min-w-0 flex-col gap-2 rounded-lg border border-[var(--color-accent)] bg-[var(--color-accent-soft)] p-3">
-      <p className="text-[13px] leading-snug text-[var(--color-text)]">
-        {review
-          ? (practiceByRop ? `РОП ${who} сдал разбор — примите работу или верните на доработку.` : `Исполнитель (${who}) сдал задачу — примите работу или верните на доработку.`)
-          : 'Задача закрыта — можно вернуть исполнителю на доработку.'}
-      </p>
-      <div className="flex min-w-0 flex-wrap gap-2">
-        {canAccept && <button type="button" className={primary} disabled={busy} onClick={() => { setMode('accept'); setErr(null); }}>Принять</button>}
-        {canReturn && <button type="button" className={canAccept ? secondary : primary} disabled={busy} onClick={() => { setMode('return'); setErr(null); }}>На доработку</button>}
-      </div>
+    <>
+      {canAccept && <button type="button" className={primary} disabled={busy} onClick={() => { setMode('accept'); setErr(null); }} title="Работа принята — задача закроется в Битриксе">Принять</button>}
+      {canReturn && <button type="button" className={canAccept ? secondary : primary} disabled={busy} onClick={() => { setMode('return'); setErr(null); }} title="Вернуть исполнителю на доработку">На доработку</button>}
       <Modal open={mode !== null} onOpenChange={o => { if (!o && !busy) { setMode(null); setErr(null); } }}
         title={mode === 'accept' ? 'Принять работу' : 'Вернуть на доработку'} desktopWidth="sm:max-w-xl">
         <div className="flex min-w-0 flex-col gap-3 text-[13px]">
@@ -183,10 +195,10 @@ export function ReviewActions({ t, mock }: { t: TaskerTask; mock: boolean }) {
             {mode === 'accept' ? 'Работа принята — задача перейдёт в «Завершена» и закроется в Битриксе, комментарий уйдёт в задачу.'
               : `Задача уйдёт «На доработку» (${who}), комментарий уйдёт в задачу. Результат напишут заново при повторной сдаче.`}
           </p>
-          <textarea value={comment} onChange={e => setComment(e.target.value)} rows={4} autoFocus
+          <textarea value={comment} onChange={e => setDraft(d => ({ ...d, comment: e.target.value }))} rows={4} autoFocus
             placeholder={mode === 'accept' ? 'Комментарий (необязательно)' : 'Что доделать (необязательно)'} aria-label="Комментарий"
             className="min-h-[96px] w-full min-w-0 resize-y rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-3 py-2 text-base leading-snug text-[var(--color-text)] outline-none focus:border-[var(--color-accent)] sm:text-sm" />
-          {mode === 'return' && <DeadlineField label={`Новый срок (необязательно, сейчас ${fmtDT(t.deadline)})`} value={deadline} onChange={setDeadline} />}
+          {mode === 'return' && <DeadlineField label={`Новый срок (необязательно, сейчас ${fmtDT(t.deadline)})`} value={deadline} onChange={v => setDraft(d => ({ ...d, deadline: v }))} />}
           {err && <p role="alert" className="text-[var(--color-negative)]">{err}</p>}
           <div className="flex min-w-0 flex-wrap justify-end gap-2">
             <button type="button" className="inline-flex min-h-11 items-center rounded-lg border border-[var(--color-border)] px-4 text-sm hover:bg-[var(--color-bg-hover)]" disabled={busy} onClick={() => { setMode(null); setErr(null); }}>Отмена</button>
@@ -196,6 +208,6 @@ export function ReviewActions({ t, mock }: { t: TaskerTask; mock: boolean }) {
           </div>
         </div>
       </Modal>
-    </section>
+    </>
   );
 }

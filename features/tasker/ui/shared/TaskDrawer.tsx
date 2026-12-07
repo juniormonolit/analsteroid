@@ -1,23 +1,29 @@
 'use client';
-// Карточка задачи Задачника (ТЗ: «снимок → текущее значение (живое) → вердикт, чек-лист заказчиков,
-// ссылка в Битрикс»). Drawer: справа на десктопе, на весь экран на телефоне.
+// Окно задачи Задачника — практика, теория, метрики (ТЗ: «снимок → текущее значение (живое) → вердикт, чек-лист
+// заказчиков, ссылка в Битрикс»). С 07.12 — на общем каркасе окна задачи больших и повторки (TaskerWindow, ТЗ
+// tz/2026-12-07_unify-task-windows.md, шаг 4): широкая шторка, шапка в две строки (тема, тип, статус, вердикт, срок |
+// «Исполнитель: РОП / тренер» крупно, менеджер, поставил, «Ссылки»), ряд действий сверху (Принять / На доработку,
+// Сдать на проверку / Завершить — форма отчёта в Modal; «Перевести в…» — в «⋯»), слева — цифры, рекомендации, что
+// сделано, чек-лист, время работы, обучения, переносы срока, кто и когда; справа — чат задачи Битрикса (его не было:
+// «они же здесь будут отписываться, что сделали, какие-то ссылки», Осипов 07.12). Нижняя «Открыть в Битриксе» убрана —
+// ↗ в шапке. Задача по сделке — DealTaskPanel на том же каркасе.
 // «Текущее» — POST /api/tasker/snapshot за период «с постановки по сегодня» (тот же расчёт, что замер).
-// Смена статуса кнопками — для тача, где перетаскивания нет (и как явная альтернатива на десктопе).
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckSquare, CloudOff, ExternalLink, Square } from 'lucide-react';
-import { Drawer } from '@/components/ui/Drawer';
+import { CheckSquare, Square } from 'lucide-react';
+import { Modal } from '@/components/ui/Modal';
 import { useAppMode } from '@/lib/hooks/useAppMode';
+import { useStoredDraft } from '@/lib/hooks/useStoredDraft';
 import {
   TASKER_METRIC_GROUP_LABELS, TASKER_VERDICT_LABELS,
   type Snapshot, type TaskerSnapshotResponse, type TaskerTask,
 } from '../../types';
-import { DealSnapshotCard } from '../create/DealTaskDrawer';
 import { DealTaskPanel } from '../deal/DealTaskPanel';
-import { BOARD_COLUMN_LABELS, VERDICT_CLS, boardColumn, cleanName, executorOf, fmtD, fmtDT, fmtValue, isOverdue, moveTargets, mskDay, statusLockReason, TASK_KIND_LABELS, todayMsk, type MoveTarget } from './format';
+import { BOARD_COLUMN_LABELS, VERDICT_CLS, cleanName, executorOf, fmtD, fmtDT, fmtValue, isOverdue, moveTargets, mskDay, statusLockReason, TASK_KIND_LABELS, todayMsk, type MoveTarget } from './format';
 import { ManagerTrainingHistory } from '@/features/tasker/trainings/ui/ManagerTrainingHistory';
 import { TASKS_KEY, patchTask, useTaskerMetrics } from './api';
-import { DeadlineHistory, PostponeBadge, PracticeOnManagerNote, ReturnedNote, ReviewActions } from './TaskControl';
+import { DeadlineHistory, PracticeOnManagerNote, ReturnedNote, ReviewActions, reviewHint } from './TaskControl';
+import { Chip, MoreMenu, Row, TaskerChatPane, TaskerWindow, h3Cls, plainBtn, primaryBtn, secondaryBtn, useTaskerChat, type MoreItem } from './TaskerWindow';
 
 /** Минимум символов отчёта по умолчанию; действующий — doneNoteMin из /api/tasker/metrics («Шаблоны», собрание 30.11 п.2). */
 const DEFAULT_DONE_NOTE_MIN = 50;
@@ -152,15 +158,6 @@ function PlanBlock({ t, mock }: { t: TaskerTask; mock: boolean }) {
   );
 }
 
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex min-w-0 items-baseline justify-between gap-3 py-1.5">
-      <span className="shrink-0 text-[var(--color-text-muted)]">{label}</span>
-      <span className="min-w-0 text-right tabular-nums text-[var(--color-text)]">{children}</span>
-    </div>
-  );
-}
-
 type TaskDrawerProps = {
   task: TaskerTask;
   mock: boolean;
@@ -175,8 +172,13 @@ export function TaskDrawer(props: TaskDrawerProps) {
   return props.task.kind === 'deal' ? <DealTaskPanel {...props} /> : <MetricTaskDrawer {...props} />;
 }
 
+type NoteDraft = { text: string };
+const EMPTY_NOTE: NoteDraft = { text: '' };
+const noteEmpty = (d: NoteDraft) => !d.text.trim();
+
 function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy }: TaskDrawerProps) {
   const live = useLiveValue(t, mock);
+  const chat = useTaskerChat(t, mock);
   // Внутри портала ссылки на Битрикс открываем в нём же (_top), иначе — новой вкладкой.
   const { isBitrixIframe } = useAppMode();
   const linkTarget = isBitrixIframe ? '_top' : '_blank';
@@ -186,21 +188,25 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy }: TaskDrawer
   const canChangeStatus = targets.length > 0;
   const executor = executorOf(t);
   const lockReason = canChangeStatus ? null : statusLockReason(t);
+  const hint = t.taskControl ? reviewHint(t) : null;
   // «Сейчас»: загрузка ≠ пусто. Пусто (нет данных с постановки) — явной фразой, а не вечным «…».
   const liveEmpty = !live.isLoading && !live.error && (live.data == null || live.data.value == null);
   const minNote = useTaskerMetrics(mock).data?.doneNoteMin ?? DEFAULT_DONE_NOTE_MIN;
   const [completing, setCompleting] = useState(false);
-  const [note, setNote] = useState('');
+  // Черновики отчётов переживают закрытие окна и перезагрузку вкладки (ТЗ 07.12, шаг 4; раньше useState — терялись).
+  const [noteDraft, setNoteDraft, clearNote] = useStoredDraft<NoteDraft>(`tasker:${t.id}:done`, EMPTY_NOTE, noteEmpty);
+  const note = noteDraft.text;
   const noteLen = note.trim().length;
   // Короче порога — не блокируем, а переспрашиваем (shortAsk); пустой — нельзя.
   const [shortAsk, setShortAsk] = useState<'done' | 'report' | null>(null);
   // Закрыта без отчёта (в т.ч. в Битриксе) — отчёт дописывается здесь (PATCH только doneNote).
   const qc = useQueryClient();
   const [reporting, setReporting] = useState(false);
-  const [reportNote, setReportNote] = useState('');
+  const [reportDraft, setReportDraft, clearReport] = useStoredDraft<NoteDraft>(`tasker:${t.id}:report`, EMPTY_NOTE, noteEmpty);
+  const reportNote = reportDraft.text;
   const [reportBusy, setReportBusy] = useState(false);
   const [reportErr, setReportErr] = useState<string | null>(null);
-  const canReport = !!t.canReport;
+  const canReport = !!t.canReport && !!t.noReport;
   const submitReport = async (force = false) => {
     const len = reportNote.trim().length;
     if (!len) return;
@@ -209,7 +215,7 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy }: TaskDrawer
     setReportBusy(true); setReportErr(null);
     try {
       if (!mock) await patchTask(t.id, { doneNote: reportNote.trim() });
-      setReporting(false); setReportNote('');
+      setReporting(false); clearReport();
       qc.invalidateQueries({ queryKey: [TASKS_KEY] });
     } catch (e) {
       setReportErr(e instanceof Error ? e.message : String(e));
@@ -222,247 +228,222 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy }: TaskDrawer
     if (noteLen < minNote && !force) { setShortAsk('done'); return; }
     setShortAsk(null);
     const ok = await onStatus(t, 'done', note.trim());
-    if (ok !== false) { setCompleting(false); setNote(''); }
+    if (ok !== false) { setCompleting(false); clearNote(); }
   };
 
-  return (
-    <Drawer open onOpenChange={o => { if (!o) onClose(); }} title={kind === 'deal' ? `Сделка #${t.dealId ?? '?'} · ${t.manager.name}` : `${t.metricLabel} · ${t.manager.name}`} desktopWidth="sm:max-w-lg">
-      <div className="flex min-w-0 flex-col gap-5 text-sm">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
-          <span className="rounded-full bg-[var(--color-accent-soft)] px-2 py-0.5 font-medium text-[var(--color-accent)]">{BOARD_COLUMN_LABELS[boardColumn(t)]}</span>
-          <span className="rounded-full border border-[var(--color-border)] px-2 py-0.5 text-[var(--color-text-muted)]">{TASKER_METRIC_GROUP_LABELS[t.metricGroup]}</span>
-          {kind && <span className="rounded-full border border-[var(--color-border)] px-2 py-0.5 font-medium text-[var(--color-text)]">{TASK_KIND_LABELS[kind]}</span>}
-          {overdue && <span className="rounded-full bg-[var(--color-negative-soft)] px-2 py-0.5 font-medium text-[var(--color-negative)]">просрочена</span>}
-          {t.noReport && <span className="rounded-full bg-[var(--color-negative-soft)] px-2 py-0.5 font-medium text-[var(--color-negative)]">закрыта без отчёта</span>}
-          <PostponeBadge t={t} />
-          {t.trainingMissedAt && <span className="rounded-full bg-[var(--color-negative-soft)] px-2 py-0.5 font-medium text-[var(--color-negative)]" title="Задача не закрыта: менеджер снова в очереди тренера на следующее занятие">не был на обучении</span>}
-          {t.verdict && <span className={`rounded-full px-2 py-0.5 font-medium ${VERDICT_CLS[t.verdict]}`}>{TASKER_VERDICT_LABELS[t.verdict]}</span>}
-        </div>
-
-        <ReturnedNote t={t} />
-        <PracticeOnManagerNote t={t} mock={mock} />
-
-        {t.syncState !== 'synced' && (
-          <div className="flex items-start gap-2 rounded-lg bg-[var(--color-negative-soft)] p-3 text-[var(--color-negative)]">
-            <CloudOff size={16} className="mt-0.5 shrink-0" aria-hidden />
-            <span className="min-w-0 break-words">{t.syncState === 'pending' ? 'Задача ещё отправляется в Битрикс.' : `Не ушла в Битрикс: ${t.syncError ?? 'ошибка'}`}</span>
-          </div>
-        )}
-
-        {kind === 'deal' && (
-          <section aria-label="Сделка" className="flex min-w-0 flex-col gap-2">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--color-text-muted)]">Сделка</h3>
-            {t.deal ? <DealSnapshotCard s={t.deal} note={<span className="text-[11px] text-[var(--color-text-muted)]">при постановке, {fmtD(t.deal.at)}</span>} />
-              : <p className="text-[var(--color-text-muted)]">Снимка сделки нет (#{t.dealId ?? '?'})</p>}
-            {t.dealResult ? (
-              <DealSnapshotCard s={t.dealResult} note={<span className="text-[11px] text-[var(--color-text-muted)]">на проверке, {fmtD(t.dealResult.at)}</span>} />
-            ) : (
-              <p className="text-xs text-[var(--color-text-muted)]">К сроку ({fmtD(t.deadline)}) Задачник сам проверит сделку: сменила стадию, продана, проиграна или без движения.</p>
-            )}
-          </section>
-        )}
-
-        {/* Снимок → текущее → вердикт */}
-        {kind !== 'deal' && <section aria-label="Цифры" className="min-w-0">
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--color-text-muted)]">
-            Цифры {t.higherIsBetter ? '(больше — лучше)' : '(меньше — лучше)'}
-          </h3>
-          <div className="grid min-w-0 grid-cols-3 gap-2">
-            <div className="min-w-0 rounded-lg bg-[var(--color-bg-surface)] p-2 sm:p-3">
-              <div className="text-xs text-[var(--color-text-muted)]">При постановке</div>
-              <div className="break-words text-base font-semibold tabular-nums sm:text-lg">{fmtValue(t.snapshot.value, t.format)}</div>
-              <div className="text-xs text-[var(--color-text-muted)]">{fmtD(t.period.from)}–{fmtD(t.period.to)}</div>
-            </div>
-            <div className="min-w-0 rounded-lg bg-[var(--color-bg-surface)] p-2 sm:p-3">
-              <div className="text-xs text-[var(--color-text-muted)]">{t.status === 'result' ? 'На замере' : 'Сейчас'}</div>
-              {t.status === 'result' ? (
-                <>
-                  <div className="break-words text-base font-semibold tabular-nums sm:text-lg">{fmtValue(t.measuredValue, t.format)}</div>
-                  <div className="text-xs text-[var(--color-text-muted)]">{t.measuredAt ? fmtD(t.measuredAt) : ''}</div>
-                </>
-              ) : live.isLoading ? (
-                <>
-                  <div className="my-1 h-6 w-16 animate-pulse rounded bg-[var(--color-bg-hover)]" aria-label="Считаю" />
-                  <div className="text-xs text-[var(--color-text-muted)]">считаю…</div>
-                </>
-              ) : live.error ? (
-                <>
-                  <div className="text-base font-semibold sm:text-lg">—</div>
-                  <button type="button" onClick={() => live.refetch()} className="text-left text-xs text-[var(--color-negative)] underline">не посчиталось · повторить</button>
-                </>
-              ) : liveEmpty ? (
-                <>
-                  <div className="text-sm font-medium leading-snug text-[var(--color-text-secondary)]">пока нет данных</div>
-                  <div className="text-xs text-[var(--color-text-muted)]">считаем с {fmtD(t.createdAt)}</div>
-                </>
-              ) : (
-                <>
-                  <div className="break-words text-base font-semibold tabular-nums sm:text-lg">{fmtValue(live.data?.value, t.format)}</div>
-                  <div className="text-xs text-[var(--color-text-muted)]">
-                    с {fmtD(t.createdAt)} по сегодня{live.data && !live.data.enoughData ? ' · мало данных' : ''}
-                  </div>
-                </>
-              )}
-            </div>
-            <div className="min-w-0 rounded-lg bg-[var(--color-bg-surface)] p-2 sm:p-3">
-              <div className="text-xs text-[var(--color-text-muted)]">Цель</div>
-              <div className="break-words text-base font-semibold tabular-nums sm:text-lg">{fmtValue(t.target, t.format)}</div>
-              <div className="text-xs text-[var(--color-text-muted)]">замер {fmtD(t.controlDate)}</div>
-            </div>
-          </div>
-          <div className="mt-2 min-w-0 divide-y divide-[var(--color-border)] text-xs">
-            <Row label={t.snapshot.deptName ? `Среднее · ${t.snapshot.deptName}` : 'Среднее отдела'}>{fmtValue(t.snapshot.deptAvg, t.format)}</Row>
-            <Row label="Своё среднее за 6 мес.">{fmtValue(t.snapshot.ownAvg6m, t.format)}</Row>
-            {!t.snapshot.enoughData && <Row label="Объём при постановке">мало данных{t.snapshot.denominator != null ? ` (${t.snapshot.denominator})` : ''}</Row>}
-          </div>
-        </section>}
-
-        <section aria-label="Кто и когда" className="min-w-0 divide-y divide-[var(--color-border)]">
-          <Row label="Менеджер">{cleanName(t.manager.name)}</Row>
-          {/* Тот же исполнитель и та же роль, что на карточке доски (executorOf). */}
-          {executor && (
-            <Row label={executor.role ? `Ведёт · ${executor.role}` : 'Ведёт'}>
-              {executor.role === 'менеджер' ? `${cleanName(executor.person.name)} (сам)` : cleanName(executor.person.name)}
-            </Row>
-          )}
-          {t.rop && executor?.role !== 'РОП' && <Row label={kind === 'deal' ? 'Соисполнитель · РОП' : 'РОП'}>{cleanName(t.rop.name)}</Row>}
-          {t.director && <Row label="Наблюдатель">{cleanName(t.director.name)}</Row>}
-          <Row label="Поставил">{cleanName(t.creator.name)}</Row>
-          <Row label="Срок"><span className={overdue ? 'font-medium text-[var(--color-negative)]' : ''}>{fmtDT(t.deadline)}</span></Row>
-          {t.slotStart && <Row label="Сессия">{fmtDT(t.slotStart)} · {t.durationMin} мин</Row>}
-          <Row label="Контрольная дата">{fmtD(t.controlDate)}</Row>
-          {t.taskControl && <Row label="Контроль">сдача → приёмка постановщиком</Row>}
-        </section>
-
-        <DeadlineHistory t={t} mock={mock} />
-
-        {/* Задача с контролем постановщика (собрание 03.12 п.1): сдал исполнитель → «Принять» / «Вернуть». */}
+  // Ряд действий (ТЗ 07.12): приёмка — первой, затем сдача/завершение и отчёт; «Перевести в…» — в «⋯».
+  const doneLabel = t.submitsForReview ? 'Сдать на проверку' : 'Завершить';
+  const canDone = targets.includes('done');
+  const more: MoreItem[] = targets.filter(s => s !== 'done').map(s => ({
+    label: (t.status === 'done' || t.status === 'measuring') && s === 'in_progress' ? 'Вернуть в работу' : `Перевести в «${BOARD_COLUMN_LABELS[s]}»`,
+    disabled: busy,
+    onClick: () => { void onStatus(t, s); },
+  }));
+  const actions = (
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         {t.taskControl && <ReviewActions t={t} mock={mock} />}
-
-        {t.noReport && (
-          <section aria-label="Нет отчёта" className="flex min-w-0 flex-col gap-2 rounded-lg border border-[var(--color-negative)]/40 bg-[var(--color-negative-soft)] p-3">
-            <p className="text-[13px] leading-snug text-[var(--color-negative)]">
-              Задачу закрыли без отчёта «Что сделано» (скорее всего — прямо в Битриксе). Директор не видит, что сделано с менеджером.
-            </p>
-            {canReport && !reporting && (
-              <button type="button" onClick={() => setReporting(true)}
-                className="inline-flex min-h-11 self-start items-center rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-[var(--color-text-inverse)]">Написать отчёт</button>
-            )}
-            {reporting && (
-              <div className="flex min-w-0 flex-col gap-2">
-                <label htmlFor={`report-${t.id}`} className="text-xs font-semibold text-[var(--color-text-muted)]">Что сделано</label>
-                <ReportField id={`report-${t.id}`} value={reportNote} onChange={v => { setReportNote(v); if (shortAsk === 'report') setShortAsk(null); }} min={minNote} />
-                {shortAsk === 'report' && <ShortNoteConfirm len={reportNote.trim().length} min={minNote} busy={reportBusy} onSend={() => submitReport(true)} onEdit={() => setShortAsk(null)} />}
-                {reportErr && <p role="alert" className="text-xs text-[var(--color-negative)]">{reportErr}</p>}
-                <div className="flex min-w-0 flex-wrap gap-2">
-                  <button type="button" disabled={reportBusy || !reportNote.trim() || shortAsk === 'report'} onClick={() => submitReport()}
-                    className="inline-flex min-h-11 items-center rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-[var(--color-text-inverse)] disabled:opacity-50">
-                    {reportBusy ? 'Сохраняю…' : 'Сохранить отчёт'}
-                  </button>
-                  <button type="button" disabled={reportBusy} onClick={() => { setReporting(false); setReportNote(''); setShortAsk(null); }}
-                    className="inline-flex min-h-11 items-center rounded-lg border border-[var(--color-border)] px-4 text-sm hover:bg-[var(--color-bg-hover)]">Отмена</button>
-                </div>
-              </div>
-            )}
-          </section>
-        )}
-
-        {doneNote && (
-          <section aria-label="Что сделано" className="min-w-0">
-            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--color-text-muted)]">Что сделано{doneAt ? ` · ${fmtDT(doneAt)}` : ''}</h3>
-            <p className="whitespace-pre-line break-words rounded-lg bg-[var(--color-bg-surface)] p-3 text-[var(--color-text)]">{doneNote}</p>
-          </section>
-        )}
-
-        {t.body.trim() && (
-          <section aria-label="Рекомендации" className="min-w-0">
-            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--color-text-muted)]">Рекомендации</h3>
-            <p className="whitespace-pre-line break-words rounded-lg bg-[var(--color-bg-surface)] p-3 text-[var(--color-text)]">{t.body}</p>
-          </section>
-        )}
-
-        {t.checklist.length > 0 && (
-          <section aria-label="Заказчики" className="min-w-0">
-            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--color-text-muted)]">
-              Заказчики из повторки · {t.checklist.filter(c => c.done).length}/{t.checklist.length}
-            </h3>
-            <ul className="flex min-w-0 flex-col gap-1">
-              {t.checklist.map(c => (
-                <li key={c.clientKey} className="flex min-w-0 items-center gap-2">
-                  {c.done ? <CheckSquare size={16} className="shrink-0 text-[var(--color-positive)]" aria-label="Сделано" /> : <Square size={16} className="shrink-0 text-[var(--color-text-muted)]" aria-label="Не сделано" />}
-                  {c.crmUrl ? (
-                    <a href={c.crmUrl} target={linkTarget} rel="noreferrer" className={`min-w-0 truncate underline-offset-2 hover:underline ${c.done ? 'text-[var(--color-text-muted)] line-through' : 'text-[var(--color-accent)]'}`}>{c.title}</a>
-                  ) : (
-                    <span className={`min-w-0 truncate ${c.done ? 'text-[var(--color-text-muted)] line-through' : ''}`}>{c.title}</span>
-                  )}
-                </li>
-              ))}
-            </ul>
-            <p className="mt-1 text-xs text-[var(--color-text-muted)]">Отмечает менеджер в чек-листе задачи Битрикса.</p>
-          </section>
-        )}
-
-        {/* Обучения менеджера (сессия D): на что, зачем, кто отправил, был ли, что изменилось. */}
-        {!mock && (
-          <section aria-label="Обучения менеджера" className="min-w-0">
-            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--color-text-muted)]">Обучения менеджера</h3>
-            <ManagerTrainingHistory managerId={t.manager.id} compact focusEventId={t.trainingEventId} focusTaskId={t.id} />
-          </section>
-        )}
-
-        {t.canChangeStatus && t.kind !== 'deal' && !t.sessionId && !t.trainingEventId && (t.status === 'new' || t.status === 'in_progress') && t.bitrixTaskId != null && (
-          <PlanBlock key={`${t.id}|${t.slotStart ?? ''}`} t={t} mock={mock} />
-        )}
-
-        {canChangeStatus && (
-          <section aria-label="Статус" className="min-w-0">
-            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--color-text-muted)]">Перевести в</h3>
-            <div className="flex min-w-0 flex-wrap gap-1.5">
-              {targets.map(s => (
-                <button key={s} type="button" disabled={busy || (s === 'done' && completing)}
-                  onClick={() => (s === 'done' ? setCompleting(true) : onStatus(t, s))}
-                  className="inline-flex min-h-11 items-center rounded-lg border border-[var(--color-border)] px-3 text-sm hover:bg-[var(--color-bg-hover)] disabled:opacity-50">
-                  {(t.status === 'done' || t.status === 'measuring') && s === 'in_progress' ? 'Вернуть в работу' : s === 'done' ? (t.submitsForReview ? 'Сдать на проверку' : 'Завершить') : BOARD_COLUMN_LABELS[s]}
-                </button>
-              ))}
-            </div>
-            {/* Завершение без контроля директора, но с результатом (собрание 23.11): текст уходит комментарием в Битрикс. */}
-            {completing && (
-              <div className="mt-3 flex min-w-0 flex-col gap-2 rounded-lg border border-[var(--color-border)] p-3">
-                <label htmlFor={`done-note-${t.id}`} className="text-xs font-semibold text-[var(--color-text-muted)]">{t.submitsForReview ? 'Результат — что сделано' : 'Что сделано'}</label>
-                <ReportField id={`done-note-${t.id}`} value={note} onChange={v => { setNote(v); if (shortAsk === 'done') setShortAsk(null); }} min={minNote} />
-                {shortAsk === 'done' && <ShortNoteConfirm len={noteLen} min={minNote} busy={busy} onSend={() => submitDone(true)} onEdit={() => setShortAsk(null)} />}
-                <p className="text-[11px] leading-snug text-[var(--color-text-muted)]">
-                  {t.taskControl || t.submitsForReview
-                    ? `Уйдёт комментарием в задачу Битрикса. Задача перейдёт в «Ждёт контроля»: закрывает её РОП/постановщик (${cleanName(t.creator.name)}) — примет или вернёт на доработку.`
-                    : `Уйдёт комментарием в задачу Битрикса и будет видно директору. После завершения — автозамер ${fmtD(t.controlDate)}; ошибочно завершили — «Вернуть в работу», пока нет итога.`}
-                </p>
-                <div className="flex min-w-0 flex-wrap gap-2">
-                  <button type="button" disabled={busy || !noteLen || shortAsk === 'done'} onClick={() => submitDone()}
-                    className="inline-flex min-h-11 items-center rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-[var(--color-text-inverse)] disabled:opacity-50">
-                    {busy ? (t.submitsForReview ? 'Сдаю…' : 'Завершаю…') : t.submitsForReview ? 'Сдать на проверку' : 'Завершить'}
-                  </button>
-                  <button type="button" disabled={busy} onClick={() => { setCompleting(false); setNote(''); setShortAsk(null); }}
-                    className="inline-flex min-h-11 items-center rounded-lg border border-[var(--color-border)] px-4 text-sm hover:bg-[var(--color-bg-hover)]">
-                    Отмена
-                  </button>
-                </div>
-              </div>
-            )}
-          </section>
-        )}
-
-        {lockReason && !(t.status === 'review' && t.canReview) && (
-          <p className="rounded-lg bg-[var(--color-bg-surface)] p-3 text-xs leading-snug text-[var(--color-text-muted)]">{lockReason}</p>
-        )}
-
-        {t.bitrixUrl && (
-          <a href={t.bitrixUrl} target={linkTarget} rel="noreferrer"
-            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-[var(--color-text-inverse)] hover:bg-[var(--color-accent-hover)]">
-            <ExternalLink size={16} aria-hidden /> Открыть в Битриксе
-          </a>
-        )}
+        {canDone && <button type="button" className={hint ? secondaryBtn : primaryBtn} disabled={busy} onClick={() => setCompleting(true)}
+          title={t.submitsForReview ? 'Написать результат — задача уйдёт постановщику на проверку' : 'Завершить с отчётом «Что сделано»'}>{doneLabel}</button>}
+        {canReport && <button type="button" className={primaryBtn} onClick={() => setReporting(true)} title="Дописать отчёт «Что сделано» к закрытой задаче">Написать отчёт</button>}
+        <MoreMenu items={more} />
       </div>
-    </Drawer>
+      {hint && <p className="text-[12.5px] leading-snug text-[var(--color-text-secondary)]">{hint}</p>}
+      {!hint && lockReason && !(t.status === 'review' && t.canReview) && <p className="text-[12px] leading-snug text-[var(--color-text-muted)]">{lockReason}</p>}
+    </div>
+  );
+
+  const left = (
+    <>
+      <ReturnedNote t={t} />
+      <PracticeOnManagerNote t={t} mock={mock} />
+
+      {t.noReport && (
+        <section aria-label="Нет отчёта" className="flex min-w-0 flex-col gap-2 rounded-lg border border-[var(--color-negative)]/40 bg-[var(--color-negative-soft)] p-3">
+          <p className="text-[13px] leading-snug text-[var(--color-negative)]">
+            Задачу закрыли без отчёта «Что сделано» (скорее всего — прямо в Битриксе). Директор не видит, что сделано с менеджером.
+            {canReport ? ' Отчёт — кнопкой «Написать отчёт» вверху.' : ''}
+          </p>
+        </section>
+      )}
+
+      {/* Снимок → текущее → вердикт */}
+      <section aria-label="Цифры" className="min-w-0">
+        <h3 className={`${h3Cls} mb-2`}>Цифры {t.higherIsBetter ? '(больше — лучше)' : '(меньше — лучше)'}</h3>
+        <div className="grid min-w-0 grid-cols-3 gap-2">
+          <div className="min-w-0 rounded-lg bg-[var(--color-bg-surface)] p-2 sm:p-3">
+            <div className="text-xs text-[var(--color-text-muted)]">При постановке</div>
+            <div className="break-words text-base font-semibold tabular-nums sm:text-lg">{fmtValue(t.snapshot.value, t.format)}</div>
+            <div className="text-xs text-[var(--color-text-muted)]">{fmtD(t.period.from)}–{fmtD(t.period.to)}</div>
+          </div>
+          <div className="min-w-0 rounded-lg bg-[var(--color-bg-surface)] p-2 sm:p-3">
+            <div className="text-xs text-[var(--color-text-muted)]">{t.status === 'result' ? 'На замере' : 'Сейчас'}</div>
+            {t.status === 'result' ? (
+              <>
+                <div className="break-words text-base font-semibold tabular-nums sm:text-lg">{fmtValue(t.measuredValue, t.format)}</div>
+                <div className="text-xs text-[var(--color-text-muted)]">{t.measuredAt ? fmtD(t.measuredAt) : ''}</div>
+              </>
+            ) : live.isLoading ? (
+              <>
+                <div className="my-1 h-6 w-16 animate-pulse rounded bg-[var(--color-bg-hover)]" aria-label="Считаю" />
+                <div className="text-xs text-[var(--color-text-muted)]">считаю…</div>
+              </>
+            ) : live.error ? (
+              <>
+                <div className="text-base font-semibold sm:text-lg">—</div>
+                <button type="button" onClick={() => live.refetch()} className="text-left text-xs text-[var(--color-negative)] underline">не посчиталось · повторить</button>
+              </>
+            ) : liveEmpty ? (
+              <>
+                <div className="text-sm font-medium leading-snug text-[var(--color-text-secondary)]">пока нет данных</div>
+                <div className="text-xs text-[var(--color-text-muted)]">считаем с {fmtD(t.createdAt)}</div>
+              </>
+            ) : (
+              <>
+                <div className="break-words text-base font-semibold tabular-nums sm:text-lg">{fmtValue(live.data?.value, t.format)}</div>
+                <div className="text-xs text-[var(--color-text-muted)]">
+                  с {fmtD(t.createdAt)} по сегодня{live.data && !live.data.enoughData ? ' · мало данных' : ''}
+                </div>
+              </>
+            )}
+          </div>
+          <div className="min-w-0 rounded-lg bg-[var(--color-bg-surface)] p-2 sm:p-3">
+            <div className="text-xs text-[var(--color-text-muted)]">Цель</div>
+            <div className="break-words text-base font-semibold tabular-nums sm:text-lg">{fmtValue(t.target, t.format)}</div>
+            <div className="text-xs text-[var(--color-text-muted)]">замер {fmtD(t.controlDate)}</div>
+          </div>
+        </div>
+        <div className="mt-2 min-w-0 divide-y divide-[var(--color-border)] text-xs">
+          <Row label={t.snapshot.deptName ? `Среднее · ${t.snapshot.deptName}` : 'Среднее отдела'}>{fmtValue(t.snapshot.deptAvg, t.format)}</Row>
+          <Row label="Своё среднее за 6 мес.">{fmtValue(t.snapshot.ownAvg6m, t.format)}</Row>
+          {!t.snapshot.enoughData && <Row label="Объём при постановке">мало данных{t.snapshot.denominator != null ? ` (${t.snapshot.denominator})` : ''}</Row>}
+        </div>
+      </section>
+
+      {t.body.trim() && (
+        <section aria-label="Рекомендации" className="min-w-0">
+          <h3 className={`${h3Cls} mb-2`}>Рекомендации</h3>
+          <p className="whitespace-pre-line break-words rounded-lg bg-[var(--color-bg-surface)] p-3 text-[var(--color-text)]">{t.body}</p>
+        </section>
+      )}
+
+      {doneNote && (
+        <section aria-label="Что сделано" className="min-w-0">
+          <h3 className={`${h3Cls} mb-2`}>Что сделано{doneAt ? ` · ${fmtDT(doneAt)}` : ''}</h3>
+          <p className="whitespace-pre-line break-words rounded-lg bg-[var(--color-bg-surface)] p-3 text-[var(--color-text)]">{doneNote}</p>
+        </section>
+      )}
+
+      {t.checklist.length > 0 && (
+        <section aria-label="Заказчики" className="min-w-0">
+          <h3 className={`${h3Cls} mb-2`}>Заказчики из повторки · {t.checklist.filter(c => c.done).length}/{t.checklist.length}</h3>
+          <ul className="flex min-w-0 flex-col gap-1">
+            {t.checklist.map(c => (
+              <li key={c.clientKey} className="flex min-w-0 items-center gap-2">
+                {c.done ? <CheckSquare size={16} className="shrink-0 text-[var(--color-positive)]" aria-label="Сделано" /> : <Square size={16} className="shrink-0 text-[var(--color-text-muted)]" aria-label="Не сделано" />}
+                {c.crmUrl ? (
+                  <a href={c.crmUrl} target={linkTarget} rel="noreferrer" className={`min-w-0 truncate underline-offset-2 hover:underline ${c.done ? 'text-[var(--color-text-muted)] line-through' : 'text-[var(--color-accent)]'}`}>{c.title}</a>
+                ) : (
+                  <span className={`min-w-0 truncate ${c.done ? 'text-[var(--color-text-muted)] line-through' : ''}`}>{c.title}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1 text-xs text-[var(--color-text-muted)]">Отмечает менеджер в чек-листе задачи Битрикса.</p>
+        </section>
+      )}
+
+      {t.canChangeStatus && !t.sessionId && !t.trainingEventId && (t.status === 'new' || t.status === 'in_progress') && t.bitrixTaskId != null && (
+        <PlanBlock key={`${t.id}|${t.slotStart ?? ''}`} t={t} mock={mock} />
+      )}
+
+      {/* Обучения менеджера (сессия D): на что, зачем, кто отправил, был ли, что изменилось. */}
+      {!mock && (
+        <section aria-label="Обучения менеджера" className="min-w-0">
+          <h3 className={`${h3Cls} mb-2`}>Обучения менеджера</h3>
+          <ManagerTrainingHistory managerId={t.manager.id} compact focusEventId={t.trainingEventId} focusTaskId={t.id} />
+        </section>
+      )}
+
+      <DeadlineHistory t={t} mock={mock} />
+
+      <section aria-label="Кто и когда" className="min-w-0 divide-y divide-[var(--color-border)] text-xs">
+        <Row label="Менеджер">{cleanName(t.manager.name)}</Row>
+        {/* Тот же исполнитель и та же роль, что на карточке доски (executorOf). */}
+        {executor && (
+          <Row label={executor.role ? `Ведёт · ${executor.role}` : 'Ведёт'}>
+            {executor.role === 'менеджер' ? `${cleanName(executor.person.name)} (сам)` : cleanName(executor.person.name)}
+          </Row>
+        )}
+        {t.rop && executor?.role !== 'РОП' && <Row label="РОП">{cleanName(t.rop.name)}</Row>}
+        {t.director && <Row label="Наблюдатель">{cleanName(t.director.name)}</Row>}
+        <Row label="Поставил">{cleanName(t.creator.name)}</Row>
+        <Row label="Срок"><span className={overdue ? 'font-medium text-[var(--color-negative)]' : ''}>{fmtDT(t.deadline)}</span></Row>
+        {t.slotStart && <Row label="Сессия">{fmtDT(t.slotStart)} · {t.durationMin} мин</Row>}
+        <Row label="Контрольная дата">{fmtD(t.controlDate)}</Row>
+        {t.taskControl && <Row label="Контроль">сдача → приёмка постановщиком</Row>}
+      </section>
+    </>
+  );
+
+  const chip = 'border border-[var(--color-border)] text-[var(--color-text)]';
+  const neg = 'bg-[var(--color-negative-soft)] text-[var(--color-negative)]';
+  return (
+    <>
+      <TaskerWindow t={t} onClose={onClose} blockEsc={completing || reporting}
+        panelTitle={`${t.metricLabel} · ${cleanName(t.manager.name)}`}
+        stripLabel={kind ? TASK_KIND_LABELS[kind] : 'Задача'}
+        lead={<span className="min-w-0 break-words text-[15px] font-semibold" title="Тема задачи">{t.metricLabel}</span>}
+        chips={<>
+          {kind && <Chip cls={chip}>{TASK_KIND_LABELS[kind]}</Chip>}
+          <Chip cls="text-[var(--color-text-muted)]">{TASKER_METRIC_GROUP_LABELS[t.metricGroup]}</Chip>
+          {t.noReport && <Chip cls={neg}>закрыта без отчёта</Chip>}
+          {t.trainingMissedAt && <Chip cls={neg} title="Задача не закрыта: менеджер снова в очереди тренера на следующее занятие">не был на обучении</Chip>}
+          {t.verdict && <Chip cls={VERDICT_CLS[t.verdict]}>{TASKER_VERDICT_LABELS[t.verdict]}</Chip>}
+        </>}
+        people={<>
+          {executor?.person.id !== t.manager.id && <span className="min-w-0 truncate">Менеджер: <b className="font-medium text-[var(--color-text)]">{cleanName(t.manager.name)}</b></span>}
+          {t.rop && executor?.role !== 'РОП' && <span className="min-w-0 truncate">РОП: {cleanName(t.rop.name)}</span>}
+          <span className="min-w-0 truncate">Поставил: {cleanName(t.creator.name)}</span>
+        </>}
+        actions={actions}
+        left={left}
+        chat={<TaskerChatPane t={t} mock={mock} chat={chat} emphasizeId={executor ? String(executor.person.id) : undefined} emphasizeLabel="ответ исполнителя" />} />
+
+      {/* Завершение / сдача с отчётом «Что сделано» (собрание 23.11; порог — «Шаблоны», 30.11 п.2): текст уходит комментарием в Битрикс. */}
+      <Modal open={completing} onOpenChange={o => { if (!o && !busy) { setCompleting(false); setShortAsk(null); } }} title={`${doneLabel} · ${t.metricLabel}`} desktopWidth="sm:max-w-xl">
+        <div className="flex min-w-0 flex-col gap-2 text-[13px]">
+          <label htmlFor={`done-note-${t.id}`} className="text-xs font-semibold text-[var(--color-text-muted)]">{t.submitsForReview ? 'Результат — что сделано' : 'Что сделано'}</label>
+          <ReportField id={`done-note-${t.id}`} value={note} onChange={v => { setNoteDraft({ text: v }); if (shortAsk === 'done') setShortAsk(null); }} min={minNote} />
+          {shortAsk === 'done' && <ShortNoteConfirm len={noteLen} min={minNote} busy={busy} onSend={() => submitDone(true)} onEdit={() => setShortAsk(null)} />}
+          <p className="text-[11px] leading-snug text-[var(--color-text-muted)]">
+            {t.taskControl || t.submitsForReview
+              ? `Уйдёт комментарием в задачу Битрикса. Задача перейдёт в «Ждёт контроля»: закрывает её РОП/постановщик (${cleanName(t.creator.name)}) — примет или вернёт на доработку.`
+              : `Уйдёт комментарием в задачу Битрикса и будет видно директору. После завершения — автозамер ${fmtD(t.controlDate)}; ошибочно завершили — «Вернуть в работу» в «⋯», пока нет итога.`}
+          </p>
+          <div className="flex min-w-0 flex-wrap justify-end gap-2">
+            <button type="button" disabled={busy} onClick={() => { setCompleting(false); setShortAsk(null); }} className={plainBtn}>Отмена</button>
+            <button type="button" disabled={busy || !noteLen || shortAsk === 'done'} onClick={() => submitDone()} className={primaryBtn}>
+              {busy ? (t.submitsForReview ? 'Сдаю…' : 'Завершаю…') : doneLabel}
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal open={reporting} onOpenChange={o => { if (!o && !reportBusy) { setReporting(false); setShortAsk(null); } }} title={`Отчёт «Что сделано» · ${t.metricLabel}`} desktopWidth="sm:max-w-xl">
+        <div className="flex min-w-0 flex-col gap-2 text-[13px]">
+          <label htmlFor={`report-${t.id}`} className="text-xs font-semibold text-[var(--color-text-muted)]">Что сделано</label>
+          <ReportField id={`report-${t.id}`} value={reportNote} onChange={v => { setReportDraft({ text: v }); if (shortAsk === 'report') setShortAsk(null); }} min={minNote} />
+          {shortAsk === 'report' && <ShortNoteConfirm len={reportNote.trim().length} min={minNote} busy={reportBusy} onSend={() => submitReport(true)} onEdit={() => setShortAsk(null)} />}
+          {reportErr && <p role="alert" className="text-xs text-[var(--color-negative)]">{reportErr}</p>}
+          <div className="flex min-w-0 flex-wrap justify-end gap-2">
+            <button type="button" disabled={reportBusy} onClick={() => { setReporting(false); setShortAsk(null); }} className={plainBtn}>Отмена</button>
+            <button type="button" disabled={reportBusy || !reportNote.trim() || shortAsk === 'report'} onClick={() => submitReport()} className={primaryBtn}>
+              {reportBusy ? 'Сохраняю…' : 'Сохранить отчёт'}
+            </button>
+          </div>
+        </div>
+      </Modal>
+    </>
   );
 }

@@ -29,17 +29,19 @@ const linkBtn = 'inline-flex min-h-11 items-center gap-1 rounded-md border borde
 export function TaskWindowBody({ pane, onPane, seg, onSeg, strip, left, chat, calls, client }: {
   pane: TaskPane; onPane: (p: TaskPane) => void;
   seg: 'chat' | 'task'; onSeg: (s: 'chat' | 'task') => void;
-  strip: ReactNode; left: ReactNode; chat: ReactNode; calls: ReactNode; client: ReactNode;
+  strip: ReactNode; left: ReactNode; chat: ReactNode;
+  /** null/undefined — вкладки нет (Задачник: у практики/теории нет клиента и звонков, ТЗ 07.12 «единое окно»). */
+  calls?: ReactNode; client?: ReactNode;
 }) {
   const tabs: { key: TaskPane; label: string }[] = [
     { key: 'work', label: 'Работа' },
-    { key: 'calls', label: 'Звонки и ИИ' },
-    { key: 'client', label: 'Клиент' },
+    ...(calls != null ? [{ key: 'calls' as const, label: 'Звонки и ИИ' }] : []),
+    ...(client != null ? [{ key: 'client' as const, label: 'Клиент' }] : []),
   ];
   const segBtn = (on: boolean) => `min-h-10 flex-1 rounded-md text-[13px] font-medium ${on ? 'bg-[var(--color-bg-surface)] shadow-sm' : 'text-[var(--color-text-secondary)]'}`;
   return (
     <>
-      <div className="px-4"><TabsRibbon tabs={tabs} active={pane} onChange={onPane} /></div>
+      {tabs.length > 1 && <div className="px-4"><TabsRibbon tabs={tabs} active={pane} onChange={onPane} /></div>}
       <div className={`min-h-0 flex-1 overflow-x-hidden px-4 py-3 ${pane === 'work' ? 'overflow-y-auto lg:overflow-hidden' : 'overflow-y-auto'}`}>
         <div className={pane === 'work' ? 'flex min-w-0 flex-col gap-3 lg:grid lg:h-full lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] lg:gap-4' : 'hidden'}>
           {strip && <div className="min-w-0 lg:hidden">{strip}</div>}
