@@ -112,6 +112,14 @@ export function mockTasks(): TaskerTasksResponse {
     doneAt: at(addDays(today, -1), '16:40'), doneBy: pr.assignee?.name ?? null,
     deadlineInitial: at(addDays(today, -12), '19:00'), postponedWorkDays: 8,
   });
+  // «На доработку» (07.12): РОП вернул задачу по сделке с комментарием; менеджер-исполнитель сдаёт заново.
+  const rw = task(20, 'in_progress', { day: today });
+  tasks.push({
+    ...rw, id: 7019, kind: 'deal', executorBitrixId: String(rw.manager.id), assignee: rw.manager, bitrixStatus: 2, taskControl: true,
+    canChangeStatus: true, canReview: false, submitsForReview: true,
+    title: 'Сделка #990200', dealId: 990200, deal: null,
+    returnedAt: at(today, '10:15'), returnedBy: rw.rop?.name ?? 'РОП', returnComment: 'Счёт не выставлен — выставить и приложить в сделку, потом сдавай.',
+  });
   // ?mock=1&dense=1 — как на проде 24.11: 17 задач в «Новая», длинные ФИО, исполнители с ролями, задачи по сделке.
   if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('dense')) {
     const keep = tasks.filter(t => t.status === 'new');

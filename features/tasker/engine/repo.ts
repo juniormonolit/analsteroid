@@ -46,11 +46,12 @@ export interface TaskRow {
   deal_id?: string | null; deal_snapshot?: TaskerDealSnapshot | null; measured_snapshot?: unknown;
   // 316 — контроль постановщика, исходный срок (до миграции колонок нет — undefined)
   task_control?: boolean | null; deadline_initial?: Date | null;
+  // 318 — «На доработку»
+  returned_at?: Date | null; returned_by?: string | null; return_comment?: string | null;
 }
 
-/** Задача с контролем постановщика: исполнитель завершает → 4 «ждёт контроля» → приёмка. По сделке — всегда
- *  (с 02.12 создаются с TASK_CONTROL='Y'; старые — переводит scripts/tasker-control-backfill.ts); прочие — по флагу 316. */
-export const isControlled = (r: Pick<TaskRow, 'kind' | 'task_control'>) => r.kind === 'deal' || !!r.task_control;
+export { isControlled, submitsForReview } from './control';
+import { isControlled, submitsForReview } from './control';
 
 /** Принять / вернуть задачу с контролем: суперадмин, постановщик, РОП или директор с правом «ставить задачи».
  *  Не сам менеджер и не исполнитель — иначе контроль постановщика теряет смысл (жалоба 02.12, собрание 03.12).
@@ -165,6 +166,11 @@ export function mapTask(
     templateId: r.template_id,
     deadline: deadlineIso,
     taskControl: isControlled(r),
+    // «На доработку» (318): РОП вернул, исполнитель ещё не сдал заново. Только у открытой задачи не на контроле.
+    returnedAt: r.returned_at && (status === 'new' || status === 'in_progress') ? isoOf(r.returned_at) : null,
+    returnedBy: r.returned_at ? r.returned_by ?? null : null,
+    returnComment: r.returned_at ? r.return_comment ?? null : null,
+    submitsForReview: !!viewer && submitsForReview(r, viewer.bitrixId),
     deadlineInitial: initialIso,
     postponedWorkDays: initialIso ? workDaysBetween(initialIso, deadlineIso) : null,
     durationMin: r.duration_min,

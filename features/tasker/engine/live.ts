@@ -67,6 +67,19 @@ async function fetchLive(groupId: number): Promise<LiveSnap> {
 
 async function persistStatuses(list: LiveTask[]): Promise<void> {
   if (!list.length) return;
+  // «На доработку» (318) — ДО статусов (нужен прежний bitrix_status): вернули прямо в Битриксе (4 → 1/2/3 у задачи с
+  // контролем) — отмечаем; сдали заново (4) или закрыли (5/7) — снимаем. До миграции 318 — молча без этого.
+  await systemDb().query(
+    `UPDATE tasker_tasks t
+        SET returned_at = CASE WHEN x.status IN (4, 5, 7) THEN NULL ELSE COALESCE(t.returned_at, now()) END,
+            returned_by = CASE WHEN x.status IN (4, 5, 7) OR t.returned_at IS NOT NULL THEN t.returned_by ELSE 'в Битриксе' END,
+            return_comment = CASE WHEN x.status IN (4, 5, 7) OR t.returned_at IS NOT NULL THEN t.return_comment ELSE NULL END
+       FROM unnest($1::bigint[], $2::int[]) AS x(id, status)
+      WHERE t.bitrix_task_id = x.id AND t.bitrix_status IS DISTINCT FROM x.status
+        AND ((x.status IN (4, 5, 7) AND t.returned_at IS NOT NULL)
+          OR (t.bitrix_status = 4 AND x.status IN (1, 2, 3) AND (t.kind = 'deal' OR t.task_control)))`,
+    [list.map(t => t.id), list.map(t => t.status)],
+  ).catch(e => { if ((e as { code?: string })?.code !== '42703') throw e; });
   await systemDb().query(
     `UPDATE tasker_tasks t SET bitrix_status = x.status,
             closed_at = CASE WHEN x.status = 5 THEN COALESCE(x.closed::timestamptz, t.closed_at, now()) ELSE NULL END,

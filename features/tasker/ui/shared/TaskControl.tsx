@@ -13,8 +13,24 @@ import { cleanName, fmtD, fmtDT, isLongPostponed, plural, postponeLabel } from '
 import { TASKS_KEY, patchTask } from './api';
 
 const SOURCE_LABEL: Record<TaskerDeadlineChange['source'], string> = {
-  monolitika: 'в Задачнике', review: 'при возврате в работу', bitrix: 'в Битриксе',
+  monolitika: 'в Задачнике', review: 'при возврате на доработку', bitrix: 'в Битриксе',
 };
+
+/** «На доработку» (правка РОПов 07.12): кто вернул, когда и что доделать. Исполнителю — что дальше. */
+export function ReturnedNote({ t }: { t: TaskerTask }) {
+  if (!t.returnedAt) return null;
+  return (
+    <section aria-label="На доработку" className="flex min-w-0 flex-col gap-1 rounded-lg border border-[#cc4125]/50 bg-[#cc4125]/10 p-3 text-[13px] leading-snug">
+      <p className="font-semibold text-[var(--color-text)]">
+        На доработку{t.returnedBy ? ` · вернул(а) ${cleanName(t.returnedBy)}` : ''} · {fmtDT(t.returnedAt)}
+      </p>
+      {t.returnComment
+        ? <p className="whitespace-pre-wrap break-words text-[var(--color-text)]">{t.returnComment}</p>
+        : <p className="text-[var(--color-text-secondary)]">Вернули в Битриксе — что доделать, смотрите в чате задачи.</p>}
+      {t.submitsForReview && <p className="text-[12px] text-[var(--color-text-secondary)]">Доделайте и снова «Сдать на проверку» — задача вернётся РОПу в «Ждёт контроля».</p>}
+    </section>
+  );
+}
 
 /** Плашка долгого переноса для шапки карточки. */
 export function PostponeBadge({ t }: { t: TaskerTask }) {
@@ -113,18 +129,18 @@ export function ReviewActions({ t, mock }: { t: TaskerTask; mock: boolean }) {
   return (
     <section aria-label="Контроль" className="flex min-w-0 flex-col gap-2 rounded-lg border border-[var(--color-accent)] bg-[var(--color-accent-soft)] p-3">
       <p className="text-[13px] leading-snug text-[var(--color-text)]">
-        {review ? `Исполнитель (${who}) сдал задачу — примите работу или верните с комментарием.` : 'Задача закрыта — можно вернуть исполнителю в работу с комментарием.'}
+        {review ? `Исполнитель (${who}) сдал задачу — примите работу или верните с комментарием.` : 'Задача закрыта — можно вернуть исполнителю на доработку с комментарием.'}
       </p>
       <div className="flex min-w-0 flex-wrap gap-2">
         {canAccept && <button type="button" className={primary} disabled={busy} onClick={() => { setMode('accept'); setErr(null); }}>Принять</button>}
-        {canReturn && <button type="button" className={canAccept ? secondary : primary} disabled={busy} onClick={() => { setMode('return'); setErr(null); }}>Вернуть</button>}
+        {canReturn && <button type="button" className={canAccept ? secondary : primary} disabled={busy} onClick={() => { setMode('return'); setErr(null); }}>На доработку</button>}
       </div>
       <Modal open={mode !== null} onOpenChange={o => { if (!o && !busy) { setMode(null); setErr(null); } }}
-        title={mode === 'accept' ? 'Принять работу' : 'Вернуть в работу'} desktopWidth="sm:max-w-xl">
+        title={mode === 'accept' ? 'Принять работу' : 'Вернуть на доработку'} desktopWidth="sm:max-w-xl">
         <div className="flex min-w-0 flex-col gap-3 text-[13px]">
           <p className="text-[12px] text-[var(--color-text-muted)]">
-            {mode === 'accept' ? 'Работа принята — задача закроется в Битриксе, комментарий уйдёт в задачу.'
-              : `Задача вернётся в работу (${who}), комментарий уйдёт в задачу. Отчёт «Что сделано» напишут заново при сдаче.`}
+            {mode === 'accept' ? 'Работа принята — задача перейдёт в «Завершена» и закроется в Битриксе, комментарий уйдёт в задачу.'
+              : `Задача уйдёт «На доработку» (${who}), комментарий уйдёт в задачу. Результат напишут заново при повторной сдаче.`}
           </p>
           <textarea value={comment} onChange={e => setComment(e.target.value)} rows={4} autoFocus
             placeholder={mode === 'accept' ? 'Комментарий (необязательно)' : 'Что доделать (обязательно)'} aria-label="Комментарий"
@@ -134,7 +150,7 @@ export function ReviewActions({ t, mock }: { t: TaskerTask; mock: boolean }) {
           <div className="flex min-w-0 flex-wrap justify-end gap-2">
             <button type="button" className="inline-flex min-h-11 items-center rounded-lg border border-[var(--color-border)] px-4 text-sm hover:bg-[var(--color-bg-hover)]" disabled={busy} onClick={() => { setMode(null); setErr(null); }}>Отмена</button>
             <button type="button" className={primary} disabled={busy || (mode === 'return' && !comment.trim())} onClick={() => void submit()}>
-              {busy ? 'Отправляю…' : mode === 'accept' ? 'Принять и закрыть' : 'Вернуть'}
+              {busy ? 'Отправляю…' : mode === 'accept' ? 'Принять и закрыть' : 'На доработку'}
             </button>
           </div>
         </div>

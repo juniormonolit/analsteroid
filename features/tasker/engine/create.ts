@@ -479,7 +479,8 @@ export async function createTasks(
     createdIds.push(taskId);
     // Контроль — у «Практики», где сдаёт один, а принимает другой (03.12). Исполнитель = постановщик — Битрикс закрыл бы
     // такую задачу без контроля, а принимать некому (кто принимает за РОПа — вопрос владельцу, BACKLOG).
-    const controlled = kind === 'practice' && !!creatorBx && assignee !== creatorBx;
+    // Правка 07.12: задачу, где исполнитель — сам менеджер, закрывает только РОП — контроль у любого типа.
+    const controlled = (kind === 'practice' || assignee === managerId) && !!creatorBx && assignee !== creatorBx;
     await markCreated(taskId, { control: controlled, deadline: new Date(taskDeadline).toISOString() });
     if (trainingEventId) withEvent.push(taskId);
     if (sess) touchedSessions.set(sess.id, taskId);

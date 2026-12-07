@@ -84,14 +84,16 @@ export const VERDICT_CLS: Record<TaskerVerdict, string> = {
 // not_enough_data — серой пометкой).
 // «На приёмке» (02.12) — задачи по сделке, которые менеджер завершил в Битриксе (контроль постановщика, статус 4):
 // принять или возобновить с комментарием. Колонка показывается, только когда в ней что-то есть (TaskerBoard).
-export type BoardColumn = 'new' | 'in_progress' | 'review' | 'done' | 'measuring' | 'grown' | 'not_grown';
-export const BOARD_COLUMNS: BoardColumn[] = ['new', 'in_progress', 'review', 'done', 'measuring', 'grown', 'not_grown'];
+// «На доработку» (правка РОПов 07.12, миграция 318): РОП вернул задачу — пока исполнитель не сдал заново. Показывается,
+// когда в ней что-то есть. Повторная сдача → снова «Ждёт контроля»; «Завершена» — только после приёмки РОПа.
+export type BoardColumn = 'new' | 'in_progress' | 'rework' | 'review' | 'done' | 'measuring' | 'grown' | 'not_grown';
+export const BOARD_COLUMNS: BoardColumn[] = ['new', 'in_progress', 'rework', 'review', 'done', 'measuring', 'grown', 'not_grown'];
 export const BOARD_COLUMN_LABELS: Record<BoardColumn, string> = {
-  new: 'Новая', in_progress: 'В работе', review: 'Ждёт контроля', done: 'Завершена', measuring: 'На замере', grown: 'Вырос', not_grown: 'Не вырос',
+  new: 'Новая', in_progress: 'В работе', rework: 'На доработку', review: 'Ждёт контроля', done: 'Завершена', measuring: 'На замере', grown: 'Вырос', not_grown: 'Не вырос',
 };
 /** Цвет полосы колонки — палитра Google Sheets (main_color_palette). */
 export const STATUS_COLOR: Record<BoardColumn, string> = {
-  new: '#4a86e8', in_progress: '#ff9900', review: '#9900ff', done: '#6aa84f', measuring: '#45818e', grown: '#34a853', not_grown: '#ea4335',
+  new: '#4a86e8', in_progress: '#ff9900', rework: '#cc4125', review: '#9900ff', done: '#6aa84f', measuring: '#45818e', grown: '#34a853', not_grown: '#ea4335',
 };
 /** «Вырос»: метрика — достигнуто/рост; сделка — продана или сдвинулась по стадиям. Проиграна/без движения — «Не вырос». */
 export const isGrown = (v: TaskerVerdict | null) => v === 'achieved' || v === 'improved' || v === 'deal_won' || v === 'deal_moved';
@@ -102,6 +104,7 @@ export function boardColumn(t: TaskerTask): BoardColumn {
   // автопроверки к сроку, задача остаётся в работе (баг 01.12, repo.deriveStatus).
   if (s === 'result') return isGrown(t.verdict) ? 'grown' : 'not_grown';
   if (s === 'awaiting_control') return 'in_progress';
+  if (t.returnedAt && (s === 'new' || s === 'in_progress')) return 'rework';
   return s as BoardColumn;
 }
 
@@ -121,6 +124,8 @@ export function moveTargets(t: TaskerTask): MoveTarget[] {
   if (t.bitrixTaskId == null || verdictLocks(t) || t.canChangeStatus === false) return [];
   const col = boardColumn(t);
   if (col === 'new' || col === 'in_progress') return MOVE_TARGETS.filter(s => s !== col);
+  // На доработке: взять в работу (если ещё не взята) и сдать заново.
+  if (col === 'rework') return MOVE_TARGETS.filter(s => s !== 'new' && s !== t.status);
   // «Ждёт контроля» — только «Принять» / «Вернуть» с комментарием в карточке (не перетаскиванием).
   if (col === 'review') return [];
   if (col === 'done' || col === 'measuring') return ['in_progress'];
@@ -179,16 +184,16 @@ export function statusLockReason(t: TaskerTask): string | null {
 // РОП/тренер видит не статусы Битрикса, а свою работу по дням: Новые (не на сегодня/завтра) · На сегодня · На завтра ·
 // Выполнено. День задачи — по слоту (время работы), без слота — по сроку. Просроченные и прошедший слот без закрытия —
 // «На сегодня» (наверху, красным). В «Выполнено» — только закрытием с отчётом; дальше автозамер как раньше.
-export type DayColumn = 'd_new' | 'd_today' | 'd_tomorrow' | 'd_review' | 'd_done';
-export const DAY_COLUMNS: DayColumn[] = ['d_new', 'd_today', 'd_tomorrow', 'd_review', 'd_done'];
+export type DayColumn = 'd_new' | 'd_today' | 'd_tomorrow' | 'd_rework' | 'd_review' | 'd_done';
+export const DAY_COLUMNS: DayColumn[] = ['d_new', 'd_today', 'd_tomorrow', 'd_rework', 'd_review', 'd_done'];
 export const DAY_COLUMN_LABELS: Record<DayColumn, string> = {
-  d_new: 'Новые', d_today: 'На сегодня', d_tomorrow: 'На завтра', d_review: 'Ждёт контроля', d_done: 'Выполнено',
+  d_new: 'Новые', d_today: 'На сегодня', d_tomorrow: 'На завтра', d_rework: 'На доработку', d_review: 'Ждёт контроля', d_done: 'Выполнено',
 };
 export const DAY_COLOR: Record<DayColumn, string> = {
-  d_new: '#4a86e8', d_today: '#ff9900', d_tomorrow: '#45818e', d_review: '#9900ff', d_done: '#6aa84f',
+  d_new: '#4a86e8', d_today: '#ff9900', d_tomorrow: '#45818e', d_rework: '#cc4125', d_review: '#9900ff', d_done: '#6aa84f',
 };
 /** Колонки, которые показываются, только когда в них есть задачи. */
-export const OPTIONAL_COLUMNS = new Set<string>(['review', 'd_review']);
+export const OPTIONAL_COLUMNS = new Set<string>(['rework', 'review', 'd_rework', 'd_review']);
 
 /** День работы по задаче (МСК): слот, без слота — срок. */
 export const workDay = (t: TaskerTask) => mskDay(t.slotStart ?? t.deadline);
@@ -196,6 +201,7 @@ export const workDay = (t: TaskerTask) => mskDay(t.slotStart ?? t.deadline);
 export function dayColumn(t: TaskerTask, today = todayMsk(), now = Date.now()): DayColumn {
   if (t.status === 'review') return 'd_review';
   if (!isOpen(t)) return 'd_done';
+  if (t.returnedAt) return 'd_rework';
   if (isOverdue(t, now)) return 'd_today';
   const d = workDay(t);
   if (d <= today) return 'd_today';

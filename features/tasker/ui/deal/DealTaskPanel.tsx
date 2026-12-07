@@ -4,8 +4,8 @@
 // Широкая панель (80% экрана, телефон — во весь экран). Слева — статус, действия, ответ менеджера, сделка (при
 // постановке и на проверке), кто и когда, что сделать; справа — чат задачи Битрикса (та же лента и тот же ввод,
 // что в больших чеках: TaskThread/ThreadComposer). Телефон и планшет (< 1024px) — переключатель «Задача | Чат».
-// Действия: «Принять» (менеджер завершил → закрыть, комментарий по желанию), «Возобновить» (вернуть в работу,
-// комментарий обязателен, новый срок по желанию) — PATCH /api/tasker/tasks/:id {review}; чат — /api/tasker/tasks/:id/chat.
+// Действия: «Принять» (менеджер сдал → закрыть, комментарий по желанию), «На доработку» (07.12, бывш. «Возобновить»;
+// комментарий обязателен, новый срок по желанию); у менеджера — «Сдать на проверку» (не закрывает) — PATCH /api/tasker/tasks/:id {review}; чат — /api/tasker/tasks/:id/chat.
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Clock, ExternalLink, MessageSquareReply } from 'lucide-react';
@@ -20,7 +20,7 @@ import { TASKER_VERDICT_LABELS, type TaskerTask } from '../../types';
 import { DealSnapshotCard } from '../create/DealTaskDrawer';
 import { BOARD_COLUMN_LABELS, VERDICT_CLS, boardColumn, cleanName, executorOf, fmtD, fmtDT, isOverdue, moveTargets, type MoveTarget } from '../shared/format';
 import { TASKS_KEY, patchTask } from '../shared/api';
-import { DeadlineHistory, PostponeBadge } from '../shared/TaskControl';
+import { DeadlineHistory, PostponeBadge, ReturnedNote } from '../shared/TaskControl';
 
 const primary = 'inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--color-accent)] px-4 text-[13px] font-semibold text-[var(--color-text-inverse)] shadow-sm hover:brightness-110 disabled:opacity-50';
 const secondary = 'inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--color-accent)] bg-[var(--color-accent-soft)] px-3.5 text-[13px] font-medium text-[var(--color-accent)] hover:brightness-95 disabled:opacity-50';
@@ -158,12 +158,15 @@ export function DealTaskPanel({ task: t, mock, onClose, onStatus, busy: boardBus
                 </p>
               )}
 
+              <ReturnedNote t={t} />
               {(canAccept || canReturn || canComplete) && (
                 <div className="flex min-w-0 flex-col gap-1.5">
                   <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                     {canAccept && <button type="button" className={primary} disabled={busy || boardBusy} onClick={() => open('accept')} title="Работа принята — задача закроется в Битриксе">Принять</button>}
-                    {canReturn && <button type="button" className={canAccept ? secondary : primary} disabled={busy || boardBusy} onClick={() => open('return')} title="Вернуть менеджеру в работу с комментарием">Возобновить</button>}
-                    {canComplete && <button type="button" className={secondary} disabled={busy || boardBusy} onClick={() => open('done')} title="Закрыть задачу самому, не дожидаясь менеджера">Завершить</button>}
+                    {canReturn && <button type="button" className={canAccept ? secondary : primary} disabled={busy || boardBusy} onClick={() => open('return')} title="Вернуть менеджеру на доработку с комментарием">На доработку</button>}
+                    {canComplete && (t.submitsForReview
+                      ? <button type="button" className={primary} disabled={busy || boardBusy} onClick={() => open('done')} title="Отметить результат — задача уйдёт РОПу на проверку">Сдать на проверку</button>
+                      : <button type="button" className={secondary} disabled={busy || boardBusy} onClick={() => open('done')} title="Закрыть задачу самому, не дожидаясь менеджера">Завершить</button>)}
                   </div>
                   {warn && <p className="text-[12.5px] text-[var(--color-warning)]">{warn}</p>}
                 </div>
@@ -267,15 +270,16 @@ export function DealTaskPanel({ task: t, mock, onClose, onStatus, busy: boardBus
       </div>
 
       <Modal open={mode !== null} onOpenChange={o => { if (!o && !busy) { setMode(null); setErr(null); } }}
-        title={mode === 'accept' ? 'Принять работу' : mode === 'return' ? 'Возобновить задачу' : 'Завершить задачу'} desktopWidth="sm:max-w-xl">
+        title={mode === 'accept' ? 'Принять работу' : mode === 'return' ? 'Вернуть на доработку' : t.submitsForReview ? 'Сдать на проверку' : 'Завершить задачу'} desktopWidth="sm:max-w-xl">
         <div className="flex min-w-0 flex-col gap-3 text-[13px]">
           <p className="text-[12px] text-[var(--color-text-muted)]">
-            {mode === 'accept' ? 'Работа принята — задача закроется в Битриксе, комментарий уйдёт в задачу.'
-              : mode === 'return' ? `Задача вернётся в работу менеджеру (${cleanName(t.manager.name)}), комментарий уйдёт в задачу. С новым сроком Задачник заново проверит сделку к нему.`
+            {mode === 'accept' ? 'Работа принята — задача перейдёт в «Завершена» и закроется в Битриксе, комментарий уйдёт в задачу.'
+              : mode === 'return' ? `Задача уйдёт менеджеру (${cleanName(t.manager.name)}) «На доработку», комментарий — в задачу. С новым сроком Задачник заново проверит сделку к нему.`
+              : t.submitsForReview ? 'Результат уйдёт комментарием в задачу, она перейдёт в «Ждёт контроля». Закрывает задачу РОП — примет или вернёт на доработку.'
               : 'Закрыть задачу самому, не дожидаясь менеджера: что сделано — уйдёт комментарием в задачу.'}
           </p>
           <textarea value={comment} onChange={e => setComment(e.target.value)} rows={4} autoFocus
-            placeholder={mode === 'accept' ? 'Комментарий менеджеру (необязательно)' : mode === 'return' ? 'Что доделать (обязательно)' : 'Что сделано (обязательно)'}
+            placeholder={mode === 'accept' ? 'Комментарий менеджеру (необязательно)' : mode === 'return' ? 'Что доделать (обязательно)' : t.submitsForReview ? 'Результат: что сделали по сделке (обязательно)' : 'Что сделано (обязательно)'}
             aria-label="Комментарий" className={`${input} min-h-[96px] resize-y`} />
           {mode === 'return' && (
             <DeadlineField label={`Новый срок (необязательно, сейчас ${fmtDT(t.deadline)})`} value={deadline} onChange={setDeadline} />
@@ -284,7 +288,7 @@ export function DealTaskPanel({ task: t, mock, onClose, onStatus, busy: boardBus
           <div className="flex min-w-0 flex-wrap justify-end gap-2">
             <button type="button" className="inline-flex min-h-11 items-center rounded-lg border border-[var(--color-border)] px-4 text-sm hover:bg-[var(--color-bg-hover)]" disabled={busy} onClick={() => { setMode(null); setErr(null); }}>Отмена</button>
             <button type="button" className={primary} disabled={busy || (mode !== 'accept' && !comment.trim())} onClick={() => void submit()}>
-              {busy ? 'Отправляю…' : mode === 'accept' ? 'Принять и закрыть' : mode === 'return' ? 'Возобновить' : 'Завершить'}
+              {busy ? 'Отправляю…' : mode === 'accept' ? 'Принять и закрыть' : mode === 'return' ? 'На доработку' : t.submitsForReview ? 'Сдать на проверку' : 'Завершить'}
             </button>
           </div>
         </div>

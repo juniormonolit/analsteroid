@@ -126,12 +126,14 @@ export interface ControlBackfillResult {
   dryRun: boolean;
 }
 
-/** Открытые задачи по сделке без контроля (созданы до 02.12) → tasks.task.update TASK_CONTROL=Y + task_control=true.
+/** Открытые задачи по сделке без контроля (созданы до 02.12) и — с 07.12 («закрывает только РОП») — любые открытые, где
+ *  исполнитель сам менеджер (бэкфилл 279), а постановщик другой → tasks.task.update TASK_CONTROL=Y + task_control=true.
  *  dryRun (по умолчанию) — только считает: в боевые задачи Битрикса без явного --apply не пишем. */
 export async function backfillDealControl(opts: { apply: boolean; limit?: number }): Promise<ControlBackfillResult> {
   const r = await systemDb().query<{ id: string; bitrix_task_id: string }>(
     `SELECT t.id, t.bitrix_task_id FROM tasker_tasks t
-      WHERE t.kind = 'deal' AND NOT t.task_control AND t.cancelled_at IS NULL AND t.bitrix_task_id IS NOT NULL
+      WHERE (t.kind = 'deal' OR (t.executor_bitrix_id = t.manager_bitrix_id AND t.creator_bitrix_id IS DISTINCT FROM t.executor_bitrix_id))
+        AND NOT t.task_control AND t.cancelled_at IS NULL AND t.bitrix_task_id IS NOT NULL
         AND COALESCE(t.bitrix_status, 2) NOT IN (5, 7)
       ORDER BY t.id LIMIT $1`, [opts.limit ?? 1000]);
   const out: ControlBackfillResult = { candidates: r.rows.length, updated: 0, skipped: 0, failed: [], dryRun: !opts.apply };

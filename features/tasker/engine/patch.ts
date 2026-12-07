@@ -10,7 +10,8 @@ import { canSeeManager, type SessionScope } from '@/lib/org/sessionScope';
 import type { TaskerPatchableStatus, TaskerPatchRequest, TaskerTask } from '../types';
 import { bxDate, loadSettings, TaskerError, toMskIso } from './config';
 import { drainTask, enqueue, type BxOp } from './bitrix';
-import { canChangeStatusOf, canReviewOf, getTask, getTaskRow, isControlled, viewerOf, type TaskRow } from './repo';
+import { canChangeStatusOf, canReviewOf, getTask, getTaskRow, isControlled, submitsForReview, viewerOf, type TaskRow } from './repo';
+import { userAccessToken } from '@/lib/bitrix/userTokens';
 import { logDeadlineChange } from './deadlines';
 import { invalidateLive } from './live';
 import { hardConflictMessage } from './availability';
@@ -45,6 +46,8 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
 
   // Оптимистичный статус Битрикса после записи (синк перепишет фактическим).
   let optimistic: number | null = null;
+  // «На доработку» (318): 'set' — РОП вернул, 'clear' — сдали заново / закрыли. Отдельным UPDATE: до миграции не мешает.
+  let returned: { mode: 'set'; comment: string } | { mode: 'clear' } | null = null;
 
   // Перенос срока из Монолитики — в журнал (собрание 03.12 п.3); пишем после UPDATE задачи.
   let deadlineLog: { to: string; source: 'monolitika' | 'review' } | null = null;
@@ -71,6 +74,7 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
       ops.push({ op: 'comment', text: `[B]Работа принята[/B] (${who}, Задачник Монолитики).${comment ? `\n${comment}` : ''}`, authorBitrixId: me });
       ops.push({ op: 'review', action: 'accept', asBitrixId: me });
       optimistic = 5;
+      returned = { mode: 'clear' };
     } else {
       if (bs !== 4 && !isClosed(row)) throw new TaskerError(`Задача и так в работе у ${isDeal ? 'менеджера' : 'исполнителя'}`, 'bad_request', 409);
       if (!isDeal && row.verdict) throw new TaskerError('По задаче уже есть итог замера — вернуть нельзя. Нужен новый подход — поставьте новую задачу', 'bad_request', 409);
@@ -87,8 +91,9 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
       sets.push('done_note = NULL', 'done_at = NULL', 'done_by = NULL');
       ops.push({ op: 'review', action: 'return', asBitrixId: me, deadline: deadline ? bxDate(deadline) : null });
       const dl = deadline ? ` · новый срок ${new Date(deadline).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : '';
-      ops.push({ op: 'comment', text: `[B]Возвращено в работу[/B] (${who}, Задачник Монолитики)${dl}:\n${comment}`, authorBitrixId: me });
+      ops.push({ op: 'comment', text: `[B]На доработку[/B] (${who}, Задачник Монолитики)${dl}:\n${comment}`, authorBitrixId: me });
       optimistic = 2;
+      returned = { mode: 'set', comment };
     }
   } else if (b.status !== undefined) {
     if (!PATCHABLE.includes(b.status)) throw new TaskerError('Недопустимый статус');
@@ -115,9 +120,27 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
     // Задача с контролем постановщика: исполнитель (менеджер у сделки, РОП у «Практики») завершает → «ждёт контроля» (4),
     // принять от его имени (или вебхуком) нельзя — это делает постановщик/РОП/директор «Принять» (02.12, 03.12).
     // Исполнитель, он же постановщик, — Битрикс закрывает сразу, контроля нет.
-    const managerCompletes = b.status === 'done' && !!me && (
-      (isDeal && me === row.manager_bitrix_id)
-      || (!isDeal && !!row.task_control && me === row.executor_bitrix_id && me !== row.creator_bitrix_id));
+    // Правка РОПов 07.12: «задача закрывается только РОПом, менеджер отмечает результат и ждёт подтверждения» — исполнитель-
+    // менеджер сдаёт на проверку всегда; старая задача без контроля (бэкфилл 279) переводится на контроль прямо сейчас.
+    const managerCompletes = b.status === 'done' && submitsForReview(row, me);
+    if (managerCompletes) {
+      // Сдача — только от имени исполнителя: вебхук (админ) закрыл бы задачу сразу, мимо контроля.
+      if (!(await userAccessToken(me).catch(() => null))) {
+        // Подсказываем «Завершить» в Битриксе — значит, задача там должна быть на контроле уже сейчас.
+        if (!isControlled(row) && row.bitrix_task_id) {
+          await systemDb().query('UPDATE tasker_tasks SET task_control = true, updated_at = now() WHERE id = $1', [id]);
+          await enqueue(id, [{ op: 'update', fields: { TASK_CONTROL: 'Y' }, asBitrixId: null }]);
+          await drainTask(id, { force: true }).catch(() => null);
+        }
+        throw new TaskerError('Сдать на проверку из Монолитики можно, когда она подключена к вашему Битриксу: откройте Монолитику из Битрикса '
+          + 'и повторите. Или нажмите «Завершить» в самой задаче Битрикса — она уйдёт на проверку РОПу.', 'bitrix', 409);
+      }
+      if (!isControlled(row)) {
+        ops.push({ op: 'update', fields: { TASK_CONTROL: 'Y' }, asBitrixId: null });
+        sets.push('task_control = true');
+      }
+    }
+    if (b.status === 'done') returned = { mode: 'clear' };
     ops.push({ op: 'status', target: b.status, asBitrixId: me, ...(managerCompletes ? { noApprove: true } : {}) });
     optimistic = managerCompletes ? 4 : { new: 2, in_progress: 3, done: 5 }[b.status];
   } else if (typeof b.doneNote === 'string') {
@@ -169,6 +192,13 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
   if (!ops.length && !sets.length) throw new TaskerError('Нечего менять');
 
   if (sets.length) await systemDb().query(`UPDATE tasker_tasks SET ${sets.join(', ')}, updated_at = now() WHERE id = $1`, params);
+  if (returned) {
+    await systemDb().query(returned.mode === 'set'
+      ? `UPDATE tasker_tasks SET returned_at = now(), returned_by = $2, return_comment = $3 WHERE id = $1`
+      : `UPDATE tasker_tasks SET returned_at = NULL WHERE id = $1 AND returned_at IS NOT NULL`,
+    returned.mode === 'set' ? [id, who, returned.comment] : [id])
+      .catch(e => { if ((e as { code?: string })?.code !== '42703') throw e; }); // до миграции 318 — без «На доработку»
+  }
   if (deadlineLog) {
     await logDeadlineChange({ taskId: id, oldDeadline: row.deadline, newDeadline: deadlineLog.to, byBitrixId: me, byName: who, source: deadlineLog.source })
       .catch(e => console.warn('[tasker] журнал переносов:', e instanceof Error ? e.message : e));

@@ -184,6 +184,12 @@ async function execute(taskId: number, o: BxOp, attempt: number, createdAt: Date
           const mid = await read<{ task?: { status?: string } }>('tasks.task.get', { taskId: bxId, select: ['ID', 'STATUS'] });
           if (Number(mid?.task?.status ?? 0) !== 4) continue;
         }
+        if (o.noApprove && method === 'tasks.task.complete') {
+          // Сдача на проверку — строго от имени исполнителя (правка 07.12): вебхук-админ закрыл бы задачу мимо контроля.
+          const mine = await callAsUser(o.asBitrixId, method, { taskId: bxId });
+          if (mine === undefined) throw new Error('сдать на проверку от имени исполнителя не вышло (нет входа в Битрикс) — вебхуком не закрываем, повторим');
+          continue;
+        }
         await taskCall(o.asBitrixId, method, { taskId: bxId });
       }
       const after = await read<{ task?: { status?: string } }>('tasks.task.get', { taskId: bxId, select: ['ID', 'STATUS', 'CLOSED_DATE'] });

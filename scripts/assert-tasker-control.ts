@@ -2,7 +2,9 @@
 // npm run test:tasker
 import assert from 'node:assert/strict';
 import { bxHistoryDate, workDaysBetween } from '../features/tasker/engine/deadlineMath';
-import { TASKER_POSTPONE_PLATE_WORKDAYS } from '../features/tasker/types';
+import { TASKER_POSTPONE_PLATE_WORKDAYS, type TaskerTask } from '../features/tasker/types';
+import { submitsForReview } from '../features/tasker/engine/control';
+import { boardColumn, dayColumn, moveTargets } from '../features/tasker/ui/shared/format';
 
 const msk = (ymd: string, hm = '19:00') => new Date(Date.parse(`${ymd}T${hm}:00+03:00`)).toISOString();
 
@@ -27,5 +29,34 @@ assert.equal(bxHistoryDate('2026-12-09T19:00:00+03:00'), msk('2026-12-09'));
 assert.equal(bxHistoryDate(''), null);
 assert.equal(bxHistoryDate(null), null);
 assert.equal(bxHistoryDate('мусор'), null);
+
+// ── «Закрывает только РОП» (правка РОПов 07.12) ─────────────────────────────────────────────────────────
+const row = (o: Partial<Parameters<typeof submitsForReview>[0]>) => ({
+  kind: 'practice' as const, task_control: false, executor_bitrix_id: '10', creator_bitrix_id: '20', manager_bitrix_id: '10', ...o,
+});
+// Сделка: менеджер-исполнитель сдаёт на проверку; РОП-постановщик — нет (он закрывает).
+assert.equal(submitsForReview(row({ kind: 'deal' }), '10'), true);
+assert.equal(submitsForReview(row({ kind: 'deal' }), '20'), false);
+// Старая задача (бэкфилл 279): исполнитель — менеджер, контроля нет — всё равно сдаёт на проверку, не закрывает.
+assert.equal(submitsForReview(row({}), '10'), true);
+// «Практика»: исполнитель РОП (30), постановщик директор (20) — с контролем сдаёт; без контроля (старые) — закрывает сам.
+assert.equal(submitsForReview(row({ executor_bitrix_id: '30', task_control: true }), '30'), true);
+assert.equal(submitsForReview(row({ executor_bitrix_id: '30' }), '30'), false);
+// Исполнитель = постановщик: Битрикс закрывает без контроля — сдавать некому.
+assert.equal(submitsForReview(row({ executor_bitrix_id: '20', task_control: true }), '20'), false);
+// Не исполнитель / без Bitrix ID — нет.
+assert.equal(submitsForReview(row({ kind: 'deal' }), null), false);
+
+// «На доработку»: вернули — колонка «На доработку» (и на доске «по дням»); сдали заново — «Ждёт контроля».
+const tk = (o: Partial<TaskerTask>) => ({ status: 'in_progress', verdict: null, bitrixTaskId: 1, canChangeStatus: true, deadline: msk('2099-01-01'),
+  slotStart: null, returnedAt: msk('2026-12-07', '10:00'), ...o }) as TaskerTask;
+assert.equal(boardColumn(tk({})), 'rework');
+assert.equal(boardColumn(tk({ status: 'new' })), 'rework');
+assert.equal(boardColumn(tk({ status: 'review' })), 'review');
+assert.equal(boardColumn(tk({ returnedAt: null })), 'in_progress');
+assert.equal(dayColumn(tk({})), 'd_rework');
+assert.equal(dayColumn(tk({ status: 'review' })), 'd_review');
+assert.deepEqual(moveTargets(tk({})), ['done']);
+assert.deepEqual(moveTargets(tk({ status: 'new' })), ['in_progress', 'done']);
 
 console.log('assert-tasker-control: OK');

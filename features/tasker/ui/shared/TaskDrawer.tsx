@@ -17,7 +17,7 @@ import { DealTaskPanel } from '../deal/DealTaskPanel';
 import { BOARD_COLUMN_LABELS, VERDICT_CLS, boardColumn, cleanName, executorOf, fmtD, fmtDT, fmtValue, isOverdue, moveTargets, mskDay, statusLockReason, TASK_KIND_LABELS, todayMsk, type MoveTarget } from './format';
 import { ManagerTrainingHistory } from '@/features/tasker/trainings/ui/ManagerTrainingHistory';
 import { TASKS_KEY, patchTask, useTaskerMetrics } from './api';
-import { DeadlineHistory, PostponeBadge, ReviewActions } from './TaskControl';
+import { DeadlineHistory, PostponeBadge, ReturnedNote, ReviewActions } from './TaskControl';
 
 /** Минимум символов отчёта по умолчанию; действующий — doneNoteMin из /api/tasker/metrics («Шаблоны», собрание 30.11 п.2). */
 const DEFAULT_DONE_NOTE_MIN = 50;
@@ -239,6 +239,8 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy }: TaskDrawer
           {t.verdict && <span className={`rounded-full px-2 py-0.5 font-medium ${VERDICT_CLS[t.verdict]}`}>{TASKER_VERDICT_LABELS[t.verdict]}</span>}
         </div>
 
+        <ReturnedNote t={t} />
+
         {t.syncState !== 'synced' && (
           <div className="flex items-start gap-2 rounded-lg bg-[var(--color-negative-soft)] p-3 text-[var(--color-negative)]">
             <CloudOff size={16} className="mt-0.5 shrink-0" aria-hidden />
@@ -419,25 +421,25 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy }: TaskDrawer
                 <button key={s} type="button" disabled={busy || (s === 'done' && completing)}
                   onClick={() => (s === 'done' ? setCompleting(true) : onStatus(t, s))}
                   className="inline-flex min-h-11 items-center rounded-lg border border-[var(--color-border)] px-3 text-sm hover:bg-[var(--color-bg-hover)] disabled:opacity-50">
-                  {(t.status === 'done' || t.status === 'measuring') && s === 'in_progress' ? 'Вернуть в работу' : s === 'done' ? 'Завершить' : BOARD_COLUMN_LABELS[s]}
+                  {(t.status === 'done' || t.status === 'measuring') && s === 'in_progress' ? 'Вернуть в работу' : s === 'done' ? (t.submitsForReview ? 'Сдать на проверку' : 'Завершить') : BOARD_COLUMN_LABELS[s]}
                 </button>
               ))}
             </div>
             {/* Завершение без контроля директора, но с результатом (собрание 23.11): текст уходит комментарием в Битрикс. */}
             {completing && (
               <div className="mt-3 flex min-w-0 flex-col gap-2 rounded-lg border border-[var(--color-border)] p-3">
-                <label htmlFor={`done-note-${t.id}`} className="text-xs font-semibold text-[var(--color-text-muted)]">Что сделано</label>
+                <label htmlFor={`done-note-${t.id}`} className="text-xs font-semibold text-[var(--color-text-muted)]">{t.submitsForReview ? 'Результат — что сделано' : 'Что сделано'}</label>
                 <ReportField id={`done-note-${t.id}`} value={note} onChange={v => { setNote(v); if (shortAsk === 'done') setShortAsk(null); }} min={minNote} />
                 {shortAsk === 'done' && <ShortNoteConfirm len={noteLen} min={minNote} busy={busy} onSend={() => submitDone(true)} onEdit={() => setShortAsk(null)} />}
                 <p className="text-[11px] leading-snug text-[var(--color-text-muted)]">
-                  {t.taskControl
-                    ? `Уйдёт комментарием в задачу Битрикса. Задача с контролем: после сдачи она «Ждёт контроля», закроется, когда постановщик (${cleanName(t.creator.name)}) примет работу.`
+                  {t.taskControl || t.submitsForReview
+                    ? `Уйдёт комментарием в задачу Битрикса. Задача перейдёт в «Ждёт контроля»: закрывает её РОП/постановщик (${cleanName(t.creator.name)}) — примет или вернёт на доработку.`
                     : `Уйдёт комментарием в задачу Битрикса и будет видно директору. После завершения — автозамер ${fmtD(t.controlDate)}; ошибочно завершили — «Вернуть в работу», пока нет итога.`}
                 </p>
                 <div className="flex min-w-0 flex-wrap gap-2">
                   <button type="button" disabled={busy || !noteLen || shortAsk === 'done'} onClick={() => submitDone()}
                     className="inline-flex min-h-11 items-center rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-[var(--color-text-inverse)] disabled:opacity-50">
-                    {busy ? 'Завершаю…' : 'Завершить'}
+                    {busy ? (t.submitsForReview ? 'Сдаю…' : 'Завершаю…') : t.submitsForReview ? 'Сдать на проверку' : 'Завершить'}
                   </button>
                   <button type="button" disabled={busy} onClick={() => { setCompleting(false); setNote(''); setShortAsk(null); }}
                     className="inline-flex min-h-11 items-center rounded-lg border border-[var(--color-border)] px-4 text-sm hover:bg-[var(--color-bg-hover)]">
