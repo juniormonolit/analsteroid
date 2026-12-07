@@ -34,6 +34,15 @@ export function layoutDays(days: string[], tasks: TaskerTask[], sessions: Tasker
     if (inSession.has(t.id)) continue;
     const slotDay = t.slotStart ? mskDay(t.slotStart) : null;
     if (slotDay && res.has(slotDay)) { res.get(slotDay)!.push({ kind: 'task', at: t.slotStart!, task: t, bySlot: true }); continue; }
+    // Закрытая/выполненная задача — в день закрытия, а не на срок: иначе проведённая теория (слот на прошлой неделе)
+    // всплывала на сроке следующей недели и «переносилась из недели в неделю» (Будковский 07.12). Не эта неделя — не показываем.
+    const finished = t.status === 'done' || t.status === 'measuring' || t.status === 'result';
+    const doneIso = finished ? (t.closedAt ?? t.doneAt) : null;
+    if (doneIso) {
+      const doneDay = mskDay(doneIso);
+      res.get(doneDay)?.push({ kind: 'task', at: doneIso, task: t, bySlot: false });
+      continue;
+    }
     const dlDay = mskDay(t.deadline);
     // Срок — в конец дня: задачи со слотом идут раньше задач «до 18:00».
     res.get(dlDay)?.push({ kind: 'task', at: `${dlDay}T23:59:00Z`, task: t, bySlot: false });
