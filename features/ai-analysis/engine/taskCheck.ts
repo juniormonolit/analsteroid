@@ -61,7 +61,10 @@ export async function callsAfterTask(t: TaskInfo): Promise<CollectedCall[]> {
        JOIN va.transcriptions tr ON tr.call_id = c.id
        LEFT JOIN sa.employees e ON e.bitrix_id = c.manager_id
        LEFT JOIN sa.org_resolved_hierarchy org ON org.manager_bitrix_user_id = c.manager_id::text
-      WHERE c.failed_at_stage IS NULL AND c.deal_id = $1 AND c.called_at >= $2 AND coalesce(c.duration_seconds, 0) >= $3
+      -- #10823, исключение окон задач (владелец 07.12, CLAUDE.md «Звонки: va.calls»): not_owner — настоящий разговор с
+      -- заказчиком (звонил не ответственный), его расшифровку проверка учитывает. not_cached текста не имеет — JOIN отсекает.
+      WHERE (c.failed_at_stage IS NULL OR c.failed_at_stage::text = 'not_owner')
+        AND c.deal_id = $1 AND c.called_at >= $2 AND coalesce(c.duration_seconds, 0) >= $3
       ORDER BY c.called_at`,
     [t.dealId, since, MIN_TALK_SEC],
   );
