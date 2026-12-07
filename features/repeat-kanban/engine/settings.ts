@@ -27,13 +27,14 @@ export class SettingsError extends Error {}
 export interface KanbanSettings {
   managerTaskLimit: number;
   /** «И сменить менеджера на …» при постановке задачи — через бизнес-процесс Битрикса «Сменить
-   *  ответственного» (шаблон 171). Выключено, пока владелец не подтвердит первый живой запуск. */
+   *  ответственного» (шаблон 171). С 07.12 включено по умолчанию (собрание: «Сменить менеджера» как в больших — всем
+   *  РОПам с правом управлять доской); выключить можно в настройках — сохранённое false уважается. */
   reassignEnabled: boolean;
   /** Очередь задач (миграция 237): сколько новых задач из очереди выдавать менеджеру в день. */
   queueDailyLimit: number;
 }
 
-export const DEFAULT_SETTINGS: KanbanSettings = { managerTaskLimit: 10, reassignEnabled: false, queueDailyLimit: 3 };
+export const DEFAULT_SETTINGS: KanbanSettings = { managerTaskLimit: 10, reassignEnabled: true, queueDailyLimit: 3 };
 export const TASK_LIMIT_MIN = 1;
 export const TASK_LIMIT_MAX = 200;
 
@@ -53,7 +54,7 @@ export async function fetchKanbanSettings(): Promise<KanbanSettings> {
     const map = new Map(r.rows.map(x => [x.key, x.value]));
     const value: KanbanSettings = {
       managerTaskLimit: parseTaskLimit(map.get('manager_task_limit')) ?? DEFAULT_SETTINGS.managerTaskLimit,
-      reassignEnabled: map.get('reassign_enabled') === true,
+      reassignEnabled: map.get('reassign_enabled') !== false,
       queueDailyLimit: parseTaskLimit(map.get('queue_daily_limit')) ?? DEFAULT_SETTINGS.queueDailyLimit,
     };
     settingsCache = { at: Date.now(), value };

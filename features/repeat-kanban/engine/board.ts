@@ -17,6 +17,8 @@ import {
   STAGE_TO_COLUMN, TOUCHES, WEEK_DAYS, WINDOW_DAYS, WON_STAGES, type ColumnKey,
 } from './config';
 import { fetchTasksForDeals, type RepeatTask } from './tasks';
+import { fetchNextActivities } from '@/features/big-deals-kanban/engine/enrich';
+import type { BigNextActivity } from '@/features/big-deals-kanban/engine/types';
 import { fetchClientTypesBulk } from './clientTypes';
 import { fetchTailTable, tailPotential, type PotentialInfo } from './potential';
 import { fetchHideRequests, type HideRequest } from './reviews';
@@ -58,6 +60,9 @@ export interface RepeatDealInfo {
   group?: string | null;
   /** В сделке открытая задача проекта — среди нескольких открытых сделок заказчика главная она (16.11). */
   hasTask?: boolean;
+  /** «Дело на» (собрание 07.12, п. 9) — ближайшее открытое дело по сделке; только у видимых карточек с задачей
+   *  (одним запросом при сборке ответа, nextActivityAtSql — как у больших и отчётов). */
+  nextActivity?: BigNextActivity | null;
 }
 
 export interface CallInfo { at: string; sec: number; missed: boolean; inbound: boolean }
@@ -105,7 +110,10 @@ export interface KanbanCard {
   attempts: { startAt: string; days: string[]; count: number; reached: boolean; daysSinceStart: number;
     /** Окно перезапущено возвратом на доработку (ТЗ 03.12, п. 7: «после каждого возвращения в работу обнуляем») —
      *  когда вернули и сколько попыток было до возврата (мелко на карточке: «до возврата: ●●● 3/3»). */
-    returnedAt?: string; before?: { count: number; reached: boolean } } | null;
+    returnedAt?: string; before?: { count: number; reached: boolean };
+    /** Серия закрыта первым удачным дозвоном (собрание 07.12, п. 2: «чтобы они обнулялись после первого дозвона»):
+     *  день дозвона; дальше попытки считаются заново (before — серия до дозвона, мелко: «до дозвона: ●●● 3/3»). */
+    contactAt?: string } | null;
   /** Звонки по текущей повторной сделке после начала окна (свежие сверху, до 10). */
   calls: CallInfo[];
   missedCalls: number;
@@ -466,6 +474,15 @@ async function fetchLastReturns(taskIds: number[]): Promise<Map<number, number>>
 /** День по Москве (YYYY-MM-DD) — единица «попытки». */
 const mskDay = (ms: number) => new Date(ms + 3 * 3600_000).toISOString().slice(0, 10);
 
+/** Первый удачный дозвон с начала окна закрывает серию попыток (собрание 07.12, п. 2; «по умолчанию, можно поменять»:
+ *  только первый в окне, следующие дозвоны серию не обнуляют). Новая серия — со следующего дня по Москве. */
+function afterFirstContact(startMs: number, events: { ms: number; reached: boolean }[]): { contactMs: number; restartMs: number } | null {
+  const first = events.filter(e => e.ms >= startMs && e.reached).sort((x, y) => x.ms - y.ms)[0];
+  if (!first) return null;
+  const restartMs = Date.parse(`${mskDay(first.ms)}T00:00:00+03:00`) + DAY_MS;
+  return { contactMs: first.ms, restartMs };
+}
+
 /** Попытки по порядку: разные дни с событием контакта начиная со старта. */
 function countAttempts(startMs: number, events: { ms: number; reached: boolean }[], now: number) {
   const days = new Set<string>();
@@ -780,6 +797,14 @@ export async function buildRepeatBoard(opts: {
         windowStartMs = ret;
         callsInWindow = callsInWindow.filter(c => new Date(c.at).getTime() >= ret);
       } else win = { startAt: new Date(windowStartMs).toISOString(), ...countAttempts(windowStartMs, events, now) };
+      // Дозвонились — серия закрыта, недозвоны дальше считаются с нуля; автоперевод на разбор — по текущей серии.
+      // Окно звонков и решения разбора (windowStartMs) не сдвигаем — меняется только счётчик попыток.
+      const contact = afterFirstContact(new Date(win.startAt).getTime(), events);
+      if (contact && contact.restartMs <= now) {
+        const before = countAttempts(new Date(win.startAt).getTime(), events.filter(e => e.ms < contact.restartMs), now);
+        win = { ...win, ...countAttempts(contact.restartMs, events, now), startAt: new Date(contact.restartMs).toISOString(),
+          returnedAt: undefined, contactAt: new Date(contact.contactMs).toISOString(), before: { count: before.count, reached: true } };
+      }
     }
 
     const hasOpenDeal = !!current && !LOST_STAGES.has(current.stageId);
@@ -924,7 +949,7 @@ export async function buildRepeatBoard(opts: {
         && (now - new Date(`${mark.snoozeUntil}T00:00:00+03:00`).getTime()) / DAY_MS <= 60
         ? { until: mark.snoozeUntil, comment: mark.comment, by: mark.createdBy } : null,
       // Закрыли в отказ, не дозвонившись и не сделав трёх попыток — нарушение правила.
-      lostEarly: col === 'review' && !dozvonFail && !(win?.reached) && (win?.count ?? 0) < TOUCHES,
+      lostEarly: col === 'review' && !dozvonFail && !(win?.reached || win?.contactAt) && (win?.count ?? 0) < TOUCHES,
       sleeping: r.sleeping, atRisk: r.atRisk,
       freshDays,
       lastOutcome, dozvonFail,
@@ -1136,7 +1161,7 @@ export async function buildRepeatBoard(opts: {
     // Потенциал всей базы (кроме брака): не тает от работы — работа перекладывает его из пула в работу.
     totalPotential: pot([...allIn('pool'), ...allIn('touch'), ...allIn('stage'), ...allIn('review'), ...allIn('hidden')]),
     inWork: allIn('touch').length, inWorkPotential: pot(allIn('touch')),
-    reached: allIn('touch').filter(c => c.attempts?.reached).length,
+    reached: allIn('touch').filter(c => c.attempts?.reached || c.attempts?.contactAt).length,
     funnel: allIn('stage').length, funnelSum: allIn('stage').reduce((s, c) => s + (c.deal?.amount ?? 0), 0),
     // По всем карточкам, как в «Сегодня»: сданная задача по сделке, ушедшей в пул, тоже ждёт приёмки.
     tasksOverdue: everyCard.filter(c => taskBucketOf(c, now) === 'overdue').length,
@@ -1149,6 +1174,13 @@ export async function buildRepeatBoard(opts: {
     hotClosing: kpiBuckets.get('pool_hot')!.filter(c => (c.freshDays ?? 0) >= WINDOW_DAYS - 3).length,
     workedByTask: [...work, ...allIn('review')].filter(c => !!c.task).length,
   };
+  // «Дело на» для видимых карточек с задачей по их сделке — одним запросом (8 с потолок, сбой — без чипа).
+  {
+    const withTask = [...columns.flatMap(c => c.cards), ...today.flatMap(t => t.cards)].filter(c => c.task && c.deal && c.deal.dealId === c.task.dealId);
+    const ids = [...new Set(withTask.map(c => c.deal!.dealId))];
+    const na = ids.length ? await fetchNextActivities(ids).catch(() => null) : null;
+    if (na) for (const c of withTask) c.deal = { ...c.deal!, nextActivity: na.get(c.deal!.dealId) ?? null };
+  }
   const found = columns.reduce((s, c) => s + c.total, 0);
   const notice = q && found === 0
     ? `По запросу «${opts.search}» никого не нашли. Ищется по имени или названию, тегам и товарным группам отгрузок (все слова) и по номерам: ID заказчика (контакт/компания), сделка, задача; имена из Битрикса ещё докачиваются — попробуйте через пару минут.`

@@ -149,9 +149,10 @@ export async function acceptTask(input: { taskId: number; dealId: number; commen
 /** На доработку: комментарий обязателен (что доделать); новый срок — если старый прошёл или РОП задал. */
 /** Возврат на доработку. Срок в прошлом допустим (ТЗ 03.12, п. 6, Осипов: «можно ставить сразу просрочку») — задача
  *  сразу становится просроченной. Битрикс такой DEADLINE не принял — ставим «сейчас + 1 минута» (тоже почти сразу просрочка). */
+// Комментарий необязателен (собрание 07.12, Осипов: «при возвращении задачи в работу не надо обязательно писать
+// комментарий», как в больших с 23.11): пустой — в чат уходит только системная строка.
 export async function returnTask(input: { taskId: number; dealId: number; comment: string; authorId: string | null; deadline: string | null; files?: number[] }): Promise<{ commented: boolean; deadline: string | null }> {
   const comment = input.comment.trim();
-  if (comment.length < 3) throw new TaskReviewError('Напишите, что доделать');
   await checkTask(input.taskId, input.dealId);
   await wrap(() => taskAction(input.authorId, 'tasks.task.disapprove', { taskId: input.taskId }));
   let deadline = input.deadline;
@@ -165,7 +166,7 @@ export async function returnTask(input: { taskId: number; dealId: number; commen
   }
   await rememberTaskStatus(input.taskId, 3, null, deadline ?? undefined); // доска сразу видит «в работе» и новый срок
   const late = !!deadline && new Date(deadline).getTime() <= Date.now() + 60_000;
-  return { deadline, commented: await note(input.taskId, input.authorId, `Возвращено на доработку из канбана повторных (Монолитика)${late ? ' — срок уже вышел, задача просрочена' : ''}:\n${comment}`, input.files) };
+  return { deadline, commented: await note(input.taskId, input.authorId, `Возвращено на доработку из канбана повторных (Монолитика)${late ? ' — срок уже вышел, задача просрочена' : ''}${comment ? `:\n${comment}` : ''}`, input.files) };
 }
 
 /** Сообщение в чат задачи без смены статуса (ТЗ 03.12, п. 1 — аналог action `comment` больших). От имени нажавшего.

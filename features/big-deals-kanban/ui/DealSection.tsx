@@ -23,7 +23,9 @@ function Field({ label, children, wide = false }: { label: string; children: Rea
   );
 }
 
-export function DealSection({ deal, info, clientUrl, phoneSlot }: {
+export function DealSection({ deal, info, clientUrl, phoneSlot, hideCreated = false }: {
+  /** Без «Создана» (повторка, собрание 07.12 п. 9: Осипов — «„создана“ — такого мне не надо»). */
+  hideCreated?: boolean;
   deal: BigDealCard; info: BigDealInfo;
   clientUrl: string | null;
   /** Телефон с «позвонить / скопировать» — тот же, что в шапке (TaskDrawer.PhoneLink). */
@@ -58,12 +60,12 @@ export function DealSection({ deal, info, clientUrl, phoneSlot }: {
             </span>
           ) : '—'}
         </Field>
-        {/* «Дело на» (Попов 07.12) — только у больших: повторка отдаёт info без nextActivity, поле не рисуется. */}
+        {/* «Дело на» (Попов 07.12; повторка — собрание 07.12, п. 9). */}
         {nextActivityView(info) && (
           <Field label="Дело на" wide><NextActivityLine deal={info} label={false} /></Field>
         )}
         {deal.purpose && <Field label="Для каких целей">{deal.purpose}</Field>}
-        {deal.createdAt && <Field label="Создана">{fmtDT(deal.createdAt)}</Field>}
+        {deal.createdAt && !hideCreated && <Field label="Создана">{fmtDT(deal.createdAt)}</Field>}
         {deal.lastActivityAt && <Field label="Последняя активность">{fmtDT(deal.lastActivityAt)}</Field>}
         {deal.comment && (
           <Field label="Комментарий" wide>

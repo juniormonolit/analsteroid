@@ -5,9 +5,12 @@
 // Сделка задачи уже закрыта (отказ или отгружена) — «На доработку» заменяет «Откатить и создать задачу» (владелец 23.10).
 // С 03.12: черновик в localStorage (п. 10), «Шаблоны» у комментария (п. 4), срок возврата можно в прошлом — задача
 // сразу просрочена (п. 6, Осипов: «люблю сразу просрочку»), смена менеджера при возврате — как была (п. 8).
+// С 07.12 (собрание, пп. 3, 5–7): «Принять» и «Вернуть» — разные окна (плиток «Вернуть менеджеру» внутри «Принять» нет),
+// «Вернуть» одинаково для любой сделки (слово «Откатить» убрано), отдельное окно «Сменить менеджера» (как «Назначить»
+// у больших), комментарий при возврате и смене менеджера необязателен; «Отложить» — обязателен (уходит в сделку).
 import { useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { CheckCircle2, History, Moon, RotateCcw, XCircle } from 'lucide-react';
+import { CheckCircle2, History, Moon, RotateCcw, UserRoundCog, XCircle } from 'lucide-react';
 import { SearchSelect } from '@/components/ui/SearchSelect';
 import { useStoredDraft } from '@/lib/hooks/useStoredDraft';
 import { BRAK_REASONS, LOST_STAGES, WON_STAGES, guessPostpone, postponePresets } from '../engine/config';
@@ -20,27 +23,30 @@ import { AttachmentsRow, useAttachments } from './Attachments';
 import { ParticipantsPicker, initialParticipants, participantsPayload } from './ParticipantsPicker';
 import { ReplyTemplateButton } from './ReplyTemplates';
 
-export type Mode = 'close' | 'accept' | 'return' | 'rollback' | 'postpone' | 'pool';
+export type Mode = 'close' | 'accept' | 'return' | 'rollback' | 'postpone' | 'pool' | 'reassign';
+/** Окна «Вернуть» и «Сменить менеджера» — без плиток приёмки. */
+export const RETURN_MODES: readonly Mode[] = ['return', 'rollback', 'reassign'];
 function modesFor(state: DealState, dealId: number): { key: Mode; title: string; hint: string; Icon: typeof CheckCircle2; color: string }[] {
   const close = { key: 'close' as const, title: state === 'lost' ? 'Принять, заказчика в брак' : 'Принять и закрыть сделку', hint: state === 'lost' ? `Задача завершится, сделка #${dealId} уже в отказе, заказчик — в «Брак»` : 'Задача завершится, сделка закроется в отказ, заказчик — в «Брак»', Icon: XCircle, color: '#990000' };
   const accept = { key: 'accept' as const, title: 'Принять задачу', hint: 'Задача завершится, сделка остаётся как есть', Icon: CheckCircle2, color: '#38761d' };
   // «Буду строиться весной» (владелец 26.10): не брак, а скрыть до даты; потом заказчик вернётся в пул с пометкой.
   const postpone = { key: 'postpone' as const, title: 'Принять и отложить до…', Icon: Moon, color: '#3d85c6',
     hint: state === 'open' ? 'Сделка → «Больше ничего не нужно», заказчик в «Скрытые» до даты, потом вернётся в пул' : 'Заказчик в «Скрытые» до даты, потом вернётся в пул' };
-  if (state === 'open') return [close, accept, postpone, { key: 'return', title: 'На доработку', hint: 'Задача вернётся менеджеру в работу с вашим комментарием', Icon: RotateCcw, color: '#b45f06' }];
-  const rollback = { key: 'rollback' as const, title: 'Откатить и создать задачу', Icon: History, color: '#b45f06',
+  const reassign = { key: 'reassign' as const, title: 'Сменить менеджера', Icon: UserRoundCog, color: '#674ea7',
+    hint: 'Эта задача закроется, новому менеджеру уйдёт новая задача по заказчику' };
+  if (state === 'open') return [close, accept, postpone, { key: 'return', title: 'Вернуть', hint: 'Задача вернётся менеджеру в работу (комментарий — по желанию)', Icon: RotateCcw, color: '#b45f06' }, reassign];
+  const rollback = { key: 'rollback' as const, title: 'Вернуть', Icon: History, color: '#b45f06',
     hint: state === 'lost'
-      ? `Сделка #${dealId} закрыта в отказ: вернём её на первую стадию и поставим новую задачу, эта закроется`
-      : `Сделка #${dealId} уже отгружена: заведём новую сделку с задачей, эта закроется` };
+      ? `Сделка #${dealId} закрыта в отказ: сделка откатится в работу, менеджеру — новая задача, эта закроется`
+      : `Сделка #${dealId} уже отгружена: заведём новую сделку, менеджеру — новая задача, эта закроется` };
   // Отгруженную сделку в отказ не закрываем.
-  if (state !== 'lost') return [accept, postpone, rollback];
+  if (state !== 'lost') return [accept, postpone, rollback, reassign];
   // Сделка в отказе + сданная задача (10.11, тестировщики: «чем отличается „Разобрать отказ“ и „Принять задачу“?»): одно
   // окно — приёмка задачи вместе с решением по отказу, те же исходы, что у разбора: брак / в пул / отложить / вернуть.
   // Простого «Принять задачу» нет: после него карточка висела на разборе без решения.
   const pool = { key: 'pool' as const, title: 'Принять задачу, вернуть в пул', Icon: CheckCircle2, color: '#38761d',
     hint: 'Не брак (не дозвонились, «не сейчас»): задача завершится, заказчик вернётся в пул — как «Недозвон» на разборе' };
-  return [{ ...close, title: 'Принять задачу и в брак' }, pool, postpone,
-    { ...rollback, title: 'Вернуть менеджеру', hint: `Отработано плохо: сделка #${dealId} вернётся на первую стадию, менеджеру — новая задача, эта закроется` }];
+  return [{ ...close, title: 'Принять задачу и в брак' }, pool, postpone, rollback, reassign];
 }
 
 const fmtDay = (d: Date) => d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', ...(d.getFullYear() !== new Date().getFullYear() ? { year: '2-digit' as const } : {}), timeZone: 'Europe/Moscow' }).replace(/\.$/, '');
@@ -118,14 +124,17 @@ export const dealStateOf = (card: KanbanCard): DealState => {
 export function TaskDecision({ card, note, renderReassign, onDone, initialMode }: {
   card: KanbanCard; note: TaskNote | null;
   /** «И сменить менеджера на…» для возврата (12.11); нет — РОП без права или смена выключена в настройках. */
-  renderReassign?: ((value: string, onChange: (v: string) => void) => ReactNode) | null;
+  renderReassign?: ((value: string, onChange: (v: string) => void, required?: boolean) => ReactNode) | null;
   /** Решение принято: info — что сказать РОПу (сделку не закрыли и т.п.), иначе null. */
   onDone: (info: string | null) => void;
   initialMode?: Mode;
 }) {
   const task = card.task!;
   const dealState = dealStateOf(card);
-  const MODES = modesFor(dealState, task.dealId);
+  // Окно «Вернуть» / «Сменить менеджера» — одна форма; окно «Принять» — только исходы приёмки.
+  const all = modesFor(dealState, task.dealId);
+  const single = initialMode && RETURN_MODES.includes(initialMode);
+  const MODES = single ? all.filter(m => m.key === initialMode) : all.filter(m => !RETURN_MODES.includes(m.key));
   // Менеджер написал «весной», «осенью», «через 3 месяца» — по умолчанию согласиться: «Отложить» с этой датой.
   const guessed = guessPostpone(note?.text);
   const overdue = !!task.deadlineAt && new Date(task.deadlineAt).getTime() < Date.now() + 3600_000;
@@ -141,12 +150,13 @@ export function TaskDecision({ card, note, renderReassign, onDone, initialMode }
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  const returning = mode === 'return' || mode === 'rollback';
+  const returning = mode === 'return' || mode === 'rollback' || mode === 'reassign';
   // Срок в прошлом — только «На доработку» той же задачи; новая задача (откат, смена менеджера) — в будущем.
   const allowPast = mode === 'return' && !newManager;
   const deadlineMs = deadline ? new Date(`${deadline}T${time}:00+03:00`).getTime() : null;
   const pastDeadline = deadlineMs !== null && deadlineMs < Date.now();
-  const ready = (mode === 'close' ? !!reason : returning || mode === 'postpone' ? comment.trim().length >= 3 && (mode !== 'postpone' || !!until) : true)
+  // Комментарий обязателен только у «Отложить» (собрание 07.12: «Вернуть» — без обязательного текста, как в больших).
+  const ready = (mode === 'close' ? !!reason : mode === 'postpone' ? comment.trim().length >= 3 && !!until : mode === 'reassign' ? !!newManager : true)
     && !(pastDeadline && !allowPast);
   const addText = (t: string) => patch({ comment: comment.trim() ? `${comment.trimEnd()}\n${t}` : t });
   const submit = async () => {
@@ -155,8 +165,10 @@ export function TaskDecision({ card, note, renderReassign, onDone, initialMode }
       const attachments = await att.upload();
       const body = mode === 'return'
         ? { action: 'task_return', comment, deadline: deadline || null, deadlineTime: time, attachments, newManagerId: newManager || undefined }
-        : mode === 'rollback'
+        : mode === 'rollback' || (mode === 'reassign' && dealState !== 'open')
           ? { action: 'task_return', rollback: true, comment, deadline: deadline || null, deadlineTime: time, attachments, participants: participantsPayload(parts), newManagerId: newManager || undefined }
+          : mode === 'reassign'
+            ? { action: 'task_return', comment, deadline: deadline || null, deadlineTime: time, attachments, newManagerId: newManager }
           : mode === 'postpone'
             ? { action: 'task_accept', comment, postponeUntil: until, attachments }
             : { action: 'task_accept', comment, closeReason: mode === 'close' ? reason : null, attachments, reviewDecision: mode === 'pool' ? 'no_answer' : undefined };
@@ -173,6 +185,7 @@ export function TaskDecision({ card, note, renderReassign, onDone, initialMode }
     setBusy(false);
   };
   const tplCtx = { clientKey: card.clientKey, managerId: card.managerId };
+  const hint = returning ? 'Переведи сделку в стадию и поставь дату следующего звонка' : mode === 'close' ? '' : mode === 'postpone' ? '' : 'Молодец, всё по делу';
 
   return (
     <div className="flex min-w-0 flex-col gap-3 text-sm">
@@ -202,7 +215,7 @@ export function TaskDecision({ card, note, renderReassign, onDone, initialMode }
       )}
       {returning && (
         <div className="flex flex-col gap-1 text-[var(--color-text-secondary)]">
-          {mode === 'rollback' ? 'Срок новой задачи (не задан — через 5 дней)' : `Новый срок ${overdue ? '(старый уже прошёл)' : '(необязательно)'}`}
+          {mode === 'rollback' || mode === 'reassign' ? 'Срок новой задачи (не задан — через 5 дней)' : `Новый срок ${overdue ? '(старый уже прошёл)' : '(необязательно)'}`}
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             {([['Сегодня', 0], ['Завтра', 1], ['+3 дня', 3], ['+7 дней', 7]] as const).map(([l, n]) => {
               const v = mskYmd(n);
@@ -227,19 +240,22 @@ export function TaskDecision({ card, note, renderReassign, onDone, initialMode }
         </div>
       )}
       {mode === 'postpone' && <PostponePicker value={until} onChange={v => patch({ until: v })} />}
-      {returning && renderReassign?.(newManager, v => patch({ newManager: v }))}
-      {mode === 'return' && newManager && (
+      {returning && renderReassign?.(newManager, v => patch({ newManager: v }), mode === 'reassign')}
+      {mode === 'reassign' && !renderReassign && <p className="text-xs text-[var(--color-negative)]">Смена менеджера выключена в настройках канбана.</p>}
+      {(mode === 'return' || mode === 'reassign') && newManager && (
         <p className="text-xs text-[var(--color-text-muted)]">Эта задача закроется, новому менеджеру уйдёт новая задача по той же сделке.</p>
       )}
-      {mode === 'rollback' && <ParticipantsPicker value={parts} onChange={setParts} managerIds={[newManager || card.managerId]} />}
+      {(mode === 'rollback' || (mode === 'reassign' && dealState !== 'open')) && <ParticipantsPicker value={parts} onChange={setParts} managerIds={[newManager || card.managerId]} />}
       <div className="flex flex-col gap-1 text-[var(--color-text-secondary)]" {...att.dropZone}>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span>{mode === 'rollback' ? 'Что сделать в новой задаче (обязательно)' : mode === 'postpone' ? 'Почему откладываем (обязательно) — уйдёт в задачу и в сделку' : mode === 'return' ? 'Что доделать (обязательно)' : 'Комментарий в задачу (необязательно)'}</span>
+          <span>{mode === 'rollback' || mode === 'reassign' ? 'Что сделать в новой задаче (необязательно)' : mode === 'postpone' ? 'Почему откладываем (обязательно) — уйдёт в задачу и в сделку' : mode === 'return' ? 'Что доделать (необязательно)' : 'Комментарий в задачу (необязательно)'}</span>
           <ReplyTemplateButton ctx={tplCtx} onInsert={addText} />
         </div>
+        {/* Tab в пустом поле — подставить подсказку целиком (собрание 07.12, п. 12: «Tab подставляет предложенный текст»). */}
         <textarea value={comment} onChange={e => patch({ comment: e.target.value })} onPaste={att.onPaste} rows={3} aria-label="Комментарий в задачу"
+          onKeyDown={e => { if (e.key === 'Tab' && !e.shiftKey && !comment.trim() && hint) { e.preventDefault(); patch({ comment: hint }); } }}
           className={`${field} ${att.dragOver ? 'outline outline-2 outline-[var(--color-accent)]' : ''}`}
-          placeholder={returning ? 'Переведи сделку в стадию и поставь дату следующего звонка' : mode === 'close' ? 'Почему закрываем' : 'Молодец, всё по делу'} />
+          placeholder={hint ? `${hint} (Tab — вставить)` : mode === 'postpone' ? 'Почему откладываем — например, «строится весной»' : 'Почему закрываем'} />
       </div>
       <AttachmentsRow a={att} />
       <p className="text-xs text-[var(--color-text-muted)]">Решение и комментарий уйдут в задачу от вашего имени. Черновик сохраняется сам — окно можно закрыть.</p>

@@ -11,7 +11,13 @@
 //  • Звонки и ИИ: разговоры, задачи клиента (клик — её чат), проверка звонка по задаче, ИИ-анализ клиента.
 //  • Клиент: сводка и полная карточка клиента.
 // Данные — GET /api/repeat-kanban/task/{id} (engine/taskWindow.ts), действия — POST /api/repeat-kanban.
+// Собрание 07.12 (ТЗ tz/2026-12-07_repeat-kanban.md): исполнитель крупно, даты темнее, «Дело на» в шапке; ряд
+// «Принять · Принять и закрыть · Вернуть · Сменить менеджера · В Задачник · ⋯»; «Отгрузок · LTV» раскрывается списком;
+// после решения окно не закрывается (stale — карточки уже нет на доске, окно для чтения).
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { ChevronDown } from 'lucide-react';
+import { useClientHistory } from '@/features/client-module/ui/HistoryTabs';
+import { NextActivityLine } from '@/features/big-deals-kanban/ui/NextActivity';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Clock, MoreHorizontal, PhoneCall } from 'lucide-react';
 import { SlidePanel } from '@/components/ui/SlidePanel';
@@ -40,7 +46,7 @@ import { LogistRequestButton } from '@/features/logist-kanban/form/LogistRequest
 import type { KanbanCard } from '../engine/board';
 import type { TaskNote } from '../engine/taskNotes';
 import type { RepeatTaskDetails } from '../engine/taskWindow';
-import { TaskDecision, dealStateOf, mskHm, mskYmd, postRepeat, type Mode } from './TaskDecision';
+import { TaskDecision, RETURN_MODES, dealStateOf, mskHm, mskYmd, postRepeat, type Mode } from './TaskDecision';
 import { TaskCheckPanel, type TaskCheckLabels, type TaskCheckState } from './TaskCheck';
 import { ReplyTemplatesList, renderTemplateByName, useReplyTemplates } from './ReplyTemplates';
 import { REDIAL_FALLBACK, REDIAL_TEMPLATE, TASK_STATE, dealUrl, noReplyOf } from './taskState';
@@ -58,11 +64,14 @@ const primary = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounde
 /** Пункт «⋯» — действие карточки доски повторки (скрыть, теги, объединить, брак, ещё задача…). */
 export interface DrawerMenuItem { label: string; act: string; danger?: boolean }
 
-export function RepeatTaskDrawer({ card, name, note, canManage, checkState, renderReassign, initialMode, onClose, onChanged, onReschedule, aside, menu = [], onAct, onNoteSaved }: {
+export function RepeatTaskDrawer({ card, name, note, canManage, checkState, renderReassign, initialMode, onClose, onChanged, onReschedule, aside, menu = [], onAct, onNoteSaved, stale = false }: {
   card: KanbanCard; name: string; note: TaskNote | null; canManage: boolean;
+  /** Карточки задачи больше нет на доске (решение принято, задача передана, фильтры) — окно остаётся открытым для
+   *  чтения (собрание 07.12, п. 8: «не хотелось бы, чтобы улетало»), действия по снимку карточки не предлагаем. */
+  stale?: boolean;
   /** Проверка звонка по задаче (только РОПу с правом разбора; null — блока нет). */
   checkState: TaskCheckState | null;
-  renderReassign?: ((value: string, onChange: (v: string) => void) => ReactNode) | null;
+  renderReassign?: ((value: string, onChange: (v: string) => void, required?: boolean) => ReactNode) | null;
   initialMode?: Mode;
   onClose: () => void;
   /** Что-то изменилось; decided — по задаче принято решение (карточку можно сразу убрать из «Ждут приёмки»). */
@@ -128,7 +137,7 @@ export function RepeatTaskDrawer({ card, name, note, canManage, checkState, rend
   const deal = d?.deal ?? null;
   const related = d?.related ?? [];
   const rel = active === 'main' ? null : related.find(r => r.id === active) ?? null;
-  const manage = canManage && (d?.viewer.canManage ?? true);
+  const manage = canManage && (d?.viewer.canManage ?? true) && !stale;
   const refresh = () => { void details.refetch(); void qc.invalidateQueries({ queryKey: ['repeat-kanban-notes'] }); };
   const taskDays = Math.max(0, Math.floor((Date.now() - Date.parse(task.createdAt)) / 86_400_000));
 
@@ -160,22 +169,28 @@ export function RepeatTaskDrawer({ card, name, note, canManage, checkState, rend
     finally { setRedialBusy(false); }
   };
 
-  // Панель действий — как у больших: одна строка по состоянию задачи, первичное первым, редкое — в «⋯»;
-  // формы — в модалке (на телефоне bottom-sheet). «Перенести в…» у повторки нет: колонки двигаются по данным.
+  // Панель действий — как у больших: одна строка, первичное первым, редкое — в «⋯»; формы — в модалке (на телефоне
+  // bottom-sheet). «Перенести в…» у повторки нет: колонки двигаются по данным. Собрание 07.12 (пп. 5–7, «по умолчанию,
+  // можно поменять»): «Принять и закрыть» (для отказной — «Принять в брак») и «Вернуть» — в основном ряду (тезис
+  // «Закрыть рядом с основными» = «Принять и закрыть»: закрыть задачу без приёмки — новый вид записи, не делаем);
+  // «Вернуть» — для любой сделки (у закрытой — откат, слово «Откатить» убрано); «Сменить менеджера» — как «Назначить».
   const returnMode: Mode = dealState === 'open' ? 'return' : 'rollback';
   const acceptMode: Mode | undefined = dealState === 'lost' ? undefined : 'accept';
+  const canClose = dealState !== 'won';
   const moreItem = 'flex min-h-11 w-full items-center rounded px-2.5 text-left text-[13px] hover:bg-[var(--color-bg-hover)] sm:min-h-9';
   const actions = (
     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
       {manage && control && <button type="button" className={primary} onClick={() => setDecide(acceptMode ?? 'pool')} title="Принять задачу: закрыть, закрыть со сделкой или отложить">Принять</button>}
-      {manage && control && <button type="button" className={btn} onClick={() => setDecide(returnMode)}>{returnMode === 'return' ? 'Вернуть' : 'Откатить и создать'}</button>}
+      {manage && control && canClose && <button type="button" className={btn} onClick={() => setDecide('close')} title={dealState === 'lost' ? 'Задача завершится, заказчик — в «Брак»' : 'Задача завершится, сделка закроется в отказ, заказчик — в «Брак»'}>{dealState === 'lost' ? 'Принять в брак' : 'Принять и закрыть'}</button>}
+      {manage && control && <button type="button" className={btn} onClick={() => setDecide(returnMode)}
+        title={returnMode === 'return' ? 'Вернуть менеджеру на доработку' : 'Сделка откатится в работу, менеджеру — новая задача'}>Вернуть</button>}
+      {manage && !closed && renderReassign && <button type="button" className={btn} onClick={() => setDecide('reassign')} title="Эта задача закроется, другому менеджеру — новая задача по заказчику">Сменить менеджера</button>}
       {manage && !closed && !control && onReschedule && <button type="button" className={btn} onClick={onReschedule} title={task.deadlineAt ? `Сейчас: ${fmtDT(task.deadlineAt)}` : 'Срок не задан'}>Срок</button>}
       <DealTaskButton dealId={task.dealId} className={btn} />
       {(menu.length > 0 || (manage && control)) && (
         <Popover open={more} onOpenChange={setMore} align="end" className="w-64 max-w-[calc(100vw-16px)] p-1"
           trigger={<button type="button" className={`${btn} px-2.5`} aria-label="Ещё действия" title="Ещё действия"><MoreHorizontal size={16} /></button>}>
           <div className="flex flex-col">
-            {manage && control && dealState === 'open' && <button type="button" className={moreItem} onClick={() => { setMore(false); setDecide('close'); }}>Принять и закрыть сделку</button>}
             {manage && control && <button type="button" className={moreItem} onClick={() => { setMore(false); setDecide('postpone'); }}>Принять и отложить до…</button>}
             {manage && control && noReply && dealState === 'open' && <button type="button" className={moreItem} onClick={() => { setMore(false); void askRedial(); }}>Вернуть: звони, спрашивай</button>}
             {menu.map(m => (
@@ -192,13 +207,12 @@ export function RepeatTaskDrawer({ card, name, note, canManage, checkState, rend
   const customer = (
     <Section title="Заказчик" extra={<BxLink href={clientUrl} title="Клиент в Битриксе">#{card.clientId}</BxLink>}>
       <dl className="grid grid-cols-1 gap-x-4 gap-y-1 text-[12.5px] sm:grid-cols-2">
-        <div><dt className="inline text-[var(--color-text-muted)]">Отгрузок: </dt><dd className="inline font-medium">{card.purchases}</dd></div>
-        <div><dt className="inline text-[var(--color-text-muted)]">LTV: </dt><dd className="inline font-medium">{rub.format(card.sumDelivered)} ₽</dd></div>
+        <div className="sm:col-span-2"><ShipmentsToggle card={card} onAll={() => setFullClient('purchases')} /></div>
         {card.lastDeliveredAt && <div className="sm:col-span-2"><dt className="inline text-[var(--color-text-muted)]">Последняя: </dt><dd className="inline">{fmtDay(card.lastDeliveredAt)}{card.lastDeliveredGroup ? ` · ${card.lastDeliveredGroup}` : ''}</dd></div>}
         {card.offer.length > 0 && <div className="sm:col-span-2"><dt className="inline text-[var(--color-text-muted)]">Предложить: </dt><dd className="inline">{card.offer.map(o => o.group).join(', ')}</dd></div>}
         {card.attempts && (
           <div className="sm:col-span-2"><dt className="inline text-[var(--color-text-muted)]">Попытки дозвона: </dt>
-            <dd className="inline">{Math.min(card.attempts.count, 3)}/3{card.attempts.reached ? ' · дозвон' : ''}{card.attempts.returnedAt ? ` · после возврата ${fmtDay(card.attempts.returnedAt)} (до возврата ${Math.min(card.attempts.before?.count ?? 0, 3)}/3)` : ''}</dd>
+            <dd className="inline">{Math.min(card.attempts.count, 3)}/3{card.attempts.reached ? ' · дозвон' : ''}{card.attempts.contactAt ? ` · после дозвона ${fmtDay(card.attempts.contactAt)} (до дозвона ${Math.min(card.attempts.before?.count ?? 0, 3)}/3)` : card.attempts.returnedAt ? ` · после возврата ${fmtDay(card.attempts.returnedAt)} (до возврата ${Math.min(card.attempts.before?.count ?? 0, 3)}/3)` : ''}</dd>
           </div>
         )}
       </dl>
@@ -226,24 +240,39 @@ export function RepeatTaskDrawer({ card, name, note, canManage, checkState, rend
               <BxLink href={dealUrl(task.dealId)} title="Сделка в Битриксе">Сделка № {task.dealId}</BxLink>
               <span className="rounded px-1.5 py-0.5 text-[12px] font-semibold" style={{ background: TASK_STATE[task.state].bg, color: TASK_STATE[task.state].fg }} title="Статус задачи">{TASK_STATE[task.state].label}</span>
               {task.deadlineAt && (
-                <span className={`inline-flex items-center gap-0.5 text-[12px] ${overdue ? 'font-semibold text-[var(--color-negative)]' : 'text-[var(--color-text-secondary)]'}`} title="Срок задачи">
+                <span className={`inline-flex items-center gap-0.5 text-[12.5px] ${overdue ? 'font-semibold text-[var(--color-negative)]' : 'font-medium text-[var(--color-text)]'}`} title="Срок задачи">
                   <Clock size={12} aria-hidden />{overdue ? 'просрочена: ' : 'срок '}{fmtDT(task.deadlineAt)}
                 </span>
               )}
-              <span className="text-[12px] text-[var(--color-text-muted)]" title={`Задача поставлена ${fmtDT(task.createdAt)}`}>· с {fmtDay(task.createdAt)} · {taskDays} дн.</span>
+              <span className="text-[12.5px] font-medium text-[var(--color-text)]" title={`Задача поставлена ${fmtDT(task.createdAt)}`}>· с {fmtDay(task.createdAt)} · {taskDays} дн.</span>
             </div>
             <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-[12px] text-[var(--color-text-secondary)]">
               <a href={clientUrl} target="_blank" rel="noreferrer" title="Клиент в Битриксе" className="min-w-0 truncate">Клиент: <b className="font-medium text-[var(--color-accent)]">{d?.contacts.contactName ?? d?.contacts.companyName ?? name} ↗</b></a>
               {/* Телефон крупно (ТЗ 03.12, п. 2): клик — копировать, на таче — позвонить. */}
               {phones[0] ? <PhoneLink phone={phones[0]} size="lg" /> : details.isLoading ? <span className="text-[var(--color-text-muted)]">телефон…</span> : <span className="text-[var(--color-text-muted)]">телефона в сделке нет</span>}
               {phones.length > 1 && <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5 text-[var(--color-text-muted)]">ещё: {phones.slice(1).map(p => <PhoneLink key={p} phone={p} />)}</span>}
-              <span className="min-w-0 truncate">Исполнитель: <b className="font-medium text-[var(--color-text)]">{task.responsibleName ?? 'менеджер'}</b></span>
+              {/* Исполнитель крупно, тем же кеглем, что телефон (собрание 07.12, п. 1: «большие-большие имена менеджеров»). */}
+              <span className="inline-flex min-w-0 items-baseline gap-1">Исполнитель: <b className="min-w-0 truncate text-[17px] font-semibold text-[var(--color-text)]">{task.responsibleName ?? 'менеджер'}</b></span>
               {deal?.assigned && deal.assigned.id !== respId && <span className="min-w-0 truncate">По сделке: {deal.assigned.name}</span>}
               <span className="ml-auto"><LinksMenu copyUrl={`/repeat-kanban?task=${task.id}`} links={[
                 { href: taskUrl(task.id), label: `Задача № ${task.id} в Битриксе` },
                 { href: dealUrl(task.dealId), label: `Сделка № ${task.dealId} в Битриксе` },
               ]} /></span>
             </div>
+            {/* «Дело на» по сделке (собрание 07.12, п. 9): дальше 14 дней — жёлтым («а чего на январь?»). */}
+            {deal?.nextActivity !== undefined && !deal?.closed && (
+              <div className="flex min-w-0 flex-wrap items-center gap-2 text-[12.5px]">
+                <span className={farActivity(deal) ? 'rounded bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] px-1.5 py-0.5' : ''}>
+                  <NextActivityLine deal={deal} />
+                  {farActivity(deal) && <span className="ml-1 font-semibold text-[var(--color-warning)]">· дальше 14 дней</span>}
+                </span>
+              </div>
+            )}
+            {stale && (
+              <div role="status" className="rounded-lg bg-[var(--color-bg-hover)] px-3 py-1.5 text-[12.5px] text-[var(--color-text-secondary)]">
+                Карточки этой задачи больше нет на доске — решение принято, задача передана или скрыта фильтрами. Окно открыто для чтения: чат, сделка и ссылки работают, закрыть — крестиком.
+              </div>
+            )}
             {noReply && (
               <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg bg-[var(--color-negative-soft)] px-3 py-1.5">
                 <span className="inline-flex items-center gap-1 text-[13px] font-bold text-[var(--color-negative)]"><AlertTriangle size={14} /> Закрыта без ответа</span>
@@ -275,7 +304,7 @@ export function RepeatTaskDrawer({ card, name, note, canManage, checkState, rend
               <div className={rel ? 'hidden' : 'contents'}>
                 {actions}
                 {d?.dealCard && deal && (
-                  <DealSection deal={d.dealCard} info={deal} clientUrl={clientUrl} phoneSlot={d.dealCard.phone ? <PhoneLink phone={d.dealCard.phone} /> : null} />
+                  <DealSection deal={d.dealCard} info={deal} clientUrl={clientUrl} hideCreated phoneSlot={d.dealCard.phone ? <PhoneLink phone={d.dealCard.phone} /> : null} />
                 )}
                 {!d?.dealCard && details.isLoading && <p className="text-[var(--color-text-muted)]">Загружаю сделку и задачу…</p>}
                 <TaskBriefSection brief={d?.brief ?? undefined} dealProducts={d?.dealProducts} dealAmount={deal?.amount ?? null}
@@ -310,7 +339,7 @@ export function RepeatTaskDrawer({ card, name, note, canManage, checkState, rend
               <div className={rel ? 'hidden' : 'contents'}>
                 <section className="flex h-[70dvh] min-h-0 min-w-0 flex-col rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] lg:h-auto lg:min-h-0 lg:flex-1">
                   {details.error && <p className="px-3 pt-2 text-[var(--color-negative)]">{(details.error as Error).message}</p>}
-                  <TaskThread messages={chat} viewerId={me} roles={roles} lastSeenAt={lastSeenAt} loading={details.isLoading} emphasize={emphasize}
+                  <TaskThread messages={chat} viewerId={me} roles={roles} lastSeenAt={lastSeenAt} loading={details.isLoading} emphasize={emphasize} thinDivider
                     emptyText="В чате задачи сообщений нет" className="min-h-40 flex-1 px-3 py-2"
                     fileHref={f => (f.id ? `/api/repeat-kanban/task/${task.id}/file/${f.id}` : null)}
                     onEdit={async (messageId, text) => {
@@ -358,7 +387,7 @@ export function RepeatTaskDrawer({ card, name, note, canManage, checkState, rend
         <CustomerCardLoader contactId={contactId} companyId={companyId} initialTab={fullClient} zIndex={70} onClose={() => setFullClient(null)} />
       )}
       {/* Решение по задаче (принять / закрыть сделку / отложить / вернуть / откатить) — модалкой, как формы действий больших. */}
-      <Modal open={decide !== null} onOpenChange={o => { if (!o) setDecide(null); }} title={`Решение по задаче · ${name}`} desktopWidth="sm:max-w-2xl">
+      <Modal open={decide !== null} onOpenChange={o => { if (!o) setDecide(null); }} title={`${decide === 'reassign' ? 'Сменить менеджера' : decide && RETURN_MODES.includes(decide) ? 'Вернуть' : 'Решение по задаче'} · ${name}`} desktopWidth="sm:max-w-2xl">
         {decide !== null && (
           <TaskDecision key={decide} card={card} note={note} renderReassign={renderReassign} initialMode={decide}
             onDone={i => { setDecide(null); setInfo(i ?? 'Готово — решение ушло в задачу.'); onChanged(true); refresh(); }} />
@@ -368,5 +397,54 @@ export function RepeatTaskDrawer({ card, name, note, canManage, checkState, rend
         confirmLabel="Вернуть менеджеру" onCancel={() => setRedial(null)} onConfirm={() => void doRedial()}
         description={<div className="flex flex-col gap-2 text-[13px]"><p>Срок — сейчас: задача сразу станет просроченной. В чат задачи от вашего имени уйдёт:</p><p className="whitespace-pre-line rounded-md bg-[var(--color-bg-hover)] px-3 py-2">{redial?.text}</p></div>} />
     </>
+  );
+}
+
+/** «Дело на» дальше 14 дней от сегодня — сигнал РОПу «зачем так далеко» (собрание 07.12, п. 9). */
+function farActivity(deal: RepeatTaskDetails['deal']): boolean {
+  const at = deal?.nextActivity?.at;
+  return !!at && Date.parse(at) - Date.now() > 14 * 86_400_000;
+}
+
+const LTV_OPEN_KEY = 'repeat-ltv-open';
+const readOpen = () => { try { return localStorage.getItem(LTV_OPEN_KEY) === '1'; } catch { return false; } };
+
+/** «Отгрузок: N · LTV …» — раскрывается списком отгрузок прямо в блоке «Заказчик» (собрание 07.12, п. 4: «нажимаешь,
+ *  раскрывается»). Данные — те же, что у вкладки «Покупки» карточки клиента (useClientHistory), свежие сверху, до 10. */
+function ShipmentsToggle({ card, onAll }: { card: KanbanCard; onAll: () => void }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => { setOpen(readOpen()); }, []);
+  const toggle = () => { const v = !open; setOpen(v); try { localStorage.setItem(LTV_OPEN_KEY, v ? '1' : '0'); } catch { /* приватный режим */ } };
+  const qs = card.clientType === 'company' ? `companyId=${card.clientId}` : `contactId=${card.clientId}`;
+  const h = useClientHistory(qs, open && card.purchases > 0);
+  const list = [...(h.data?.purchases ?? [])].reverse();
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <button type="button" onClick={toggle} aria-expanded={open} disabled={card.purchases === 0}
+        className="inline-flex min-h-11 min-w-0 items-center gap-1.5 self-start rounded-md text-left hover:text-[var(--color-accent)] disabled:hover:text-inherit sm:min-h-8">
+        <span><span className="text-[var(--color-text-muted)]">Отгрузок: </span><b className="font-medium">{card.purchases}</b>
+          <span className="text-[var(--color-text-muted)]"> · LTV </span><b className="font-medium">{rub.format(card.sumDelivered)} ₽</b></span>
+        {card.purchases > 0 && <ChevronDown size={14} className={`shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden />}
+      </button>
+      {open && (
+        <div className="flex min-w-0 flex-col gap-0.5 rounded-md bg-[var(--color-bg-hover)] p-1.5">
+          {h.isLoading && <span className="text-[var(--color-text-muted)]">Загружаю отгрузки…</span>}
+          {h.error && <span className="text-[var(--color-negative)]">Отгрузки не загрузились</span>}
+          {list.slice(0, 10).map(p => (
+            <div key={p.dealId} className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+              <span className="shrink-0 tabular-nums">{fmtDay(p.deliveredAt)}</span>
+              <span className="min-w-0 flex-1 truncate text-[var(--color-text-secondary)]">{p.groups.map(g => g.name ?? 'Без группы').join(', ') || p.headGroup || '—'}</span>
+              <b className="shrink-0 font-medium tabular-nums">{rub.format(p.amount)} ₽</b>
+              <BxLink href={dealUrl(p.dealId)} title="Сделка в Битриксе">№ {p.dealId}</BxLink>
+            </div>
+          ))}
+          {list.length > 0 && (
+            <button type="button" onClick={onAll} className="inline-flex min-h-11 items-center self-start text-[12px] text-[var(--color-accent)] hover:underline sm:min-h-8">
+              {list.length > 10 ? `Все покупки (${list.length}) →` : 'Подробнее во вкладке «Покупки» →'}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
