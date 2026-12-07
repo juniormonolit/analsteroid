@@ -2,9 +2,11 @@
 // features/big-deals-kanban/engine/load.ts), не копия Roan: она отстаёт. Кэш 3 мин (SWR в Redis,
 // без Redis — в памяти процесса). Изменения статуса заодно пишутся в tasker_tasks.bitrix_status —
 // по ним автозамер знает, что задача закрыта, а доска не пустеет, если Битрикс недоступен.
+// С 03.12 — и срок: перенос в Битриксе попадает в tasker_tasks.deadline и журнал переносов (deadlines.ts).
 import { systemDb } from '@/lib/db/clients';
 import { cachedSwr } from '@/lib/cache/redis';
 import { bxBatch, taskWebhook, type BatchCmd } from '@/features/big-deals-kanban/engine/rest';
+import { persistDeadlines } from './deadlines';
 
 export interface LiveTask {
   id: number;
@@ -27,6 +29,7 @@ const iso = (s: string | null | undefined) => (s ? new Date(s).toISOString() : n
 interface LiveSnap { at: number; tasks: LiveTask[] }
 
 async function fetchLive(groupId: number): Promise<LiveSnap> {
+  const startedAt = Date.now();
   const closedSince = new Date(Date.now() - CLOSED_DAYS * 86400_000).toISOString();
   const filters: Record<string, Record<string, unknown>> = {
     open: { GROUP_ID: groupId, '<REAL_STATUS': 5 },
@@ -56,6 +59,8 @@ async function fetchLive(groupId: number): Promise<LiveSnap> {
     });
   }
   const list = [...byId.values()];
+  // Срок, перенесённый прямо в Битриксе (собрание 03.12 п.3) — до статусов: те двигают updated_at.
+  await persistDeadlines(list, startedAt).catch(e => console.warn('[tasker] persist deadlines', e instanceof Error ? e.message : e));
   await persistStatuses(list).catch(e => console.warn('[tasker] persist statuses', e instanceof Error ? e.message : e));
   return { at: Date.now(), tasks: list };
 }

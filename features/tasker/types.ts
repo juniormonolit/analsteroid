@@ -89,8 +89,8 @@ export interface Snapshot {
  * Статус для доски. Первые три — из Битрикса (живой tasks.task.list):
  * new (1/2), in_progress (3), done (5; 6/7 — тоже done). «Ждёт контроля» убран (правка 23.11, задачи —
  * TASK_CONTROL='N'); статус 4 у старых задач читается как завершённая.
- * review — задача по сделке (kind=deal, с 02.12 TASK_CONTROL='Y'): менеджер завершил в Битриксе (4 «ждёт контроля»),
- * постановщик/РОП принимает или возобновляет с комментарием (жалоба Осипова 02.12).
+ * review — задача с контролем постановщика (по сделке с 02.12; «Практика» с 03.12 — task_control): исполнитель завершил
+ * (4 «ждёт контроля»), постановщик/РОП/директор принимает или возвращает с комментарием (собрания 02.12 и 03.12).
  * measuring — Битрикс-задача завершена, ждёт контрольной даты замера.
  * result — вердикт поставлен.
  */
@@ -105,7 +105,7 @@ export type TaskerStatus =
 export const TASKER_STATUS_LABELS: Record<TaskerStatus, string> = {
   new: 'Новая',
   in_progress: 'В работе',
-  review: 'На приёмке',
+  review: 'Ждёт контроля',
   done: 'Завершена',
   measuring: 'На замере',
   result: 'Итог',
@@ -259,6 +259,13 @@ export interface TaskerTask {
   canChangeStatus: boolean;
   /** Задача по сделке: может принять / возобновить (постановщик, РОП, директор с правом ставить задачи; не сам менеджер). */
   canReview?: boolean;
+  /** Задача с контролем постановщика (TASK_CONTROL='Y', миграция 316): исполнитель завершает → «Ждёт контроля» →
+   *  постановщик/директор «Принять» или «Вернуть». С 03.12 — задачи по сделке и «Практика» (постановщик ≠ исполнитель). */
+  taskControl?: boolean;
+  /** Срок при постановке (миграция 316); null — неизвестен (старые задачи до 03.12 без истории). */
+  deadlineInitial?: string | null;
+  /** Суммарный перенос срока от постановки, рабочих дней (пн–пт). Больше TASKER_POSTPONE_PLATE_WORKDAYS — плашка. */
+  postponedWorkDays?: number | null;
 
   verdict: TaskerVerdict | null;
   /** Значение на замере (тот же формат, что snapshot.value). */
@@ -275,6 +282,23 @@ export interface TaskerTask {
   dealResult?: TaskerDealSnapshot | null;
 
   createdAt: string;
+}
+
+/** Плашка «срок перенесён»: суммарный перенос от постановки больше стольких рабочих дней (собрание 03.12 п.3). */
+export const TASKER_POSTPONE_PLATE_WORKDAYS = 3;
+
+/** Перенос срока задачи (tasker_deadline_changes, миграция 316) — история в карточке (собрание 03.12 п.3). */
+export interface TaskerDeadlineChange {
+  id: number;
+  from: string | null;
+  to: string;
+  byBitrixId: number | null;
+  byName: string | null;
+  /** monolitika — из карточки Задачника; review — «Вернуть» с новым сроком; bitrix — прямо в Битриксе. */
+  source: 'monolitika' | 'review' | 'bitrix';
+  at: string;
+  /** На сколько рабочих дней сдвинули (минус — раньше). */
+  workDays: number | null;
 }
 
 // ── Сессии ──────────────────────────────────────────────────────────────────
@@ -443,8 +467,8 @@ export interface TaskerPatchRequest {
   doneNote?: string;
   slot?: { start: string } | null;
   deadline?: string;
-  /** Приёмка задачи по сделке (status='review' / закрытая): accept — закрыть (approve из «ждёт контроля»);
-   *  return — вернуть менеджеру в работу (comment обязателен, deadline — новый срок, необязателен). */
+  /** Приёмка задачи с контролем (по сделке; «Практика» с 03.12) (status='review' / закрытая): accept — закрыть
+   *  (approve из «ждёт контроля»); return — вернуть исполнителю в работу (comment обязателен, deadline — новый срок, необязателен). */
   review?: { action: 'accept' | 'return'; comment?: string; deadline?: string };
 }
 

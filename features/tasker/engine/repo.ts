@@ -10,6 +10,7 @@ import { bitrixTaskUrl, directorFor, loadMetricDefs, loadSettings, mskToday, typ
 import { loadLiveTasks } from './live';
 import { readCurrent } from './warm';
 import { getEmployeeDirectory } from '@/lib/org/employeeDirectory';
+import { workDaysBetween } from './deadlineMath';
 import { hasFullManagerAccess } from '@/lib/org/managerAccess';
 
 /** «Провёл»/«Перенести» у сессии: исполнитель сессии (РОП/тренер), его директор по продажам, админ. */
@@ -42,13 +43,21 @@ export interface TaskRow {
   calendar_event_id: string | null; calendar_owner_id: string | null;
   // 289 — задачи по сделке
   deal_id?: string | null; deal_snapshot?: TaskerDealSnapshot | null; measured_snapshot?: unknown;
+  // 316 — контроль постановщика, исходный срок (до миграции колонок нет — undefined)
+  task_control?: boolean | null; deadline_initial?: Date | null;
 }
 
-/** Принять / возобновить задачу по сделке: суперадмин, постановщик, РОП или директор с правом «ставить задачи».
- *  Не сам менеджер (он же исполнитель задачи) — иначе контроль постановщика теряет смысл (жалоба 02.12). */
+/** Задача с контролем постановщика: исполнитель завершает → 4 «ждёт контроля» → приёмка. По сделке — всегда
+ *  (с 02.12 создаются с TASK_CONTROL='Y'; старые — переводит scripts/tasker-control-backfill.ts); прочие — по флагу 316. */
+export const isControlled = (r: Pick<TaskRow, 'kind' | 'task_control'>) => r.kind === 'deal' || !!r.task_control;
+
+/** Принять / вернуть задачу с контролем: суперадмин, постановщик, РОП или директор с правом «ставить задачи».
+ *  Не сам менеджер и не исполнитель — иначе контроль постановщика теряет смысл (жалоба 02.12, собрание 03.12).
+ *  Исключение — исполнитель, он же постановщик (Битрикс сам закрывает такую задачу без контроля). */
 export function canReviewOf(r: TaskRow, v: TaskViewer): boolean {
-  if (r.kind !== 'deal') return false;
+  if (!isControlled(r)) return false;
   if (v.bitrixId && v.bitrixId === r.manager_bitrix_id) return false;
+  if (v.bitrixId && v.bitrixId === r.executor_bitrix_id && v.bitrixId !== r.creator_bitrix_id) return false;
   if (v.isSuperadmin) return true;
   if (!v.canManage) return false;
   if (r.creator_user_id === v.userId) return true;
@@ -88,8 +97,11 @@ const NO_REPORT_SINCE = Date.parse('2026-11-24T00:00:00+03:00');
 
 export function deriveStatus(
   bitrixStatus: number | null, verdict: TaskerVerdict | null, controlDate: string, today = mskToday(), kind: TaskerTaskKind | null = null,
+  controlled = kind === 'deal',
 ): TaskerStatus {
   const s = bitrixStatus ?? 2;
+  // «Практика» с контролем (03.12, task_control): исполнитель сдал → «Ждёт контроля», пока постановщик не примет.
+  if (controlled && kind !== 'deal' && s === 4) return 'review';
   // Задача по сделке с контролем постановщика (02.12, TASK_CONTROL='Y'): менеджер завершил → 4 «ждёт контроля» —
   // это не закрытие, а «ждёт приёмки» постановщиком/РОПом (Принять / Возобновить в карточке). Вердикт автопроверки
   // к сроку этого не меняет — задачу ещё не приняли.
@@ -99,7 +111,7 @@ export function deriveStatus(
   // (жалоба 01.12). Теперь «result» у сделки — только когда задача закрыта в Битриксе; открытая остаётся в работе
   // (просроченная — «На сегодня»), вердикт виден чипом.
   if (verdict && (kind !== 'deal' || s === 5 || s === 7)) return 'result';
-  // 4 «ждёт контроля» у задач практики/теории — только старые (до TASK_CONTROL='N'): исполнитель уже сдал — считаем завершённой.
+  // 4 «ждёт контроля» у практики/теории без флага контроля — только старые (до правки 23.11): исполнитель уже сдал — завершённая.
   if (s === 5 || s === 7 || s === 4) return controlDate > today ? 'measuring' : 'done';
   if (s === 3) return 'in_progress';
   return 'new';
@@ -119,7 +131,9 @@ export function mapTask(
   const useLive = lv && new Date(r.updated_at).getTime() <= live!.at;
   const bitrixStatus = useLive ? lv!.status : r.bitrix_status;
   const closedAt = useLive ? lv!.closedDate : isoOf(r.closed_at);
-  const status = deriveStatus(bitrixStatus, r.verdict, r.control_date, undefined, r.kind);
+  const status = deriveStatus(bitrixStatus, r.verdict, r.control_date, undefined, r.kind, isControlled(r));
+  const deadlineIso = new Date(r.deadline).toISOString();
+  const initialIso = r.deadline_initial ? new Date(r.deadline_initial).toISOString() : null;
   const closed = status === 'done' || status === 'measuring' || status === 'result';
   const closedMs = closedAt ? Date.parse(closedAt) : Date.parse(new Date(r.updated_at).toISOString());
   const noReport = closed && !r.done_note && (r.kind ?? 'practice') !== 'deal' && closedMs >= NO_REPORT_SINCE;
@@ -148,7 +162,10 @@ export function mapTask(
     snapshot: r.snapshot,
     target: num(r.target),
     templateId: r.template_id,
-    deadline: new Date(r.deadline).toISOString(),
+    deadline: deadlineIso,
+    taskControl: isControlled(r),
+    deadlineInitial: initialIso,
+    postponedWorkDays: initialIso ? workDaysBetween(initialIso, deadlineIso) : null,
     durationMin: r.duration_min,
     slotStart: isoOf(r.slot_start),
     slotEnd: isoOf(r.slot_end),

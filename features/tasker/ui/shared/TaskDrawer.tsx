@@ -17,6 +17,7 @@ import { DealTaskPanel } from '../deal/DealTaskPanel';
 import { BOARD_COLUMN_LABELS, VERDICT_CLS, boardColumn, cleanName, executorOf, fmtD, fmtDT, fmtValue, isOverdue, moveTargets, mskDay, statusLockReason, TASK_KIND_LABELS, todayMsk, type MoveTarget } from './format';
 import { ManagerTrainingHistory } from '@/features/tasker/trainings/ui/ManagerTrainingHistory';
 import { TASKS_KEY, patchTask, useTaskerMetrics } from './api';
+import { DeadlineHistory, PostponeBadge, ReviewActions } from './TaskControl';
 
 /** Минимум символов отчёта по умолчанию; действующий — doneNoteMin из /api/tasker/metrics («Шаблоны», собрание 30.11 п.2). */
 const DEFAULT_DONE_NOTE_MIN = 50;
@@ -233,6 +234,7 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy }: TaskDrawer
           {kind && <span className="rounded-full border border-[var(--color-border)] px-2 py-0.5 font-medium text-[var(--color-text)]">{TASK_KIND_LABELS[kind]}</span>}
           {overdue && <span className="rounded-full bg-[var(--color-negative-soft)] px-2 py-0.5 font-medium text-[var(--color-negative)]">просрочена</span>}
           {t.noReport && <span className="rounded-full bg-[var(--color-negative-soft)] px-2 py-0.5 font-medium text-[var(--color-negative)]">закрыта без отчёта</span>}
+          <PostponeBadge t={t} />
           {t.verdict && <span className={`rounded-full px-2 py-0.5 font-medium ${VERDICT_CLS[t.verdict]}`}>{TASKER_VERDICT_LABELS[t.verdict]}</span>}
         </div>
 
@@ -325,7 +327,13 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy }: TaskDrawer
           <Row label="Срок"><span className={overdue ? 'font-medium text-[var(--color-negative)]' : ''}>{fmtDT(t.deadline)}</span></Row>
           {t.slotStart && <Row label="Сессия">{fmtDT(t.slotStart)} · {t.durationMin} мин</Row>}
           <Row label="Контрольная дата">{fmtD(t.controlDate)}</Row>
+          {t.taskControl && <Row label="Контроль">сдача → приёмка постановщиком</Row>}
         </section>
+
+        <DeadlineHistory t={t} mock={mock} />
+
+        {/* Задача с контролем постановщика (собрание 03.12 п.1): сдал исполнитель → «Принять» / «Вернуть». */}
+        {t.taskControl && <ReviewActions t={t} mock={mock} />}
 
         {t.noReport && (
           <section aria-label="Нет отчёта" className="flex min-w-0 flex-col gap-2 rounded-lg border border-[var(--color-negative)]/40 bg-[var(--color-negative-soft)] p-3">
@@ -421,7 +429,9 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy }: TaskDrawer
                 <ReportField id={`done-note-${t.id}`} value={note} onChange={v => { setNote(v); if (shortAsk === 'done') setShortAsk(null); }} min={minNote} />
                 {shortAsk === 'done' && <ShortNoteConfirm len={noteLen} min={minNote} busy={busy} onSend={() => submitDone(true)} onEdit={() => setShortAsk(null)} />}
                 <p className="text-[11px] leading-snug text-[var(--color-text-muted)]">
-                  Уйдёт комментарием в задачу Битрикса и будет видно директору. После завершения — автозамер {fmtD(t.controlDate)}; ошибочно завершили — «Вернуть в работу», пока нет итога.
+                  {t.taskControl
+                    ? `Уйдёт комментарием в задачу Битрикса. Задача с контролем: после сдачи она «Ждёт контроля», закроется, когда постановщик (${cleanName(t.creator.name)}) примет работу.`
+                    : `Уйдёт комментарием в задачу Битрикса и будет видно директору. После завершения — автозамер ${fmtD(t.controlDate)}; ошибочно завершили — «Вернуть в работу», пока нет итога.`}
                 </p>
                 <div className="flex min-w-0 flex-wrap gap-2">
                   <button type="button" disabled={busy || !noteLen || shortAsk === 'done'} onClick={() => submitDone()}
@@ -438,7 +448,7 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy }: TaskDrawer
           </section>
         )}
 
-        {lockReason && (
+        {lockReason && !(t.status === 'review' && t.canReview) && (
           <p className="rounded-lg bg-[var(--color-bg-surface)] p-3 text-xs leading-snug text-[var(--color-text-muted)]">{lockReason}</p>
         )}
 

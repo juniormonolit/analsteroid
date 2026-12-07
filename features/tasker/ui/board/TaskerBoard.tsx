@@ -24,15 +24,15 @@ const DAY_HINT: Record<DayColumn, string> = {
   d_new: 'Поставлено, работа не на сегодня и не на завтра',
   d_today: 'Работа сегодня; наверху — просроченные',
   d_tomorrow: 'Работа завтра',
-  d_review: 'Менеджер завершил задачу по сделке — принять или возобновить',
-  d_done: 'Закрыто с отчётом — дальше автозамер',
+  d_review: 'Исполнитель сдал задачу с контролем — принять или вернуть',
+  d_done: 'Закрыто с отчётом (задачи с контролем — принятые) — дальше автозамер',
 };
 import { TaskCard } from '../shared/TaskCard';
 
 const HINT: Record<BoardColumn, string> = {
   new: 'Поставлена, ещё не начата',
   in_progress: 'РОП или тренер работает с менеджером',
-  review: 'Менеджер завершил задачу по сделке — принять или возобновить',
+  review: 'Исполнитель сдал задачу с контролем — принять или вернуть',
   done: 'Закрыта с результатом «Что сделано»',
   measuring: 'Ждёт контрольной даты — потом автозамер',
   grown: 'Автозамер: показатель вырос',
@@ -64,7 +64,7 @@ export function TaskerBoard({ tasks, dragEnabled, onOpen, onMove, layout = 'stat
   const days = layout === 'days';
   const ALL_COLS: Col[] = days ? DAY_COLUMNS : BOARD_COLUMNS;
   const colOfT = (t: TaskerTask): Col => (days ? dayColumn(t) : boardColumn(t));
-  // «На приёмке» — только когда в ней есть задачи (у большинства задач Задачника её нет).
+  // «Ждёт контроля» — только когда в ней есть задачи (у большинства задач Задачника её нет).
   const COLS = ALL_COLS.filter(c => !OPTIONAL_COLUMNS.has(c) || tasks.some(t => colOfT(t) === c));
   const LABEL = (c: Col) => (days ? DAY_COLUMN_LABELS[c as DayColumn] : BOARD_COLUMN_LABELS[c as BoardColumn]);
   const COLOR = (c: Col) => (days ? DAY_COLOR[c as DayColumn] : STATUS_COLOR[c as BoardColumn]);
