@@ -170,7 +170,7 @@ export function statusLockReason(t: TaskerTask): string | null {
   if (verdictLocks(t)) return 'По задаче есть итог замера — она закрыта. Нужен новый подход — поставьте новую задачу.';
   if (t.status === 'review') {
     const who = t.kind === 'deal' ? 'Менеджер' : 'Исполнитель';
-    return t.canReview ? `${who} завершил задачу — примите работу или верните её с комментарием.` : `${who} завершил задачу — ждёт контроля постановщиком${t.kind === 'deal' ? ' или РОПом' : ''}.`;
+    return t.canReview ? `${who} завершил задачу — примите работу или верните на доработку.` : `${who} завершил задачу — ждёт контроля постановщиком${t.kind === 'deal' ? ' или РОПом' : ' или директором'}.`;
   }
   if (t.bitrixTaskId == null) return 'Задача ещё не создана в Битриксе — статус можно будет менять после отправки.';
   if (t.canChangeStatus === false) {

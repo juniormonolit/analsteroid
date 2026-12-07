@@ -10,7 +10,7 @@ import { canSeeManager, type SessionScope } from '@/lib/org/sessionScope';
 import type { TaskerPatchableStatus, TaskerPatchRequest, TaskerTask } from '../types';
 import { bxDate, loadSettings, TaskerError, toMskIso } from './config';
 import { drainTask, enqueue, type BxOp } from './bitrix';
-import { canChangeStatusOf, canReviewOf, getTask, getTaskRow, isControlled, submitsForReview, viewerOf, type TaskRow } from './repo';
+import { canChangeStatusOf, canRestoreRopOf, canReviewOf, getTask, getTaskRow, isControlled, submitsForReview, viewerOf, type TaskRow } from './repo';
 import { userAccessToken } from '@/lib/bitrix/userTokens';
 import { logDeadlineChange } from './deadlines';
 import { invalidateLive } from './live';
@@ -51,8 +51,9 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
 
   // Перенос срока из Монолитики — в журнал (собрание 03.12 п.3); пишем после UPDATE задачи.
   let deadlineLog: { to: string; source: 'monolitika' | 'review' } | null = null;
+  // «Вернуть РОПа» (320): исполнитель в Битриксе после записи.
+  let restoredRop: string | null = null;
   const isDeal = row.kind === 'deal';
-  const workerLabel = isDeal ? 'менеджеру' : 'исполнителю';
 
   if (b.review !== undefined) {
     // Приёмка задачи с контролем (жалоба Осипова/Попова 02.12; «Практика» — собрание 03.12): «Принять» — закрыть из
@@ -60,7 +61,9 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
     const action = b.review?.action;
     if (action !== 'accept' && action !== 'return') throw new TaskerError('Неизвестное действие приёмки');
     if (!isControlled(row)) throw new TaskerError('У этой задачи нет контроля постановщика — исполнитель закрывает её сам');
-    if (!canReviewOf(row, viewer)) throw new TaskerError('Принимает и возвращает постановщик, РОП или директор; сам исполнитель — нет', 'forbidden', 403);
+    if (!canReviewOf(row, viewer)) throw new TaskerError((row.kind ?? 'practice') === 'practice'
+      ? 'Практику принимает и возвращает директор или постановщик; сам исполнитель — нет'
+      : 'Принимает и возвращает постановщик, РОП или директор; сам исполнитель — нет', 'forbidden', 403);
     if (!row.bitrix_task_id) throw new TaskerError('Задача ещё не создана в Битриксе', 'bitrix', 409);
     const bs = Number(row.bitrix_status ?? 2);
     const comment = typeof b.review.comment === 'string' ? b.review.comment.trim().slice(0, 4000) : '';
@@ -78,7 +81,7 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
     } else {
       if (bs !== 4 && !isClosed(row)) throw new TaskerError(`Задача и так в работе у ${isDeal ? 'менеджера' : 'исполнителя'}`, 'bad_request', 409);
       if (!isDeal && row.verdict) throw new TaskerError('По задаче уже есть итог замера — вернуть нельзя. Нужен новый подход — поставьте новую задачу', 'bad_request', 409);
-      if (!comment) throw new TaskerError(`Напишите ${workerLabel}, что доделать, — комментарий уйдёт в задачу`);
+      // Комментарий необязателен (тезис владельца 07.12: «при возвращении задачи на доработку комментарий не обязателен»).
       let deadline: string | null = null;
       if (b.review.deadline) {
         deadline = toMskIso(b.review.deadline);
@@ -91,10 +94,25 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
       sets.push('done_note = NULL', 'done_at = NULL', 'done_by = NULL');
       ops.push({ op: 'review', action: 'return', asBitrixId: me, deadline: deadline ? bxDate(deadline) : null });
       const dl = deadline ? ` · новый срок ${new Date(deadline).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : '';
-      ops.push({ op: 'comment', text: `[B]На доработку[/B] (${who}, Задачник Монолитики)${dl}:\n${comment}`, authorBitrixId: me });
+      ops.push({ op: 'comment', text: `[B]На доработку[/B] (${who}, Задачник Монолитики)${dl}${comment ? `:\n${comment}` : '.'}`, authorBitrixId: me });
       optimistic = 2;
       returned = { mode: 'set', comment };
     }
+  } else if (b.restoreRop) {
+    // «Практика» на менеджере → снова на РОПе (собрание 07.12 п.1: «исполнитель должен быть Новиков, он ответственный
+    // за результаты»). Контроль — у постановщика, если он не сам РОП (иначе принимать некому — Битрикс закроет сразу).
+    if (!canRestoreRopOf(row, viewer)) throw new TaskerError('Вернуть практику РОПу может постановщик, РОП или директор', 'forbidden', 403);
+    if (!row.bitrix_task_id) throw new TaskerError('Задача ещё не создана в Битриксе', 'bitrix', 409);
+    const rop = row.rop_bitrix_id!;
+    const ropName = row.rop_name ?? `#${rop}`;
+    params.push(rop); sets.push(`executor_bitrix_id = $${params.length}`);
+    params.push(ropName); sets.push(`executor_name = $${params.length}`);
+    const control = !!row.creator_bitrix_id && row.creator_bitrix_id !== rop;
+    if (control) sets.push('task_control = true');
+    ops.push({ op: 'update', fields: { RESPONSIBLE_ID: Number(rop), ...(control ? { TASK_CONTROL: 'Y' } : {}) }, asBitrixId: null });
+    ops.push({ op: 'comment', text: `[B]Исполнитель — РОП ${ropName}[/B] (${who}, Задачник Монолитики): практика — разбор РОПа с менеджером, `
+      + `отвечает и сдаёт РОП${control ? ', принимает постановщик' : ''}.`, authorBitrixId: me });
+    restoredRop = rop;
   } else if (b.status !== undefined) {
     if (!PATCHABLE.includes(b.status)) throw new TaskerError('Недопустимый статус');
     if (!mayChange) throw new TaskerError('Менять статус может исполнитель (РОП или тренер) или постановщик; менеджеру задача видна только для чтения', 'forbidden', 403);
@@ -198,6 +216,10 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
       : `UPDATE tasker_tasks SET returned_at = NULL WHERE id = $1 AND returned_at IS NOT NULL`,
     returned.mode === 'set' ? [id, who, returned.comment] : [id])
       .catch(e => { if ((e as { code?: string })?.code !== '42703') throw e; }); // до миграции 318 — без «На доработку»
+  }
+  if (restoredRop) {
+    await systemDb().query('UPDATE tasker_tasks SET bitrix_responsible_id = $2 WHERE id = $1', [id, restoredRop])
+      .catch(e => { if ((e as { code?: string })?.code !== '42703') throw e; }); // до миграции 320
   }
   if (deadlineLog) {
     await logDeadlineChange({ taskId: id, oldDeadline: row.deadline, newDeadline: deadlineLog.to, byBitrixId: me, byName: who, source: deadlineLog.source })

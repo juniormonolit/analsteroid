@@ -7,6 +7,7 @@ import { systemDb } from '@/lib/db/clients';
 import { cachedSwr } from '@/lib/cache/redis';
 import { bxBatch, taskWebhook, type BatchCmd } from '@/features/big-deals-kanban/engine/rest';
 import { persistDeadlines } from './deadlines';
+import { getEmployeeDirectory } from '@/lib/org/employeeDirectory';
 
 export interface LiveTask {
   id: number;
@@ -15,14 +16,16 @@ export interface LiveTask {
   deadline: string | null;
   startPlan: string | null;
   endPlan: string | null;
+  /** Исполнитель в Битриксе (RESPONSIBLE_ID; 07.12). В старом кэше снимка поля нет — undefined. */
+  responsibleId?: string | null;
 }
 
 const FRESH_SEC = 180;
 const KEEP_SEC = 24 * 3600;
 const CLOSED_DAYS = 120;
-const SELECT = ['ID', 'STATUS', 'CLOSED_DATE', 'DEADLINE', 'START_DATE_PLAN', 'END_DATE_PLAN'];
+const SELECT = ['ID', 'STATUS', 'CLOSED_DATE', 'DEADLINE', 'START_DATE_PLAN', 'END_DATE_PLAN', 'RESPONSIBLE_ID'];
 
-interface RawTask { id: string; status: string; closedDate?: string | null; deadline?: string | null; startDatePlan?: string | null; endDatePlan?: string | null }
+interface RawTask { id: string; status: string; closedDate?: string | null; deadline?: string | null; startDatePlan?: string | null; endDatePlan?: string | null; responsibleId?: string | number | null }
 
 const iso = (s: string | null | undefined) => (s ? new Date(s).toISOString() : null);
 
@@ -56,12 +59,14 @@ async function fetchLive(groupId: number): Promise<LiveSnap> {
     byId.set(Number(t.id), {
       id: Number(t.id), status: Number(t.status) || 0, closedDate: iso(t.closedDate), deadline: iso(t.deadline),
       startPlan: iso(t.startDatePlan), endPlan: iso(t.endDatePlan),
+      responsibleId: t.responsibleId != null && String(t.responsibleId) !== '0' ? String(t.responsibleId) : null,
     });
   }
   const list = [...byId.values()];
   // Срок, перенесённый прямо в Битриксе (собрание 03.12 п.3) — до статусов: те двигают updated_at.
   await persistDeadlines(list, startedAt).catch(e => console.warn('[tasker] persist deadlines', e instanceof Error ? e.message : e));
   await persistStatuses(list).catch(e => console.warn('[tasker] persist statuses', e instanceof Error ? e.message : e));
+  await persistResponsible(list).catch(e => console.warn('[tasker] persist responsible', e instanceof Error ? e.message : e));
   return { at: Date.now(), tasks: list };
 }
 
@@ -88,6 +93,38 @@ async function persistStatuses(list: LiveTask[]): Promise<void> {
       WHERE t.bitrix_task_id = x.id AND t.bitrix_status IS DISTINCT FROM x.status`,
     [list.map(t => t.id), list.map(t => t.status), list.map(t => t.closedDate)],
   );
+}
+
+/**
+ * Исполнитель из Битрикса (миграция 320; собрание 07.12 п.1). Всегда — в bitrix_responsible_id. «Ведёт» (executor_*)
+ * у «Практики» синк подтягивает, только если исполнителя сменили НЕ на менеджера (РОП → другой РОП/директор, или
+ * старая практика «на менеджере» переведена в Битриксе на РОПа — случай Черникова/Новикова). Сменили НА менеджера —
+ * executor не трогаем: окно задачи показывает плашку «Исполнитель в Битриксе — менеджер» и кнопку «Вернуть РОПа».
+ * До миграции 320 — молча ничего (42703).
+ */
+async function persistResponsible(list: LiveTask[]): Promise<void> {
+  const xs = list.filter(t => t.responsibleId);
+  if (!xs.length) return;
+  const ids = xs.map(t => t.id);
+  const resp = xs.map(t => t.responsibleId as string);
+  const moved = await systemDb().query<{ id: string; resp: string }>(
+    `WITH x AS (SELECT * FROM unnest($1::bigint[], $2::text[]) AS x(id, resp)),
+          upd AS (
+            UPDATE tasker_tasks t SET bitrix_responsible_id = x.resp
+              FROM x WHERE t.bitrix_task_id = x.id AND t.bitrix_responsible_id IS DISTINCT FROM x.resp
+            RETURNING t.id, x.resp, t.kind, t.executor_bitrix_id, t.manager_bitrix_id)
+     SELECT id, resp FROM upd
+      WHERE kind = 'practice' AND resp <> manager_bitrix_id AND resp IS DISTINCT FROM executor_bitrix_id`,
+    [ids, resp],
+  ).catch(e => { if ((e as { code?: string })?.code === '42703') return { rows: [] }; throw e; });
+  if (!moved.rows.length) return;
+  const dir = await getEmployeeDirectory().catch(() => null);
+  for (const m of moved.rows) {
+    const name = dir?.get(Number(m.resp))?.name ?? null;
+    await systemDb().query(
+      `UPDATE tasker_tasks SET executor_bitrix_id = $2, executor_name = COALESCE($3, '#' || $2), updated_at = now() WHERE id = $1`,
+      [m.id, m.resp, name]);
+  }
 }
 
 // Без Redis cachedSwr считает каждый раз — держим свой слой в памяти (как big-deals load.ts).

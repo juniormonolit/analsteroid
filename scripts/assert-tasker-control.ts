@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { bxHistoryDate, workDaysBetween } from '../features/tasker/engine/deadlineMath';
 import { TASKER_POSTPONE_PLATE_WORKDAYS, type TaskerTask } from '../features/tasker/types';
-import { submitsForReview } from '../features/tasker/engine/control';
+import { canRestoreRopOf, canReviewOf, practiceOnManager, submitsForReview } from '../features/tasker/engine/control';
 import { bestOf, mayStartAnother } from '../features/tasker/tests/engine/attempts';
 import { boardColumn, dayColumn, moveTargets } from '../features/tasker/ui/shared/format';
 
@@ -82,4 +82,37 @@ console.log('assert-tasker-control: OK');
   assert.equal(bestOf([a(1, true, 80), a(2, true, 80)])?.id, 1);
   assert.equal(bestOf([]), null);
   console.log('tasker tests attempts: ok');
+}
+
+// ── «Практика»: исполнитель РОП, принимает директор (собрание 07.12 п.1) ──
+{
+  const base = {
+    kind: 'practice' as const, task_control: true, manager_bitrix_id: '50', rop_bitrix_id: '20', director_bitrix_id: '1',
+    executor_bitrix_id: '20', creator_bitrix_id: '1', creator_user_id: 'u-dir', bitrix_status: 4, verdict: null,
+  };
+  const v = (bitrixId: string, userId = 'u-' + bitrixId, canManage = true) => ({ bitrixId, userId, canManage });
+  // РОП — исполнитель: свою сдачу не принимает; директор-постановщик — принимает; менеджер — нет
+  assert.equal(canReviewOf(base, v('20')), false);
+  assert.equal(canReviewOf(base, v('1', 'u-dir')), true);
+  assert.equal(canReviewOf(base, v('50')), false);
+  // практику, поставленную другим РОПом (исполнитель — директор), РОП менеджера не принимает: только директор/постановщик
+  const other = { ...base, executor_bitrix_id: '30', creator_bitrix_id: '30', creator_user_id: 'u-30' };
+  assert.equal(canReviewOf(other, v('20')), false);
+  assert.equal(canReviewOf(other, v('1')), true);
+  // задача по сделке — РОП менеджера принимает, как раньше
+  assert.equal(canReviewOf({ ...base, kind: 'deal', executor_bitrix_id: '50', creator_bitrix_id: '30', creator_user_id: 'u-30' }, v('20')), true);
+  // практика на менеджере: в Монолитике или в Битриксе
+  assert.equal(practiceOnManager(base), false);
+  assert.equal(practiceOnManager({ ...base, executor_bitrix_id: '50' }), true);
+  assert.equal(practiceOnManager({ ...base, bitrix_responsible_id: '50' }), true);
+  // в Битриксе уже РОП (случай Черникова/Новикова) — Битрикс главнее, плашки нет (синк поправит «Ведёт»)
+  assert.equal(practiceOnManager({ ...base, executor_bitrix_id: '50', bitrix_responsible_id: '20' }), false);
+  // закрытая / без РОПа — не трогаем
+  assert.equal(practiceOnManager({ ...base, executor_bitrix_id: '50', bitrix_status: 5 }), false);
+  assert.equal(practiceOnManager({ ...base, executor_bitrix_id: '50', rop_bitrix_id: null }), false);
+  // «Вернуть РОПа»: РОП/директор — да, менеджер — нет
+  const onMgr = { ...base, executor_bitrix_id: '50' };
+  assert.equal(canRestoreRopOf(onMgr, v('20')), true);
+  assert.equal(canRestoreRopOf(onMgr, v('50')), false);
+  console.log('tasker practice executor: ok');
 }

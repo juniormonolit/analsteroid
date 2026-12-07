@@ -17,7 +17,7 @@ import { DealTaskPanel } from '../deal/DealTaskPanel';
 import { BOARD_COLUMN_LABELS, VERDICT_CLS, boardColumn, cleanName, executorOf, fmtD, fmtDT, fmtValue, isOverdue, moveTargets, mskDay, statusLockReason, TASK_KIND_LABELS, todayMsk, type MoveTarget } from './format';
 import { ManagerTrainingHistory } from '@/features/tasker/trainings/ui/ManagerTrainingHistory';
 import { TASKS_KEY, patchTask, useTaskerMetrics } from './api';
-import { DeadlineHistory, PostponeBadge, ReturnedNote, ReviewActions } from './TaskControl';
+import { DeadlineHistory, PostponeBadge, PracticeOnManagerNote, ReturnedNote, ReviewActions } from './TaskControl';
 
 /** Минимум символов отчёта по умолчанию; действующий — doneNoteMin из /api/tasker/metrics («Шаблоны», собрание 30.11 п.2). */
 const DEFAULT_DONE_NOTE_MIN = 50;
@@ -240,6 +240,7 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy }: TaskDrawer
         </div>
 
         <ReturnedNote t={t} />
+        <PracticeOnManagerNote t={t} mock={mock} />
 
         {t.syncState !== 'synced' && (
           <div className="flex items-start gap-2 rounded-lg bg-[var(--color-negative-soft)] p-3 text-[var(--color-negative)]">

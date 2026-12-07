@@ -29,7 +29,7 @@ export function readDraft<T>(key: string): T | null {
   } catch { return null; }
 }
 
-function writeDraft<T>(key: string, v: T | null) {
+export function writeDraft<T>(key: string, v: T | null) {
   try {
     if (v === null) window.localStorage.removeItem(PREFIX + key);
     else window.localStorage.setItem(PREFIX + key, JSON.stringify({ v, at: Date.now() } satisfies Stored<T>));
