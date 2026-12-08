@@ -5,6 +5,37 @@
 > изменение кода/конфига/инфраструктуры или принятое решение → запись сюда.
 
 ---
+## 2026-12-08 — Единый канбан, этап 3: доска повторных продаж (ПП) на общих компонентах
+
+ТЗ `tz/2026-12-08_unify-kanbans.md` (этап 3). Ветка `claude/kanban-board-repeat-0d151e`, на прод НЕ выкатывалось.
+Бизнес-логика, API и права не менялись.
+
+**Разрезан `features/repeat-kanban/ui/RepeatKanbanPage.tsx`** (~2600 → ~400 строк, сборка страницы на `KanbanPage`) на `ui/board/`:
+`format.ts` (форматтеры, `post`, `canTaskCol`/`canSelectCol`), `context.tsx` (`BoardExtras` — заметки, комментарии, проверки
+звонков, теги, «ушедшие» задачи одним контекстом), `RepeatCard.tsx` (карточка на `KanbanCard variant="panel"`, меню «⋯» данными),
+`RepeatBoardView.tsx` (колонки + группы Пул/Дозвон/Воронка/Разбор/Скрытые, «Показать ещё», «Итого», автобрак в шапке),
+`TodayBoard.tsx` («Сегодня» на `KanbanBoard`, свои колонки через `custom`), `Filters.tsx` (все URL-фильтры + поля на общих
+`Field`/`MoneyInput`), `KpiStrip.tsx`, `SidePanel.tsx`, `TaskModals.tsx`, `DecisionModals.tsx`, `MassModals.tsx`,
+`mockBoard.ts` (dev-мок `?mock=1`, только при NODE_ENV≠production).
+`CustomColumns.tsx` → `customColumnParts()` (подсказка/кнопки/меню колонки для общей шапки; удаление — через ConfirmDialog страницы).
+`RepeatKanbanAnalyticsPage({ embedded })` — вкладка `?view=analytics` (право как было: `canSeeAnalytics`); `/repeat-kanban/analytics` работает.
+
+**Правки общих `components/kanban/*` — только добавления:** `KanbanCard.variant: 'button' | 'panel'` (panel — `<article>`,
+кнопка — заголовок; по умолчанию прежний вид); `KanbanBoard`: `groups` + `KanbanColumn.group` (подписи групп над колонками),
+`jumpTo` (перемотка/переключение колонки по клику на плитку KPI), `KanbanColumn.after/footer/selectable`, `width: 'wide'`;
+`KanbanToolbar.phoneExtraCount` (на телефоне цифра «Фильтры» учитывает отделы/менеджеров).
+
+**Что видно пользователю:** аналитика — вкладка; фильтры в общем тулбаре (+ быстрый «Мои задачи»), на телефоне отделы/менеджеры
+внутри «Фильтры»; телефон — одна колонка + чипы, плитки KPI свёрнуты в строку «Потенциал»; подписи групп над колонками, кнопки-стрелки
+листания убраны (лента с затуханием); пустые колонки — узкие полоски; «⋯» на карточке видно всегда; «Выбрать» — плавающая
+панель внизу (Разобрать / В брак / Поставить задачи). Гид обновлён, 4 устаревших скриншота (board-overview, card-anatomy,
+today-view, control-bar) заменены описаниями.
+
+**Проверено:** tsc, lint:responsive (только 3 старых нарушения dashboard-test), test:tasker; визуально на моке 1440/768/375
+(без горизонтального переполнения). **Не проверено:** живое API, массовые действия и окно задачи — только на моке; четыре
+режима useAppMode (PWA, iframe Битрикса) отдельно не прогонялись.
+
+---
 ## 2026-12-08 — Единый канбан, этап 2: общие компоненты доски + Задачник на них
 
 ТЗ `tz/2026-12-08_unify-kanbans.md` (этап 2). Ветка `claude/kanban-board-tasker-9572e5`, на прод НЕ выкатывалось,

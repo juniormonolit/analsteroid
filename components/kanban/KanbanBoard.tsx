@@ -19,8 +19,18 @@
 //     dnd?            — { enabled, canDrag(t, colKey), canDrop(t, fromKey, toKey), onDrop(t, toKey) };
 //     select?         — SelectApi из useSelection (null — режим выключен): галочки + «Выбрать показанные» в шапках;
 //     phoneDefault?   — какую колонку показать на телефоне первой (иначе — первую непустую);
-//     width           — 'fluid' (занятые делят место, min 300 / max 460, карточки сеткой — Задачник) | 'fixed' (w-72 — БЧ);
+//     width           — 'fluid' (занятые делят место, min 300 / max 460, карточки сеткой — Задачник) | 'fixed' (w-72 — БЧ)
+//                       | 'wide' (w-80 — повторка: плотная карточка заказчика);
 //     ariaLabel       — подпись переключателя колонок на телефоне.
+//   Добавлено на этапе 3 (повторка), всё необязательное:
+//     groups?         — [{ key, title, hint? }]: на sm+ колонки с col.group = key идут под общей подписью группы
+//                       (data-group=key — «Пул · Дозвон · Повторная воронка…»); на телефоне — просто чипы по порядку;
+//     jumpTo?         — { key, seq }: перейти к колонке или группе (новый seq — новый переход): sm+ — прокрутка ленты,
+//                       телефон — выбрать колонку (у группы — первую непустую);
+//     KanbanColumn.after    — что-то в конце списка карточек («Показать ещё · осталось N»);
+//     KanbanColumn.footer   — строка под списком, не прокручивается («Итого …»);
+//     KanbanColumn.selectable — false: в режиме «Выбрать» без «Выбрать показанные» (колонку выбирать нельзя);
+//     KanbanColumn.group    — ключ группы из groups.
 //   />
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AddColumnTile } from './CustomColumns';
@@ -41,7 +51,13 @@ export interface KanbanColumn<T> {
   emptyText?: string;
   more?: string | null;
   custom?: boolean;
+  after?: ReactNode;
+  footer?: ReactNode;
+  selectable?: boolean;
+  group?: string;
 }
+
+export interface KanbanGroup { key: string; title: string; hint?: string | null }
 
 export interface CardCtx {
   column: string;
@@ -80,7 +96,7 @@ function useEdges(dep: unknown) {
   return { ref, edges, measure };
 }
 
-export function KanbanBoard<T, K = number>({ columns, custom, itemKey, selectKey, renderCard, renderItems, dnd, select = null, phoneDefault, width = 'fluid', ariaLabel = 'Колонка' }: {
+export function KanbanBoard<T, K = number>({ columns, custom, itemKey, selectKey, renderCard, renderItems, dnd, select = null, phoneDefault, width = 'fluid', ariaLabel = 'Колонка', groups, jumpTo }: {
   columns: KanbanColumn<T>[];
   custom?: { columns: KanbanColumn<T>[]; onAdd?: () => void; addDisabled?: boolean; addHint?: string } | null;
   itemKey: (t: T) => string | number;
@@ -90,8 +106,10 @@ export function KanbanBoard<T, K = number>({ columns, custom, itemKey, selectKey
   dnd?: KanbanDnd<T> | null;
   select?: SelectApi<T, K> | null;
   phoneDefault?: string | null;
-  width?: 'fluid' | 'fixed';
+  width?: 'fluid' | 'fixed' | 'wide';
   ariaLabel?: string;
+  groups?: KanbanGroup[] | null;
+  jumpTo?: { key: string; seq: number } | null;
 }) {
   const mine = useMemo(() => (custom?.columns ?? []).map(c => ({ ...c, custom: true })), [custom?.columns]);
   const all = useMemo(() => [...columns, ...mine], [columns, mine]);
@@ -126,6 +144,17 @@ export function KanbanBoard<T, K = number>({ columns, custom, itemKey, selectKey
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shownPhone]);
 
+  // Переход к колонке/группе снаружи (плитки показателей повторки): телефон — выбрать колонку, sm+ — прокрутить ленту.
+  useEffect(() => {
+    if (!jumpTo) return;
+    const inGroup = all.filter(c => c.group === jumpTo.key);
+    const target = all.find(c => c.key === jumpTo.key) ?? inGroup.find(c => c.items.length > 0) ?? inGroup[0];
+    if (target) setPhonePick(target.key);
+    const el = board.ref.current?.querySelector<HTMLElement>(inGroup.length ? `[data-group="${CSS.escape(jumpTo.key)}"]` : `[data-column="${CSS.escape(jumpTo.key)}"]`);
+    if (el && el.offsetParent !== null) el.scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jumpTo?.seq]);
+
   const dropOk = (col: KanbanColumn<T>) => !!drag && !!dnd && !col.custom && col.key !== drag.from && dnd.canDrop(drag.item, drag.from, col.key);
 
   const renderColumn = (col: KanbanColumn<T>) => {
@@ -156,7 +185,7 @@ export function KanbanBoard<T, K = number>({ columns, custom, itemKey, selectKey
         onDragOver={e => { if (ok) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (over !== col.key) setOver(col.key); } }}
         onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(o => (o === col.key ? null : o)); }}
         onDrop={e => { e.preventDefault(); const d = drag; endDrag(); if (d && ok) dnd!.onDrop(d.item, col.key); }}
-        className={`${col.key === shownPhone ? 'flex' : 'hidden'} w-full min-w-0 shrink-0 flex-col overflow-hidden rounded-xl bg-[var(--color-bg-surface)] transition-opacity sm:flex sm:h-full ${slim ? 'sm:w-12' : fluid ? 'sm:min-w-[300px] sm:max-w-[460px] sm:flex-1' : 'sm:w-72 sm:max-w-[85vw]'} ${dim ? 'opacity-40' : ''} ${over === col.key ? 'ring-2 ring-[var(--color-accent)]' : ''}`}>
+        className={`${col.key === shownPhone ? 'flex' : 'hidden'} w-full min-w-0 shrink-0 flex-col overflow-hidden rounded-xl bg-[var(--color-bg-surface)] transition-opacity sm:flex sm:h-full ${slim ? 'sm:w-12' : fluid ? 'sm:min-w-[300px] sm:max-w-[460px] sm:flex-1' : width === 'wide' ? 'sm:w-80 sm:max-w-[85vw]' : 'sm:w-72 sm:max-w-[85vw]'} ${dim ? 'opacity-40' : ''} ${over === col.key ? 'ring-2 ring-[var(--color-accent)]' : ''}`}>
         {slim && (
           <div className="hidden h-full flex-col items-center gap-2 py-3 sm:flex" title={`${col.title}: пусто${col.hint ? ` · ${col.hint}` : ''}`}>
             <span aria-hidden className="h-[3px] w-4 shrink-0 rounded-full" style={{ background: col.color }} />
@@ -168,7 +197,7 @@ export function KanbanBoard<T, K = number>({ columns, custom, itemKey, selectKey
           <div className="shrink-0 px-2 pt-2">
             <ColumnHeader title={col.title} hint={col.hint} count={count} sum={col.sum} color={col.color} custom={col.custom}
               menu={col.menu} extra={col.headerExtra} sub={col.headerSub}>
-              {select && <SelectAllButton items={col.items} select={select} keyOf={selKey} />}
+              {select && col.selectable !== false && <SelectAllButton items={col.items} select={select} keyOf={selKey} />}
             </ColumnHeader>
           </div>
           <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden p-2">
@@ -181,7 +210,9 @@ export function KanbanBoard<T, K = number>({ columns, custom, itemKey, selectKey
               <div className="px-1 py-3 text-center text-xs text-[var(--color-text-muted)]">{col.emptyText ?? (col.custom ? 'Сейчас ничего не подходит.' : 'пусто')}</div>
             )}
             {col.more && <div className="px-1 text-center text-xs text-[var(--color-text-muted)]">{col.more}</div>}
+            {col.after}
           </div>
+          {col.footer && <div className="shrink-0 px-2 pb-2">{col.footer}</div>}
         </div>
       </section>
     );
@@ -216,7 +247,25 @@ export function KanbanBoard<T, K = number>({ columns, custom, itemKey, selectKey
       <div className="relative min-w-0 flex-1 sm:min-h-0">
         <div ref={board.ref} onScroll={board.measure} className="scroll-x h-full">
           <div className="flex h-full min-w-0 items-stretch gap-2.5">
-            {columns.map(renderColumn)}
+            {groups?.length ? (() => {
+              // Группы колонок (повторка: Пул · Дозвон · Повторная воронка · Разбор · Скрытые) — подпись над группой на sm+.
+              const used = new Set<string>();
+              const out = groups.map((g, i) => {
+                const cols = columns.filter(c => c.group === g.key);
+                cols.forEach(c => used.add(c.key));
+                if (!cols.length) return null;
+                return (
+                  <div key={`g:${g.key}`} data-group={g.key} className={`contents sm:flex sm:h-full sm:shrink-0 sm:flex-col sm:gap-2 ${i ? 'sm:ml-2.5' : ''}`}>
+                    <div className="hidden w-max max-w-[calc(100vw-48px)] px-1 sm:block">
+                      <div className="text-sm font-semibold text-[var(--color-text)]">{g.title}</div>
+                      {g.hint && <div className="text-xs text-[var(--color-text-muted)]">{g.hint}</div>}
+                    </div>
+                    <div className="contents sm:flex sm:min-h-0 sm:flex-1 sm:items-stretch sm:gap-2.5">{cols.map(renderColumn)}</div>
+                  </div>
+                );
+              });
+              return <>{out}{columns.filter(c => !used.has(c.key)).map(renderColumn)}</>;
+            })() : columns.map(renderColumn)}
             {(mine.length > 0 || custom?.onAdd) && (
               // Свои колонки — отдельной группой, пунктир слева (как в повторке и «Сегодня» больших).
               <div className="contents sm:ml-1 sm:flex sm:h-full sm:shrink-0 sm:flex-col sm:gap-2 sm:border-l sm:border-dashed sm:border-[var(--color-border)] sm:pl-4">

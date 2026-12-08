@@ -4,9 +4,9 @@
 // «дошли до отгрузки за 30 дней: колонка против остальных». Условия — из тех же фильтров, что на доске, плюс LTV и
 // «где заказчик сейчас». Личная по умолчанию, «Показать всем РОПам» — общая. Не больше 5 своих.
 import { useEffect, useState, type ReactNode } from 'react';
-import { MoreHorizontal, SlidersHorizontal, Users } from 'lucide-react';
-import { AddColumnTile as AddColumnTileBase, CustomColumnModal as CustomColumnModalBase } from '@/components/kanban/CustomColumns';
-import { Popover } from '@/components/ui/Popover';
+import { Users } from 'lucide-react';
+import { CustomColumnModal as CustomColumnModalBase } from '@/components/kanban/CustomColumns';
+import type { MenuItem } from '@/components/kanban/ColumnHeader';
 import { SearchSelect } from '@/components/ui/SearchSelect';
 import { SearchMultiSelect } from '@/components/ui/SearchMultiSelect';
 import { CLIENT_TYPE_ORDER, CLIENT_TYPE_SHORT, COLUMNS, SHIP_BUCKETS } from '../engine/config';
@@ -169,66 +169,44 @@ function Preview({ f, empty, scopeQs }: { f: CustomFilters; empty: boolean; scop
   );
 }
 
-/** Заголовок своей колонки: название, «общая», счётчик, «⋯»; деньги; тревога и метрика гипотезы. */
-export function CustomHeader({ sec, onEdit, onChanged, hidden, extra }: { sec: TodaySection; onEdit: () => void; onChanged: () => void; hidden: number[]; extra?: ReactNode }) {
+/** Своя колонка «Сегодня» для общей шапки ColumnHeader (ТЗ 08.12 «единый канбан», этап 3; раньше — свой CustomHeader):
+ *  подсказка — деньги и чья колонка; extra — «пример» / «общая»; sub — тревога и метрика гипотезы; menu — «⋯».
+ *  ask — подтверждение (ConfirmDialog страницы), fail — сообщение об ошибке. */
+export function customColumnParts(sec: TodaySection, o: {
+  hidden: number[]; onEdit: () => void; onChanged: () => void;
+  ask: (title: string, text: string, run: () => Promise<void>) => void; fail: (msg: string) => void;
+}): { hint: string; extra: ReactNode; sub: ReactNode; menu: MenuItem[] } {
   const c = sec.custom!;
-  const [open, setOpen] = useState(false);
   const m = c.metric;
-  const act = async (what: 'share' | 'delete' | 'hide' | 'copy') => {
-    setOpen(false);
-    if (what === 'delete') {
-      if (!confirm(`Удалить колонку «${sec.title}»?`)) return;
-      await fetch(`/api/repeat-kanban/today-columns?id=${c.id}`, { method: 'DELETE' });
-    } else if (what === 'share') {
-      await fetch('/api/repeat-kanban/today-columns', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: c.id, shared: !c.shared }) });
-    } else if (what === 'hide') {
-      await fetch('/api/me/ui-prefs', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hiddenTodayColumns: [...new Set([...hidden, c.id])] }) });
-    } else {
-      const r = await fetch('/api/repeat-kanban/today-columns', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: sec.title, filters: c.filters, alert: c.alert, shared: false }) });
-      if (!r.ok) { const j = await r.json().catch(() => ({})); alert(j.error ?? 'Не удалось скопировать'); }
-    }
-    onChanged();
+  const call = async (what: 'share' | 'delete' | 'hide' | 'copy') => {
+    let r: Response;
+    if (what === 'delete') r = await fetch(`/api/repeat-kanban/today-columns?id=${c.id}`, { method: 'DELETE' });
+    else if (what === 'share') r = await fetch('/api/repeat-kanban/today-columns', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: c.id, shared: !c.shared }) });
+    else if (what === 'hide') r = await fetch('/api/me/ui-prefs', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hiddenTodayColumns: [...new Set([...o.hidden, c.id])] }) });
+    else r = await fetch('/api/repeat-kanban/today-columns', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: sec.title, filters: c.filters, alert: c.alert, shared: false }) });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); o.fail(j.error ?? (what === 'copy' ? 'Не удалось скопировать' : `Ошибка ${r.status}`)); }
+    o.onChanged();
   };
   // Пример: править может РОП и выше (свои колонки видит только РОП), удалить нельзя; можно скопировать или скрыть.
-  const items = c.example
-    ? [{ k: 'edit', l: 'Изменить условия примера' }, { k: 'copy', l: 'Скопировать себе' }, { k: 'hide', l: 'Скрыть у себя' }]
+  const menu: MenuItem[] = c.example
+    ? [{ label: 'Изменить условия примера', onClick: o.onEdit }, { label: 'Скопировать себе', onClick: () => void call('copy') }, { label: 'Скрыть у себя', onClick: () => void call('hide') }]
     : c.own
-      ? [{ k: 'edit', l: 'Изменить условия' }, { k: 'share', l: c.shared ? 'Сделать личной' : 'Показать всем РОПам' }, { k: 'delete', l: 'Удалить', danger: true }]
-      : [{ k: 'copy', l: 'Скопировать себе' }, { k: 'hide', l: 'Скрыть у себя' }];
+      ? [{ label: 'Изменить условия', onClick: o.onEdit }, { label: c.shared ? 'Сделать личной' : 'Показать всем РОПам', onClick: () => void call('share') },
+        { label: 'Удалить', danger: true, onClick: () => o.ask('Удалить колонку?', `Удалить колонку «${sec.title}»?`, () => call('delete')) }]
+      : [{ label: 'Скопировать себе', onClick: () => void call('copy') }, { label: 'Скрыть у себя', onClick: () => void call('hide') }];
   const metricText = !m ? null : !m.ready ? `копим данные · ${m.days} дн., ${m.inN} в колонке` : `отгрузка за 30 дн.: ${pct(m.inShipped, m.inN)} против ${pct(m.restShipped, m.restN)}`;
   const metricTitle = m ? `Дошли до отгрузки за 30 дней: в колонке ${m.inShipped} из ${m.inN}, остальные заказчики доски ${m.restShipped} из ${m.restN}. Сравнение, не доказательство. Колонке ${m.days} дн.${!m.ready ? ' Считаем, когда ей 7+ дней и в ней 20+ заказчиков.' : ''}` : undefined;
-  return (
-    // Пунктир вместо сплошной полосы (Fable): рифмуется с плиткой «+ Своя колонка», не путается со стандартными.
-    <div className="rounded-lg border border-dashed border-[color-mix(in_srgb,var(--color-accent)_40%,transparent)] bg-[var(--color-bg)] px-2 py-1.5" title={sec.hint}>
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="flex min-w-0 items-center gap-1 text-sm font-semibold text-[var(--color-text)]">
-          <SlidersHorizontal size={13} className="shrink-0 text-[var(--color-accent)]" />
-          <span className="truncate">{sec.title}</span>
-          {c.example && <span title="Колонка-пример: видят все, условия меняет РОП и выше" className="shrink-0 rounded border border-[var(--color-border)] px-1 text-[10px] font-medium uppercase tracking-wide text-[var(--color-text-muted)]">пример</span>}
-          {c.shared && !c.example && <span title={c.own ? 'Общая: видят все РОПы' : `Общая колонка · ${c.ownerName ?? 'РОП'}`}><Users size={13} className="shrink-0 text-[var(--color-text-muted)]" /></span>}
-        </h2>
-        <span className="flex shrink-0 items-center gap-1">
-          {extra}
-          <span className="text-sm tabular-nums text-[var(--color-text-muted)]">{rub.format(sec.total)}</span>
-          <Popover open={open} onOpenChange={setOpen} align="end" className="w-52 p-1" trigger={
-            <button type="button" aria-label="Действия с колонкой" className="tap-target inline-flex h-6 w-6 items-center justify-center rounded text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)]"><MoreHorizontal size={16} /></button>
-          }>
-            {items.map(i => (
-              <button key={i.k} type="button" onClick={() => (i.k === 'edit' ? (setOpen(false), onEdit()) : act(i.k as 'share' | 'delete' | 'hide' | 'copy'))}
-                className={`flex min-h-11 w-full items-center rounded-md px-2 text-left text-sm hover:bg-[var(--color-bg-hover)] ${'danger' in i && i.danger ? 'text-[#990000]' : 'text-[var(--color-text)]'}`}>{i.l}</button>
-            ))}
-          </Popover>
-        </span>
-      </div>
-      <div className="text-xs text-[var(--color-text-muted)]">LTV {money(c.ltv)}{c.dealSum ? ` · в сделках ${money(c.dealSum)}` : ''}{c.own || c.example ? '' : ` · ${c.ownerName ?? 'РОП'}`}</div>
+  return {
+    hint: `LTV ${money(c.ltv)}${c.dealSum ? ` · в сделках ${money(c.dealSum)}` : ''}${c.own || c.example ? '' : ` · ${c.ownerName ?? 'РОП'}`}`,
+    extra: c.example
+      ? <span title="Колонка-пример: видят все, условия меняет РОП и выше" className="shrink-0 rounded border border-[var(--color-border)] px-1 text-[10px] font-medium uppercase tracking-wide text-[var(--color-text-muted)]">пример</span>
+      : c.shared ? <span title={c.own ? 'Общая: видят все РОПы' : `Общая колонка · ${c.ownerName ?? 'РОП'}`}><Users size={13} className="shrink-0" /></span> : null,
+    sub: (c.alertCount > 0 || metricText) ? (
       <div className="mt-1 flex flex-wrap gap-1">
         {c.alertCount > 0 && <span className="rounded bg-[#f4cccc] px-1.5 text-[11px] font-bold text-[#990000]">тревога: {c.alertCount}</span>}
         {metricText && <span className="rounded bg-[var(--color-bg)] px-1.5 text-[11px] text-[var(--color-text-secondary)]" title={metricTitle}>{metricText}</span>}
       </div>
-    </div>
-  );
-}
-
-export function AddColumnTile({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
-  return <AddColumnTileBase disabled={disabled} onClick={onClick} hint="Своя колонка: заказчики по вашим условиям" />;
+    ) : null,
+    menu,
+  };
 }

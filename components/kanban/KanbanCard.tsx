@@ -15,6 +15,9 @@
 //     draggable/dragging/onDragStart/onDragEnd — перетаскивание мышью (HTML5, как на доске больших);
 //     menu        — пункты «⋯» карточки (MenuItem[]); кнопка — соседом кнопки карточки, не внутри (вложенные кнопки нельзя);
 //     compact     — узкая ячейка (неделя): меньше отступы и шрифт заголовка;
+//     variant     — 'button' (по умолчанию: вся карточка — одна кнопка) | 'panel' (этап 3, повторка: внутри карточки свои
+//                   ссылки и кнопки — вложенные кнопки нельзя, поэтому карточка — <article>, открывает её ЗАГОЛОВОК,
+//                   галочка «Выбрать» — отдельная кнопка; перетаскивания у panel нет);
 //     children    — строки под заголовком.
 //   />
 import type { ReactNode } from 'react';
@@ -30,7 +33,7 @@ const SIGNAL_BG: Record<Exclude<CardSignal, null>, string> = {
 };
 
 export function KanbanCard({ id, onOpen, title, titleAttr, badge, amount, amountTitle, signal = null, fresh = false, selected = null, onSelect,
-  draggable = false, dragging = false, onDragStart, onDragEnd, menu, compact = false, children }: {
+  draggable = false, dragging = false, onDragStart, onDragEnd, menu, compact = false, variant = 'button', children }: {
   id: number | string;
   onOpen: () => void;
   title: ReactNode;
@@ -48,10 +51,47 @@ export function KanbanCard({ id, onOpen, title, titleAttr, badge, amount, amount
   onDragEnd?: () => void;
   menu?: MenuItem[];
   compact?: boolean;
+  variant?: 'button' | 'panel';
   children?: ReactNode;
 }) {
   const selecting = selected !== null && !!onSelect;
   const hasMenu = !!menu?.length && !selecting;
+  const menuBtn = hasMenu && (
+    <span className="absolute right-1 top-1.5">
+      <ColumnMenu items={menu!} label="Действия с карточкой" className="text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)]" />
+    </span>
+  );
+  const checkBox = selecting && (
+    <span aria-hidden className={`mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border ${selected ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'border-[var(--color-border-strong)] bg-[var(--color-bg)]'}`}>
+      {selected && <Check size={12} strokeWidth={3} />}
+    </span>
+  );
+  if (variant === 'panel') {
+    return (
+      <div className="relative min-w-0 shrink-0" data-task-id={id}>
+        <article title={titleAttr}
+          className={`group relative flex w-full min-w-0 flex-col gap-1 overflow-hidden rounded-lg border bg-[var(--color-bg)] text-left text-xs shadow-sm transition hover:border-[var(--color-border-strong)] hover:shadow ${compact ? 'p-2 pl-2.5' : 'p-2.5 pl-3'} ${selected ? 'border-[var(--color-accent)] ring-2 ring-[var(--color-accent)]' : signal === 'negative' ? 'border-[var(--color-negative)]/50' : 'border-[var(--color-border)]'}`}>
+          {signal && <span aria-hidden className={`absolute inset-y-0 left-0 w-[3px] ${SIGNAL_BG[signal]}`} />}
+          {fresh && <span aria-hidden className={`absolute top-1 h-2 w-2 rounded-full bg-[var(--color-accent)] ring-2 ring-[var(--color-bg)] ${hasMenu ? 'right-7' : 'right-1'}`} />}
+          <div className={`flex min-w-0 items-start justify-between gap-2 ${hasMenu ? 'pr-5' : ''}`}>
+            {selecting && (
+              <button type="button" onClick={onSelect} aria-pressed={!!selected} aria-label={selected ? 'Снять выбор' : 'Выбрать'} className="tap-target inline-flex shrink-0 rounded outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]">{checkBox}</button>
+            )}
+            <button type="button" onClick={() => (selecting ? onSelect!() : onOpen())} aria-pressed={selecting ? !!selected : undefined}
+              lang="ru" className={`min-w-0 flex-1 break-words rounded-sm text-left font-semibold leading-snug text-[var(--color-text)] decoration-dotted underline-offset-2 outline-none [hyphens:auto] hover:text-[var(--color-accent)] hover:underline focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${compact ? 'text-[13px]' : 'text-sm'}`}>
+              {title}
+            </button>
+            {badge}
+            {amount && (
+              <span className="shrink-0 whitespace-nowrap text-sm font-bold tabular-nums text-[var(--color-text)]" title={amountTitle}>{amount}</span>
+            )}
+          </div>
+          {children}
+        </article>
+        {menuBtn}
+      </div>
+    );
+  }
   return (
     <div className={`relative min-w-0 shrink-0 ${dragging ? 'opacity-40' : ''}`} data-task-id={id}>
       <button
@@ -67,11 +107,7 @@ export function KanbanCard({ id, onOpen, title, titleAttr, badge, amount, amount
         {signal && <span aria-hidden className={`absolute inset-y-0 left-0 w-[3px] ${SIGNAL_BG[signal]}`} />}
         {fresh && <span aria-hidden className={`absolute top-1 h-2 w-2 rounded-full bg-[var(--color-accent)] ring-2 ring-[var(--color-bg)] ${hasMenu ? 'right-7' : 'right-1'}`} />}
         <div className={`flex min-w-0 items-start justify-between gap-2 ${hasMenu ? 'pr-5' : ''}`}>
-          {selecting && (
-            <span aria-hidden className={`mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border ${selected ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'border-[var(--color-border-strong)] bg-[var(--color-bg)]'}`}>
-              {selected && <Check size={12} strokeWidth={3} />}
-            </span>
-          )}
+          {checkBox}
           {/* Узкая колонка (неделя): русские переносы с дефисом вместо разрыва посреди слова. */}
           <span lang="ru" className={`min-w-0 flex-1 break-words font-semibold leading-snug text-[var(--color-text)] [hyphens:auto] ${compact ? 'text-[13px]' : 'text-sm'}`}>{title}</span>
           {badge}
@@ -81,11 +117,7 @@ export function KanbanCard({ id, onOpen, title, titleAttr, badge, amount, amount
         </div>
         {children}
       </button>
-      {hasMenu && (
-        <span className="absolute right-1 top-1.5">
-          <ColumnMenu items={menu!} label="Действия с карточкой" className="text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)]" />
-        </span>
-      )}
+      {menuBtn}
     </div>
   );
 }

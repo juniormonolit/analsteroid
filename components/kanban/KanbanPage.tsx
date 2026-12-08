@@ -11,7 +11,9 @@
 //   filters   — { content (поля), activeCount, onReset? } — кнопка «Фильтры · N» с Popover (правило 4); null — нет;
 //   select    — { active, onToggle, title? } — «Выбрать / Готово»; null — нет прав;
 //   guideHref — «Как работать?»; reset — «Сбросить всё» (видна, когда что-то включено);
-//   extra     — что-то ещё в конце ряда.
+//   extra     — что-то ещё в ряду после «Выбрать» (на телефоне — внутри панели «Фильтры»);
+//   phoneExtraCount — (этап 3) сколько включено в extra: добавляется к счётчику кнопки «Фильтры» на телефоне
+//               (повторка: отдел и менеджеры — в extra, на sm+ видны в ряду, на телефоне — под кнопкой).
 // Телефон (решение владельца 08.12): поиск + ОДНА кнопка «Фильтры · N», под ней раскрываются быстрые фильтры и поля;
 // «Выбрать» и «?» — иконками. Первый экран — колонка с карточками, а не фильтры.
 //
@@ -75,6 +77,7 @@ export interface KanbanToolbar {
   guideHref?: string | null;
   reset?: { visible: boolean; onReset: () => void } | null;
   extra?: ReactNode;
+  phoneExtraCount?: number;
 }
 
 function SearchBox({ s }: { s: NonNullable<KanbanToolbar['search']> }) {
@@ -115,7 +118,7 @@ function FiltersPopover({ f }: { f: NonNullable<KanbanToolbar['filters']> }) {
 function Toolbar({ t }: { t: KanbanToolbar }) {
   const [phoneOpen, setPhoneOpen] = useState(false);
   const quick = t.quick ?? [];
-  const phoneCount = quick.filter(q => q.active).length + (t.filters?.activeCount ?? 0);
+  const phoneCount = quick.filter(q => q.active).length + (t.filters?.activeCount ?? 0) + (t.phoneExtraCount ?? 0);
   const selectBtn = t.select && (
     <button type="button" onClick={t.select.onToggle} aria-pressed={t.select.active} title={t.select.title ?? 'Отметить карточки галочками и сделать с ними одно действие'}
       aria-label={t.select.active ? 'Готово' : 'Выбрать'} className={t.select.active ? BTN_ACTIVE : BTN_IDLE}>
