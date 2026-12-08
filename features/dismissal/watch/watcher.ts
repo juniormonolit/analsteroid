@@ -7,8 +7,8 @@
 // минут; два процесса не опросят одновременно — аренда next_poll_at в dismissal_watch_settings (UPDATE … RETURNING).
 //
 // На распознанного (parse.ts) — черновик Увольнятора (уже есть незавершённый — его) и ЛС руководителю: РОП →
-// директор (department_director, нет — company_director) → Куликов. Срок — 18:00 МСК следующего рабочего дня
-// (производственный календарь); не запустили — в 18:01 следующий уровень и ещё рабочий день; Куликову после
+// директор (department_director, нет — company_director); Куликову не пишем с 08.12. Срок — 18:00 МСК следующего рабочего дня
+// (производственный календарь); не запустили — в 18:01 следующий уровень и ещё рабочий день; последнему уровню после
 // срока — напоминание раз в рабочий день. Решено = прогон по сотруднику запущен. Дубли — в зеркало «Контроля
 // звонков» (mirror_bitrix_user_id, пусто — 2098). Нераспознанное — ЛС автору + зеркало.
 //
@@ -27,8 +27,6 @@ import { findDismissalUser, userDirectory, userNameMap } from '../engine/users';
 import { DISMISSAL_KINDS } from '../types';
 import { DISMISS_RE, parseAnnouncement, resolveLine, type DirectoryUser } from './parse';
 
-/** Александр Куликов — последний уровень эскалации. */
-export const KULIKOV_BITRIX_ID = 5;
 const OWNER_MIRROR_FALLBACK = '2098';
 const POLL_MIN = 3;
 const PAGE = 50;
@@ -130,12 +128,23 @@ export async function chainOf(sourceId: number): Promise<Chain> {
   const director = [ok(row?.dd), ok(row?.cd)].find(x => x && x !== rop) ?? null;
   return { rop, director };
 }
+// 08.12 (владелец: «Куликова больше не дрочим»): уровня «Куликов» больше нет. Последний уровень — директор (нет
+// директора — РОП): после его срока — напоминание ему же раз в рабочий день. Ни РОПа, ни директора — владельцу.
+// Старые кейсы с level 2 (были у Куликова) при следующем сроке уходят последнему уровню цепочки.
 /** Получатель уровня; null — уровня нет (тогда следующий). */
-const recipientAt = (c: Chain, level: number): number | null => (level === 0 ? c.rop : level === 1 ? c.director : KULIKOV_BITRIX_ID);
-/** Первый существующий уровень начиная с `from` (Куликов есть всегда). */
-function firstLevel(c: Chain, from: number): 0 | 1 | 2 {
-  for (let l = from; l < 2; l++) if (recipientAt(c, l)) return l as 0 | 1;
-  return 2;
+const recipientAt = (c: Chain, level: number): number | null =>
+  level === 0 ? c.rop : level === 1 ? (c.director ?? (c.rop ? null : Number(OWNER_MIRROR_FALLBACK))) : null;
+/** Первый существующий уровень начиная с `from`; null — выше никого (тогда повтор последнему). */
+function firstLevel(c: Chain, from: number): 0 | 1 | null {
+  for (let l = from; l <= 1; l++) if (recipientAt(c, l)) return l as 0 | 1;
+  return null;
+}
+/** Последний уровень цепочки — ему повторы. */
+const topLevel = (c: Chain): 0 | 1 => (recipientAt(c, 1) ? 1 : 0);
+/** Следующий получатель после `level` (для строки «Иначе — эскалация»). */
+function nextRecipient(c: Chain, level: number): number | null {
+  const l = firstLevel(c, level + 1);
+  return l === null ? null : recipientAt(c, l);
 }
 
 // ── Кейсы ───────────────────────────────────────────────────────────────────
@@ -227,7 +236,7 @@ async function handleMessage(s: Settings, chat: WatchChat, m: ChatMessage, autho
           AND created_at >= $2::timestamptz - interval '30 days' ORDER BY created_at DESC LIMIT 1`, [sourceId, announcedAt],
     );
     const chain = await chainOf(sourceId).catch(() => ({ rop: null, director: null } as Chain));
-    const level = firstLevel(chain, 0);
+    const level = firstLevel(chain, 0) ?? topLevel(chain);
     const to = recipientAt(chain, level)!;
     const deadline = nextDeadline(announcedAt);
     if (s.dryRun) {
@@ -266,7 +275,7 @@ async function handleMessage(s: Settings, chat: WatchChat, m: ChatMessage, autho
       await attachChat({ runId }, chat, m, p.line, author, authorName).catch(() => false);
       continue;
     }
-    const nextTo = level < 2 ? recipientAt(chain, firstLevel(chain, level + 1)) : null;
+    const nextTo = nextRecipient(chain, level);
     const names = await userNameMap([to, ...(nextTo ? [nextTo] : [])]);
     const text = [
       `[B]Уволен(а) ${label}[/B]`,
@@ -339,7 +348,7 @@ async function caseDrafts(prot: Set<number>): Promise<void> {
     try {
       const name = run.name || `#${sourceId}`;
       const chain = await chainOf(sourceId).catch(() => ({ rop: null, director: null } as Chain));
-      const level = firstLevel(chain, 0);
+      const level = firstLevel(chain, 0) ?? topLevel(chain);
       const to = recipientAt(chain, level)!;
       let deadline = nextDeadline(new Date(run.created_at));
       if (deadline.getTime() <= Date.now()) deadline = nextDeadline(new Date());
@@ -350,7 +359,7 @@ async function caseDrafts(prot: Set<number>): Promise<void> {
       );
       if (!ins.rows[0]) continue;
       const creator = Number(run.created_by_bitrix_id) || null;
-      const nextTo = level < 2 ? recipientAt(chain, firstLevel(chain, level + 1)) : null;
+      const nextTo = nextRecipient(chain, level);
       const names = await userNameMap([to, ...(nextTo ? [nextTo] : [])]);
       const escal = nextTo ? ` Иначе — эскалация: ${bbSafe(names[nextTo] ?? `#${nextTo}`)}.` : '';
       const text = creator === to ? [
@@ -428,13 +437,14 @@ async function escalate(): Promise<void> {
     try {
       const sourceId = Number(c.source_bitrix_id);
       const chain = await chainOf(sourceId).catch(() => ({ rop: null, director: null } as Chain));
-      const repeat = c.level >= 2;
-      const level = repeat ? 2 : firstLevel(chain, c.level + 1);
+      const up = c.level >= 1 ? null : firstLevel(chain, c.level + 1);
+      const repeat = up === null;
+      const level = up ?? topLevel(chain);
       const to = recipientAt(chain, level)!;
       const deadline = nextDeadline(new Date());
       const runId = (await activeRunFor(sourceId)) ?? c.run_id;
       const prev = [...(c.notifications ?? [])].reverse().find(n => n.level === c.level);
-      const nextTo = level < 2 ? recipientAt(chain, firstLevel(chain, level + 1)) : null;
+      const nextTo = nextRecipient(chain, level);
       const names = await userNameMap([to, ...(nextTo ? [nextTo] : [])]);
       const label = bbSafe(c.source_name);
       const origin = originText(c);

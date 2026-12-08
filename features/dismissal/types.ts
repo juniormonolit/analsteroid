@@ -271,7 +271,7 @@ export interface DismissalAnnouncement {
   text: string | null;          // строка сообщения про этого сотрудника (manual — null)
   messageUrl: string | null;    // ссылка на сообщение (manual — null)
   deadline: string;             // текущий срок (ISO, 18:00 МСК рабочего дня)
-  /** 0 — написали РОПу; 1 — эскалировано директору; 2 — Куликову */
+  /** 0 — написали РОПу; 1 — эскалировано директору; 2 — Куликову (только старые кейсы, с 08.12 не ставится) */
   level: 0 | 1 | 2;
   notified: { level: 0 | 1 | 2; bitrixId: number; name: string; at: string }[];
   resolvedAt: string | null;    // когда решено (запуск или удаление черновика)
