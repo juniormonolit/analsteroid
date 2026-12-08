@@ -466,7 +466,7 @@ async function compute(req: NextRequest, box: { flight?: Flight }, prof: RunProf
     ]));
   // Звонки: «сделки без звонка/до брони» и «тишина» строкам не нужны — стартуют сразу;
   // медианы и базовые счётчики ждут состав строк (скоуп «Итого») — ниже.
-  const callsEarlyP = early(hasCallsMetric && byMgrReport, 'calls', () => Promise.all([
+  const callsEarlyP = early(hasCallsMetric && byMgrReport, 'calls_early', () => Promise.all([
     fetchDealCallAdditive(opts.period),
     fetchCallSilence(opts.period.to),
     fetchDealCallAdditive(compOpts.period),

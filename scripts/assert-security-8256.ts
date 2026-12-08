@@ -73,6 +73,13 @@ const INJECTION = "business_hours' OR pg_sleep(5) IS NULL OR 'a'='a";
   } as Metric);
   const dim = { idExpr: 'd.current_manager_id::text', groupBy: 'd.current_manager_id' };
   check(buildCollectedSQL([metric({})], dim).includes('AS deals_cnt'), 'buildCollectedSQL: легитимная метрика');
+  // Этап 2 ускорения отчётов (08.12): период задают кандидаты; без notNullWhere (by-product-groups)
+  // не должно остаться висячего WHERE перед GROUP BY.
+  const gdim = { ...dim, groupBy: 'GROUP BY d.current_manager_id' };
+  const noNotNull = buildCollectedSQL([metric({})], gdim);
+  check(noNotNull.includes(') _cand') && !/WHERE\s+GROUP BY/.test(noNotNull), 'buildCollectedSQL: без notNullWhere — нет пустого WHERE');
+  const withNotNull = buildCollectedSQL([metric({})], { ...gdim, notNullWhere: 'd.current_manager_id IS NOT NULL' });
+  check(/WHERE d\.current_manager_id IS NOT NULL\s+GROUP BY/.test(withNotNull), 'buildCollectedSQL: notNullWhere остаётся в WHERE');
   check(throws(() => buildCollectedSQL([metric({ id: 'x FROM pg_shadow --' })], dim)), 'buildCollectedSQL: id метрики не идентификатор — исключение');
   check(throws(() => buildCollectedSQL([metric({ aggField: 'deal_id) FROM users --' })], dim)), 'buildCollectedSQL: agg_field — исключение');
   check(throws(() => buildCollectedSQL([metric({ dateField: 'created_at >= now() OR true --' })], dim)), 'buildCollectedSQL: date_field — исключение');

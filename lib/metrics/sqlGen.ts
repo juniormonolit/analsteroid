@@ -194,12 +194,22 @@ export const REPEAT_QUALIFIED_STAGE_IDS: readonly string[] = [
 ];
 const QUAL_STAGES_SQL = REPEAT_QUALIFIED_STAGE_IDS.map(s => `'${s}'`).join(', ');
 
-const VIRTUAL_DATE_FIELDS: Record<string, { expr: (a: string) => string; scope: (a: string) => string }> = {
+const VIRTUAL_DATE_FIELDS: Record<string, { expr: (a: string) => string; scope: (a: string) => string; candidates: () => string }> = {
   _repeat_qualified_at: {
     expr: a => `(SELECT MIN(_q.event_at) FROM deal_events _q WHERE _q.deal_id = ${a}.deal_id AND _q.stage_id IN (${QUAL_STAGES_SQL}))`,
     scope: a => `${a}.deal_id IN (SELECT _qs.deal_id FROM deal_events _qs WHERE _qs.stage_id IN (${QUAL_STAGES_SQL}) AND _qs.event_at >= $1 AND _qs.event_at < $2)`,
+    candidates: () => `SELECT _qs.deal_id FROM deal_events _qs WHERE _qs.stage_id IN (${QUAL_STAGES_SQL}) AND _qs.event_at >= $1 AND _qs.event_at < $2`,
   },
 };
+
+/** id сделок, у которых дата `field` в периоде, — отдельным запросом по индексу этой даты
+ *  (кандидаты основного запроса отчёта, см. buildCollectedSQL). */
+function dateFieldCandidates(field: string): string {
+  const v = VIRTUAL_DATE_FIELDS[field];
+  if (v) return v.candidates();
+  const c = `_c.${sqlIdent(field, 'date_field')}`;
+  return `SELECT _c.deal_id FROM deals _c WHERE ${c} >= $1 AND ${c} < $2`;
+}
 
 /** SQL-выражение даты метрики для сделки `alias` (колонка или виртуальная дата). */
 export function dateFieldExpr(field: string | null | undefined, alias = 'd'): string {
@@ -448,11 +458,14 @@ export function buildCollectedSQL(
   // OR if it has any event in period (for event-sourced metrics).
   const dateFields = [...new Set(dealsM.map(m => m.dateField!))];
   const dateConds  = batch ? [] : dateFields.map(f => dateFieldScope(f, 'd'));
+  // Те же условия как источники кандидатов — каждое по своему индексу (см. FROM ниже).
+  const candidates = batch ? [] : dateFields.map(f => dateFieldCandidates(f));
   if (!batch && eventsM.length > 0) {
     const evtDateField = eventsM[0].dateField!;
     dateConds.push(
       `EXISTS (SELECT 1 FROM deal_events _e WHERE _e.deal_id = d.deal_id AND _e.${evtDateField} >= $1 AND _e.${evtDateField} < $2)`,
     );
+    candidates.push(`SELECT _e.deal_id FROM deal_events _e WHERE _e.${evtDateField} >= $1 AND _e.${evtDateField} < $2`);
   }
 
   const picked = (m: Metric) => !selectIds || selectIds.has(m.id);
@@ -466,19 +479,32 @@ export function buildCollectedSQL(
 
   const whereParts: string[] = [];
   if (dim.notNullWhere) whereParts.push(dim.notNullWhere);
-  if (dateConds.length > 0) {
+  if (dateConds.length > 0 && candidates.length === 0) {
     whereParts.push(`(\n    ${dateConds.join('\n    OR ')}\n  )`);
+  } else if (candidates.length > 0) {
+    // Условие периода целиком задают кандидаты (FROM ниже): каждая ветка UNION — ровно одна
+    // ветка прежнего OR (то же выражение по той же таблице), JOIN по deal_id оставляет ровно
+    // сделки, где верна хоть одна. Дублировать OR в WHERE нельзя: Postgres переоценивает его
+    // селективность (140 тыс. строк вместо 1,5 тыс.) и уходит в полный проход deals.
   } else if (!batch) {
     whereParts.push('1=0'); // no metrics → no rows
   }
   // batch: население целиком задано notNullWhere (d.deal_id = ANY(...)), доп. рамок нет
 
+  // FROM от кандидатов (задача 08.12, этап 2): условие периода — OR из 6–7 дат и подзапроса по
+  // deal_events, индексами его не возьмёшь, и Postgres шёл полным проходом по индексу менеджера
+  // (280 тыс. сделок, 0,4–1,2 с на запрос). Теперь id сделок периода собираются UNION-ом —
+  // каждая дата по своему индексу. Набор строк тот же (сверка EXCEPT ALL на проде 0/0).
+  const from = candidates.length > 0
+    ? `(\n  ${candidates.join('\n  UNION\n  ')}\n) _cand\nJOIN deals d ON d.deal_id = _cand.deal_id`
+    : 'deals d';
+
   return `
 SELECT
   ${selectCols.join(',\n  ')}
-FROM deals d
+FROM ${from}
 ${dim.extraJoins ?? ''}
-WHERE ${whereParts.join('\n  AND ')}
+${whereParts.length > 0 ? `WHERE ${whereParts.join('\n  AND ')}` : '' /* by-product-groups без notNullWhere: период задают кандидаты */}
 ${dim.groupBy}
   `.trim();
 }

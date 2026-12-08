@@ -66,16 +66,9 @@ export async function fetchBookingCallRate(period: DateRange, filters: CommonDea
   if (toStr < CALLS_DATA_START) return null;
 
   const sa = analyticsDb();
-  const nextWorkingDay = await loadNextWorkingDayFn();
-  const now = new Date();
-  const out = new Map<string, BookingCallRateRow>();
-  const ensure = (mgr: string) => {
-    let r = out.get(mgr);
-    if (!r) { r = { reservedDenom: 0, reservedNum: 0, confirmedDenom: 0, confirmedNum: 0 }; out.set(mgr, r); }
-    return r;
-  };
-
-  for (const milestone of ['reserved_at', 'confirmed_at'] as const) {
+  // Календарь и обе вехи читаются ПАРАЛЛЕЛЬНО (задача 08.12, этап 2: раньше — по очереди,
+  // ~3 с на «Активности»); разбор ниже идёт в прежнем порядке вех, результат тот же.
+  const loadMilestone = async (milestone: 'reserved_at' | 'confirmed_at') => {
     // Брони периода. Полуинтервал [from, to+1day) МСК — как везде в отчётах.
     const cw = buildCommonDealWhere(filters, 2);
     const deals = await sa.query<{ deal_id: string; mgr: number; at: Date }>(
@@ -86,7 +79,7 @@ export async function fetchBookingCallRate(period: DateRange, filters: CommonDea
          AND d.${milestone} <  (($2 || 'T00:00:00+03:00')::timestamptz + interval '1 day')${cw.sql ? ` AND ${cw.sql}` : ''}`,
       [fromStr, toStr, ...cw.params],
     );
-    if (deals.rows.length === 0) continue;
+    if (deals.rows.length === 0) return null;
 
     const dealIds = deals.rows.map(r => Number(r.deal_id));
     // Исходящие звонки по этим сделкам (один запрос). deal_id в va.calls — bigint →
@@ -102,8 +95,25 @@ export async function fetchBookingCallRate(period: DateRange, filters: CommonDea
       const arr = callsByDeal.get(k);
       if (arr) arr.push(new Date(c.called_at)); else callsByDeal.set(k, [new Date(c.called_at)]);
     }
+    return { milestone, deals: deals.rows, callsByDeal };
+  };
+  const [nextWorkingDay, ...loaded] = await Promise.all([
+    loadNextWorkingDayFn(),
+    loadMilestone('reserved_at'),
+    loadMilestone('confirmed_at'),
+  ]);
+  const now = new Date();
+  const out = new Map<string, BookingCallRateRow>();
+  const ensure = (mgr: string) => {
+    let r = out.get(mgr);
+    if (!r) { r = { reservedDenom: 0, reservedNum: 0, confirmedDenom: 0, confirmedNum: 0 }; out.set(mgr, r); }
+    return r;
+  };
 
-    for (const d of deals.rows) {
+  for (const m of loaded) {
+    if (!m) continue;
+    const { milestone, callsByDeal } = m;
+    for (const d of m.deals) {
       const nwd = nextWorkingDay(mskDay(new Date(d.at)));
       const winStart = new Date(`${nwd}T00:00:00+03:00`);
       const winEnd = new Date(`${nwd}T23:59:59.999+03:00`);
