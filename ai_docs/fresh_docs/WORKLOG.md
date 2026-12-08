@@ -35195,3 +35195,14 @@ auto-fill minmax(280px) раскладывала их строкой. Тепер
   `ui/analytics/mock.ts` (тот же расчёт). Проверено в превью на 375/768 (моки): без горизонтального скролла страницы,
   таблицы в `scroll-x`, список задач — bottom-sheet, клик → `?task=`. На живых данных не проверено (локально нет БД) —
   SQL для чтения в заметках сессий: `tasker-analytics-verify.sql`.
+
+## 08.12 — ускорение отчётов, этап 2: выкачено с индексом 324
+
+- `claude/reports-speed-2` (3be1c587) влита в dev-asteroid fast-forward. Проверки: tsc, test:reports/security/report-cache/pool;
+  lint:responsive — только 3 старых нарушения dashboard-test.
+- Миграция `324_deals_confirmed_at_index.sql` накачена на прод отдельным файлом (CONCURRENTLY, вне транзакции):
+  `idx_deals_confirmed_at` — indisvalid = t, 456 kB.
+- Выкачено из чистого worktree, сервис active, ошибок в app.log после старта нет.
+- Замер сразу после выкатки, на холодном сервере (`activity_events.report_load`, 11 запусков «Активность»,
+  «Товары — Менеджеры», «Базовый минимум»): 0,27–2,5 с, ни одного выше порога лога 3 с (`SLOW_RUN_LOG_MS`).
+  До этапа 2 «Активность» стабильно писалась в лог: 3,0–3,5 с, блоки calls ≈ 3 с и base ≈ 2,7–3,2 с.
