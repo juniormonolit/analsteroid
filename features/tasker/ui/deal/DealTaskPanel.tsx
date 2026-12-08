@@ -15,7 +15,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { MessageSquareReply } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { useStoredDraft } from '@/lib/hooks/useStoredDraft';
-import { DeadlineField, mskInputToIso } from '@/features/big-deals-kanban/ui/DeadlineField';
+import { DeadlineField, mskInputToIso } from '@/components/task-window/DeadlineField';
 import { money } from '@/features/big-deals-kanban/ui/format';
 import type { TaskerDealChatResponse } from '@/features/tasker/engine/dealChat';
 import { TASKER_VERDICT_LABELS, type TaskerTask } from '../../types';

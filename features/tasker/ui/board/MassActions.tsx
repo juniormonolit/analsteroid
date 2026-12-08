@@ -9,7 +9,7 @@
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Modal } from '@/components/ui/Modal';
-import { DeadlineField, mskInputToIso } from '@/features/big-deals-kanban/ui/DeadlineField';
+import { DeadlineField, mskInputToIso } from '@/components/task-window/DeadlineField';
 import type { TaskerTask } from '../../types';
 import { TASKS_KEY, patchTask } from '../shared/api';
 import { cleanName, fmtDT, isOpen } from '../shared/format';

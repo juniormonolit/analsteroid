@@ -9,7 +9,7 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarClock } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
-import { DeadlineField, mskInputToIso } from '@/features/big-deals-kanban/ui/DeadlineField';
+import { DeadlineField, mskInputToIso } from '@/components/task-window/DeadlineField';
 import { useStoredDraft } from '@/lib/hooks/useStoredDraft';
 import type { TaskerDeadlineChange, TaskerTask } from '../../types';
 import { cleanName, fmtD, fmtDT, isLongPostponed, plural, postponeLabel } from './format';

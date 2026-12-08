@@ -8,7 +8,7 @@ import { TASKER_DEAL_TOPIC_ID, type TaskerCreateResponse, type TaskerDealSnapsho
 import { createDealTasks, fetchCreators, fetchDealPreview, fetchTemplates, TaskerApiError } from './api';
 import { Banner } from './CreateTaskDrawer';
 import { renderTemplateBody, templateToBitrix } from '../templates/templateBody';
-import { DeadlineField, mskInputToIso, quickDeadline } from '@/features/big-deals-kanban/ui/DeadlineField';
+import { DeadlineField, mskInputToIso, defaultDeadline } from '@/components/task-window/DeadlineField';
 import { useStoredDraft } from '@/lib/hooks/useStoredDraft';
 
 /**
@@ -122,7 +122,7 @@ function DealTaskForm({ onClose, dealIds, onCreated }: DealTaskDrawerProps) {
   // Черновик (текст, шаблон, постановщик, срок) — в localStorage по сделкам: переживает закрытие шторки и
   // перезагрузку вкладки (ТЗ канбана больших 26.11, п.1). Чистится постановкой задачи.
   const [draft, setDraft, clearDraft] = useStoredDraft(`tasker-deal:${dealIds.join(',')}`,
-    { extra: '', templateChoice: '', creatorId: '', deadline: quickDeadline(0) },
+    { extra: '', templateChoice: '', creatorId: '', deadline: defaultDeadline() },
     d => !d.extra.trim() && !d.templateChoice && !d.creatorId);
   const { extra, templateChoice, creatorId, deadline } = draft;
   const setExtra = (v: string) => setDraft(d => ({ ...d, extra: v }));
@@ -135,7 +135,7 @@ function DealTaskForm({ onClose, dealIds, onCreated }: DealTaskDrawerProps) {
   const body = [template ? templateToBitrix(template.body) : '', extra.trim()].filter(Boolean).join('\n\n');
 
   // Срок — день и время по Москве, как «Назначить» в канбане больших (собрание 26.11: «сегодня через 10 минут» —
-  // «и здесь нет времени»). По умолчанию «Сегодня», через час.
+  // «и здесь нет времени»). По умолчанию «Сегодня» 17:50 (если до него ≥ 2 ч, иначе «Завтра» 17:50).
   const deadlineIso = mskInputToIso(deadline);
   const deadlinePast = !!deadlineIso && Date.parse(deadlineIso) < Date.now();
 

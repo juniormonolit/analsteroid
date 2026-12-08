@@ -15,7 +15,7 @@ import { TemplatePicker } from './TaskThread';
 import { fmtDT } from './format';
 import { postBigAction } from './TaskDrawerShared';
 import { ConfirmCloseModal } from './MassCloseModal';
-import { DeadlineField, mskInputToIso } from './DeadlineField';
+import { DeadlineField, mskInputToIso } from '@/components/task-window/DeadlineField';
 
 type Mode = null | 'reassign' | 'return' | 'accept' | 'approve' | 'renew' | 'deadline' | 'move';
 /** Ждёт подтверждения закрытия: перенос в закрывающую колонку или «Не продано → завершить». */
