@@ -62,10 +62,17 @@ export function quickDeadline(key: QuickKey, now = Date.now(), time = END_OF_DAY
 /** Срок по умолчанию (новая задача): «Сегодня», если успевает, иначе «Завтра». */
 export const defaultDeadline = (now = Date.now()) => quickDeadline('today', now) ?? quickDeadline('tomorrow', now)!;
 
-/** Время выбрано без дня: сегодня, если до него не меньше 2 часов, иначе ближайший рабочий день. */
-export function dayForTime(time: string, now = Date.now()): string {
+/** Время выбрано без дня: сегодня, если до него не меньше 2 часов, иначе ближайший рабочий день.
+ *  allowPast (возврат той же задачи в ПП, ТЗ 03.12 п. 6) — всегда сегодня: прошедшее время = задача сразу просрочена. */
+export function dayForTime(time: string, now = Date.now(), allowPast = false): string {
   const today = todayMsk(now);
-  return enoughLead(`${today}T${time}`, now) ? today : workday(addDays(today, 1));
+  return allowPast || enoughLead(`${today}T${time}`, now) ? today : workday(addDays(today, 1));
+}
+
+/** Срок «прямо сейчас» (кнопка «Срок — сейчас (сразу в просрочку)» в режиме allowPast): строка поля по Москве. */
+export function nowDeadline(now = Date.now()): string {
+  const m = mskNow(now);
+  return `${dayStr(m)}T${hm(m.getUTCHours() * 60 + m.getUTCMinutes())}`;
 }
 
 /** «чт, 20.11 в 16:00» — по Москве. */

@@ -16,7 +16,9 @@ import { useStoredDraft } from '@/lib/hooks/useStoredDraft';
 import { BRAK_REASONS, LOST_STAGES, WON_STAGES, guessPostpone, postponePresets } from '../engine/config';
 import type { RepeatDealInfo } from '@/app/api/repeat-kanban/deal-info/route';
 import { PostponePicker } from './PostponePicker';
-import { TimePicker, dateForTime } from './TimePicker';
+import { DeadlineField, quickDeadline } from '@/components/task-window/DeadlineField';
+import { fieldMs } from '@/components/task-window/deadline';
+import { deadlineFromDraft, splitDeadline } from './deadlineDraft';
 import type { KanbanCard } from '../engine/board';
 import type { TaskNote } from '../engine/taskNotes';
 import { AttachmentsRow, useAttachments } from './Attachments';
@@ -102,7 +104,9 @@ export const mskYmd = (plusDays: number) => new Date(Date.now() + 3 * 3600_000 +
 /** Сейчас по МСК, ЧЧ:ММ — срок «прямо сейчас» (возврат сразу в просрочку). */
 export const mskHm = () => new Date(Date.now() + 3 * 3600_000).toISOString().slice(11, 16);
 
-type Draft = { mode: Mode | null; until: string; newManager: string; reason: string; comment: string; deadline: string; time: string };
+// deadline — «YYYY-MM-DDTHH:mm» МСК (с 08.12, общий пикер срока); time — только у старых черновиков (день + время
+// раздельно), читается один раз через deadlineFromDraft и при первой правке срока стирается.
+type Draft = { mode: Mode | null; until: string; newManager: string; reason: string; comment: string; deadline: string; time?: string };
 
 /** POST действия канбана повторных от карточки; ошибка — исключение с текстом сервера. */
 export async function postRepeat(card: KanbanCard, body: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -141,12 +145,13 @@ export function TaskDecision({ card, note, renderReassign, onDone, initialMode }
   const guessed = guessPostpone(note?.text);
   const overdue = !!task.deadlineAt && new Date(task.deadlineAt).getTime() < Date.now() + 3600_000;
   const defMode: Mode = initialMode ?? (guessed ? 'postpone' : dealState === 'lost' ? 'pool' : 'accept');
-  const init: Draft = { mode: null, until: guessed ?? postponePresets()[0].value, newManager: '', reason: '', comment: guessed && note ? note.text.slice(0, 500) : '', deadline: overdue ? mskYmd(1) : '', time: '19:00' };
+  const init: Draft = { mode: null, until: guessed ?? postponePresets()[0].value, newManager: '', reason: '', comment: guessed && note ? note.text.slice(0, 500) : '', deadline: overdue ? quickDeadline('tomorrow') ?? '' : '' };
   // Черновик по задаче (ТЗ 03.12, п. 10): закрыли окно — текст и выбор не пропали. Пустой — только без текста.
   const [draft, setDraft, clearDraft] = useStoredDraft<Draft>(`repeat-accept:${task.id}`, init, d => !d.comment.trim() || d.comment === init.comment);
   const patch = (p: Partial<Draft>) => setDraft(d => ({ ...d, ...p }));
   const mode: Mode = draft.mode && MODES.some(m => m.key === draft.mode) ? draft.mode : MODES.some(m => m.key === defMode) ? defMode : MODES[0].key;
-  const { until, newManager, reason, comment, deadline, time } = draft;
+  const { until, newManager, reason, comment } = draft;
+  const deadline = deadlineFromDraft(draft.deadline, draft.time);
   const att = useAttachments();
   const [parts, setParts] = useState(initialParticipants);
   const [busy, setBusy] = useState(false);
@@ -155,7 +160,7 @@ export function TaskDecision({ card, note, renderReassign, onDone, initialMode }
   const returning = mode === 'return' || mode === 'rollback' || mode === 'reassign';
   // Срок в прошлом — только «На доработку» той же задачи; новая задача (откат, смена менеджера) — в будущем.
   const allowPast = mode === 'return' && !newManager;
-  const deadlineMs = deadline ? new Date(`${deadline}T${time}:00+03:00`).getTime() : null;
+  const deadlineMs = deadline ? fieldMs(deadline) : null;
   const pastDeadline = deadlineMs !== null && deadlineMs < Date.now();
   // Комментарий обязателен только у «Отложить» (собрание 07.12: «Вернуть» — без обязательного текста, как в больших).
   const ready = (mode === 'close' ? !!reason : mode === 'postpone' ? comment.trim().length >= 3 && !!until : mode === 'reassign' ? !!newManager : true)
@@ -166,11 +171,11 @@ export function TaskDecision({ card, note, renderReassign, onDone, initialMode }
     try {
       const attachments = await att.upload();
       const body = mode === 'return'
-        ? { action: 'task_return', comment, deadline: deadline || null, deadlineTime: time, attachments, newManagerId: newManager || undefined }
+        ? { action: 'task_return', comment, ...splitDeadline(deadline), attachments, newManagerId: newManager || undefined }
         : mode === 'rollback' || (mode === 'reassign' && dealState !== 'open')
-          ? { action: 'task_return', rollback: true, comment, deadline: deadline || null, deadlineTime: time, attachments, participants: participantsPayload(parts), newManagerId: newManager || undefined }
+          ? { action: 'task_return', rollback: true, comment, ...splitDeadline(deadline), attachments, participants: participantsPayload(parts), newManagerId: newManager || undefined }
           : mode === 'reassign'
-            ? { action: 'task_return', comment, deadline: deadline || null, deadlineTime: time, attachments, newManagerId: newManager }
+            ? { action: 'task_return', comment, ...splitDeadline(deadline), attachments, newManagerId: newManager }
           : mode === 'postpone'
             ? { action: 'task_accept', comment, postponeUntil: until, attachments }
             : { action: 'task_accept', comment, closeReason: mode === 'close' ? reason : null, attachments, reviewDecision: mode === 'pool' ? 'no_answer' : undefined };
@@ -217,28 +222,10 @@ export function TaskDecision({ card, note, renderReassign, onDone, initialMode }
       )}
       {returning && (
         <div className="flex flex-col gap-1 text-[var(--color-text-secondary)]">
-          {mode === 'rollback' || mode === 'reassign' ? 'Срок новой задачи (не задан — через 5 дней)' : `Новый срок ${overdue ? '(старый уже прошёл)' : '(необязательно)'}`}
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {([['Сегодня', 0], ['Завтра', 1], ['+3 дня', 3], ['+7 дней', 7]] as const).map(([l, n]) => {
-              const v = mskYmd(n);
-              return <button key={l} type="button" aria-pressed={deadline === v} onClick={() => patch({ deadline: v })}
-                className={`min-h-11 rounded-lg border px-2 text-sm ${deadline === v ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'border-[var(--color-border)] bg-[var(--color-bg-surface)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
-                {l} <span className="opacity-75">· {v.slice(8, 10)}.{v.slice(5, 7)}</span></button>;
-            })}
-          </div>
-          <input type="date" value={deadline} min={mskYmd(0)} onChange={e => patch({ deadline: e.target.value })} aria-label="Новая дата срока" className={`${field} min-h-11 min-w-0`} />
-          {/* Время без даты раньше молча терялось — выбор времени сам ставит ближайшую дату (возврат — сегодня, даже прошедшее). */}
-          <TimePicker value={time} onChange={t => patch({ time: t, ...(deadline ? {} : { deadline: dateForTime(t, allowPast) }) })} />
-          {allowPast && (
-            <button type="button" onClick={() => patch({ deadline: mskYmd(0), time: mskHm() })}
-              className="inline-flex min-h-11 items-center self-start rounded-lg border border-[var(--color-negative)] px-3 text-[13px] font-medium text-[var(--color-negative)] hover:bg-[var(--color-negative-soft)]">
-              Срок — сейчас (сразу в просрочку)
-            </button>
-          )}
-          {deadline && <p className="text-xs text-[var(--color-text-muted)]">Новый срок: {deadline.slice(8, 10)}.{deadline.slice(5, 7)} в {time} МСК</p>}
-          {pastDeadline && (allowPast
-            ? <p className="text-xs font-semibold text-[var(--color-negative)]">Срок в прошлом — задача сразу станет просроченной.</p>
-            : <p className="text-xs font-semibold text-[var(--color-negative)]">Срок уже прошёл — новой задаче нужен срок позже.</p>)}
+          {/* Общий пикер срока (08.12, как в БЧ/Задачнике): «Сегодня» — 17:50 при запасе ≥ 2 ч, «Завтра»/+3/+7 — 17:50,
+              выходные → понедельник. Срок в прошлом и «Срок — сейчас» — только «Вернуть» ту же задачу (allowPast). */}
+          <DeadlineField label={mode === 'rollback' || mode === 'reassign' ? 'Срок новой задачи (не задан — через 5 дней)' : `Новый срок ${overdue ? '(старый уже прошёл)' : '(необязательно)'}`} value={deadline} onChange={v => patch({ deadline: v, time: undefined })} allowPast={allowPast} />
+          {pastDeadline && !allowPast && <p className="text-xs font-semibold text-[var(--color-negative)]">Срок уже прошёл — новой задаче нужен срок позже.</p>}
         </div>
       )}
       {mode === 'postpone' && <PostponePicker value={until} onChange={v => patch({ until: v })} />}

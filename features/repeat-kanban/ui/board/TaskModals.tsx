@@ -15,22 +15,24 @@ import { TemplatePicker } from '../RepeatKanbanSettings';
 import { ParticipantsPicker, initialParticipants, participantsPayload, usePeople } from '../ParticipantsPicker';
 import { AttachmentsRow, useAttachments } from '../Attachments';
 import { TimePicker } from '../TimePicker';
-import { BTN_ACTIVE, BTN_IDLE, dealUrl, cardName, fieldCls, fmtDT, fmtYmd, mskYmd, post, shortName, windowEnd } from './format';
+import { DeadlineField, defaultDeadline } from '@/components/task-window/DeadlineField';
+import { END_OF_DAY, fieldMs } from '@/components/task-window/deadline';
+import { splitDeadline } from '../deadlineDraft';
+import { BTN_ACTIVE, BTN_IDLE, dealUrl, cardName, fieldCls, fmtDT, fmtYmd, post, shortName, windowEnd } from './format';
 
 /** «Перенести срок» открытой задачи (16.11, Коваленко: «нет варианта перенести на сегодня, чтобы прозванивала ещё раз»).
  *  Срок меняется в Битриксе от имени РОПа, комментарий — в чат задачи. Сданную задачу переносят в окне приёмки. */
 export function RescheduleModal({ card, onClose, onSaved }: { card: KanbanCard; onClose: () => void; onSaved: () => void }) {
   const t = card.task!;
-  const [date, setDate] = useState(() => mskYmd(Date.now()));
-  const [time, setTime] = useState('19:00');
+  // Срок — общий пикер (08.12, как в БЧ/Задачнике): по умолчанию «Сегодня» 17:50 при запасе ≥ 2 ч, иначе «Завтра».
+  const [due, setDue] = useState(() => defaultDeadline());
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const presets = [{ label: 'Сегодня', v: mskYmd(Date.now()) }, { label: 'Завтра', v: mskYmd(Date.now() + 86_400_000) }, { label: '+3 дня', v: mskYmd(Date.now() + 3 * 86_400_000) }];
   const submit = async () => {
     setBusy(true); setErr(null);
     try {
-      await post({ action: 'task_reschedule', taskId: t.id, dealId: t.dealId, deadline: date, deadlineTime: time, comment,
+      await post({ action: 'task_reschedule', taskId: t.id, dealId: t.dealId, ...splitDeadline(due), comment,
         clientKey: card.clientKey, managerId: card.managerId, column: card.column });
       onSaved(); onClose();
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
@@ -42,13 +44,7 @@ export function RescheduleModal({ card, onClose, onSaved }: { card: KanbanCard; 
         <a href={taskUrl(t.id)} target="_blank" rel="noreferrer" className="inline-flex min-w-0 items-center gap-1 text-[var(--color-accent)] hover:underline">
           <ExternalLink size={13} className="shrink-0" /><span className="truncate">Задача #{t.id} · {t.responsibleName ?? 'менеджер'}{t.deadlineAt ? ` · сейчас до ${fmtDT(t.deadlineAt)}` : ''}</span>
         </a>
-        <div className="grid grid-cols-3 gap-2">
-          {presets.map(p => <button key={p.label} type="button" onClick={() => setDate(p.v)} className={date === p.v ? BTN_ACTIVE : BTN_IDLE}>{p.label}</button>)}
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <input type="date" value={date} min={mskYmd(Date.now())} onChange={e => setDate(e.target.value)} aria-label="Новая дата" className={`${fieldCls} min-h-11 min-w-0 flex-1`} />
-        </div>
-        <TimePicker value={time} onChange={setTime} />
+        <DeadlineField label="Новый срок" value={due} onChange={setDue} />
         <label className="flex flex-col gap-1 text-[var(--color-text-secondary)]">
           Комментарий в задачу (необязательно)
           <textarea value={comment} onChange={e => setComment(e.target.value)} rows={3} placeholder="Прозвони ещё раз сегодня" className={fieldCls} />
@@ -57,37 +53,18 @@ export function RescheduleModal({ card, onClose, onSaved }: { card: KanbanCard; 
         {err && <p className="text-[var(--color-negative)]">{err}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="min-h-11 rounded-lg px-4 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">Отмена</button>
-          <button type="button" disabled={busy || !date} onClick={submit} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[var(--color-text-inverse)] disabled:opacity-50">{busy ? 'Сохраняю…' : 'Перенести'}</button>
+          <button type="button" disabled={busy || !due || fieldMs(due) < Date.now()} onClick={submit} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[var(--color-text-inverse)] disabled:opacity-50">{busy ? 'Сохраняю…' : 'Перенести'}</button>
         </div>
       </div>
     </Modal>
   );
 }
 
-export function DeadlinePicker({ card, value, onChange, time, onTime }: {
-  card: KanbanCard; value: string; onChange: (v: string) => void; time: string; onTime: (t: string) => void;
-}) {
-  // Владелец 21.10: «задачу должно быть можно поставить на сегодня; время по умолчанию 19:00».
-  const presets = [
-    { label: 'Сегодня', v: mskYmd(Date.now()) },
-    { label: 'До конца окна', v: windowEnd(card) },
-    { label: '+3 дня', v: mskYmd(Date.now(), 3) },
-    { label: '+7 дней', v: mskYmd(Date.now(), 7) },
-  ];
-  return (
-    <div className="flex flex-col gap-1.5">
-      <span className="text-[var(--color-text-secondary)]">Срок задачи</span>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        {presets.map(p => (
-          <button key={p.label} type="button" onClick={() => onChange(p.v)} className={`${value === p.v ? BTN_ACTIVE : BTN_IDLE} whitespace-nowrap px-2`}>
-            {p.label} <span className="opacity-75">· {fmtYmd(p.v).slice(0, 5)}</span>
-          </button>
-        ))}
-      </div>
-      <input type="date" value={value} min={mskYmd(Date.now())} onChange={e => e.target.value && onChange(e.target.value)} aria-label="Дата срока" className={`${fieldCls} min-h-11`} />
-      <TimePicker value={time} onChange={onTime} />
-    </div>
-  );
+/** Срок задачи в окне «Сделка + задача» (режим «Сразу»): общий пикер (08.12) + кнопка «До конца окна» повторки.
+ *  Владелец 21.10 просил «на сегодня» и время по умолчанию 19:00; с 08.12 — единые правила: «Сегодня» 17:50 при
+ *  запасе ≥ 2 ч, остальные дни — 17:50 (или выбранное время). */
+export function DeadlinePicker({ card, value, onChange }: { card: KanbanCard; value: string; onChange: (v: string) => void }) {
+  return <DeadlineField label="Срок задачи" value={value} onChange={onChange} extraDays={[{ key: 'window', label: 'До конца окна', day: windowEnd(card) }]} />;
 }
 
 export function OverloadNote({ name, load, limit }: { name: string; load: number; limit: number }) {
@@ -192,7 +169,9 @@ export function TaskModal({ card, load, limit, reassign, onClose, onSaved }: { c
   const text = draft.text;
   const setText = (t: string) => setDraft({ text: t });
   const [newManager, setNewManager] = useState('');
-  const [deadline, setDeadline] = useState(() => windowEnd(card));
+  // «Сразу»: срок одной строкой МСК (общий пикер); «В очередь»: правило + время, считается в момент выдачи (как было).
+  const [due, setDue] = useState(() => `${windowEnd(card)}T${END_OF_DAY}`);
+  const deadline = due.slice(0, 10);
   const [deadlineTime, setDeadlineTime] = useState('19:00');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -232,7 +211,7 @@ export function TaskModal({ card, load, limit, reassign, onClose, onSaved }: { c
     setBusy(true); setErr(null);
     try {
       const attachments = await att.upload();
-      const j = await post({ action: 'create_task', clientKey: card.clientKey, managerId: card.managerId, column: card.column, text, deadline, deadlineTime, newManagerId: newManager || undefined, participants: participantsPayload(parts), attachments });
+      const j = await post({ action: 'create_task', clientKey: card.clientKey, managerId: card.managerId, column: card.column, text, ...splitDeadline(due), newManagerId: newManager || undefined, participants: participantsPayload(parts), attachments });
       setResult(j); clearText(); onSaved();
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
     setBusy(false);
@@ -252,7 +231,7 @@ export function TaskModal({ card, load, limit, reassign, onClose, onSaved }: { c
         <div className="flex flex-col gap-3 text-sm">
           <p className="text-[var(--color-text)]">
             {result.dealMode === 'created' ? `Создана сделка #${result.dealId}` : result.dealMode === 'reopened' ? `Сделка #${result.dealId} возвращена из отказа` : `Сделка #${result.dealId}`}
-            {' '}и задача в проекте «Повторные продажи», срок {fmtYmd(deadline)} {deadlineTime}.{text.trim() ? (result.chatPosted ? ' Сообщение — в описании и первым сообщением в чате задачи.' : ' Сообщение — в описании задачи (в чат задачи отправить не удалось).') : ''}
+            {' '}и задача в проекте «Повторные продажи», срок {fmtYmd(deadline)} {due.slice(11, 16)}.{text.trim() ? (result.chatPosted ? ' Сообщение — в описании и первым сообщением в чате задачи.' : ' Сообщение — в описании задачи (в чат задачи отправить не удалось).') : ''}
             {(result.accomplices?.length || result.auditors?.length) ? ` Участники: соисполнителей ${result.accomplices?.length ?? 0}, наблюдателей ${result.auditors?.length ?? 0}.` : ''}
           </p>
           <div className="flex flex-wrap gap-3">
@@ -286,7 +265,7 @@ export function TaskModal({ card, load, limit, reassign, onClose, onSaved }: { c
               </label>
               {/* Файлы и картинки — к первому сообщению в чате задачи (владелец 23.10). */}
               <AttachmentsRow a={att} />
-              <DeadlinePicker card={card} value={deadline} onChange={setDeadline} time={deadlineTime} onTime={setDeadlineTime} />
+              <DeadlinePicker card={card} value={due} onChange={setDue} />
               {deadline && deadline >= mskYmdPlus(3) && (
                 <div className="rounded-lg bg-[var(--color-bg-surface)] p-2 text-[12.5px] text-[var(--color-text-secondary)]">
                   Звонить только {fmtYmd(deadline)}? «Сразу» создаст сделку сегодня — она весь срок провисит у менеджера в воронке.{' '}
@@ -317,7 +296,7 @@ export function TaskModal({ card, load, limit, reassign, onClose, onSaved }: { c
           {err && <p className="text-[var(--color-negative)]">{err}</p>}
           <div className="flex justify-end gap-2">
             <button type="button" onClick={onClose} className="min-h-11 rounded-lg px-4 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">Отмена</button>
-            <button type="button" disabled={busy} onClick={mode === 'queue' ? submitQueue : submit}
+            <button type="button" disabled={busy || (mode === 'now' && !due)} onClick={mode === 'queue' ? submitQueue : submit}
               className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[var(--color-text-inverse)] disabled:opacity-50">
               {busy ? 'Сохраняю…' : mode === 'queue' ? 'Поставить в очередь' : 'Поставить задачу'}
             </button>
