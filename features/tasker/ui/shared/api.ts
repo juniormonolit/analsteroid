@@ -87,3 +87,17 @@ export async function patchTask(id: number, body: TaskerPatchRequest): Promise<T
   });
   return j.task;
 }
+
+/** Задача по id вне выдачи доски (вкладка «Аналитика» открывает задачу, итог которой старше 60 дней). null — не спрашивать. */
+export function useTaskerTaskById(id: number | null, mock: boolean) {
+  return useQuery<TaskerTask | null, ApiError>({
+    queryKey: [TASKS_KEY, 'by-id', mock ? 'mock' : '', id],
+    queryFn: async () => {
+      if (mock) return mockTasks().tasks.find(t => t.id === id) ?? null;
+      const d = await getJson<TaskerTasksResponse>(`/api/tasker/tasks?ids=${id}`);
+      return d.tasks[0] ?? null;
+    },
+    enabled: id !== null,
+    staleTime: 30_000,
+  });
+}

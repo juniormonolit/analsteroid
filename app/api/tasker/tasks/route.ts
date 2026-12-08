@@ -29,7 +29,10 @@ export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
   const view = (['board', 'week', 'today'] as const).includes(sp.get('view') as TaskerView) ? sp.get('view') as TaskerView : 'board';
   const mine = sp.get('mine');
-  const q: TaskerTasksQuery = {
+  // ?ids=1,2 — конкретные задачи без окна доски (вкладка «Аналитика» открывает задачу, которой нет на доске:
+  // итог старше 60 дней). Видимость — та же (visibilitySql в listTasks).
+  const ids = (sp.get('ids') ?? '').split(',').filter(s => /^\d+$/.test(s)).slice(0, 50).map(Number);
+  const q: TaskerTasksQuery & { ids?: number[] } = ids.length ? { ids } : {
     view,
     from: ymdParam(sp.get('from')) ?? undefined,
     to: ymdParam(sp.get('to')) ?? undefined,

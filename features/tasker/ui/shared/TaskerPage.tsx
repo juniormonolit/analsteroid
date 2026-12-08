@@ -25,7 +25,7 @@ import type { KanbanColumn } from '@/components/kanban/KanbanBoard';
 import type { MenuItem } from '@/components/kanban/ColumnHeader';
 import { MAX_CUSTOM_COLUMNS } from '@/components/kanban/CustomColumns';
 import type { TaskerTask, TaskerTasksResponse, TaskerView } from '../../types';
-import { TASKS_KEY, patchTask, useMockFlag, useTaskerFilters, useTaskerMetrics, useTaskerTasks } from './api';
+import { TASKS_KEY, patchTask, useMockFlag, useTaskerFilters, useTaskerMetrics, useTaskerTaskById, useTaskerTasks } from './api';
 import { addDays, executorOf, fmtD, isOverdue, mondayOf, todayMsk, type MoveTarget } from './format';
 import { TaskerFilterFields, taskerFilterCount } from './TaskerFilters';
 import { TabStrip } from './TabStrip';
@@ -37,8 +37,13 @@ import { TaskerColumnModal, describeColumn, matchColumn, useTaskerColumns, type 
 import { TaskerWeek } from '../week/TaskerWeek';
 import { TaskerToday } from '../today/TaskerToday';
 import { useCanManageTemplates } from '../templates/useCanManageTemplates';
+import { useCanAssignTasks } from '../create/useCanAssignTasks';
+import { TaskerAnalyticsView } from '../analytics/TaskerAnalyticsView';
 
 const VIEWS = ['board', 'week', 'today'] as const;
+/** Виды страницы: три вида задач + «Аналитика» (ТЗ 08.12 «единый канбан», решения владельца п.2; как ?view=analytics у БЧ). */
+const PAGE_VIEWS = [...VIEWS, 'analytics'] as const;
+type PageView = (typeof PAGE_VIEWS)[number];
 const LAYOUTS = ['days', 'status'] as const;
 const LAYOUT_LABELS: Record<BoardLayout, string> = { days: 'По дням', status: 'По статусам' };
 const VIEW_LABELS: Record<TaskerView, string> = { board: 'Доска', week: 'Неделя', today: 'Сегодня' };
@@ -53,13 +58,15 @@ type Quick = (typeof QUICK)[number];
  * Вкладки раздела. В TaskerPage виды переключаются на месте (onSelect); без onSelect (страница
  * /tasker/trainings) — ссылками на /tasker?view=….
  */
-export function TaskerTabs({ active, onSelect }: { active: TaskerView | 'trainings' | 'meetings' | 'templates' | 'polls'; onSelect?: (v: TaskerView) => void }) {
+export function TaskerTabs({ active, onSelect }: { active: PageView | 'trainings' | 'meetings' | 'templates' | 'polls'; onSelect?: (v: PageView) => void }) {
   const canTemplates = useCanManageTemplates();
+  // «Аналитика» — тем, кто ставит задачи (action.tasker.assign — то же право, что у GET /api/tasker/analytics).
+  const canAnalytics = useCanAssignTasks();
   // Фильтр (РОП, менеджер, метрика, «мои») переживает переход в «Собрания/Обучения/Шаблоны» и обратно (правка владельца 01.12).
   const withFilters = useStickyHref('tasker', TASKER_STICKY);
   // Лента без переноса (правило 12; раньше на 375/768 вкладки уезжали во вторую строку).
-  const tab = (key: string, on: boolean, label: string, href: string) => onSelect && (VIEWS as readonly string[]).includes(key) ? (
-    <button key={key} type="button" data-tab-key={key} aria-current={on ? 'page' : undefined} onClick={() => onSelect(key as TaskerView)} className={`${tabCls(on)} shrink-0`}>{label}</button>
+  const tab = (key: string, on: boolean, label: string, href: string) => onSelect && (PAGE_VIEWS as readonly string[]).includes(key) ? (
+    <button key={key} type="button" data-tab-key={key} aria-current={on ? 'page' : undefined} onClick={() => onSelect(key as PageView)} className={`${tabCls(on)} shrink-0`}>{label}</button>
   ) : (
     <Link key={key} href={withFilters(href)} data-tab-key={key} aria-current={on ? 'page' : undefined} className={`${tabCls(on)} shrink-0`}>{label}</Link>
   );
@@ -72,8 +79,8 @@ export function TaskerTabs({ active, onSelect }: { active: TaskerView | 'trainin
       {(canTemplates || active === 'templates') && tab('templates', active === 'templates', 'Шаблоны', '/tasker/templates')}
       {/* Опросы после собраний (ТЗ 30.11 п.8) — те же админы+, что и шаблоны. */}
       {(canTemplates || active === 'polls') && tab('polls', active === 'polls', 'Опросы собраний', '/tasker/polls')}
-      {/* «Аналитика» (ТЗ 08.12 «единый канбан», п. про аналитику Задачника) — НЕ сделана на этапе 2: формат с владельцем
-          ещё не согласован. Когда дойдёт — вкладка здесь, как «Аналитика» у больших чеков. */}
+      {/* «Аналитика» (ТЗ 08.12 «единый канбан», решения владельца п.2) — как у больших чеков, ?view=analytics. */}
+      {(canAnalytics || active === 'analytics') && tab('analytics', active === 'analytics', 'Аналитика', '/tasker?view=analytics')}
     </TabStrip>
   );
 }
@@ -99,7 +106,10 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
   const qc = useQueryClient();
   const mock = useMockFlag();
   const isTouch = useIsTouch();
-  const [view, setView] = useUrlState('view', { ...enumParam(VIEWS, 'board'), mode: 'push' });
+  const [pageView, setView] = useUrlState('view', { ...enumParam(PAGE_VIEWS, 'board'), mode: 'push' });
+  // «Аналитика» без права — доска (ссылка от коллеги-РОПа у менеджера); данные задач — те же, что у доски (окно задачи).
+  const analytics = pageView === 'analytics' && canAssign;
+  const view: TaskerView = pageView === 'analytics' ? 'board' : pageView;
   const [weekParam, setWeek] = useUrlState('week', stringParam(''));
   // Доска: «по дням» — рабочий вид исполнителя (собрание 30.11, п.1), «по статусам» — прежняя аналитика (замер вырос/не вырос).
   const [layout, setLayout] = useUrlState('layout', enumParam(LAYOUTS, 'days'));
@@ -174,8 +184,18 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
 
   // Открытая задача — в URL (?task=, push), держим последний снимок, если после фильтра её не стало в выдаче
   // (общий хук канбанов components/kanban/useOpenTask).
-  const findOpen = useCallback((id: number) => data?.tasks.find(t => t.id === id) ?? null, [data]);
+  // Задачи нет на доске (из «Аналитики»: итог старше 60 дней) — дочитываем её отдельно (?ids=).
+  const [taskParam] = useUrlState('task', stringParam(''));
+  const wantId = Number(taskParam) || null;
+  const missingId = wantId && data && !data.tasks.some(t => t.id === wantId) ? wantId : null;
+  const orphan = useTaskerTaskById(missingId, mock);
+  const findOpen = useCallback((id: number) => data?.tasks.find(t => t.id === id) ?? (orphan.data?.id === id ? orphan.data : null), [data, orphan.data]);
   const { openTask, onOpen, close: closeTask } = useOpenTask(findOpen);
+  const orphanGone = missingId !== null && orphan.isFetched && !orphan.data && !orphan.isFetching ? (
+    <KanbanNotice>
+      Задача №{missingId} недоступна: её нет или она вне вашей видимости. <button type="button" onClick={closeTask} className="underline">Скрыть</button>
+    </KanbanNotice>
+  ) : null;
   // «Новое»: открыли — отметить просмотренной (POST …/seen, миграция 323), точку с карточки снять сразу; прошлая
   // отметка — для разделителя «новое с прошлого раза» в ленте окна.
   const lastSeenAt = useTaskSeen(openTask, {
@@ -252,15 +272,15 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
       title="Задачник"
       updating={isFetching && !!data}
       mock={mock}
-      fitBoard={view === 'board'}
+      fitBoard={view === 'board' && !analytics}
       headerRight={canAssign && (
         <button type="button" onClick={() => setCreateOpen(true)}
           className="ml-auto inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-[var(--color-text-inverse)] hover:bg-[var(--color-accent-hover)]">
           <Plus size={16} aria-hidden /> Новая задача
         </button>
       )}
-      tabs={<TaskerTabs active={view} onSelect={v => setView(v)} />}
-      toolbar={{
+      tabs={<TaskerTabs active={analytics ? 'analytics' : view} onSelect={v => { if (v === 'analytics') exitSelect(); setView(v); }} />}
+      toolbar={analytics ? null : {
         lead,
         search: { value: search.input, onChange: search.setInput, onClear: search.clear, placeholder: 'Менеджер, сделка, клиент, тема, №' },
         quick,
@@ -269,7 +289,8 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
         guideHref: '/tasker/guide',
         reset: { visible: filterCount > 0 || anyQuick || !!q, onReset: resetAll },
       }}
-      notices={<>
+      notices={analytics ? orphanGone : <>
+        {orphanGone}
         {error && (
           <KanbanNotice tone="error">
             {error.status === 403 ? 'Недостаточно прав для Задачника.' : error.message}
@@ -299,9 +320,9 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
             onCreated={() => { if (!mock) qc.invalidateQueries({ queryKey: [TASKS_KEY] }); }}
             managerIds={f.manager ? [f.manager] : undefined} metricId={f.metric || undefined} />
         )}
-        {selectMode && view === 'board' && (
+        {selectMode && view === 'board' && !analytics && (
           <SelectionBar count={selected.size} onClear={clearSelect} onExit={exitSelect}
-            note={selected.size ? `Подходит: принять — ${eligible('accept', selectedList)}, вернуть — ${eligible('return', selectedList)}, перенести срок — ${eligible('deadline', selectedList)}` : 'Отметьте карточки галочками или «выбрать все» в шапке колонки'}
+            note={selected.size ? `Подходит: принять — ${eligible('accept', selectedList)}, на доработку — ${eligible('return', selectedList)}, перенести срок — ${eligible('deadline', selectedList)}` : 'Отметьте карточки галочками или «выбрать все» в шапке колонки'}
             actions={(['accept', 'return', 'deadline'] as MassKind[]).map(k => ({
               key: k, label: MASS_LABEL[k], tone: k === 'accept' ? 'primary' as const : 'default' as const,
               disabled: !eligible(k, selectedList), onClick: () => setMass({ kind: k, tasks: selectedList }),
@@ -324,7 +345,9 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
         )}
       </>}
     >
-      {data && (view === 'board' ? (
+      {analytics ? (
+        <TaskerAnalyticsView mock={mock} />
+      ) : data && (view === 'board' ? (
         <TaskerBoard tasks={tasks} dragEnabled={!isTouch && !selectMode} onOpen={onOpen} onMove={move} layout={layout}
           select={select} menuFor={menuFor}
           custom={{ columns: customColumns, onAdd: () => setColEdit('new'), addDisabled: custom.cols.length >= MAX_CUSTOM_COLUMNS }} />
