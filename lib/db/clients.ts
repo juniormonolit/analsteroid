@@ -166,17 +166,21 @@ function limitedPool(pool: Pool, ctx: ReportDbContext): Pool {
 // Пул отчётов (задача 08.12): та же БД и роль, что у SA-пула, но свои соединения. До него
 // интерактивные отчёты стояли в одной очереди с фоновыми снимками канбанов (big-deals каждые
 // 60 с, customer-snapshot, roan-sync…), и после рестартов ловили «timeout exceeded when trying
-// to connect». REPORTS_PG_POOL_MAX (по умолчанию 12); 0 — отчёты снова в общем SA-пуле.
+// to connect».
+// ВКЛЮЧАЕТСЯ ТОЛЬКО ЯВНО: REPORTS_PG_POOL_MAX=N (> 0). Все пулы приложения ходят под одной ролью
+// с лимитом 50 соединений (rolconnlimit JanCloude, проверено 08.12): YC 20 + SA 20 + отчёты 12 = 52
+// уже за лимитом. Включать вместе с уменьшением SA_PG_POOL_MAX (например, SA 14 + отчёты 12).
+// Без переменной (или 0) отчёты берут соединения из общего SA-пула, как раньше.
 // Только при SA-подключении: YC-фолбэк analyticsDb и так отдельный пул.
 function reportsPool(): Pool | null {
   if (!process.env.SA_PG_USER) return null;
   if (globalThis.__analsteroidReportsPool) return globalThis.__analsteroidReportsPool;
-  const raw = process.env.REPORTS_PG_POOL_MAX;
-  if (raw !== undefined && raw.trim() === '0') return null;
+  const max = Number(process.env.REPORTS_PG_POOL_MAX);
+  if (!Number.isInteger(max) || max <= 0) return null;
   return (globalThis.__analsteroidReportsPool = attachIdleErrorHandler(new Pool({
     ...saConnectionConfig(),
     onConnect: setSearchPath('sa, public'),
-    max: poolMax('REPORTS_PG_POOL_MAX', 12),
+    max,
     idleTimeoutMillis: 10_000,
     connectionTimeoutMillis: 10_000,
   })));

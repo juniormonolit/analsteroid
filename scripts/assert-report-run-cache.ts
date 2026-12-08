@@ -71,6 +71,7 @@ assert.ok(prof.queueWaitMs > 0);
 // analyticsDb() внутри контекста отчёта: свой пул отчётов, query через ограничитель, ожидание пула в замерах,
 // соединение возвращается (при ошибке SQL — выбрасывается, как в pg-pool). Пул — подделка.
 process.env.SA_PG_USER = 'x';
+process.env.REPORTS_PG_POOL_MAX = '12'; // пул отчётов включается только явно
 let poolActive = 0, poolPeak = 0;
 const released: (string | undefined)[] = [];
 // Общий SA-пул — для фона; внутри отчёта к нему обращаться нельзя (у отчётов свой пул).
