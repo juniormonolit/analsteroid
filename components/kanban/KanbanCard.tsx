@@ -14,6 +14,7 @@
 //     selected    — null: режим «Выбрать» выключен; true/false — галочка; onSelect() — переключить;
 //     draggable/dragging/onDragStart/onDragEnd — перетаскивание мышью (HTML5, как на доске больших);
 //     menu        — пункты «⋯» карточки (MenuItem[]); кнопка — соседом кнопки карточки, не внутри (вложенные кнопки нельзя);
+//     menuReveal  — «⋯» видна по наведению на карточку (десктоп), на таче — всегда (класс hover-reveal, правило 5; как CardMenu ПП);
 //     compact     — узкая ячейка (неделя): меньше отступы и шрифт заголовка;
 //     children    — строки под заголовком.
 //   />
@@ -30,7 +31,7 @@ const SIGNAL_BG: Record<Exclude<CardSignal, null>, string> = {
 };
 
 export function KanbanCard({ id, onOpen, title, titleAttr, badge, amount, amountTitle, signal = null, fresh = false, selected = null, onSelect,
-  draggable = false, dragging = false, onDragStart, onDragEnd, menu, compact = false, children }: {
+  draggable = false, dragging = false, onDragStart, onDragEnd, menu, menuReveal = false, compact = false, children }: {
   id: number | string;
   onOpen: () => void;
   title: ReactNode;
@@ -47,13 +48,14 @@ export function KanbanCard({ id, onOpen, title, titleAttr, badge, amount, amount
   onDragStart?: () => void;
   onDragEnd?: () => void;
   menu?: MenuItem[];
+  menuReveal?: boolean;
   compact?: boolean;
   children?: ReactNode;
 }) {
   const selecting = selected !== null && !!onSelect;
   const hasMenu = !!menu?.length && !selecting;
   return (
-    <div className={`relative min-w-0 shrink-0 ${dragging ? 'opacity-40' : ''}`} data-task-id={id}>
+    <div className={`relative min-w-0 shrink-0 ${dragging ? 'opacity-40' : ''} ${hasMenu && menuReveal ? 'group' : ''}`} data-task-id={id}>
       <button
         type="button"
         onClick={() => (selecting ? onSelect!() : onOpen())}
@@ -83,7 +85,7 @@ export function KanbanCard({ id, onOpen, title, titleAttr, badge, amount, amount
       </button>
       {hasMenu && (
         <span className="absolute right-1 top-1.5">
-          <ColumnMenu items={menu!} label="Действия с карточкой" className="text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)]" />
+          <ColumnMenu items={menu!} label="Действия с карточкой" className={`text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] ${menuReveal ? 'hover-reveal data-[state=open]:opacity-100' : ''}`} />
         </span>
       )}
     </div>

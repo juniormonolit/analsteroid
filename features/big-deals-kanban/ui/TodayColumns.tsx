@@ -1,12 +1,13 @@
 'use client';
 // «Сегодня» колонками (владелец 18.11: вертикальные секции не понравились — «как в повторке»): секция = колонка на всю
 // высоту, карточки листаются внутри, доска — горизонтально. Стандартные слева в порядке сервера, «Свои колонки» —
-// отдельной группой справа с плиткой «+ Своя колонка».
+// отдельной группой справа с плиткой «+ Своя колонка». С 08.12 — на общей доске components/kanban/KanbanBoard (этап 4).
 import type { SelectApi as SelectApiOf } from '@/components/kanban/useSelection';
 import { ColumnHeader as ColumnHeaderBase, SelectAllButton as SelectAllBase, type MenuItem } from '@/components/kanban/ColumnHeader';
 import type { BigTaskCard, BigTodaySection } from '../engine/types';
 import { BigTaskCardView } from './BigTaskCardView';
-import { AddColumnTile, MAX_CUSTOM_COLUMNS } from './CustomColumnModal';
+import { MAX_CUSTOM_COLUMNS } from './CustomColumnModal';
+import { KanbanBoard, type KanbanColumn } from '@/components/kanban/KanbanBoard';
 import { describeFilters } from './filters';
 import { moneyShort } from './format';
 
@@ -35,7 +36,7 @@ const TONE: Record<string, string> = {
   lost_check: '#ff5752', related_answered: '#6aa84f',
 };
 
-export function TodayColumns({ sections, groups, onOpen, select, custom, menuFor }: {
+export function TodayColumns({ sections, groups, onOpen, select, custom, menuFor, cardMenu }: {
   sections: BigTodaySection[];
   groups: { id: number; short: string }[];
   onOpen: (c: BigTaskCard) => void;
@@ -44,58 +45,40 @@ export function TodayColumns({ sections, groups, onOpen, select, custom, menuFor
   custom: { onAdd: () => void; onEdit: (sec: BigTodaySection) => void } | null;
   /** Пункты меню «⋯» секции (массовое закрытие по правилу и т.п.). */
   menuFor: (sec: BigTodaySection) => MenuItem[];
+  /** Пункты меню «⋯» карточки. */
+  cardMenu?: (c: BigTaskCard) => MenuItem[];
 }) {
-  const std = sections.filter(s => !s.custom);
-  const mine = sections.filter(s => s.custom);
-
-  const renderSec = (sec: BigTodaySection) => {
+  const toColumn = (sec: BigTodaySection): KanbanColumn<BigTaskCard> => {
     const isCustom = !!sec.custom;
-    const menu = [...(isCustom && custom ? [{ label: 'Изменить условия / удалить', onClick: () => custom.onEdit(sec) }] : []), ...menuFor(sec)];
-    const hint = isCustom ? (sec.hint || describeFilters(sec.custom!.filters, groups)) : sec.hint;
-    return (
-      <section key={sec.key} data-today={sec.key} className="flex h-full w-80 max-w-[85vw] shrink-0 flex-col gap-2 rounded-xl bg-[var(--color-bg-surface)] p-2">
-        <ColumnHeader title={sec.title} hint={hint} total={sec.total} sum={sec.sum} custom={isCustom}
-          color={TONE[sec.key] ?? 'var(--color-accent)'} menu={menu}>
-          {select && <SelectAllButton cards={sec.cards} select={select} />}
-        </ColumnHeader>
-        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden">
-          {sec.cards.map(c => (
-            <BigTaskCardView key={`${sec.key}:${c.id}`} card={c} onOpen={onOpen}
-              selected={select ? select.has(c.id) : null} onSelect={select ? () => select.toggle(c) : undefined} />
-          ))}
-          {sec.total === 0 && <div className="px-2 py-3 text-xs text-[var(--color-text-muted)]">{isCustom ? 'Сейчас ничего не подходит.' : 'Пусто — всё разобрано.'}</div>}
-          {sec.total > sec.cards.length && (
-            <div className="px-2 py-2 text-xs text-[var(--color-text-muted)]">Показаны первые {sec.cards.length} из {rub.format(sec.total)} — уточните фильтр</div>
-          )}
-        </div>
-      </section>
-    );
+    return {
+      key: sec.key,
+      title: sec.title,
+      hint: isCustom ? (sec.hint || describeFilters(sec.custom!.filters, groups)) : sec.hint,
+      color: TONE[sec.key] ?? 'var(--color-accent)',
+      items: sec.cards,
+      count: sec.total,
+      sum: sec.sum > 0 ? moneyShort(sec.sum) : null,
+      menu: [...(isCustom && custom ? [{ label: 'Изменить условия / удалить', onClick: () => custom.onEdit(sec) }] : []), ...menuFor(sec)],
+      emptyText: isCustom ? 'Сейчас ничего не подходит.' : 'Пусто — всё разобрано.',
+      more: sec.total > sec.cards.length ? `Показаны первые ${sec.cards.length} из ${rub.format(sec.total)} — уточните фильтр` : null,
+    };
   };
+  const std = sections.filter(s => !s.custom).map(toColumn);
+  const mine = sections.filter(s => s.custom).map(toColumn);
 
+  // Общая доска (components/kanban/KanbanBoard, ТЗ 08.12, этап 4): свои колонки — группой справа с плиткой «+ Своя колонка»,
+  // на телефоне — одна колонка + чипы. Перетаскивания в «Сегодня» нет (секции считаются по правилам, а не по колонке).
   return (
-    <div className="relative min-h-[75dvh] min-w-0 flex-1 px-4 pb-4 pt-3 sm:min-h-0 sm:px-6">
-      <div className="scroll-x h-full">
-        <div className="flex h-full items-stretch gap-3">
-          {std.length > 0 && (
-            <div className="flex h-full shrink-0 flex-col gap-2">
-              {custom && <div className="sticky left-0 w-max px-1 text-xs font-semibold uppercase tracking-wide text-[var(--color-text-muted)]">Стандартные</div>}
-              <div className="flex min-h-0 flex-1 items-stretch gap-3">{std.map(renderSec)}</div>
-            </div>
-          )}
-          {/* Свои колонки — отдельной группой, пунктир слева (как в повторке). */}
-          {(custom || mine.length > 0) && (
-            <div className="ml-1 flex h-full shrink-0 flex-col gap-2 border-l border-dashed border-[var(--color-border)] pl-4 sm:ml-2 sm:pl-5">
-              <div className="sticky left-0 w-max px-1 text-xs font-semibold uppercase tracking-wide text-[var(--color-text-muted)]">
-                Свои колонки <span className="font-normal normal-case tracking-normal">· по вашим условиям</span>
-              </div>
-              <div className="flex min-h-0 flex-1 items-stretch gap-3">
-                {mine.map(renderSec)}
-                {custom && <AddColumnTile disabled={mine.length >= MAX_CUSTOM_COLUMNS} onClick={custom.onAdd} />}
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
+    <KanbanBoard<BigTaskCard>
+      columns={std}
+      custom={custom || mine.length ? { columns: mine, onAdd: custom?.onAdd, addDisabled: mine.length >= MAX_CUSTOM_COLUMNS } : null}
+      itemKey={c => c.id}
+      width="fixed"
+      ariaLabel="Секция «Сегодня»"
+      select={select}
+      renderCard={(c, ctx) => (
+        <BigTaskCardView card={c} onOpen={onOpen} selected={ctx.selected} onSelect={ctx.onSelect} menu={cardMenu?.(c)} />
+      )}
+    />
   );
 }

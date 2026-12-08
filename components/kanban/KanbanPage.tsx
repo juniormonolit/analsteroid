@@ -11,7 +11,10 @@
 //   filters   — { content (поля), activeCount, onReset? } — кнопка «Фильтры · N» с Popover (правило 4); null — нет;
 //   select    — { active, onToggle, title? } — «Выбрать / Готово»; null — нет прав;
 //   guideHref — «Как работать?»; reset — «Сбросить всё» (видна, когда что-то включено);
-//   extra     — что-то ещё в конце ряда.
+//   extra     — что-то ещё в конце ряда (на телефоне — внутри свёрнутой панели «Фильтры»);
+//   below     — отдельный ряд под тулбаром на sm+ (БЧ: менеджер, товарные группы, проекты); на телефоне — внутри свёрнутой
+//               панели сразу под быстрыми фильтрами (выше полей filters.content);
+//   extraCount — сколько условий включено в extra/below (добавляется к счётчику телефонной кнопки «Фильтры»).
 // Телефон (решение владельца 08.12): поиск + ОДНА кнопка «Фильтры · N», под ней раскрываются быстрые фильтры и поля;
 // «Выбрать» и «?» — иконками. Первый экран — колонка с карточками, а не фильтры.
 //
@@ -75,6 +78,8 @@ export interface KanbanToolbar {
   guideHref?: string | null;
   reset?: { visible: boolean; onReset: () => void } | null;
   extra?: ReactNode;
+  below?: ReactNode;
+  extraCount?: number;
 }
 
 function SearchBox({ s }: { s: NonNullable<KanbanToolbar['search']> }) {
@@ -115,7 +120,7 @@ function FiltersPopover({ f }: { f: NonNullable<KanbanToolbar['filters']> }) {
 function Toolbar({ t }: { t: KanbanToolbar }) {
   const [phoneOpen, setPhoneOpen] = useState(false);
   const quick = t.quick ?? [];
-  const phoneCount = quick.filter(q => q.active).length + (t.filters?.activeCount ?? 0);
+  const phoneCount = quick.filter(q => q.active).length + (t.filters?.activeCount ?? 0) + (t.extraCount ?? 0);
   const selectBtn = t.select && (
     <button type="button" onClick={t.select.onToggle} aria-pressed={t.select.active} title={t.select.title ?? 'Отметить карточки галочками и сделать с ними одно действие'}
       aria-label={t.select.active ? 'Готово' : 'Выбрать'} className={t.select.active ? BTN_ACTIVE : BTN_IDLE}>
@@ -139,7 +144,7 @@ function Toolbar({ t }: { t: KanbanToolbar }) {
       <div className="flex min-w-0 flex-col gap-2 sm:hidden">
         <div className="flex min-w-0 items-center gap-1.5">
           {t.search && <SearchBox s={t.search} />}
-          {(quick.length > 0 || t.filters) && (
+          {(quick.length > 0 || t.filters || t.extra || t.below) && (
             <button type="button" onClick={() => setPhoneOpen(o => !o)} aria-expanded={phoneOpen} className={phoneCount ? BTN_ACTIVE : BTN_IDLE}>
               <SlidersHorizontal size={16} aria-hidden />{t.search ? null : 'Фильтры'}{phoneCount ? <span className="tabular-nums">{phoneCount}</span> : null}
               <span className="sr-only">Фильтры</span>
@@ -151,6 +156,7 @@ function Toolbar({ t }: { t: KanbanToolbar }) {
         {phoneOpen && (
           <div className="flex min-w-0 flex-col gap-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-3">
             {quick.length > 0 && <div className="flex min-w-0 flex-wrap gap-1.5">{quick.map(q => <QuickFilterButton key={q.key} q={q} />)}</div>}
+            {t.below}
             {t.filters?.content}
             {t.extra}
             {reset}
@@ -167,6 +173,7 @@ function Toolbar({ t }: { t: KanbanToolbar }) {
         {reset}
         {guide}
       </div>
+      {t.below && <div className="hidden min-w-0 sm:block">{t.below}</div>}
     </>
   );
 }
