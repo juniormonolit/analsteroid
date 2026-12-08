@@ -3,9 +3,7 @@
 // высоту, карточки листаются внутри, доска — горизонтально. Стандартные слева в порядке сервера, «Свои колонки» —
 // отдельной группой справа с плиткой «+ Своя колонка».
 import type { SelectApi as SelectApiOf } from '@/components/kanban/useSelection';
-import { useState } from 'react';
-import { CheckSquare, MoreHorizontal, SlidersHorizontal } from 'lucide-react';
-import { Popover } from '@/components/ui/Popover';
+import { ColumnHeader as ColumnHeaderBase, SelectAllButton as SelectAllBase, type MenuItem } from '@/components/kanban/ColumnHeader';
 import type { BigTaskCard, BigTodaySection } from '../engine/types';
 import { BigTaskCardView } from './BigTaskCardView';
 import { AddColumnTile, MAX_CUSTOM_COLUMNS } from './CustomColumnModal';
@@ -16,81 +14,20 @@ const rub = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
 
 /** Выбор галочками — общий хук components/kanban/useSelection (ТЗ 08.12, этап 1). */
 export type SelectApi = SelectApiOf<BigTaskCard>;
-export interface MenuItem { label: string; onClick: () => void; danger?: boolean }
+export type { MenuItem } from '@/components/kanban/ColumnHeader';
+export { ColumnMenu } from '@/components/kanban/ColumnHeader';
 
-/** Меню «⋯» в шапке колонки. */
-export function ColumnMenu({ items, className = '' }: { items: MenuItem[]; className?: string }) {
-  const [open, setOpen] = useState(false);
-  if (!items.length) return null;
-  return (
-    <Popover open={open} onOpenChange={setOpen} align="end" className="w-64 max-w-[calc(100vw-16px)] p-1" trigger={
-      <button type="button" aria-label="Действия с колонкой" title="Действия с колонкой"
-        className={`tap-target inline-flex h-6 w-6 shrink-0 items-center justify-center rounded hover:bg-black/10 ${className}`}>
-        <MoreHorizontal size={16} aria-hidden />
-      </button>
-    }>
-      {items.map(i => (
-        <button key={i.label} type="button" onClick={() => { setOpen(false); i.onClick(); }}
-          className={`flex min-h-11 w-full items-center rounded-md px-2 text-left text-sm hover:bg-[var(--color-bg-hover)] ${i.danger ? 'text-[var(--color-negative)]' : 'text-[var(--color-text)]'}`}>
-          {i.label}
-        </button>
-      ))}
-    </Popover>
-  );
-}
-
-/** «Выбрать показанные · N» под шапкой колонки в режиме выделения. */
+/** «Выбрать показанные · N» — общая (components/kanban/ColumnHeader, ТЗ 08.12, этап 2). */
 export function SelectAllButton({ cards, select }: { cards: BigTaskCard[]; select: SelectApi }) {
-  if (!cards.length) return null;
-  const all = cards.every(c => select.has(c.id));
-  return (
-    <button type="button" onClick={() => select.addAll(cards)} disabled={all}
-      className="inline-flex min-h-9 items-center gap-1 text-xs text-[var(--color-accent)] hover:underline disabled:text-[var(--color-text-muted)] disabled:no-underline">
-      <CheckSquare size={13} aria-hidden />{all ? 'Все показанные выбраны' : `Выбрать показанные · ${rub.format(cards.length)}`}
-    </button>
-  );
+  return <SelectAllBase items={cards} select={select} keyOf={selKey} />;
 }
+const selKey = (c: BigTaskCard) => c.id;
 
-/**
- * Шапка колонки — ОДНА на «Доску» и «Сегодня» (правка владельца 18.11: на Доске были
- * сплошные цветные плашки «как в Битриксе», в «Сегодня» — наш вид). Наш вид, как Column в
- * канбане повторных: без заливки, цвет колонки — только полоской слева; заголовок обычным
- * текстом, справа счётчик и «⋯», под ним подсказка и сумма. `custom` — своя колонка
- * (пунктирная рамка вместо полоски). `children` — строка под шапкой («Выбрать показанные»).
- */
+/** Шапка колонки — общая (components/kanban/ColumnHeader); здесь — прежний API больших (total, sum числом). */
 export function ColumnHeader({ title, hint, total, sum, color, custom, menu, children }: {
-  title: string;
-  hint?: string | null;
-  total: number;
-  sum: number;
-  /** CSS-цвет полоски слева (#hex или var(...)). */
-  color: string;
-  custom?: boolean;
-  menu: MenuItem[];
-  children?: React.ReactNode;
+  title: string; hint?: string | null; total: number; sum: number; color: string; custom?: boolean; menu: MenuItem[]; children?: React.ReactNode;
 }) {
-  return (
-    <div className={custom
-      ? 'shrink-0 rounded-lg border border-dashed border-[color-mix(in_srgb,var(--color-accent)_40%,transparent)] bg-[var(--color-bg)] px-2 py-1.5'
-      : 'shrink-0 rounded-lg px-2 py-1.5'}
-      style={custom ? undefined : { borderLeft: `3px solid ${color}` }} title={hint ?? undefined}>
-      <div className="flex min-w-0 items-center justify-between gap-2">
-        <h2 className="flex min-w-0 items-center gap-1 text-sm font-semibold text-[var(--color-text)]">
-          {custom && <SlidersHorizontal size={13} className="shrink-0 text-[var(--color-accent)]" aria-hidden />}
-          <span className="truncate">{title}</span>
-        </h2>
-        <span className="flex shrink-0 items-center gap-1 text-[var(--color-text-muted)]">
-          <span className="text-sm tabular-nums">{rub.format(total)}</span>
-          <ColumnMenu items={menu} className="hover:bg-[var(--color-bg-hover)]" />
-        </span>
-      </div>
-      <div className="flex min-w-0 items-baseline justify-between gap-2 text-xs text-[var(--color-text-muted)]">
-        <span className="line-clamp-2 min-w-0">{hint}</span>
-        {sum > 0 && <span className="shrink-0 tabular-nums">{moneyShort(sum)}</span>}
-      </div>
-      {children}
-    </div>
-  );
+  return <ColumnHeaderBase title={title} hint={hint} count={total} sum={sum > 0 ? moneyShort(sum) : null} color={color} custom={custom} menu={menu}>{children}</ColumnHeaderBase>;
 }
 
 const TONE: Record<string, string> = {

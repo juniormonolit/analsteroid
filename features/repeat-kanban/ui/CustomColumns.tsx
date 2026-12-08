@@ -4,8 +4,8 @@
 // «дошли до отгрузки за 30 дней: колонка против остальных». Условия — из тех же фильтров, что на доске, плюс LTV и
 // «где заказчик сейчас». Личная по умолчанию, «Показать всем РОПам» — общая. Не больше 5 своих.
 import { useEffect, useState, type ReactNode } from 'react';
-import { MoreHorizontal, Plus, SlidersHorizontal, Users } from 'lucide-react';
-import { Modal } from '@/components/ui/Modal';
+import { MoreHorizontal, SlidersHorizontal, Users } from 'lucide-react';
+import { AddColumnTile as AddColumnTileBase, CustomColumnModal as CustomColumnModalBase } from '@/components/kanban/CustomColumns';
 import { Popover } from '@/components/ui/Popover';
 import { SearchSelect } from '@/components/ui/SearchSelect';
 import { SearchMultiSelect } from '@/components/ui/SearchMultiSelect';
@@ -101,60 +101,18 @@ export interface ColumnDraft { id?: number; name: string; shared: boolean; filte
 export function CustomColumnModal({ initial, tagDefs, scopeQs, onClose, onSaved }: {
   initial: ColumnDraft | null; tagDefs: TagDef[]; scopeQs: string; onClose: () => void; onSaved: () => void;
 }) {
-  const [name, setName] = useState(initial?.name ?? '');
-  const [f, setF] = useState<CustomFilters>(initial?.filters ?? {});
+  // Форма — общая components/kanban/CustomColumns (ТЗ 08.12 «единый канбан», этап 2); здесь — поля, предпросмотр,
+  // «что считать проблемой» и «показать всем РОПам» повторки.
   const [alert, setAlert] = useState<CustomAlert>(initial?.alert ?? {});
   const [shared, setShared] = useState(initial?.shared ?? false);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const [preview, setPreview] = useState<{ total: number; ltv: number } | null>(null);
-  const set = (patch: Partial<CustomFilters>) => setF(prev => {
-    const n = { ...prev, ...patch } as Record<string, unknown>;
-    for (const k of Object.keys(n)) if (n[k] === undefined || (Array.isArray(n[k]) && !(n[k] as unknown[]).length)) delete n[k];
-    return n as CustomFilters;
-  });
-  const empty = !Object.keys(f).length;
-  // Живой предпросмотр (Fable: «без него РОП сохраняет вслепую»): сколько подходит сейчас в зоне доски.
-  useEffect(() => {
-    if (empty) { setPreview(null); return; }
-    const t = setTimeout(async () => {
-      const r = await fetch(`/api/repeat-kanban?${scopeQs}${scopeQs ? '&' : ''}colPreview=${encodeURIComponent(JSON.stringify(f))}`).catch(() => null);
-      const j = r ? await r.json().catch(() => null) : null;
-      setPreview(j?.preview ?? null);
-    }, 700);
-    return () => clearTimeout(t);
-  }, [f, empty, scopeQs]);
-  const filtersChanged = !!initial?.id && JSON.stringify(f) !== JSON.stringify(initial.filters);
-  const save = async () => {
-    setBusy(true); setErr(null);
-    try {
-      const body = { id: initial?.id, name, shared, filters: f, alert: Object.keys(alert).length ? alert : null };
-      const r = await fetch('/api/repeat-kanban/today-columns', { method: initial?.id ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.error ?? `Ошибка ${r.status}`);
-      onSaved(); onClose();
-    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
-    setBusy(false);
-  };
   return (
-    <Modal open onOpenChange={o => { if (!o) onClose(); }} title={initial?.id ? 'Своя колонка' : 'Новая колонка в «Сегодня»'} desktopWidth="sm:max-w-lg">
-      <div className="flex min-w-0 flex-col gap-3 text-sm">
-        <Field label="Название"><input value={name} onChange={e => setName(e.target.value)} maxLength={40} placeholder="Крупные в работе" className={FIELD} /></Field>
-        {!initial?.id && (
-          <div className="flex flex-wrap gap-1.5">
-            <span className="w-full text-[12px] text-[var(--color-text-muted)]">Заготовки — заполнят условия ниже:</span>
-            {PRESETS.map(p => (
-              <button key={p.label} type="button" onClick={() => { setF(p.f); setAlert(p.alert ?? {}); if (!name.trim()) setName(p.name); }}
-                className="min-h-9 rounded-full border border-[var(--color-border)] px-3 text-[12.5px] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]">{p.label}</button>
-            ))}
-          </div>
-        )}
-        <FilterFields f={f} set={set} tagDefs={tagDefs} shared={shared} />
-        <div className="rounded-lg bg-[var(--color-bg-surface)] px-3 py-2 text-[13px]">
-          {empty ? <span className="text-[var(--color-text-muted)]">Задайте хотя бы одно условие.</span>
-            : preview ? <>Подходит сейчас: <b>{rub.format(preview.total)}</b> {preview.total === 1 ? 'заказчик' : 'заказчиков'}{preview.ltv ? <> · LTV {money(preview.ltv)}</> : null}</>
-              : <span className="text-[var(--color-text-muted)]">Считаю…</span>}
-        </div>
+    <CustomColumnModalBase<CustomFilters, (typeof PRESETS)[number]>
+      title={initial?.id ? 'Своя колонка' : 'Новая колонка в «Сегодня»'}
+      initial={initial ? { name: initial.name, filters: initial.filters } : null} isNew={!initial?.id}
+      presets={PRESETS} onPreset={p => setAlert(p.alert ?? {})} clean={cleanCustom} namePlaceholder="Крупные в работе"
+      fields={(f, set) => <FilterFields f={f} set={set} tagDefs={tagDefs} shared={shared} />}
+      note={(f, empty) => <Preview f={f} empty={empty} scopeQs={scopeQs} />}
+      extra={<>
         <fieldset className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-[var(--color-border)] px-3 py-2">
           <legend className="px-1 text-[13px] text-[var(--color-text-secondary)]">Что считать проблемой (тревожные — сверху и красным)</legend>
           <label className="flex min-h-11 flex-wrap items-center gap-2">
@@ -169,15 +127,45 @@ export function CustomColumnModal({ initial, tagDefs, scopeQs, onClose, onSaved 
           <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={!!alert.noTask} onChange={e => setAlert(a => ({ ...a, noTask: e.target.checked || undefined }))} className="h-4 w-4" />Нет задачи</label>
         </fieldset>
         <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={shared} onChange={e => setShared(e.target.checked)} className="h-4 w-4" />Показать всем РОПам</label>
-        {filtersChanged && <p className="text-[12px] text-[#b45f06]">Условия изменились — метрика «дошли до отгрузки» начнёт копиться заново.</p>}
-        {err && <p className="text-[var(--color-negative)]">{err}</p>}
-        <div className="flex justify-end gap-2">
-          <button type="button" onClick={onClose} className="min-h-11 rounded-lg px-4 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">Отмена</button>
-          <button type="button" disabled={busy || empty || name.trim().length < 2} onClick={save}
-            className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[var(--color-text-inverse)] disabled:opacity-50">{busy ? 'Сохраняю…' : 'Сохранить'}</button>
-        </div>
-      </div>
-    </Modal>
+      </>}
+      warning={f => (!!initial?.id && JSON.stringify(f) !== JSON.stringify(initial.filters)
+        ? <p className="text-[12px] text-[#b45f06]">Условия изменились — метрика «дошли до отгрузки» начнёт копиться заново.</p> : null)}
+      onSave={async d => {
+        const body = { id: initial?.id, name: d.name, shared, filters: d.filters, alert: Object.keys(alert).length ? alert : null };
+        const r = await fetch('/api/repeat-kanban/today-columns', { method: initial?.id ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error ?? `Ошибка ${r.status}`);
+        onSaved();
+      }}
+      onClose={onClose} />
+  );
+}
+
+/** Пустые условия (undefined, пустые массивы) — убрать: как было в форме повторки. */
+function cleanCustom(f: CustomFilters): CustomFilters {
+  const n = { ...f } as Record<string, unknown>;
+  for (const k of Object.keys(n)) if (n[k] === undefined || (Array.isArray(n[k]) && !(n[k] as unknown[]).length)) delete n[k];
+  return n as CustomFilters;
+}
+
+/** Живой предпросмотр (Fable: «без него РОП сохраняет вслепую»): сколько подходит сейчас в зоне доски. */
+function Preview({ f, empty, scopeQs }: { f: CustomFilters; empty: boolean; scopeQs: string }) {
+  const [preview, setPreview] = useState<{ total: number; ltv: number } | null>(null);
+  useEffect(() => {
+    if (empty) { setPreview(null); return; }
+    const t = setTimeout(async () => {
+      const r = await fetch(`/api/repeat-kanban?${scopeQs}${scopeQs ? '&' : ''}colPreview=${encodeURIComponent(JSON.stringify(f))}`).catch(() => null);
+      const j = r ? await r.json().catch(() => null) : null;
+      setPreview(j?.preview ?? null);
+    }, 700);
+    return () => clearTimeout(t);
+  }, [f, empty, scopeQs]);
+  return (
+    <div className="rounded-lg bg-[var(--color-bg-surface)] px-3 py-2 text-[13px]">
+      {empty ? <span className="text-[var(--color-text-muted)]">Задайте хотя бы одно условие.</span>
+        : preview ? <>Подходит сейчас: <b>{rub.format(preview.total)}</b> {preview.total === 1 ? 'заказчик' : 'заказчиков'}{preview.ltv ? <> · LTV {money(preview.ltv)}</> : null}</>
+          : <span className="text-[var(--color-text-muted)]">Считаю…</span>}
+    </div>
   );
 }
 
@@ -242,10 +230,5 @@ export function CustomHeader({ sec, onEdit, onChanged, hidden, extra }: { sec: T
 }
 
 export function AddColumnTile({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
-  return (
-    <button type="button" onClick={onClick} disabled={disabled} title={disabled ? 'Не больше 5 своих колонок' : 'Своя колонка: заказчики по вашим условиям'}
-      className="flex h-full min-h-40 w-28 shrink-0 flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-[var(--color-border)] text-sm text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50 sm:w-40">
-      <Plus size={18} /> Своя колонка
-    </button>
-  );
+  return <AddColumnTileBase disabled={disabled} onClick={onClick} hint="Своя колонка: заказчики по вашим условиям" />;
 }
