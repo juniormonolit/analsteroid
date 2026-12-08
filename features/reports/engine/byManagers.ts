@@ -4,6 +4,7 @@ import { loadMetrics } from '@/lib/metrics/catalog';
 import { buildCollectedSQL } from '@/lib/metrics/sqlGen';
 import { selectBatchDeals, type BatchSelection } from './dealBatches';
 import { dimensionWhere, managerIdsWhere, type SourceDimension } from '@/lib/marketing/sources';
+import { selectedCollectedIds } from './collectedSelect';
 import { fetchStageSnapshot, STAGE_SNAPSHOT_METRIC_IDS, DEALS_IN_WORK_METRIC_IDS } from './stageSnapshot';
 import { fetchDealsActivitiesSnapshot } from './dealsActivities';
 import { DELA_ZADACHI_METRIC_IDS } from './delaZadachiIds';
@@ -137,6 +138,10 @@ export function accountTypeAllows(login: string | undefined, accountType: Accoun
 // ── Public API ────────────────────────────────────────────────────────────
 export interface ByManagersOptions {
   period: DateRange;
+  /** Считать только эти метрики (id каталога с зависимостями; задача 08.12). Строки — те же,
+   *  что без параметра (WHERE по всему каталогу), в metrics — только выбранные collected.
+   *  Без параметра — все collected каталога, как раньше (карточки, рейтинг, боты). */
+  onlyMetricIds?: string[];
   dealScope?: DealScope;
   clientType?: ClientType;
   departmentIds?: string[];
@@ -253,7 +258,8 @@ export async function fetchByManagers(opts: ByManagersOptions): Promise<ReportRo
   // Metrics
   const allMetrics = await loadMetrics();
   const collected  = allMetrics.filter(m => m.metricType === 'collected' && !m.isTest);
-  const metricIds  = collected.map(m => m.id);
+  const selectIds  = selectedCollectedIds(collected, opts.onlyMetricIds);
+  const metricIds  = selectIds ? collected.filter(m => selectIds.has(m.id)).map(m => m.id) : collected.map(m => m.id);
   const scopeIndependentIds = new Set(
     collected.filter(m => m.tags.includes('scope_independent')).map(m => m.id),
   );
@@ -329,12 +335,12 @@ export async function fetchByManagers(opts: ByManagersOptions): Promise<ReportRo
           ...dimConfigMain,
           notNullWhere: `${dimConfigMain.notNullWhere} AND d.deal_id = ANY($1::bigint[])`,
         };
-        const sqlB = buildCollectedSQL(collected, dimBatch, true);
+        const sqlB = buildCollectedSQL(collected, dimBatch, true, selectIds ?? undefined);
         if (!sqlB) return [];
         const resB = await analyticsDb().query<FlatRow>(sqlB, [batchSel.dealIds, ...(pgFilterMain?.params ?? [])]);
         return resB.rows;
       }
-      const sql = buildCollectedSQL(collected, dimConfigMain);
+      const sql = buildCollectedSQL(collected, dimConfigMain, false, selectIds ?? undefined);
       if (!sql) return [];
       const res = await analyticsDb().query<FlatRow>(sql, [fromIso, toExclIso, ...(pgFilterMain?.params ?? [])]);
       return res.rows;

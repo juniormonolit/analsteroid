@@ -426,6 +426,10 @@ export function buildCollectedSQL(
   dim: DimensionConfig,
   /** Режим «пачек»: население задаёт dim.notNullWhere (список deal_id), периода нет. */
   batch = false,
+  /** Какие метрики СЧИТАТЬ (колонки SELECT). WHERE — по-прежнему по всем `metrics`, чтобы набор
+   *  сделок и строк отчёта не зависел от выбранных колонок (задача 08.12: «Базовый минимум» считал
+   *  все 61+ метрики каталога ради 17 — 6 с на запрос). Без параметра — все, как раньше. */
+  selectIds?: ReadonlySet<string>,
 ): string {
   const collected = metrics.filter(
     m => m.metricType === 'collected' && m.aggFn && m.aggField && m.dateField,
@@ -451,12 +455,13 @@ export function buildCollectedSQL(
     );
   }
 
+  const picked = (m: Metric) => !selectIds || selectIds.has(m.id);
   const selectCols: string[] = [
     `${dim.idExpr} AS dimension_id`,
     ...(dim.nameExpr ? [`${dim.nameExpr} AS dimension_name`] : []),
     ...(dim.funnelBreakdown ? [`d.funnel_id`] : []),
-    ...dealsM.map(m => genDealsExpr(m, batch)),
-    ...eventsM.map(m => genEventsExpr(m, batch)),
+    ...dealsM.filter(picked).map(m => genDealsExpr(m, batch)),
+    ...eventsM.filter(picked).map(m => genEventsExpr(m, batch)),
   ];
 
   const whereParts: string[] = [];

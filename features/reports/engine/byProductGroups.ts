@@ -2,6 +2,7 @@ import { analyticsDb } from '@/lib/db/clients';
 import { cached, reportTtl } from '@/lib/cache/redis';
 import { loadMetrics } from '@/lib/metrics/catalog';
 import { buildCollectedSQL } from '@/lib/metrics/sqlGen';
+import { selectedCollectedIds } from './collectedSelect';
 import { fetchStageSnapshot, STAGE_SNAPSHOT_METRIC_IDS, DEALS_IN_WORK_METRIC_IDS } from './stageSnapshot';
 import { buildProductGroupFilter, productGroupCacheKey } from './productGroupFilter';
 import type { DateRange } from '@/lib/period';
@@ -111,6 +112,10 @@ function aggregate(
 // ── Public API ────────────────────────────────────────────────────────────
 export interface ByProductGroupsOptions {
   period: DateRange;
+  /** Считать только эти метрики (id каталога с зависимостями; задача 08.12). Строки — те же,
+   *  что без параметра (WHERE по всему каталогу), в metrics — только выбранные collected.
+   *  Без параметра — все collected каталога, как раньше (карточки, рейтинг, боты). */
+  onlyMetricIds?: string[];
   dealScope?: DealScope;
   clientType?: ClientType;
   productGroupMode?: ProductGroupMode;
@@ -197,7 +202,8 @@ export async function fetchByProductGroups(opts: ByProductGroupsOptions): Promis
 
   const allMetrics = await loadMetrics();
   const collected  = allMetrics.filter(m => m.metricType === 'collected' && !m.isTest);
-  const metricIds  = collected.map(m => m.id);
+  const selectIds  = selectedCollectedIds(collected, opts.onlyMetricIds);
+  const metricIds  = selectIds ? collected.filter(m => selectIds.has(m.id)).map(m => m.id) : collected.map(m => m.id);
   const scopeIndependentIds = new Set(
     collected.filter(m => m.tags.includes('scope_independent')).map(m => m.id),
   );
@@ -225,7 +231,7 @@ export async function fetchByProductGroups(opts: ByProductGroupsOptions): Promis
 
   if (!entry || Date.now() - entry.at > ROW_TTL) {
     const rows = await cached(`rpt:pg:${key}`, reportTtl(toExclIso), async () => {
-      const sql = buildCollectedSQL(collected, dimMain);
+      const sql = buildCollectedSQL(collected, dimMain, false, selectIds ?? undefined);
       if (!sql) return [];
       const res = await analyticsDb().query<FlatRow>(sql, [fromIso, toExclIso, ...(pgFilterMain?.params ?? [])]);
       return res.rows;

@@ -378,6 +378,9 @@ async function compute(req: NextRequest, box: { flight?: Flight }, prof: RunProf
   // применяются к строкам на прежних местах и в прежнем порядке (числа те же). Сколько
   // SQL одного отчёта идёт одновременно — ограничивает reportDbContext (runLimiter).
   const byMgrReport = reportSlug === 'by-managers';
+  // Основной запрос считает только запрошенные метрики с зависимостями, а не весь каталог
+  // (задача 08.12: «Базовый минимум» — 6 с на одном запросе ради 17 из 61+). Строки те же.
+  const onlyMetricIds = withDeps.map(m => m.id);
   // Промис помечен обработанным: если отчёт упадёт раньше, чем дойдёт до блока, это не
   // unhandledRejection; сама ошибка всплывает при await на месте блока, как раньше.
   const early = <T,>(on: boolean, name: string, fn: () => Promise<T>): Promise<T> | null => {
@@ -472,16 +475,16 @@ async function compute(req: NextRequest, box: { flight?: Flight }, prof: RunProf
 
   if (reportSlug === 'by-managers') {
     [currentRows, compRows] = await prof.time('base', () => Promise.all([
-      fetchByManagers({ ...opts, productGroupMode, productGroupId, productGroupIds, sourceFilter,
+      fetchByManagers({ ...opts, productGroupMode, productGroupId, productGroupIds, sourceFilter, onlyMetricIds,
         ...(batch ? { batch, onBatchMeta: (m) => { batchMeta = { size: m.size, useZombies: m.useZombies, deals: m.dealIds.length, managers: m.managersCovered, zombies: m.zombieCount }; } } : {}) }),
       batch
         ? Promise.resolve([] as ReportRow[])
-        : fetchByManagers({ ...compOpts, productGroupMode, productGroupId, productGroupIds, sourceFilter }),
+        : fetchByManagers({ ...compOpts, productGroupMode, productGroupId, productGroupIds, sourceFilter, onlyMetricIds }),
     ]));
   } else if (reportSlug === 'by-product-groups') {
     [currentRows, compRows] = await prof.time('base', () => Promise.all([
-      fetchByProductGroups({ period: opts.period, dealScope, clientType, productGroupMode, productGroupIds, managerId, departmentIds, createdTimeFilter, firstTouchFilter, dealFilters }),
-      fetchByProductGroups({ period: compOpts.period, dealScope, clientType, productGroupMode, productGroupIds, managerId, departmentIds, createdTimeFilter, firstTouchFilter, dealFilters }),
+      fetchByProductGroups({ period: opts.period, dealScope, clientType, productGroupMode, productGroupIds, managerId, departmentIds, createdTimeFilter, firstTouchFilter, dealFilters, onlyMetricIds }),
+      fetchByProductGroups({ period: compOpts.period, dealScope, clientType, productGroupMode, productGroupIds, managerId, departmentIds, createdTimeFilter, firstTouchFilter, dealFilters, onlyMetricIds }),
     ]));
   } else if (reportSlug === 'by-sources') {
     [currentRows, compRows] = await prof.time('base', () => Promise.all([
