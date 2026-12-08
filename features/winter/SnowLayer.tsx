@@ -22,7 +22,7 @@ const PASS_MIN_MS = 2400;
 const PASS_MAX_MS = 4500;
 // Перекур посередине первого прохода (идея владельца 07.12). Маленький сугроб — без перекура.
 const BREAK_MS = 2800;
-const BREAK_MIN_LEVEL = 0.25;
+const BREAK_MIN_LEVEL = 0.05; // 08.12: было 0,25 — перекур почти никто не видел
 
 // Неровный, но постоянный профиль сугроба (без Math.random — одинаков после перезагрузки).
 const SHAPE = Array.from({ length: COLS + 1 }, (_, i) =>
