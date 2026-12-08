@@ -221,7 +221,7 @@ export function RepeatTaskDrawer({ card, name, note, canManage, checkState, rend
       {/* Шапка в две строки — общая (TaskWindowShell): сумма, клиент, стадия, сделка, статус, срок | клиент, телефон,
           исполнитель крупно, «Ссылки». */}
       <TaskWindowShell panelTitle={`Задача #${task.id} · ${name}`} onClose={onClose} blockEsc={fullClient !== null || redial !== null || decide !== null} aside={aside}
-        nav={nav}
+        nav={nav} track={{ section: 'repeat', id: task.id, title: name }}
         amount={deal && deal.amount > 0 ? money(deal.amount) : null}
         heading={<button type="button" onClick={() => setPane('client')} className="min-w-0 truncate text-left font-semibold hover:underline" title="Сводка по клиенту">{name}</button>}
         badges={<>
