@@ -5,6 +5,9 @@ import { parseClientRef } from '@/features/client-module/engine/clientModule';
 import { BigActionError } from '@/features/big-deals-kanban/engine/actions';
 import { taskClientRef } from '@/features/big-deals-kanban/engine/taskClient';
 import { clientRefOf, dealContacts, repeatTaskForViewer, TaskWindowError } from '@/features/repeat-kanban/engine/taskWindow';
+import { dealTaskClientRef } from '@/features/tasker/engine/dealWindow';
+import { TaskerError } from '@/features/tasker/engine/config';
+import { getSessionScope } from '@/lib/org/sessionScope';
 import { requestTranscription, transcribeCandidates, transcribeEnabled, transcriptionState } from '@/features/ai-analysis/engine/transcribe';
 
 // Вкладка «Звонки» карточки задачи канбана больших чеков (собрание РОПов 18.11): «кнопка отправить на
@@ -18,7 +21,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 async function guard() {
   const session = await getSession().catch(() => null);
   if (!session) return { error: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) };
-  if (!hasPerm(session, 'action.ai_call_analysis') && !hasPerm(session, 'section.repeat_kanban')) return { error: NextResponse.json({ error: 'Нет доступа' }, { status: 403 }) };
+  if (!hasPerm(session, 'action.ai_call_analysis') && !hasPerm(session, 'section.repeat_kanban') && !hasPerm(session, 'section.tasker')) return { error: NextResponse.json({ error: 'Нет доступа' }, { status: 403 }) };
   return { session };
 }
 
@@ -26,13 +29,21 @@ export async function POST(req: NextRequest) {
   const g = await guard();
   if ('error' in g) return g.error;
   if (!transcribeEnabled()) return NextResponse.json({ error: 'Расшифровка по кнопке не настроена' }, { status: 503 });
-  const body = await req.json().catch(() => ({})) as { taskId?: unknown; repeatTaskId?: unknown; contactId?: unknown; companyId?: unknown };
+  const body = await req.json().catch(() => ({})) as { taskId?: unknown; repeatTaskId?: unknown; taskerTaskId?: unknown; contactId?: unknown; companyId?: unknown };
   const str = (v: unknown) => (v === null || v === undefined || v === '' ? null : String(v));
   let ref;
   if (body.repeatTaskId !== undefined) {
     // Окно задачи канбана повторных (ТЗ 03.12, п. 3) — доступ как к задаче повторки, заказчик из её сделки.
     try { ref = clientRefOf(await dealContacts((await repeatTaskForViewer(g.session, Number(body.repeatTaskId))).dealId)); } catch (e) {
       if (e instanceof TaskWindowError) return NextResponse.json({ error: e.message }, { status: e.status });
+      throw e;
+    }
+    if (!ref) return NextResponse.json({ error: 'У сделки задачи нет заказчика' }, { status: 400 });
+  } else if (body.taskerTaskId !== undefined) {
+    // Окно задачи Задачника по сделке (ТЗ 08.12 «единый канбан», этап 2) — доступ как к задаче Задачника, заказчик из её сделки.
+    if (!hasPerm(g.session, 'section.tasker')) return NextResponse.json({ error: 'Нет доступа' }, { status: 403 });
+    try { ref = await dealTaskClientRef(g.session, await getSessionScope(g.session), Number(body.taskerTaskId)); } catch (e) {
+      if (e instanceof TaskerError) return NextResponse.json({ error: e.message }, { status: e.status });
       throw e;
     }
     if (!ref) return NextResponse.json({ error: 'У сделки задачи нет заказчика' }, { status: 400 });

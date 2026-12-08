@@ -18,7 +18,7 @@ import { TaskWindowShell, useTaskWindowNav } from '@/components/task-window/Task
 import { primaryBtn, secondaryBtn } from '@/components/task-window/ActionBar';
 import type { BigChatMessage } from '@/features/big-deals-kanban/engine/taskDetails';
 import type { TaskerDealChatResponse } from '@/features/tasker/engine/dealChat';
-import type { TaskerTask } from '../../types';
+import type { TaskerTask, TaskerTemplatesResponse } from '../../types';
 import { BOARD_COLUMN_LABELS, STATUS_COLOR, boardColumn, cleanName, executorOf, fmtD, fmtDT, isOverdue } from './format';
 import { PostponeBadge } from './TaskControl';
 import { BxLink } from '@/components/task-window/Section';
@@ -65,8 +65,10 @@ export function useTaskerChat(t: TaskerTask, mock: boolean) {
 }
 
 /** Чат задачи справа: лента + ввод от имени смотрящего. Файлы в задачу пока не уходят (как было в DealTaskPanel). */
-export function TaskerChatPane({ t, mock, chat, emphasizeId, emphasizeLabel }: {
+export function TaskerChatPane({ t, mock, chat, emphasizeId, emphasizeLabel, lastSeenAt = null }: {
   t: TaskerTask; mock: boolean; chat: ReturnType<typeof useTaskerChat>;
+  /** Прошлое открытие задачи смотрящим — разделитель «новое с прошлого раза» (миграция 323). */
+  lastSeenAt?: string | null;
   /** Чьи сообщения выделять (ответ исполнителя/менеджера). */
   emphasizeId?: string; emphasizeLabel?: string;
 }) {
@@ -88,7 +90,7 @@ export function TaskerChatPane({ t, mock, chat, emphasizeId, emphasizeLabel }: {
   if (t.rop) add(t.rop.id, t.rop.name, 'РОП');
   const who = ex ? cleanName(ex.person.name) : cleanName(t.manager.name);
   return (
-    <TaskChatPane messages={messages} me={me} roles={roles} loading={chat.isLoading} thinDivider
+    <TaskChatPane messages={messages} me={me} roles={roles} loading={chat.isLoading} thinDivider lastSeenAt={lastSeenAt}
       notice={t.bitrixTaskId == null && !mock ? 'Чат появится, когда задача уйдёт в Битрикс.' : null}
       error={chat.error ? (chat.error as Error).message : null}
       emphasize={emphasizeId ? { [emphasizeId]: emphasizeLabel ?? 'ответ' } : undefined}
@@ -100,7 +102,9 @@ export function TaskerChatPane({ t, mock, chat, emphasizeId, emphasizeLabel }: {
         await chat.refetch();
       }}
       composer={{
-        compact: true, mock, mentions, draftKey: `tasker:${t.id}`,
+        compact: false, mock, mentions, draftKey: `tasker:${t.id}`,
+        // «Шаблоны» — шаблоны Задачника по теме задачи (у задачи по сделке — тема «Сделка»), ТЗ 08.12, этап 2.
+        templates: (insert, close) => <TaskerComposerTemplates metricId={t.metricId} mock={mock} onInsert={x => { insert(x); close(); }} />,
         placeholder: `Сообщение в задачу (${who}) — от вашего имени. @ — отметить`,
         onSend: async (text, attachments) => {
           if (mock) { setMockSent(m => [...m, { id: Date.now(), authorId: me ?? 'me', author: 'Вы', at: new Date().toISOString(), text, system: false }]); return; }
@@ -116,14 +120,55 @@ export function TaskerChatPane({ t, mock, chat, emphasizeId, emphasizeLabel }: {
   );
 }
 
+/** «Шаблоны» в композере чата: тексты шаблонов Задачника по теме задачи (GET /api/tasker/templates?metricId). */
+function TaskerComposerTemplates({ metricId, mock, onInsert }: { metricId: string; mock: boolean; onInsert: (text: string) => void }) {
+  const q = useQuery<TaskerTemplatesResponse>({
+    queryKey: ['tasker-templates', metricId, mock],
+    queryFn: async () => {
+      if (mock) return { templates: [{ id: 1, metricId, title: 'Разбор сделок', body: 'Разберите с менеджером 10 последних сделок по теме: где потеряли клиента, что сказать иначе.', sortOrder: 1 }] };
+      const r = await fetch(`/api/tasker/templates?metricId=${encodeURIComponent(metricId)}`);
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error ?? `Ошибка ${r.status}`);
+      return j as TaskerTemplatesResponse;
+    },
+    staleTime: 10 * 60_000,
+  });
+  if (q.isLoading) return <p className="p-2 text-[12px] text-[var(--color-text-muted)]">Загружаю шаблоны…</p>;
+  if (q.error) return <p className="p-2 text-[12px] text-[var(--color-negative)]">{(q.error as Error).message}</p>;
+  const list = q.data?.templates ?? [];
+  if (!list.length) return <p className="p-2 text-[12px] text-[var(--color-text-muted)]">По этой теме шаблонов нет — их заводят на вкладке «Шаблоны».</p>;
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      {list.map(x => (
+        <button key={x.id} type="button" onClick={() => onInsert(stripTemplate(x.body))} title={stripTemplate(x.body)}
+          className="flex min-h-11 min-w-0 flex-col items-start rounded-md px-2 py-1.5 text-left hover:bg-[var(--color-bg-hover)]">
+          <span className="text-[13px] font-medium">{x.title}</span>
+          <span className="line-clamp-2 min-w-0 text-[12px] text-[var(--color-text-muted)]">{stripTemplate(x.body)}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+/** Тело шаблона — обычным текстом: без BB-кодов и картинок (в чат задачи уходит текст). */
+const stripTemplate = (b: string) => b.replace(/\[img[^\]]*\][^[]*\[\/img\]/gi, '').replace(/\[\/?[a-z]+(=[^\]]*)?\]/gi, '').trim();
+
 /** Чип в строке 1 шапки. */
 export function Chip({ cls, title, children }: { cls: string; title?: string; children: ReactNode }) {
   return <span className={`rounded px-1.5 py-0.5 text-[12px] font-medium ${cls}`} title={title}>{children}</span>;
 }
 
 /** Шторка окна задачи Задачника: шапка в две строки + плашки + «Работа» (слева блоки, справа чат). */
-export function TaskerWindow({ t, panelTitle, lead, chips, people, links = [], banners, actions, left, chat, stripLabel, blockEsc, onClose }: {
+export function TaskerWindow({ t, panelTitle, lead, chips, people, links = [], banners, actions, left, chat, stripLabel, blockEsc, onClose, aside, callsPane, clientPane, meta, nav: navProp }: {
   t: TaskerTask;
+  /** Карточка доски, приклеенная слева (от 1280 px) — как у больших и повторки (ТЗ 08.12, этап 2). */
+  aside?: ReactNode;
+  /** «Звонки и ИИ» / «Клиент» — у задач по сделке. */
+  callsPane?: ReactNode;
+  clientPane?: ReactNode;
+  /** Добавка в строку 1 после «с … · N дн.» («дело на»). */
+  meta?: ReactNode;
+  /** Состояние вкладок снаружи (переключать «Клиент» по клику в шапке). */
+  nav?: ReturnType<typeof useTaskWindowNav>;
   panelTitle: string;
   /** Начало строки 1: сумма, название (тема / сделка). */
   lead: ReactNode;
@@ -142,7 +187,8 @@ export function TaskerWindow({ t, panelTitle, lead, chips, people, links = [], b
   blockEsc?: boolean;
   onClose: () => void;
 }) {
-  const nav = useTaskWindowNav('task');
+  const ownNav = useTaskWindowNav('task');
+  const nav = navProp ?? ownNav;
   // Внутри портала Битрикса задачу открываем в нём же (_top), иначе — новой вкладкой.
   const { isBitrixIframe } = useAppMode();
   const linkTarget = isBitrixIframe ? '_top' : '_blank';
@@ -152,7 +198,7 @@ export function TaskerWindow({ t, panelTitle, lead, chips, people, links = [], b
   const days = Math.max(0, Math.floor((Date.now() - Date.parse(t.createdAt)) / 86_400_000));
   const allLinks = [...(t.bitrixUrl ? [{ href: t.bitrixUrl, label: `Задача № ${t.bitrixTaskId ?? ''} в Битриксе` }] : []), ...links];
   return (
-    <TaskWindowShell panelTitle={panelTitle} onClose={onClose} blockEsc={blockEsc} nav={nav}
+    <TaskWindowShell panelTitle={panelTitle} onClose={onClose} blockEsc={blockEsc} nav={nav} aside={aside} callsPane={callsPane} clientPane={clientPane}
       heading={<>
         {lead}
         {/* «Открыть в Битриксе» — стрелкой в шапке, а не кнопкой внизу (Осипов 07.12, 53:28). */}
@@ -166,6 +212,7 @@ export function TaskerWindow({ t, panelTitle, lead, chips, people, links = [], b
       meta={<>
         <span className="text-[12px]"><PostponeBadge t={t} /></span>
         <span className="text-[12.5px] font-medium text-[var(--color-text)]" title={`Задача поставлена ${fmtDT(t.createdAt)}`}>· с {fmtD(t.createdAt)} · {days} дн.</span>
+        {meta}
       </>}
       executor={ex ? { name: cleanName(ex.person.name), role: ex.role && ex.role !== 'менеджер' ? ex.role : null } : null}
       people={people}

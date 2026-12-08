@@ -192,6 +192,7 @@ export function mapTask(
     deal: r.kind === 'deal' ? r.deal_snapshot ?? null : null,
     dealResult: r.kind === 'deal' && r.verdict ? (r.measured_snapshot as TaskerDealSnapshot | null) ?? null : null,
     createdAt: new Date(r.created_at).toISOString(),
+    mine: !!viewer && ((!!viewer.bitrixId && r.executor_bitrix_id === viewer.bitrixId) || r.creator_user_id === viewer.userId),
   };
 }
 

@@ -13,6 +13,13 @@ const KEYS: Record<string, (v: unknown) => boolean> = {
   // Избранное пунктов «Ещё» в основном меню (27.11): href разделов по порядку, без дублей.
   navFavorites: v => Array.isArray(v) && v.length <= 60 && new Set(v).size === v.length
     && v.every(x => typeof x === 'string' && /^\/[a-z0-9/_-]{1,80}$/.test(x)),
+  // «Свои колонки» доски Задачника (ТЗ 08.12 «единый канбан», этап 2): до 5 штук { id, name, filters } — условия
+  // считаются на клиенте по уже загруженным задачам (features/tasker/ui/board/customColumns.tsx), сервер их не трактует.
+  taskerColumns: v => Array.isArray(v) && v.length <= 5 && JSON.stringify(v).length <= 8000
+    && v.every(x => !!x && typeof x === 'object' && !Array.isArray(x)
+      && typeof (x as { id?: unknown }).id === 'string' && /^[a-z0-9-]{1,24}$/.test((x as { id: string }).id)
+      && typeof (x as { name?: unknown }).name === 'string' && (x as { name: string }).name.trim().length >= 2 && (x as { name: string }).name.length <= 40
+      && !!(x as { filters?: unknown }).filters && typeof (x as { filters: unknown }).filters === 'object' && !Array.isArray((x as { filters: unknown }).filters)),
 };
 
 export async function GET() {

@@ -166,6 +166,15 @@ async function fetchDeal(dealId: number): Promise<DealRow | null> {
   return r.result ?? null;
 }
 
+/** Блок «Сделка» окна задачи без задачи БЧ — окно Задачника (ТЗ 08.12 «единый канбан», этап 2): свежий crm.deal.get +
+ *  клиент. null — нет вебхука CRM / сделки. */
+export async function fetchDealCard(dealId: number): Promise<{ card: BigDealCard; contactId: number | null; companyId: number | null } | null> {
+  const row = await fetchDeal(dealId).catch(() => null);
+  if (!row) return null;
+  const client = await fetchClient(row).catch(() => null);
+  return { card: dealCardOf(row, client), contactId: Number(row.CONTACT_ID) || null, companyId: Number(row.COMPANY_ID) || null };
+}
+
 /** Описания других задач по сделке (запросы логисту/снабжению) — форма оплаты, комментарий менеджера, цена конкурента. */
 async function fetchRelatedDescriptions(dealId: number, selfId: number): Promise<string[]> {
   const r = await read<{ tasks?: { id: string; description?: string }[] }>('tasks.task.list', {

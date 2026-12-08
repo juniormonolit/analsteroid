@@ -14,7 +14,10 @@ type Tone = 'overdue' | 'today' | 'future' | 'none';
 interface View { tone: Tone; at: Date | null; what: string; title: string }
 
 /** null — показывать нечего (сделка закрыта, нет сделки, данных нет). */
-export function nextActivityView(deal: BigDealInfo | null | undefined): View | null {
+/** Нужны только closed и nextActivity — Задачник передаёт свою «сделку сейчас» (TaskerDealLive). */
+export type NextActivityDeal = Pick<BigDealInfo, 'closed' | 'nextActivity'>;
+
+export function nextActivityView(deal: NextActivityDeal | null | undefined): View | null {
   const na = deal?.nextActivity;
   if (!deal || deal.closed || !na) return null;
   const what = [na.type, na.name].filter(Boolean).join(' · ');
@@ -34,7 +37,7 @@ const TONE_CLS: Record<Tone, string> = {
 };
 
 /** Компактно для карточки доски: «дело 08.12» / «дело сегодня» / «нет дела». */
-export function NextActivityChip({ deal }: { deal: BigDealInfo | null | undefined }) {
+export function NextActivityChip({ deal }: { deal: NextActivityDeal | null | undefined }) {
   const v = nextActivityView(deal);
   if (!v) return null;
   return (
@@ -47,7 +50,7 @@ export function NextActivityChip({ deal }: { deal: BigDealInfo | null | undefine
 
 /** Полная строка для шапки окна задачи: «Дело на: 08.12 14:00 · Звонок · тема». */
 export function NextActivityLine({ deal, className = '', label = true }: {
-  deal: BigDealInfo | null | undefined; className?: string;
+  deal: NextActivityDeal | null | undefined; className?: string;
   /** false — без иконки и «Дело на:» (подпись уже есть у поля, DealSection). */
   label?: boolean;
 }) {

@@ -120,6 +120,22 @@ export function mockTasks(): TaskerTasksResponse {
     title: 'Сделка #990200', dealId: 990200, deal: null,
     returnedAt: at(today, '10:15'), returnedBy: rw.rop?.name ?? 'РОП', returnComment: 'Счёт не выставлен — выставить и приложить в сделку, потом сдавай.',
   });
+  // Общий канбан (ТЗ 08.12, этап 2): «новое», заметка, сделка «сейчас» с «делом на», «мои».
+  const soon = new Date(Date.now() + 26 * 3_600_000).toISOString();
+  for (const t of tasks) {
+    if (t.id === 7016) {
+      t.fresh = { kinds: ['control'], since: at(addDays(today, -2), '09:00') };
+      t.note = { text: 'Клиент ждёт пересчёт сметы — не закрывать до ответа.', author: 'Павленко А.', at: at(today, '09:30') };
+      t.dealLive = { amount: 52_800, stage: 'Счёт выставлен', closed: null, nextActivity: { at: soon, type: 'Звонок', name: 'Перезвонить по смете' }, contactId: 1, companyId: null };
+      t.mine = true;
+    }
+    if (t.id === 7019) {
+      t.fresh = { kinds: ['returned'], since: at(addDays(today, -1), '18:00') };
+      t.dealLive = { amount: 318_000, stage: 'Озвучил предложение', closed: null, nextActivity: null, contactId: null, companyId: 2 };
+    }
+    if (t.id === 7018 || t.status === 'new') t.mine = t.id % 2 === 0;
+    if (t.status === 'new' && t.id % 3 === 0) t.fresh = { kinds: ['task'], since: t.createdAt };
+  }
   // ?mock=1&dense=1 — как на проде 24.11: 17 задач в «Новая», длинные ФИО, исполнители с ролями, задачи по сделке.
   if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('dense')) {
     const keep = tasks.filter(t => t.status === 'new');
