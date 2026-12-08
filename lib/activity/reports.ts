@@ -32,7 +32,9 @@ function refererSection(req: NextRequest): string | null {
 const len = (v: unknown) => (Array.isArray(v) ? v.length : 0);
 const s = (v: unknown, max = 40) => (typeof v === 'string' && v ? v.slice(0, max) : undefined);
 
-type LoadExtra = { durationMs?: number; rows?: number; error?: { status: number; message?: string } };
+type LoadExtra = { durationMs?: number; rows?: number; error?: { status: number; message?: string };
+  /** Разбивка длительности по блокам расчёта (/api/reports/run, задача 08.12), мс. */
+  blocksMs?: Record<string, number>; cacheHit?: boolean };
 
 const ids = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && /^[\w.:-]{1,80}$/.test(x)).slice(0, 100) : undefined);
 
@@ -75,6 +77,8 @@ export async function logReportRequest(session: SessionUser, req: NextRequest, b
         ...payload,
         ...(extra.durationMs != null ? { duration_ms: Math.round(extra.durationMs) } : {}),
         ...(extra.rows != null ? { rows: extra.rows } : {}),
+        ...(extra.blocksMs && Object.keys(extra.blocksMs).length ? { blocks_ms: extra.blocksMs } : {}),
+        ...(extra.cacheHit ? { cache_hit: true } : {}),
         ...(extra.error ? { error_status: extra.error.status, error: extra.error.message?.slice(0, 200) } : {}),
       },
     });

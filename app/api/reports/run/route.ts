@@ -48,6 +48,8 @@ import type { DealScope, ClientType, Grouping, ReportRow, ProductGroupMode, Acco
 import { validateDealFilters } from '@/lib/metrics/dealFilters';
 import { getSessionScope, scopeDeptIdsBitrix, canSeeManager } from '@/lib/org/sessionScope';
 import { logReportRequest, withReportErrorLog } from '@/lib/activity/reports';
+import { sectionOfPath } from '@/lib/activity/section';
+import { RunProfile, SLOW_RUN_LOG_MS } from '@/lib/reports/runProfile';
 
 /**
  * Валидация period/comparisonPeriod (баг найден 10.07 при работе над задачей "план
@@ -64,6 +66,13 @@ function isValidPeriodInput(p: unknown): p is { from: string; to: string } {
   return !Number.isNaN(new Date(from).getTime()) && !Number.isNaN(new Date(to).getTime());
 }
 
+// Откуда запуск (sales/saved/<uuid> и т.п.) — для строки лога: какой именно сохранённый отчёт медленный.
+function refererSection(req: NextRequest): string | undefined {
+  const ref = req.headers.get('referer');
+  if (!ref) return undefined;
+  try { return sectionOfPath(new URL(ref).pathname) ?? undefined; } catch { return undefined; }
+}
+
 // Журнал «Большого брата»: сбой расчёта → report_error (lib/activity/reports.ts); успех пишется в конце handle.
 export async function POST(req: NextRequest) {
   return withReportErrorLog(req, handle);
@@ -71,6 +80,8 @@ export async function POST(req: NextRequest) {
 
 async function handle(req: NextRequest) {
   const t0 = Date.now();
+  // Замеры блоков (задача 08.12): строка лога на медленный запуск + blocks_ms в журнале.
+  const prof = new RunProfile();
   const session = await getSession();
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
@@ -147,7 +158,7 @@ async function handle(req: NextRequest) {
 
   const start = Date.now();
 
-  const allMetrics = await loadMetrics();
+  const allMetrics = await prof.time('catalog', () => loadMetrics());
   const requested = resolveMetricIds(metricIds, allMetrics);
   const withDeps = withDependencies(requested, allMetrics);
   const calculatedMetrics = withDeps.filter(m => m.metricType === 'calculated');
@@ -157,7 +168,7 @@ async function handle(req: NextRequest) {
   // из тела: любой РОП/логист получал отчёт по всей компании. Теперь: админ — всё;
   // РОП/Директор — пересечение запрошенных отделов со своими (пустой запрос =
   // весь свой срез); МОП/«Пользователь» — только собственные строки/сделки.
-  const scope = await getSessionScope(session);
+  const scope = await prof.time('scope', () => getSessionScope(session));
   let departmentIds: string[] | undefined = Array.isArray(requestedDepartmentIds) ? requestedDepartmentIds : undefined;
   let managerId: string | undefined = requestedManagerId;
   if (scope.kind !== 'all') {
@@ -168,7 +179,7 @@ async function handle(req: NextRequest) {
       return NextResponse.json({ error: 'Этот менеджер вам недоступен' }, { status: 403 });
     }
     if (scope.kind === 'depts') {
-      const eff = await scopeDeptIdsBitrix(scope, departmentIds);
+      const eff = await prof.time('scope', () => scopeDeptIdsBitrix(scope, departmentIds));
       if (eff !== null && eff.length === 0) {
         return NextResponse.json({ error: 'Запрошенные отделы вне вашего доступа' }, { status: 403 });
       }
@@ -278,29 +289,29 @@ async function handle(req: NextRequest) {
   // Отдел строки маркетингового отчёта (uuid) — режет и разбивку «Менеджеры» её дрилла.
   const srcTeamId = typeof requestedTeamId === 'string' && requestedTeamId ? requestedTeamId : undefined;
   if (reportSlug === 'by-managers') {
-    [currentRows, compRows] = await Promise.all([
+    [currentRows, compRows] = await prof.time('base', () => Promise.all([
       fetchByManagers({ ...opts, productGroupMode, productGroupId, productGroupIds, sourceFilter,
         ...(batch ? { batch, onBatchMeta: (m) => { batchMeta = { size: m.size, useZombies: m.useZombies, deals: m.dealIds.length, managers: m.managersCovered, zombies: m.zombieCount }; } } : {}) }),
       batch
         ? Promise.resolve([] as ReportRow[])
         : fetchByManagers({ ...compOpts, productGroupMode, productGroupId, productGroupIds, sourceFilter }),
-    ]);
+    ]));
   } else if (reportSlug === 'by-product-groups') {
-    [currentRows, compRows] = await Promise.all([
+    [currentRows, compRows] = await prof.time('base', () => Promise.all([
       fetchByProductGroups({ period: opts.period, dealScope, clientType, productGroupMode, productGroupIds, managerId, departmentIds, createdTimeFilter, firstTouchFilter, dealFilters }),
       fetchByProductGroups({ period: compOpts.period, dealScope, clientType, productGroupMode, productGroupIds, managerId, departmentIds, createdTimeFilter, firstTouchFilter, dealFilters }),
-    ]);
+    ]));
   } else if (reportSlug === 'by-sources') {
-    [currentRows, compRows] = await Promise.all([
+    [currentRows, compRows] = await prof.time('base', () => Promise.all([
       fetchBySources({ period: opts.period, dealScope, clientType, sourceDimension, sourceFilter, createdTimeFilter, firstTouchFilter, dealFilters, departmentIds, teamId: srcTeamId, splitByTeam: splitByTeam === true }),
       fetchBySources({ period: compOpts.period, dealScope, clientType, sourceDimension, sourceFilter, createdTimeFilter, firstTouchFilter, dealFilters, departmentIds, teamId: srcTeamId, splitByTeam: splitByTeam === true }),
-    ]);
+    ]));
   } else if (reportSlug === 'by-clients') {
     // Четвёртая стартовая сущность (задача 10.08): строка = клиент.
-    [currentRows, compRows] = await Promise.all([
+    [currentRows, compRows] = await prof.time('base', () => Promise.all([
       fetchByClients({ period: opts.period, dealScope, clientType, departmentIds, productGroupMode, productGroupIds, createdTimeFilter, firstTouchFilter, dealFilters }),
       fetchByClients({ period: compOpts.period, dealScope, clientType, departmentIds, productGroupMode, productGroupIds, createdTimeFilter, firstTouchFilter, dealFilters }),
-    ]);
+    ]));
   } else if (reportSlug === 'by-deal-buckets' || reportSlug === 'by-amount-buckets') {
     // Пятое измерение (конструктор графиков, задача 18.08): строка = корзина по
     // ПОЛЮ сделки из реестра X_FIELDS (сумма, час/день недели/неделя/месяц
@@ -308,20 +319,20 @@ async function handle(req: NextRequest) {
     // 'by-amount-buckets' — алиас первой итерации (сохранённые графики того дня).
     const xField = reportSlug === 'by-amount-buckets' ? 'amount'
       : (typeof body.bucketField === 'string' ? body.bucketField : 'amount');
-    [currentRows, compRows] = await Promise.all([
+    [currentRows, compRows] = await prof.time('base', () => Promise.all([
       fetchByDealBuckets({ xField, period: opts.period, dealScope, clientType, departmentIds, productGroupMode, productGroupIds, managerId, createdTimeFilter, firstTouchFilter, dealFilters }),
       fetchByDealBuckets({ xField, period: compOpts.period, dealScope, clientType, departmentIds, productGroupMode, productGroupIds, managerId, createdTimeFilter, firstTouchFilter, dealFilters }),
-    ]);
+    ]));
   } else if (RESPONSE_SLUGS.includes(reportSlug)) {
     // «Ответы на запросы» по методике Панели снабжения (решение владельца 14.10):
     // строка = снабженец (или категория — проект снабжения), расчёт — lib/supplyPanel
     // над снимком панели. «Итого» и подытоги регионов/департаментов — срезы панели.
     try {
       const by = reportSlug === RESPONSE_SLUG ? 'user' : 'group';
-      const [cur, comp] = await Promise.all([
+      const [cur, comp] = await prof.time('base', () => Promise.all([
         fetchRequestResponse(opts.period, by),
         fetchRequestResponse(compOpts.period, by),
-      ]);
+      ]));
       currentRows = cur.rows;
       compRows = comp.rows;
       responseGrand = { cur: cur.grand, comp: comp.grand, groups: { cur: cur.groups, comp: comp.groups } };
@@ -335,7 +346,7 @@ async function handle(req: NextRequest) {
     // регион) или регионы, по данным заявок 1С; формулы — buildSummary.
     try {
       const by = reportSlug === REGIONS_SLUG ? 'region' : 'logist';
-      const [cur, comp] = await Promise.all([fetchLogistReport(opts.period, by), fetchLogistReport(compOpts.period, by)]);
+      const [cur, comp] = await prof.time('base', () => Promise.all([fetchLogistReport(opts.period, by), fetchLogistReport(compOpts.period, by)]));
       currentRows = cur.rows;
       compRows = comp.rows;
       logistGrand = { cur: cur.grand, comp: comp.grand };
@@ -362,7 +373,7 @@ async function handle(req: NextRequest) {
   // В режиме пачек планы не дорисовываем: план привязан к календарю (месяц, рабочие
   // дни), а у пачки из N сделок календарного окна нет. Иначе в таблице оказались бы
   // числа за выбранный период рядом с фактами по пачке — молча несопоставимые.
-  ({ current: currentRows, comparison: compRows } = await enrichPlanMetrics({
+  ({ current: currentRows, comparison: compRows } = await prof.time('plans', () => enrichPlanMetrics({
     withDeps,
     isManagersReport: reportSlug === 'by-managers' && !batch,
     mskTodayStr,
@@ -371,7 +382,7 @@ async function handle(req: NextRequest) {
     departmentIds,
     accountType,
     commonDealFilters,
-  }));
+  })));
   currentRows = filterScopedRows(currentRows);
   compRows = filterScopedRows(compRows);
 
@@ -395,7 +406,7 @@ async function handle(req: NextRequest) {
     // резолвим в список id (иначе метрика игнорировала бы фильтр отдела).
     const scopeCur = reportSlug === 'by-managers'
       ? currentRows.map(r => r.dimensionId)
-      : await resolveObjectScopeManagers(departmentIds, managerId);
+      : await prof.time('objects', () => resolveObjectScopeManagers(departmentIds, managerId));
     const scopeComp = reportSlug === 'by-managers'
       ? compRows.map(r => r.dimensionId)
       : scopeCur;
@@ -403,12 +414,12 @@ async function handle(req: NextRequest) {
     // Инжектор не имеет права уронить отчёт: адреса — вспомогательные данные
     // из другой базы, их недоступность = пустые ячейки, а не 500 на весь отчёт.
     try {
-      const [curObj, compObj] = await Promise.all([
+      const [curObj, compObj] = await prof.time('objects', () => Promise.all([
         fetchObjectMetrics({ dim, period: opts.period, managerIds: scopeCur, common: commonDealFilters }),
         compRows.length > 0
           ? fetchObjectMetrics({ dim, period: compOpts.period, managerIds: scopeComp, common: commonDealFilters })
           : Promise.resolve(new Map<string, ObjectAgg>()),
-      ]);
+      ]));
       objectGrandTotals = { cur: curObj.get(OBJECTS_GRAND_TOTAL_KEY), comp: compObj.get(OBJECTS_GRAND_TOTAL_KEY) };
 
       const applyObjects = (rows: ReportRow[], agg: Map<string, ObjectAgg>): ReportRow[] =>
@@ -431,12 +442,12 @@ async function handle(req: NextRequest) {
   const hasActivityMetric = withDeps.some(m => activityMetricIds.includes(m.id));
 
   if (hasActivityMetric && reportSlug === 'by-managers') {
-    const [curActivity, curCalDays, compActivity, compCalDays] = await Promise.all([
+    const [curActivity, curCalDays, compActivity, compCalDays] = await prof.time('activity', () => Promise.all([
       fetchManagerActivity(opts.period),
       getCalendarWorkingDaysInPeriod(opts.period),
       fetchManagerActivity(compOpts.period),
       getCalendarWorkingDaysInPeriod(compOpts.period),
-    ]);
+    ]));
 
     const enrichActivity = (
       row: ReportRow,
@@ -474,10 +485,10 @@ async function handle(req: NextRequest) {
   // инъекция здесь, как у plan_*/activity-метрик, и только для «по менеджерам».
   // Оси/веса берутся из шаблона 'manager' — то же число, что в ЛК менеджера.
   if (withDeps.some(m => m.id === 'manager_rating') && reportSlug === 'by-managers') {
-    const [curRatings, compRatings] = await Promise.all([
+    const [curRatings, compRatings] = await prof.time('rating', () => Promise.all([
       computeRatingValues({ period: opts.period, clientType: opts.clientType }),
       computeRatingValues({ period: compOpts.period, clientType: compOpts.clientType }),
-    ]);
+    ]));
     const enrichRating = (row: ReportRow, ratings: Map<string, number | null>): ReportRow => ({
       ...row,
       metrics: { ...row.metrics, manager_rating: ratings.get(row.dimensionId) ?? null },
@@ -497,10 +508,10 @@ async function handle(req: NextRequest) {
   const hasBookingCallMetric = withDeps.some(m => bookingCallHiddenIds.includes(m.id));
 
   if (hasBookingCallMetric && reportSlug === 'by-managers') {
-    const [curBooking, compBooking] = await Promise.all([
+    const [curBooking, compBooking] = await prof.time('booking', () => Promise.all([
       fetchBookingCallRate(opts.period, commonDealFilters),
       fetchBookingCallRate(compOpts.period, commonDealFilters),
-    ]);
+    ]));
 
     const enrichBooking = (row: ReportRow, booking: Awaited<ReturnType<typeof fetchBookingCallRate>>): ReportRow => {
       // null (весь период раньше старта звонков) → метрики null по цепочке зависимостей.
@@ -532,10 +543,10 @@ async function handle(req: NextRequest) {
   const hasStageConversionMetric = withDeps.some(m => stageConversionHiddenIds.includes(m.id));
 
   if (hasStageConversionMetric && reportSlug === 'by-managers') {
-    const [curConv, compConv] = await Promise.all([
+    const [curConv, compConv] = await prof.time('stage_conv', () => Promise.all([
       fetchStageConversions(opts.period, commonDealFilters),
       fetchStageConversions(compOpts.period, commonDealFilters),
-    ]);
+    ]));
 
     const enrichStageConv = (
       row: ReportRow,
@@ -570,10 +581,10 @@ async function handle(req: NextRequest) {
   const hasPriceObjectionMetric = withDeps.some(m => priceObjectionHiddenIds.includes(m.id));
 
   if (hasPriceObjectionMetric && reportSlug === 'by-managers') {
-    const [curPO, compPO] = await Promise.all([
+    const [curPO, compPO] = await prof.time('price_objection', () => Promise.all([
       fetchPriceObjectionConversion(opts.period, commonDealFilters),
       fetchPriceObjectionConversion(compOpts.period, commonDealFilters),
-    ]);
+    ]));
 
     const enrichPriceObjection = (
       row: ReportRow,
@@ -619,10 +630,10 @@ async function handle(req: NextRequest) {
     // Скоуп «Итого» — менеджеры, уже прошедшие фильтры отчёта (как у медиан звонков).
     const curManagerIdsPS = currentRows.map(r => r.dimensionId);
     const compManagerIdsPS = compRows.map(r => r.dimensionId);
-    const [curPS, compPS] = await Promise.all([
+    const [curPS, compPS] = await prof.time('price_speed', () => Promise.all([
       fetchPriceSpeed(opts.period, commonDealFilters, curManagerIdsPS),
       fetchPriceSpeed(compOpts.period, commonDealFilters, compManagerIdsPS),
-    ]);
+    ]));
     priceSpeedGrandTotals = {
       cur: curPS?.get(GRAND_TOTAL_KEY),
       comp: compPS?.get(GRAND_TOTAL_KEY),
@@ -658,10 +669,10 @@ async function handle(req: NextRequest) {
   // если весь период раньше старта сбора deal_events».
   const hasStageEnteredMetric = withDeps.some(m => STAGE_ENTERED_METRIC_IDS.includes(m.id));
   if (hasStageEnteredMetric && reportSlug === 'by-managers') {
-    const [curSE, compSE] = await Promise.all([
+    const [curSE, compSE] = await prof.time('stage_entered', () => Promise.all([
       fetchStageEntered(opts.period, commonDealFilters),
       fetchStageEntered(compOpts.period, commonDealFilters),
-    ]);
+    ]));
 
     const enrichStageEntered = (
       row: ReportRow,
@@ -687,10 +698,10 @@ async function handle(req: NextRequest) {
   // старта сбора deal_events.
   const hasCalledConversionMetric = withDeps.some(m => CALLED_CONVERSION_HIDDEN_IDS.includes(m.id));
   if (hasCalledConversionMetric && reportSlug === 'by-managers') {
-    const [curCC, compCC] = await Promise.all([
+    const [curCC, compCC] = await prof.time('called_conv', () => Promise.all([
       fetchCalledConversion(opts.period, commonDealFilters),
       fetchCalledConversion(compOpts.period, commonDealFilters),
-    ]);
+    ]));
 
     const enrichCalledConversion = (
       row: ReportRow,
@@ -748,7 +759,7 @@ async function handle(req: NextRequest) {
     // звонков/сделок, а не по всей компании целиком.
     const curManagerIds = currentRows.map(r => r.dimensionId);
     const compManagerIds = compRows.map(r => r.dimensionId);
-    const [curBase, curAdditive, curTouch, curSilence, compBase, compAdditive, compTouch, compSilence] = await Promise.all([
+    const [curBase, curAdditive, curTouch, curSilence, compBase, compAdditive, compTouch, compSilence] = await prof.time('calls', () => Promise.all([
       fetchCallsBaseMetrics(opts.period, curManagerIds),
       fetchDealCallAdditive(opts.period),
       fetchTouchAndFirstCallMedians(opts.period, curManagerIds),
@@ -757,7 +768,7 @@ async function handle(req: NextRequest) {
       fetchDealCallAdditive(compOpts.period),
       fetchTouchAndFirstCallMedians(compOpts.period, compManagerIds),
       fetchCallSilence(compOpts.period.to),
-    ]);
+    ]));
 
     callsMedianGrandTotals = {
       curBase: curBase?.get(GRAND_TOTAL_KEY), compBase: compBase?.get(GRAND_TOTAL_KEY),
@@ -918,7 +929,7 @@ async function handle(req: NextRequest) {
     const needFollowup = withDeps.some(m => (CLIENT_FOLLOWUP_METRIC_IDS as readonly string[]).includes(m.id));
     const needCohort = withDeps.some(m => (CLIENT_COHORT_METRIC_IDS as readonly string[]).includes(m.id));
     const needActive = withDeps.some(m => (CLIENT_ACTIVE_METRIC_IDS as readonly string[]).includes(m.id));
-    const [curClients, compClients, curTime, compTime, curFollow, compFollow, curCohort, compCohort, curActive, compActive] = await Promise.all([
+    const [curClients, compClients, curTime, compTime, curFollow, compFollow, curCohort, compCohort, curActive, compActive] = await prof.time('clients', () => Promise.all([
       fetchClientMetrics(curOpts),
       fetchClientMetrics(compOptsClients),
       needTime ? fetchClientTimeMetrics(curOpts) : Promise.resolve(null),
@@ -929,7 +940,7 @@ async function handle(req: NextRequest) {
       needCohort ? fetchClientCohortMetrics(compOptsClients) : Promise.resolve(null),
       needActive ? fetchActiveClients(curOpts) : Promise.resolve(null),
       needActive ? fetchActiveClients(compOptsClients) : Promise.resolve(null),
-    ]);
+    ]));
     const merge = (
       id: string,
       base: Awaited<ReturnType<typeof fetchClientMetrics>>,
@@ -966,9 +977,9 @@ async function handle(req: NextRequest) {
     // разрезах совпадает с «Клиенты с отгрузкой» строки.
     if (withDeps.some(m => (CLIENT_BUYERS_METRIC_IDS as readonly string[]).includes(m.id))) {
       if (reportSlug === 'by-product-groups') {
-        const [curB, compB] = await Promise.all([
+        const [curB, compB] = await prof.time('clients', () => Promise.all([
           fetchGroupBuyers(curOpts), fetchGroupBuyers(compOptsClients),
-        ]);
+        ]));
         currentRows = currentRows.map(r => ({ ...r, metrics: { ...r.metrics, group_buyers_count: curB.get(r.dimensionId) ?? 0 } }));
         compRows = compRows.map(r => ({ ...r, metrics: { ...r.metrics, group_buyers_count: compB.get(r.dimensionId) ?? 0 } }));
         clientGrandTotals.cur = { ...clientGrandTotals.cur, group_buyers_count: curB.get(CLIENTS_GRAND_TOTAL_KEY) ?? 0 };
@@ -1138,7 +1149,11 @@ async function handle(req: NextRequest) {
     }
   }
 
-  void logReportRequest(session, req, body, { durationMs: Date.now() - t0, rows: mergedRows.length });
+  const blocksMs = prof.blocksMs();
+  if (prof.totalMs() > SLOW_RUN_LOG_MS) console.log(prof.logLine({
+    slug: reportSlug, src: refererSection(req), metrics: `${requested.length}/${withDeps.length}`, rows: mergedRows.length,
+  }));
+  void logReportRequest(session, req, body, { durationMs: Date.now() - t0, rows: mergedRows.length, blocksMs });
   return NextResponse.json({
     rows: mergedRows,
     grouped,
