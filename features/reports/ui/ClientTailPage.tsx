@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ExternalLink, Info } from 'lucide-react';
 import { DepartmentPicker, PeriodRangeControls, ProductGroupPicker, type ProductGroupOption } from './FilterBar';
 import { FiltersMenu } from './FiltersMenu';
-import { DealFilterButton } from './DealFilterButton';
+import { DealFilterButton, DealFilterChips } from './DealFilterButton';
 import { ManagerPicker, Segmented } from './TransitionMatrixPage';
 import { applyPreset, calendarComparisonForPreset, type DateRange } from '@/lib/period';
 import type { ClientType, ProductGroupMode, CreatedTimeFilter, FirstTouchFilter } from '@/lib/metrics/types';
@@ -264,6 +264,8 @@ export function ClientTailPage() {
       </div>
 
       <div className="px-3 sm:px-6 py-4 flex flex-col gap-4">
+        {/* Активный «Фильтр сделок» словами — иначе его легко не заметить (08.12). */}
+        {dealFilters.length > 0 && <DealFilterChips value={dealFilters} onChange={setDealFilters} />}
         {error && (
           <div className="rounded-lg border border-[var(--color-negative)]/40 px-3 py-2 text-sm text-[var(--color-negative)]">
             {(error as Error).message}

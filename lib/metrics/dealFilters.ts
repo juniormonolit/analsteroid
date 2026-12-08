@@ -459,21 +459,79 @@ export function describeDealFilters(filters: DealFilter[] | undefined | null): s
   });
 }
 
-/** Справочники значений для пикера (см. app/api/reports/deal-filter-options). */
-export async function dealFilterOptions(client: PoolClient): Promise<Record<string, { value: string; label: string }[]>> {
+/** Пункт справочника пикера. hint и count — только для подписи/сортировки в UI
+ *  (08.12, «найти источник понятным образом»): в фильтр уходит ТОЛЬКО value. */
+export interface DealFilterOption { value: string; label: string; hint?: string | null; count?: number }
+
+const dealsHint = (n: number) => `${n.toLocaleString('ru-RU')} сделок`;
+/** «Пустое» значение справочника (пробелы, прочерк, «не указано») — в конец списка. */
+const isJunk = (s: string) => /^[\s\-–—.?0]*$/.test(s) || /^(не\s*указан|нет$|null$|undefined$)/i.test(s.trim());
+
+/** Сначала нормальные значения по убыванию частоты, затем по алфавиту; мусор — в конец. */
+function byUsage(rows: (DealFilterOption & { junk?: boolean })[]): DealFilterOption[] {
+  return rows
+    .sort((a, b) => Number(!!a.junk) - Number(!!b.junk) || (b.count ?? 0) - (a.count ?? 0) || a.label.localeCompare(b.label, 'ru'))
+    .map(({ junk: _junk, ...o }) => o);
+}
+
+/**
+ * Справочники значений для пикера (см. app/api/reports/deal-filter-options).
+ *
+ * sourceNames — справочник маркетинга (marketing_sources в system-БД; его же
+ * берут отчёт «По источникам» и детализация сделок — lib/marketing/sources.ts).
+ * Передаётся снаружи, а не грузится здесь: этот модуль импортирует и клиент
+ * (describeDealFilters), тащить в него серверные пулы БД нельзя.
+ */
+export async function dealFilterOptions(
+  client: PoolClient,
+  sourceNames?: Map<string, { name: string; category?: string | null; platform?: string | null }>,
+): Promise<Record<string, DealFilterOption[]>> {
   const [funnels, stages, heads, sources, pgroups] = await Promise.all([
     client.query<{ id: number; name: string }>(`SELECT id, name FROM funnels ORDER BY name`),
-    client.query<{ id: string; name: string }>(`SELECT id, name FROM stages ORDER BY name`),
-    client.query<{ v: string }>(`SELECT DISTINCT head_group_name v FROM sa.deals WHERE head_group_name IS NOT NULL ORDER BY 1`),
-    client.query<{ v: string }>(`SELECT DISTINCT source_id v FROM sa.deals WHERE source_id IS NOT NULL ORDER BY 1`),
-    client.query<{ id: number; name: string }>(`SELECT id, name FROM sa.product_groups WHERE is_active = true ORDER BY name`),
+    client.query<{ id: string; name: string; n: string }>(
+      `SELECT s.id, s.name, COALESCE(c.n, 0)::text n FROM stages s
+         LEFT JOIN (SELECT stage_id, COUNT(*) n FROM sa.deals GROUP BY 1) c ON c.stage_id = s.id`),
+    client.query<{ v: string; n: string }>(
+      `SELECT head_group_name v, COUNT(*)::text n FROM sa.deals WHERE head_group_name IS NOT NULL GROUP BY 1`),
+    client.query<{ v: string; n: string }>(
+      `SELECT source_id v, COUNT(*)::text n FROM sa.deals WHERE source_id IS NOT NULL GROUP BY 1`),
+    client.query<{ id: number; name: string; n: string }>(
+      `SELECT g.id, g.name, COALESCE(c.n, 0)::text n FROM sa.product_groups g
+         LEFT JOIN (SELECT product_group_id, COUNT(*) n FROM sa.deals GROUP BY 1) c ON c.product_group_id = g.id
+        WHERE g.is_active = true`),
   ]);
+  // Стадия Битрикса «C3:NEW» живёт в воронке 3, без префикса — в воронке 0:
+  // одноимённые стадии разных воронок различаем подсказкой.
+  const funnelName = new Map(funnels.rows.map(r => [r.id, r.name]));
+  const stageFunnel = (id: string) => funnelName.get(Number(/^C(\d+):/.exec(id)?.[1] ?? 0)) ?? null;
   return {
     funnels: funnels.rows.map(r => ({ value: String(r.id), label: r.name })),
-    stages: stages.rows.map(r => ({ value: r.id, label: r.name })),
-    head_groups: heads.rows.map(r => ({ value: r.v, label: r.v })),
-    sources: sources.rows.map(r => ({ value: r.v, label: r.v })),
-    product_groups: pgroups.rows.map(r => ({ value: String(r.id), label: r.name })),
+    stages: byUsage(stages.rows.map(r => ({
+      value: r.id, label: r.name || r.id, count: Number(r.n),
+      hint: [stageFunnel(r.id), Number(r.n) ? dealsHint(Number(r.n)) : null].filter(Boolean).join(' · ') || null,
+    }))),
+    head_groups: byUsage(heads.rows.map(r => ({
+      value: r.v, label: r.v.trim() || '(пусто)', count: Number(r.n), hint: dealsHint(Number(r.n)), junk: isJunk(r.v),
+    }))),
+    // Источник: в сделке лежит сырой код Битрикса (7779, 8|09138EFC-…); подпись —
+    // название из справочника маркетинга, код — мелко в подсказке (по ней тоже
+    // ищется). Коды без названия — в конец, с честной пометкой.
+    sources: byUsage(sources.rows.map(r => {
+      const info = sourceNames?.get(r.v);
+      const name = info?.name?.trim();
+      const named = !!name && name !== r.v;
+      const extra = named ? [info?.category, info?.platform].filter(x => x && x !== name).join(', ') : '';
+      return {
+        value: r.v,
+        label: named ? name! : r.v,
+        count: Number(r.n),
+        hint: [named ? `код ${r.v}` : 'нет в справочнике источников', extra || null, dealsHint(Number(r.n))].filter(Boolean).join(' · '),
+        junk: !named,
+      };
+    })),
+    product_groups: byUsage(pgroups.rows.map(r => ({
+      value: String(r.id), label: r.name, count: Number(r.n), hint: Number(r.n) ? dealsHint(Number(r.n)) : 'нет сделок',
+    }))),
     bool: [{ value: 'true', label: 'Да' }, { value: 'false', label: 'Нет' }],
   };
 }

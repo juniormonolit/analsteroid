@@ -2,8 +2,8 @@
 import { useEscapeClose } from '@/lib/hooks/useEscapeClose';
 import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { useRouter, usePathname, useSearchParams } from 'next/navigation';
-import { DealFilterButton } from './DealFilterButton';
-import { describeDealFilters, type DealFilter } from '@/lib/metrics/dealFilters';
+import { DealFilterButton, DealFilterChips } from './DealFilterButton';
+import type { DealFilter } from '@/lib/metrics/dealFilters';
 import { useUrlState, useUrlStateBatch, dateRangeParam, enumParam, stringParam, type UrlDateRange } from '@/lib/hooks/useUrlState';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Pencil, Trash2, Info, Filter } from 'lucide-react';
@@ -2081,10 +2081,11 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
           }}>
           <Filter size={13} className="shrink-0 text-[var(--color-accent)]" />
           <span className="font-semibold text-[var(--color-text)]">Отчёт построен не по всем сделкам:</span>
-          <span className="min-w-0 text-[var(--color-text-muted)]">{describeDealFilters(dealFilters).join(' · ')}</span>
+          {/* Чипы с названиями («Источник: Авито»), а не коды; × убирает одно условие (08.12). */}
+          <DealFilterChips value={dealFilters} onChange={setDealFilters} className="min-w-0" />
           <button type="button" onClick={() => setDealFilters([])}
             className="tap-target ml-auto shrink-0 font-semibold text-[var(--color-accent)] hover:underline">
-            Сбросить
+            Сбросить всё
           </button>
         </div>
       )}
