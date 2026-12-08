@@ -31,7 +31,7 @@
     "test:logist-org": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs features/logist-kanban/engine/org/model.test.ts",
     "test:logist-templates": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs features/logist-kanban/engine/templates/assert-templates.ts",
     "test:logist-bx": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-logist-bx.ts",
-    "test:tasker": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-tasker-time.ts && node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-tasker-control.ts",
+    "test:tasker": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-tasker-time.ts && node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-tasker-control.ts && node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-tasker-analytics.ts",
     "test:meeting-polls": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-meeting-polls.ts",
     "test:security": "node --import ./scripts/test-stubs/register.mjs scripts/assert-security-8256.ts"
   },
