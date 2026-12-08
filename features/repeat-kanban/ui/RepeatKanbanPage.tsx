@@ -381,7 +381,7 @@ export function RepeatKanbanPage() {
         // Отдел и менеджеры — «чья доска»: на sm+ в общем ряду (владелец 21.10: всё управление — в одну строку), на телефоне —
         // под кнопкой «Фильтры» (решение 08.12: первый экран — карточки).
         extra: <div className="hidden min-w-0 flex-wrap items-center gap-1.5 sm:flex">{scope}</div>,
-        phoneExtraCount: Number(depts.length > 0) + Number(mgrs.length > 0),
+        extraCount: Number(depts.length > 0) + Number(mgrs.length > 0),
         guideHref: '/repeat-kanban/guide',
         reset: { visible: anyFilter, onReset: () => { f.reset(); f.setMine(''); search.clear(); touch(); } },
       } : null}

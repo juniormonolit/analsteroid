@@ -6,10 +6,12 @@
 // (контракт engine/types.ts, query — ui/filters.ts), перенос — POST /api/big-deals-kanban/action.
 // Перетаскивание — только мышью (десктоп, canManage); на таче перенос делается из карточки задачи.
 // Массовое закрытие — режим выделения или «⋯ → Закрыть массово по правилу…» в шапке колонки (MassCloseModal).
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
+// С 08.12 (ТЗ «единый канбан», этап 4) — на общем каркасе components/kanban: KanbanPage (вкладки, поиск, быстрые
+// фильтры, «Фильтры · N», «Выбрать», «Как работать?»; на телефоне всё, кроме поиска, свёрнуто в одну кнопку),
+// KanbanBoard (на телефоне — одна колонка + чипы-переключатели), KanbanCard (меню «⋯» на карточке), SelectionBar.
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckSquare, Eye, HelpCircle, RefreshCw, Search, UserX, X } from 'lucide-react';
+import { Eye, UserX, X } from 'lucide-react';
 import { enumParam, stringParam, useUrlState } from '@/lib/hooks/useUrlState';
 import { useDebouncedSearch } from '@/components/kanban/useDebouncedSearch';
 import { useOpenTask, useTaskSeen } from '@/components/kanban/useOpenTask';
@@ -22,18 +24,19 @@ import type { BigBoardResponse, BigColumnData, BigCustomColumn, BigFilters, BigT
 import { BigTaskCardView } from './BigTaskCardView';
 import { TaskDrawer } from './TaskDrawer';
 import { MassCloseModal, ConfirmCloseModal } from './MassCloseModal';
-import { BigFiltersButton, ResetAllButton, useBigFilters } from './BigFiltersPanel';
+import { BigFilterFields, useBigFilters } from './BigFiltersPanel';
 import { CustomColumnModal, type CustomSaveFn } from './CustomColumnModal';
-import { ColumnHeader, SelectAllButton, TodayColumns, type MenuItem, type SelectApi } from './TodayColumns';
+import { TodayColumns, type MenuItem, type SelectApi } from './TodayColumns';
 import { BigAnalyticsView } from './BigAnalyticsView';
 import { filtersToParams, mergeFilters, todayRule } from './filters';
 import { fmtDT, moneyShort } from './format';
+import { KanbanNotice, KanbanPage, PageTabs, type QuickFilter } from '@/components/kanban/KanbanPage';
+import { KanbanBoard, type KanbanColumn } from '@/components/kanban/KanbanBoard';
+import { SelectionBar } from '@/components/kanban/SelectionBar';
+import { Modal } from '@/components/ui/Modal';
 import { mockBoard, mockCustomColumns } from './mockBoard';
 
 const VIEWS = ['board', 'today', 'analytics'] as const;
-const BTN = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border px-3 text-sm transition-colors';
-const BTN_IDLE = `${BTN} border-[var(--color-border)] bg-[var(--color-bg-surface)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]`;
-const BTN_ACTIVE = `${BTN} border-[var(--color-accent)] bg-[var(--color-accent-soft)] font-medium text-[var(--color-accent)]`;
 /** Колонки, перенос в которые закрывает задачу (engine/config AUTO_COMPLETE_COLUMNS) — сначала подтверждение. */
 const CLOSING: ReadonlySet<BigColumnKey> = new Set(['lost_check', 'lost_done']);
 const FINAL = new Set(BIG_COLUMNS.filter(c => c.final).map(c => c.key));
@@ -81,7 +84,6 @@ export function BigDealsKanbanPage() {
   // Поиск: печатаем локально, в URL и запрос — с паузой (не дёргать API каждой буквой).
   const { q, setQ } = f;
   const search = useDebouncedSearch(q, setQ, { syncFromUrl: true });
-  const qInput = search.input, setQInput = search.setInput;
 
   const qs = useMemo(() => filtersToParams(filters, sort).toString(), [filters, sort]);
   const queryKey = useMemo(() => ['big-deals-kanban', mock ? 'mock' : '', qs], [mock, qs]);
@@ -100,8 +102,9 @@ export function BigDealsKanbanPage() {
   });
   const refreshBoard = useCallback(() => qc.invalidateQueries({ queryKey: ['big-deals-kanban'] }), [qc]);
 
-  // Тост об ошибке переноса (откат уже сделан).
-  const [toast, setToast] = useState<string | null>(null);
+  // Тост: ошибка переноса (откат уже сделан) — красный; «ссылка скопирована» — нейтральный.
+  const [toast, setToastState] = useState<{ text: string; ok?: boolean } | null>(null);
+  const setToast = useCallback((text: string | null, ok = false) => setToastState(text ? { text, ok } : null), []);
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 5000);
@@ -127,7 +130,7 @@ export function BigDealsKanbanPage() {
       qc.setQueryData(queryKey, prev);
       setToast(`Не удалось перенести задачу № ${card.id}: ${e instanceof Error ? e.message : String(e)}`);
     }
-  }, [qc, queryKey, mock]);
+  }, [qc, queryKey, mock, setToast]);
 
   // Перенос в «Не продано» закрывает задачу — сначала подтверждение (владелец 18.11).
   const [pendingMove, setPendingMove] = useState<{ card: BigTaskCard; column: BigColumnKey } | null>(null);
@@ -220,192 +223,189 @@ export function BigDealsKanbanPage() {
     f.setGroupSel(f.groupSel.includes(s) ? f.groupSel.filter(x => x !== s) : [...f.groupSel, s]);
   };
   const todayCount = useMemo(() => new Set((data?.today ?? []).filter(s => !s.custom).flatMap(s => s.cards.map(c => c.id))).size, [data]);
-  const tabCls = (on: boolean) => `inline-flex min-h-10 items-center gap-1 rounded-md px-3 text-sm ${on ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`;
+
+  // ── Меню «⋯» карточки (ТЗ 08.12, этап 4; как CardMenu повторки): то, что уже есть в окне задачи. Изменяющие — теми же
+  // API и правами: «Перенести в колонку…» (POST action move, закрывающая колонка — с подтверждением), «Закрыть задачу…»
+  // (массовое закрытие по одной задаче, MassCloseModal). Только у canManage, как ряд действий окна.
+  const [moveFor, setMoveFor] = useState<BigTaskCard | null>(null);
+  const copyLink = useCallback(async (c: BigTaskCard) => {
+    const url = `${window.location.origin}/big-deals-kanban?task=${c.id}`;
+    try { await navigator.clipboard.writeText(url); setToast('Ссылка на карточку скопирована', true); }
+    catch { window.prompt('Скопируйте ссылку на карточку', url); }
+  }, [setToast]);
+  const cardMenu = useCallback((c: BigTaskCard): MenuItem[] => [
+    { label: 'Открыть', onClick: () => onOpen(c) },
+    { label: `Задача № ${c.id} в Битриксе ↗`, onClick: () => window.open(c.url, '_blank', 'noopener') },
+    ...(c.deal ? [{ label: `Сделка № ${c.deal.id} в Битриксе ↗`, onClick: () => window.open(c.deal!.url, '_blank', 'noopener') }] : []),
+    { label: 'Скопировать ссылку', onClick: () => { void copyLink(c); } },
+    ...(canManage ? [{ label: 'Перенести в колонку…', onClick: () => setMoveFor(c) }] : []),
+    ...(canManage && c.state !== 'done' ? [{ label: 'Закрыть задачу…', danger: true, onClick: () => setMass({ taskIds: [c.id] }) }] : []),
+  ], [onOpen, copyLink, canManage]);
+
+  // ── Тулбар ──
+  const managers = data?.managers ?? [];
+  const productGroups = data?.productGroups ?? [];
+  const onBoardViews = activeView !== 'analytics';
+  const quick: QuickFilter[] = onBoardViews ? [
+    // Быстрый фильтр РОПа (18.11): только «ждёт контроля», без колонок «Не продано» (там тысячи старых отказов); ?ctl=1.
+    { key: 'ctl', label: 'Ждёт контроля', icon: <Eye size={16} aria-hidden />, count: controlCount, active: onlyControl, onToggle: () => f.setCtl(!onlyControl),
+      title: onlyControl ? 'Показать все задачи' : 'Оставить только задачи, которые ждут вашего контроля' },
+    // «Новое» (владелец 25.11): только карточки, где что-то случилось с вашего прошлого открытия; ?fresh=1.
+    { key: 'fresh', label: 'Новое', dot: true, count: freshCount, active: f.fresh, onToggle: () => f.setFresh(!f.fresh),
+      title: f.fresh ? 'Показать все задачи' : 'Только карточки, где есть новое с вашего прошлого открытия: сообщение, ответ логиста, контроль, стадия сделки' },
+    { key: 'unas', label: 'Нераспределённые', icon: <UserX size={16} aria-hidden />, count: unassignedCount, active: f.unas, onToggle: () => f.setUnas(!f.unas),
+      title: f.unas ? 'Показать все задачи' : 'Только задачи, где менеджер не назначен (висят на РОПе)' },
+  ] : [];
+
+  // Менеджер, товарные группы и проекты — рядом под тулбаром на компьютере, на телефоне — в свёрнутой панели «Фильтры».
+  const pickers = (managers.length > 0 || productGroups.length > 0) ? (
+    <>
+      {managers.length > 0 && (
+        // Выбранный менеджер — сплошной заливкой и с «×» рядом (собрание 26.11: выбрал Стадника — «никакой непонятно»,
+        // что фильтр включён; бледная рамка терялась среди остальных полей).
+        <span className="flex min-w-0 max-w-full items-stretch">
+          <SearchSelect ariaLabel="Менеджер" value={f.manager} onChange={f.setManager} allLabel="Все менеджеры" searchable
+            searchPlaceholder="Поиск менеджера"
+            className={f.manager ? 'min-w-0 max-w-full rounded-r-none border-[var(--color-accent)] bg-[var(--color-accent)] font-semibold text-[var(--color-text-inverse)] hover:bg-[var(--color-accent)] hover:opacity-90 [&_svg]:text-[var(--color-text-inverse)]' : 'min-w-0 max-w-full'}
+            options={managers.map(m => ({ value: m.id, label: m.name }))} />
+          {f.manager && (
+            <button type="button" onClick={() => f.setManager('')} aria-label="Сбросить фильтр по менеджеру" title="Все менеджеры"
+              className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-r-lg border border-l-0 border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)] hover:opacity-90">
+              <X size={16} />
+            </button>
+          )}
+        </span>
+      )}
+      {productGroups.length > 0 && (
+        <SearchMultiSelect ariaLabel="Товарные группы" allLabel="Любая товарная группа" unitLabel="групп" searchPlaceholder="Поиск группы"
+          value={f.products} onChange={f.setProducts} className="min-w-0 max-w-full"
+          options={productGroups.map(p => ({ value: p, label: p }))} />
+      )}
+    </>
+  ) : null;
+
+  // Проектов шесть — переносом строки, без горизонтальной ленты (CLAUDE.md, правило 12, вариант flex-wrap).
+  const projectChips = groupOptions.length > 0 ? (
+    <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5" role="group" aria-label="Проекты">
+      <button type="button" onClick={() => f.setGroupSel([])} aria-pressed={f.groupSel.length === 0}
+        className={`inline-flex min-h-11 items-center rounded-full border px-3 text-sm ${f.groupSel.length === 0 ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'border-[var(--color-border)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
+        Все проекты
+      </button>
+      {groupOptions.map(g => {
+        const on = f.groupSel.includes(String(g.id));
+        return (
+          <button key={g.id} type="button" onClick={() => toggleGroup(g.id)} aria-pressed={on} title={g.name}
+            className={`inline-flex min-h-11 items-center rounded-full border px-3 text-sm ${on ? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] font-medium text-[var(--color-accent)]' : 'border-[var(--color-border)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
+            {g.short}
+          </button>
+        );
+      })}
+    </div>
+  ) : null;
+
+  const tabs = (
+    <PageTabs active={activeView} items={[
+      { key: 'board', label: 'Доска', onSelect: () => setView('board') },
+      { key: 'today', label: 'Сегодня', count: data ? todayCount : null, onSelect: () => setView('today'),
+        title: 'Что сделать прямо сейчас: принять работу, разобрать новые, сдвинуть застрявшие' },
+      ...(canManage ? [{ key: 'analytics', label: 'Аналитика', onSelect: () => { exitSelect(); setView('analytics'); },
+        title: 'По менеджерам: задач, продано, не продано, конверсия' }] : []),
+    ]} />
+  );
 
   return (
-    <div className="flex h-full min-w-0 flex-col overflow-y-auto overflow-x-hidden sm:overflow-hidden">
-      <div className="flex min-w-0 shrink-0 flex-col gap-3 px-4 pt-4 sm:px-6 sm:pt-6">
-        <header className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h1 className="text-xl font-semibold text-[var(--color-text)]">Канбан больших чеков</h1>
-          {data && (
-            <span className="text-xs text-[var(--color-text-muted)]">обновлено {fmtDT(data.generatedAt)}</span>
-          )}
-          {(data?.stale || (isFetching && !!data)) && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--color-bg-surface)] px-2 py-0.5 text-xs text-[var(--color-text-muted)]">
-              <RefreshCw size={11} className="animate-spin" aria-hidden />обновляется…
-            </span>
-          )}
-          {mock && <span className="rounded bg-[var(--color-warning)]/15 px-1.5 py-0.5 text-xs text-[var(--color-warning)]">моковые данные (dev)</span>}
-        </header>
-
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <div className="flex gap-1 rounded-lg border border-[var(--color-border)] p-0.5" role="tablist" aria-label="Вид">
-            <button type="button" role="tab" aria-selected={activeView === 'board'} onClick={() => setView('board')} className={tabCls(activeView === 'board')}>Доска</button>
-            <button type="button" role="tab" aria-selected={activeView === 'today'} onClick={() => setView('today')}
-              title="Что сделать прямо сейчас: принять работу, разобрать новые, сдвинуть застрявшие" className={tabCls(activeView === 'today')}>
-              Сегодня{data ? <span className={activeView === 'today' ? 'opacity-80' : 'text-[var(--color-text-muted)]'}>· {todayCount}</span> : null}
-            </button>
-            {canManage && (
-              <button type="button" role="tab" aria-selected={activeView === 'analytics'} onClick={() => { exitSelect(); setView('analytics'); }}
-                title="По менеджерам: задач, продано, не продано, конверсия" className={tabCls(activeView === 'analytics')}>Аналитика</button>
-            )}
-          </div>
-          <label className="relative flex min-w-0 flex-1 basis-56 items-center sm:max-w-72">
-            <Search size={15} className="pointer-events-none absolute left-3 text-[var(--color-text-muted)]" aria-hidden />
-            <input value={qInput} onChange={e => setQInput(e.target.value)} placeholder="Поиск: задача, сделка, клиент"
-              aria-label="Поиск по задачам" inputMode="search"
-              className="min-h-11 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] pl-9 pr-9 text-base text-[var(--color-text)] outline-none focus:border-[var(--color-border-focus)] sm:text-sm" />
-            {qInput && (
-              <button type="button" onClick={search.clear} aria-label="Очистить поиск"
-                className="tap-target absolute right-2 rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><X size={14} /></button>
-            )}
-          </label>
-          {(data?.managers.length ?? 0) > 0 && (
-            // Выбранный менеджер — сплошной заливкой и с «×» рядом (собрание 26.11: выбрал Стадника — «никакой непонятно»,
-            // что фильтр включён; бледная рамка терялась среди остальных полей).
-            <span className="flex min-w-0 max-w-full items-stretch">
-              <SearchSelect ariaLabel="Менеджер" value={f.manager} onChange={f.setManager} allLabel="Все менеджеры" searchable
-                searchPlaceholder="Поиск менеджера"
-                className={f.manager ? 'min-w-0 max-w-full rounded-r-none border-[var(--color-accent)] bg-[var(--color-accent)] font-semibold text-[var(--color-text-inverse)] hover:bg-[var(--color-accent)] hover:opacity-90 [&_svg]:text-[var(--color-text-inverse)]' : 'min-w-0 max-w-full'}
-                options={(data?.managers ?? []).map(m => ({ value: m.id, label: m.name }))} />
-              {f.manager && (
-                <button type="button" onClick={() => f.setManager('')} aria-label="Сбросить фильтр по менеджеру" title="Все менеджеры"
-                  className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-r-lg border border-l-0 border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)] hover:opacity-90">
-                  <X size={16} />
-                </button>
-              )}
-            </span>
-          )}
-          {(data?.productGroups.length ?? 0) > 0 && (
-            <SearchMultiSelect ariaLabel="Товарные группы" allLabel="Любая товарная группа" unitLabel="групп" searchPlaceholder="Поиск группы"
-              value={f.products} onChange={f.setProducts} className="min-w-0 max-w-full"
-              options={(data?.productGroups ?? []).map(p => ({ value: p, label: p }))} />
-          )}
-          {activeView !== 'analytics' && (
-            // Быстрый фильтр РОПа (18.11): только «ждёт контроля», без колонок «Не продано» (там тысячи старых отказов); ?ctl=1.
-            <button type="button" onClick={() => f.setCtl(!onlyControl)} aria-pressed={onlyControl}
-              className={onlyControl ? BTN_ACTIVE : BTN_IDLE} title={onlyControl ? 'Показать все задачи' : 'Оставить только задачи, которые ждут вашего контроля'}>
-              <Eye size={16} aria-hidden /> Ждёт контроля{controlCount != null && <span className="tabular-nums opacity-80">{controlCount}</span>}
-            </button>
-          )}
-          {activeView !== 'analytics' && (
-            // «Новое» (владелец 25.11): только карточки, где что-то случилось с вашего прошлого открытия; ?fresh=1.
-            <button type="button" onClick={() => f.setFresh(!f.fresh)} aria-pressed={f.fresh}
-              className={f.fresh ? BTN_ACTIVE : BTN_IDLE} title={f.fresh ? 'Показать все задачи' : 'Только карточки, где есть новое с вашего прошлого открытия: сообщение, ответ логиста, контроль, стадия сделки'}>
-              <span aria-hidden className={`h-2 w-2 rounded-full ${f.fresh ? 'bg-[var(--color-text-inverse)]' : 'bg-[var(--color-accent)]'}`} /> Новое{freshCount != null && <span className="tabular-nums opacity-80">{freshCount}</span>}
-            </button>
-          )}
-          {activeView !== 'analytics' && (
-            <button type="button" onClick={() => f.setUnas(!f.unas)} aria-pressed={f.unas}
-              className={f.unas ? BTN_ACTIVE : BTN_IDLE} title={f.unas ? 'Показать все задачи' : 'Только задачи, где менеджер не назначен (висят на РОПе)'}>
-              <UserX size={16} aria-hidden /> Нераспределённые{unassignedCount != null && <span className="tabular-nums opacity-80">{unassignedCount}</span>}
-            </button>
-          )}
-          {activeView !== 'analytics' && <BigFiltersButton s={f} />}
-          {canManage && activeView !== 'analytics' && (
-            <button type="button" onClick={() => (selectMode ? exitSelect() : setSelectMode(true))} aria-pressed={selectMode}
-              className={selectMode ? BTN_ACTIVE : BTN_IDLE} title="Отметить задачи галочками и закрыть их разом">
-              <CheckSquare size={16} aria-hidden />{selectMode ? 'Готово' : 'Выбрать'}
-            </button>
-          )}
-          <ResetAllButton s={f} onReset={() => setQInput('')} />
-          <Link href="/big-deals-kanban/guide" className={`${BTN_IDLE} sm:ml-auto`} title="Инструкция: как работать с канбаном больших чеков" aria-label="Как работать?">
-            <HelpCircle size={16} aria-hidden /> <span className="hidden min-[420px]:inline">Как работать?</span>
-          </Link>
-        </div>
-
-        {groupOptions.length > 0 && (
-          // Проектов шесть — переносом строки, без горизонтальной ленты (CLAUDE.md, правило 12, вариант flex-wrap).
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5" role="group" aria-label="Проекты">
-            <button type="button" onClick={() => f.setGroupSel([])} aria-pressed={f.groupSel.length === 0}
-              className={`inline-flex min-h-11 items-center rounded-full border px-3 text-sm ${f.groupSel.length === 0 ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'border-[var(--color-border)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
-              Все проекты
-            </button>
-            {groupOptions.map(g => {
-              const on = f.groupSel.includes(String(g.id));
-              return (
-                <button key={g.id} type="button" onClick={() => toggleGroup(g.id)} aria-pressed={on} title={g.name}
-                  className={`inline-flex min-h-11 items-center rounded-full border px-3 text-sm ${on ? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] font-medium text-[var(--color-accent)]' : 'border-[var(--color-border)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
-                  {g.short}
-                </button>
-              );
-            })}
-          </div>
-        )}
-
+    <KanbanPage
+      title="Канбан больших чеков"
+      status={data ? <span className="text-xs text-[var(--color-text-muted)]">обновлено {fmtDT(data.generatedAt)}</span> : null}
+      updating={!!data?.stale || (isFetching && !!data)}
+      mock={mock}
+      tabs={tabs}
+      toolbar={{
+        search: { value: search.input, onChange: search.setInput, onClear: search.clear, placeholder: 'Поиск: задача, сделка, клиент' },
+        quick,
+        filters: onBoardViews ? {
+          // На компьютере — поповер, поля длинные: прокрутка внутри, а не за край экрана.
+          content: <div className="min-w-0 sm:max-h-[65dvh] sm:overflow-y-auto sm:overflow-x-hidden"><BigFilterFields s={f} /></div>,
+          activeCount: f.panelActive,
+          onReset: f.resetPanel,
+        } : null,
+        select: canManage && onBoardViews ? { active: selectMode, onToggle: () => (selectMode ? exitSelect() : setSelectMode(true)), title: 'Отметить задачи галочками и закрыть их разом' } : null,
+        guideHref: '/big-deals-kanban/guide',
+        reset: { visible: f.anyActive, onReset: () => { f.resetAll(); search.setInput(''); } },
+        below: (pickers || projectChips) ? <div className="flex min-w-0 flex-wrap items-center gap-1.5">{pickers}{projectChips}</div> : null,
+        extraCount: (f.manager ? 1 : 0) + (f.products.length ? 1 : 0) + (f.groupSel.length ? 1 : 0),
+      }}
+      notices={<>
         {error && (
-          <div className="rounded-lg bg-[var(--color-bg-surface)] p-4 text-sm text-[var(--color-negative)]">
+          <KanbanNotice tone="error">
             {error.status === 403 ? 'Недостаточно прав для канбана больших чеков.' : error.message}
             {error.status !== 403 && <button type="button" onClick={() => refetch()} className="ml-2 underline">Повторить</button>}
+          </KanbanNotice>
+        )}
+        {isLoading && !data && !error && <KanbanNotice>Собираю доску — задачи, сделки и звонки…</KanbanNotice>}
+      </>}
+      overlays={<>
+        {/* Плавающая панель выделения — общая (components/kanban/SelectionBar). */}
+        {select && (
+          <SelectionBar count={selected.size} onClear={() => setSelected(new Map())} onExit={exitSelect}
+            actions={[{ key: 'close', label: 'Закрыть', tone: 'danger', onClick: () => setMass({ taskIds: [...selected.keys()] }) }]} />
+        )}
+
+        {openCard && (
+          <TaskDrawer card={openCard} canManage={canManage} managers={managers} mock={mock}
+            lastSeenAt={lastSeenAt}
+            onClose={closeTask}
+            onChanged={card => {
+              if (card) qc.setQueryData<BigBoardResponse>(queryKey, d => (d ? placeCard(d, card) : d));
+              if (!mock) refreshBoard();
+            }} />
+        )}
+
+        {colEdit && data && (
+          <CustomColumnModal initial={colEdit === 'new' ? null : colEdit} groups={data.groups} productGroups={data.productGroups}
+            onSave={saveColumn} onDelete={deleteColumn} onClose={() => setColEdit(null)} />
+        )}
+
+        {mass && (
+          <MassCloseModal mode={mass} onClose={() => setMass(null)}
+            onDone={() => { setMass(null); exitSelect(); refreshBoard(); }} />
+        )}
+
+        {moveFor && data && (
+          <MoveCardModal card={moveFor} columns={data.columns} onClose={() => setMoveFor(null)}
+            onPick={col => { const c = moveFor; setMoveFor(null); requestMove(c, col); }} />
+        )}
+
+        {pendingMove && (
+          <ConfirmCloseModal count={1}
+            onConfirm={() => { const p = pendingMove; setPendingMove(null); moveCard(p.card, p.column); }}
+            onCancel={() => setPendingMove(null)} />
+        )}
+
+        {toast && (
+          <div role={toast.ok ? 'status' : 'alert'} className={`fixed bottom-4 left-1/2 z-50 w-max max-w-[calc(100vw-32px)] -translate-x-1/2 rounded-lg px-4 py-3 text-sm shadow-lg ${toast.ok ? 'bg-[var(--color-text)] text-[var(--color-bg)]' : 'bg-[var(--color-negative)] text-[var(--color-text-inverse)]'}`}>
+            {toast.text}
           </div>
         )}
-        {isLoading && !data && !error && (
-          <div className="rounded-lg bg-[var(--color-bg-surface)] p-4 text-sm text-[var(--color-text-muted)]">Собираю доску — задачи, сделки и звонки…</div>
-        )}
-      </div>
-
+      </>}
+    >
       {data && (activeView === 'analytics' ? (
         <BigAnalyticsView filters={filters} mock={mock} />
       ) : activeView === 'today' ? (
-        <TodayColumns sections={data.today} groups={data.groups} onOpen={onOpen} select={select} menuFor={todayMenu}
+        <TodayColumns sections={data.today} groups={data.groups} onOpen={onOpen} select={select} menuFor={todayMenu} cardMenu={cardMenu}
           custom={{ onAdd: () => setColEdit('new'), onEdit: sec => sec.custom && setColEdit(sec.custom) }} />
       ) : (
         <Board data={data} selectedGroupIds={selectedGroupIds} dragEnabled={dragEnabled && !selectMode} onOpen={onOpen} onMove={requestMove}
-          select={select} menuFor={boardMenu} />
+          select={select} menuFor={boardMenu} cardMenu={cardMenu} />
       ))}
-
-      {/* Плавающая панель выделения. */}
-      {select && (
-        <div role="region" aria-label="Выбранные задачи"
-          className="fixed bottom-4 left-1/2 z-40 flex w-max max-w-[calc(100vw-32px)] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-sm shadow-lg">
-          <span className="font-medium tabular-nums text-[var(--color-text)]">Выбрано {selected.size}</span>
-          <button type="button" disabled={!selected.size} onClick={() => setMass({ taskIds: [...selected.keys()] })}
-            className="min-h-11 rounded-lg bg-[var(--color-negative)] px-4 text-[var(--color-text-inverse)] disabled:opacity-50">Закрыть</button>
-          {selected.size > 0 && (
-            <button type="button" onClick={() => setSelected(new Map())} className="min-h-11 rounded-lg px-3 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">Снять</button>
-          )}
-          <button type="button" onClick={exitSelect} aria-label="Выйти из режима выделения" className="tap-target rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><X size={16} /></button>
-        </div>
-      )}
-
-      {openCard && (
-        <TaskDrawer card={openCard} canManage={canManage} managers={data?.managers ?? []} mock={mock}
-          lastSeenAt={lastSeenAt}
-          onClose={closeTask}
-          onChanged={card => {
-            if (card) qc.setQueryData<BigBoardResponse>(queryKey, d => (d ? placeCard(d, card) : d));
-            if (!mock) refreshBoard();
-          }} />
-      )}
-
-      {colEdit && data && (
-        <CustomColumnModal initial={colEdit === 'new' ? null : colEdit} groups={data.groups} productGroups={data.productGroups}
-          onSave={saveColumn} onDelete={deleteColumn} onClose={() => setColEdit(null)} />
-      )}
-
-      {mass && (
-        <MassCloseModal mode={mass} onClose={() => setMass(null)}
-          onDone={() => { setMass(null); exitSelect(); refreshBoard(); }} />
-      )}
-
-      {pendingMove && (
-        <ConfirmCloseModal count={1}
-          onConfirm={() => { const p = pendingMove; setPendingMove(null); moveCard(p.card, p.column); }}
-          onCancel={() => setPendingMove(null)} />
-      )}
-
-      {toast && (
-        <div role="alert" className="fixed bottom-4 left-1/2 z-50 w-max max-w-[calc(100vw-32px)] -translate-x-1/2 rounded-lg bg-[var(--color-negative)] px-4 py-3 text-sm text-[var(--color-text-inverse)] shadow-lg">
-          {toast}
-        </div>
-      )}
-    </div>
+    </KanbanPage>
   );
 }
 
 // ── Доска ────────────────────────────────────────────────────────────────────
 
-function Board({ data, selectedGroupIds, dragEnabled, onOpen, onMove, select, menuFor }: {
+/** Колонки доски на общей KanbanBoard (ТЗ 08.12, этап 4): сжатие пустых, «ещё N», перетаскивание мышью в колонки своего проекта. */
+function Board({ data, selectedGroupIds, dragEnabled, onOpen, onMove, select, menuFor, cardMenu }: {
   data: BigBoardResponse;
   selectedGroupIds: number[];
   dragEnabled: boolean;
@@ -413,75 +413,65 @@ function Board({ data, selectedGroupIds, dragEnabled, onOpen, onMove, select, me
   onMove: (c: BigTaskCard, column: BigColumnKey) => void;
   select: SelectApi | null;
   menuFor: (col: BigColumnData) => MenuItem[];
+  cardMenu: (c: BigTaskCard) => MenuItem[];
 }) {
-  const [drag, setDrag] = useState<BigTaskCard | null>(null);
-  const [over, setOver] = useState<BigColumnKey | null>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const [edges, setEdges] = useState({ left: false, right: false });
-  const measure = useCallback(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    setEdges({ left: el.scrollLeft > 4, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 4 });
-  }, []);
-  useEffect(() => {
-    measure();
-    window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
-  }, [measure, data]);
-
-  const canDrop = (col: BigColumnData) => !!drag && col.key !== drag.column && col.groupIds.includes(drag.groupId);
-
+  const byKey = useMemo(() => new Map(data.columns.map(c => [c.key as string, c])), [data.columns]);
+  const columns: KanbanColumn<BigTaskCard>[] = data.columns.map(col => {
+    // Колонка, которой нет ни у одного выбранного проекта, — пустая и узкой полоской (в неё и не перетащить).
+    const foreign = !col.groupIds.some(id => selectedGroupIds.includes(id));
+    return {
+      key: col.key,
+      title: col.title,
+      hint: foreign && col.cards.length === 0 ? 'нет у выбранных проектов' : col.hint,
+      color: `#${col.color}`,
+      items: col.cards,
+      count: col.total,
+      sum: col.sum > 0 ? moneyShort(col.sum) : null,
+      menu: menuFor(col),
+      more: col.total > col.cards.length ? `ещё ${col.total - col.cards.length} — уточните фильтр` : null,
+    };
+  });
   return (
-    <div className="relative min-h-[75dvh] min-w-0 flex-1 px-4 pb-4 pt-3 sm:min-h-0 sm:px-6">
-      <div ref={scrollRef} onScroll={measure} className="scroll-x h-full">
-        <div className="flex h-full items-stretch gap-2.5">
-          {data.columns.map(col => {
-            // Колонки, которой нет ни у одного выбранного проекта и в которой пусто, — узкая полоска.
-            const collapsed = col.cards.length === 0 && !col.groupIds.some(id => selectedGroupIds.includes(id));
-            const dropOk = canDrop(col);
-            const dim = !!drag && !dropOk && col.key !== drag.column;
-            if (collapsed) {
-              return (
-                <div key={col.key} title={`«${col.title}» — нет у выбранных проектов`}
-                  className={`flex h-full w-9 shrink-0 flex-col items-center gap-2 rounded-xl bg-[var(--color-bg-surface)] py-2 ${dim ? 'opacity-40' : ''}`}>
-                  <span className="h-4 w-[3px] shrink-0 rounded-full" style={{ background: `#${col.color}` }} aria-hidden />
-                  <span className="text-xs text-[var(--color-text-muted)] [writing-mode:vertical-rl]">{col.title}</span>
-                </div>
-              );
-            }
-            const menu = menuFor(col);
-            return (
-              <section key={col.key} data-column={col.key}
-                onDragOver={e => { if (dropOk) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (over !== col.key) setOver(col.key); } }}
-                onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(o => (o === col.key ? null : o)); }}
-                onDrop={e => { e.preventDefault(); const c = drag; setDrag(null); setOver(null); if (c && dropOk) onMove(c, col.key); }}
-                className={`flex h-full w-72 max-w-[85vw] shrink-0 flex-col overflow-hidden rounded-xl bg-[var(--color-bg-surface)] transition-opacity ${dim ? 'opacity-40' : ''} ${over === col.key ? 'ring-2 ring-[var(--color-accent)]' : ''}`}>
-                <div className="shrink-0 px-2 pt-2">
-                  <ColumnHeader title={col.title} hint={col.hint} total={col.total} sum={col.sum} color={`#${col.color}`} menu={menu}>
-                    {select && <SelectAllButton cards={col.cards} select={select} />}
-                  </ColumnHeader>
-                </div>
-                <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden p-2">
-                  {col.cards.map(c => (
-                    <BigTaskCardView key={c.id} card={c} onOpen={onOpen}
-                      draggable={dragEnabled}
-                      dragging={drag?.id === c.id}
-                      onDragStart={setDrag}
-                      onDragEnd={() => { setDrag(null); setOver(null); }}
-                      selected={select ? select.has(c.id) : null} onSelect={select ? () => select.toggle(c) : undefined} />
-                  ))}
-                  {col.cards.length === 0 && <div className="px-1 py-3 text-center text-xs text-[var(--color-text-muted)]">пусто</div>}
-                  {col.total > col.cards.length && (
-                    <div className="px-1 text-center text-xs text-[var(--color-text-muted)]">ещё {col.total - col.cards.length} — уточните фильтр</div>
-                  )}
-                </div>
-              </section>
-            );
-          })}
+    <KanbanBoard<BigTaskCard>
+      columns={columns}
+      itemKey={c => c.id}
+      width="fixed"
+      ariaLabel="Колонка доски"
+      select={select}
+      dnd={{
+        enabled: dragEnabled,
+        canDrag: () => true,
+        canDrop: (c, from, to) => to !== from && !!byKey.get(to)?.groupIds.includes(c.groupId),
+        onDrop: (c, to) => onMove(c, to as BigColumnKey),
+      }}
+      renderCard={(c, ctx) => (
+        <BigTaskCardView card={c} onOpen={onOpen} draggable={ctx.draggable} dragging={ctx.dragging}
+          onDragStart={ctx.onDragStart} onDragEnd={ctx.onDragEnd}
+          selected={ctx.selected} onSelect={ctx.onSelect} menu={cardMenu(c)} />
+      )}
+    />
+  );
+}
+
+/** «⋯ → Перенести в колонку…» с карточки (для тача, где не перетащить): колонки проекта задачи, кроме текущей. */
+function MoveCardModal({ card, columns, onPick, onClose }: {
+  card: BigTaskCard; columns: BigColumnData[]; onPick: (col: BigColumnKey) => void; onClose: () => void;
+}) {
+  const [col, setCol] = useState('');
+  const options = columns.filter(c => c.key !== card.column && c.groupIds.includes(card.groupId))
+    .map(c => ({ value: c.key, label: c.title, hint: CLOSING.has(c.key) ? 'закроет задачу' : (c.hint ?? null) }));
+  return (
+    <Modal open onOpenChange={o => { if (!o) onClose(); }} title="Перенести в колонку" desktopWidth="sm:max-w-md">
+      <div className="flex min-w-0 flex-col gap-3 text-sm">
+        <p className="text-[var(--color-text-secondary)]">{card.productGroup ?? card.title} · № {card.id}</p>
+        <SearchSelect ariaLabel="Колонка" value={col} onChange={setCol} options={options} placeholder="Выберите колонку" searchable
+          className="min-h-11 w-full min-w-0" />
+        <div className="flex flex-wrap justify-end gap-2">
+          <button type="button" onClick={onClose} className="min-h-11 rounded-lg px-4 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">Отмена</button>
+          <button type="button" disabled={!col} onClick={() => onPick(col as BigColumnKey)}
+            className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[var(--color-text-inverse)] disabled:opacity-50">Перенести</button>
         </div>
       </div>
-      {edges.left && <div aria-hidden className="pointer-events-none absolute inset-y-0 left-4 w-8 bg-gradient-to-r from-[var(--color-bg)] to-transparent sm:left-6" />}
-      {edges.right && <div aria-hidden className="pointer-events-none absolute inset-y-0 right-4 w-8 bg-gradient-to-l from-[var(--color-bg)] to-transparent sm:right-6" />}
-    </div>
+    </Modal>
   );
 }

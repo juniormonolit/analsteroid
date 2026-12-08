@@ -1,12 +1,10 @@
 'use client';
-// Панель «Фильтры» канбана больших чеков (как в повторке: кнопка со счётчиком активных; на телефоне — нижний лист Modal,
-// на компьютере — Popover). Всё состояние — в URL (useUrlState) и уходит в GET доски одним набором BigFilters.
-import { useMemo, useState } from 'react';
-import { SlidersHorizontal, X } from 'lucide-react';
+// Фильтры канбана больших чеков. Всё состояние — в URL (useUrlState) и уходит в GET доски одним набором BigFilters.
+// С 08.12 (ТЗ «единый канбан», этап 4) кнопка «Фильтры · N» и её панель — общие (components/kanban/KanbanPage):
+// на компьютере — Popover, на телефоне — одна кнопка, под которой раскрываются быстрые фильтры, менеджер, группы,
+// проекты и эти поля. Здесь — хук URL-состояния и поля (BigFilterFields).
+import { useMemo } from 'react';
 import { boolParam, enumParam, listParam, stringParam, useUrlState, useUrlStateBatch } from '@/lib/hooks/useUrlState';
-import { useIsMobile } from '@/lib/hooks/useMediaQuery';
-import { Modal } from '@/components/ui/Modal';
-import { Popover } from '@/components/ui/Popover';
 import { SearchSelect } from '@/components/ui/SearchSelect';
 import { SearchMultiSelect } from '@/components/ui/SearchMultiSelect';
 import type { BigFilters, BigSort, BigTaskState } from '../engine/types';
@@ -16,9 +14,6 @@ import { DaysInput, FIELD, Field, MoneyInput } from '@/components/kanban/FilterF
 // Поля фильтров переехали в components/kanban/FilterFields (ТЗ 08.12, этап 1) — реэкспорт, чтобы не ломать импорты.
 export { DaysInput, FIELD, Field, MoneyInput };
 export const PICK = 'inline-flex min-h-11 w-full min-w-0 items-center justify-start gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 text-sm text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]';
-const BTN = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border px-3 text-sm transition-colors';
-const BTN_IDLE = `${BTN} border-[var(--color-border)] bg-[var(--color-bg-surface)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]`;
-const BTN_ACTIVE = `${BTN} border-[var(--color-accent)] bg-[var(--color-accent-soft)] font-medium text-[var(--color-accent)]`;
 
 const productsParam = {
   ...listParam([]),
@@ -103,7 +98,11 @@ function DateRange({ from, to, onFrom, onTo }: { from: string; to: string; onFro
   );
 }
 
-function PanelBody({ s, onDone }: { s: BigFilterState; onDone?: () => void }) {
+/**
+ * Поля панели «Фильтры» (сортировка, сумма, дата, статус, сделка, простой, застрявшие, без звонков). Кнопка, поповер на
+ * компьютере и раскрытие на телефоне — общие (components/kanban/KanbanPage, toolbar.filters; ТЗ 08.12, этап 4).
+ */
+export function BigFilterFields({ s }: { s: BigFilterState }) {
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <Field label="Сортировка карточек в колонках">
@@ -134,47 +133,7 @@ function PanelBody({ s, onDone }: { s: BigFilterState; onDone?: () => void }) {
         <Check checked={s.stuck} onChange={s.setStuck}>Застряли — дольше нормы в колонке</Check>
         <Check checked={s.noCalls} onChange={s.setNoCalls}>Звонков после постановки не было</Check>
       </div>
-      <div className="flex min-w-0 flex-wrap justify-between gap-2">
-        {s.panelActive > 0 ? (
-          <button type="button" onClick={s.resetPanel} className="min-h-11 rounded-lg px-3 text-sm text-[var(--color-accent)] hover:bg-[var(--color-bg-hover)]">Сбросить фильтры</button>
-        ) : <span />}
-        {onDone && <button type="button" onClick={onDone} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm text-[var(--color-text-inverse)]">Готово</button>}
-      </div>
     </div>
   );
 }
 
-/** Кнопка «Фильтры» с панелью. */
-export function BigFiltersButton({ s }: { s: BigFilterState }) {
-  const [open, setOpen] = useState(false);
-  const isMobile = useIsMobile();
-  const trigger = (
-    <button type="button" onClick={isMobile ? () => setOpen(true) : undefined} className={s.panelActive ? BTN_ACTIVE : BTN_IDLE}
-      aria-label="Фильтры" title="Сумма, дата создания, статус, сделка, застрявшие, без звонков, сортировка">
-      <SlidersHorizontal size={16} aria-hidden /> <span>Фильтры</span>{s.panelActive ? <span className="tabular-nums">{s.panelActive}</span> : null}
-    </button>
-  );
-  if (isMobile) {
-    return (
-      <>
-        {trigger}
-        <Modal open={open} onOpenChange={setOpen} title="Фильтры" desktopWidth="sm:max-w-md">
-          <PanelBody s={s} onDone={() => setOpen(false)} />
-        </Modal>
-      </>
-    );
-  }
-  return (
-    <Popover open={open} onOpenChange={setOpen} align="start" className="w-[380px] max-w-[calc(100vw-16px)] p-3" trigger={trigger}>
-      <div className="max-h-[75dvh] overflow-y-auto overflow-x-hidden">
-        <PanelBody s={s} />
-      </div>
-    </Popover>
-  );
-}
-
-/** «Сбросить всё» — фильтры, проекты, менеджер, группы, поиск. */
-export function ResetAllButton({ s, onReset }: { s: BigFilterState; onReset?: () => void }) {
-  if (!s.anyActive) return null;
-  return <button type="button" onClick={() => { s.resetAll(); onReset?.(); }} className={BTN_IDLE}><X size={14} aria-hidden />Сбросить</button>;
-}

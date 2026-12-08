@@ -14,6 +14,7 @@
 //     selected    — null: режим «Выбрать» выключен; true/false — галочка; onSelect() — переключить;
 //     draggable/dragging/onDragStart/onDragEnd — перетаскивание мышью (HTML5, как на доске больших);
 //     menu        — пункты «⋯» карточки (MenuItem[]); кнопка — соседом кнопки карточки, не внутри (вложенные кнопки нельзя);
+//     menuReveal  — «⋯» видна по наведению на карточку (десктоп), на таче — всегда (класс hover-reveal, правило 5; как CardMenu ПП);
 //     compact     — узкая ячейка (неделя): меньше отступы и шрифт заголовка;
 //     variant     — 'button' (по умолчанию: вся карточка — одна кнопка) | 'panel' (этап 3, повторка: внутри карточки свои
 //                   ссылки и кнопки — вложенные кнопки нельзя, поэтому карточка — <article>, открывает её ЗАГОЛОВОК,
@@ -33,7 +34,7 @@ const SIGNAL_BG: Record<Exclude<CardSignal, null>, string> = {
 };
 
 export function KanbanCard({ id, onOpen, title, titleAttr, badge, amount, amountTitle, signal = null, fresh = false, selected = null, onSelect,
-  draggable = false, dragging = false, onDragStart, onDragEnd, menu, compact = false, variant = 'button', children }: {
+  draggable = false, dragging = false, onDragStart, onDragEnd, menu, menuReveal = false, compact = false, variant = 'button', children }: {
   id: number | string;
   onOpen: () => void;
   title: ReactNode;
@@ -50,6 +51,7 @@ export function KanbanCard({ id, onOpen, title, titleAttr, badge, amount, amount
   onDragStart?: () => void;
   onDragEnd?: () => void;
   menu?: MenuItem[];
+  menuReveal?: boolean;
   compact?: boolean;
   variant?: 'button' | 'panel';
   children?: ReactNode;
@@ -58,7 +60,7 @@ export function KanbanCard({ id, onOpen, title, titleAttr, badge, amount, amount
   const hasMenu = !!menu?.length && !selecting;
   const menuBtn = hasMenu && (
     <span className="absolute right-1 top-1.5">
-      <ColumnMenu items={menu!} label="Действия с карточкой" className="text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)]" />
+      <ColumnMenu items={menu!} label="Действия с карточкой" className={`text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] ${menuReveal ? 'hover-reveal data-[state=open]:opacity-100' : ''}`} />
     </span>
   );
   const checkBox = selecting && (
@@ -68,7 +70,7 @@ export function KanbanCard({ id, onOpen, title, titleAttr, badge, amount, amount
   );
   if (variant === 'panel') {
     return (
-      <div className="relative min-w-0 shrink-0" data-task-id={id}>
+      <div className={`relative min-w-0 shrink-0 ${hasMenu && menuReveal ? 'group' : ''}`} data-task-id={id}>
         <article title={titleAttr}
           className={`group relative flex w-full min-w-0 flex-col gap-1 overflow-hidden rounded-lg border bg-[var(--color-bg)] text-left text-xs shadow-sm transition hover:border-[var(--color-border-strong)] hover:shadow ${compact ? 'p-2 pl-2.5' : 'p-2.5 pl-3'} ${selected ? 'border-[var(--color-accent)] ring-2 ring-[var(--color-accent)]' : signal === 'negative' ? 'border-[var(--color-negative)]/50' : 'border-[var(--color-border)]'}`}>
           {signal && <span aria-hidden className={`absolute inset-y-0 left-0 w-[3px] ${SIGNAL_BG[signal]}`} />}
@@ -93,7 +95,7 @@ export function KanbanCard({ id, onOpen, title, titleAttr, badge, amount, amount
     );
   }
   return (
-    <div className={`relative min-w-0 shrink-0 ${dragging ? 'opacity-40' : ''}`} data-task-id={id}>
+    <div className={`relative min-w-0 shrink-0 ${dragging ? 'opacity-40' : ''} ${hasMenu && menuReveal ? 'group' : ''}`} data-task-id={id}>
       <button
         type="button"
         onClick={() => (selecting ? onSelect!() : onOpen())}
