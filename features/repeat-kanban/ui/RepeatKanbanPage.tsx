@@ -21,6 +21,8 @@ import { DateRangePicker } from '@/features/reports/ui/DateRangePicker';
 import { endOfDay, format, parseISO, startOfMonth } from 'date-fns';
 import { SearchMultiSelect } from '@/components/ui/SearchMultiSelect';
 import { SearchSelect } from '@/components/ui/SearchSelect';
+import { Field } from '@/components/kanban/FilterFields';
+import { useDebouncedSearch } from '@/components/kanban/useDebouncedSearch';
 import { CustomerCardLoader } from '@/features/customers/ui/CustomerCardLoader';
 import { DealTaskButton } from '@/features/tasker/ui/create/DealTaskButton';
 import type { ClientCardTab } from '@/features/client-module/ui/ClientModuleWidget';
@@ -186,8 +188,8 @@ export function RepeatKanbanPage() {
   const [view, setView] = useUrlState('view', stringParam('board'));
   // Поиск заказчика (владелец 21.10): ввод — сразу, запрос — через 400 мс после паузы.
   const [q, setQ] = useUrlState('q', stringParam(''));
-  const [qInput, setQInput] = useState(q);
-  useEffect(() => { const t = setTimeout(() => { if (qInput.trim() !== q) { setQ(qInput.trim()); setLimits({}); } }, 400); return () => clearTimeout(t); }, [qInput, q, setQ]);
+  const search = useDebouncedSearch(q, setQ, { onCommit: () => setLimits({}) });
+  const qInput = search.input, setQInput = search.setInput;
   const poolGroups = useMemo(() => pg.split('|').filter(Boolean), [pg]);
   const [limits, setLimits] = useState<Partial<Record<ColumnKey, number>>>({});
   // Открытая карточка клиента и её вкладка — в адресе (владелец 23.10: «скопировать ссылку на карточку заказчика в
@@ -484,28 +486,28 @@ export function RepeatKanbanPage() {
               title="Имя, название, тег или товарная группа (все слова), либо номер: ID заказчика (контакт/компания), сделка, задача"
               className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-current placeholder:opacity-60 sm:text-sm" />
             {qInput && (
-              <button type="button" onClick={() => { setQInput(''); setQ(''); setLimits({}); }} aria-label="Очистить поиск" className="tap-target shrink-0 opacity-70 hover:opacity-100"><X size={14} /></button>
+              <button type="button" onClick={() => { search.clear(); setLimits({}); }} aria-label="Очистить поиск" className="tap-target shrink-0 opacity-70 hover:opacity-100"><X size={14} /></button>
             )}
           </label>
           <FiltersButton active={activeFilters} onReset={resetFilters}>
-            <FilterField label="Тип клиента">
+            <Field label="Тип клиента">
               <SearchSelect ariaLabel="Тип клиента" value={type} onChange={v => { setType(v); setLimits({}); }}
                 options={typeChips.map(t => ({ value: t.key, label: `${t.label} · ${rub.format(t.key ? data?.typeCounts[t.key] ?? 0 : totalAll)}` }))}
                 className={`${type ? BTN_ACTIVE : BTN_IDLE} w-full justify-start`} />
-            </FilterField>
+            </Field>
             {/* Теги (владелец 22.10): любой из отмеченных; «Без тегов» — у кого нет ни одного видимого. */}
             {(data?.tagDefs?.length ?? 0) > 0 && (
-              <FilterField label="Теги">
+              <Field label="Теги">
                 <SearchMultiSelect ariaLabel="Теги" allLabel="Теги: любые" unitLabel="тегов" searchPlaceholder="Поиск тега"
                   options={[...(data?.tagDefs ?? []).map(t => ({ value: String(t.id), label: t.name, hint: `${rub.format(data?.tagCounts?.[t.id] ?? 0)} заказчиков · ${t.system ? 'базовый' : 'ваш'}` })),
                     { value: NO_TAG, label: 'Без тегов', hint: `${rub.format(data?.tagCounts?.[NO_TAG] ?? 0)} заказчиков` }]}
                   value={tagF} onChange={v => { setTagF(v); setLimits({}); }}
                   className={`${tagF.length ? BTN_ACTIVE : BTN_IDLE} w-full justify-start`} />
-              </FilterField>
+              </Field>
             )}
             {/* Разбор звонков (владелец 23.10): у кого есть, у кого появились новые звонки, у кого нет — кого разобрать. */}
             {data?.aiCounts && (
-              <FilterField label="Разбор звонков">
+              <Field label="Разбор звонков">
                 <SearchSelect ariaLabel="Разбор звонков" value={aiF} onChange={v => { setAiF(v); setLimits({}); }}
                   options={[
                     { value: '', label: 'Разбор звонков: любой' },
@@ -518,30 +520,30 @@ export function RepeatKanbanPage() {
                     { value: 'candidate', label: `Кандидаты на разбор · ${rub.format(data.aiCounts.candidate ?? 0)}`, hint: `разбора нет, звонков с расшифровкой ${AI_CANDIDATE_MIN} и больше` },
                   ]}
                   className={`${aiF ? BTN_ACTIVE : BTN_IDLE} w-full justify-start`} />
-              </FilterField>
+              </Field>
             )}
             {/* Фильтр по задачам (владелец 20.10): РОП разбирает задачи прямо на канбане. */}
-            <FilterField label="Задачи">
+            <Field label="Задачи">
               <SearchMultiSelect ariaLabel="Задачи" allLabel="Задачи: все" unitLabel="состояния задач" searchPlaceholder="Поиск"
                 options={TASK_FILTERS.map(f => ({ value: f.value, label: f.label, hint: `${rub.format(data?.taskCounts?.[f.value] ?? 0)} заказчиков · ${f.hint}` }))}
                 value={taskF} onChange={v => { setTaskF(v); setLimits({}); }}
                 className={`${taskF.length ? BTN_ACTIVE : BTN_IDLE} w-full justify-start`} />
-            </FilterField>
+            </Field>
             {/* Последняя сделка (владелец 21.10): в приоритете — у кого предыдущая успешная. Пул. */}
-            <FilterField label="Последняя сделка">
+            <Field label="Последняя сделка">
               <SearchSelect ariaLabel="Последняя сделка" value={outcome} onChange={v => { setOutcome(v); setLimits({}); }}
                 options={OUTCOME_OPTIONS.map(o => ({ value: o.value, label: o.value ? `${o.label} · ${rub.format(data?.outcomeCounts?.[o.value] ?? 0)}` : o.label, hint: 'hint' in o ? `${o.hint} (в пуле)` : undefined }))}
                 className={`${outcome ? BTN_ACTIVE : BTN_IDLE} w-full justify-start`} />
-            </FilterField>
+            </Field>
             {/* Количество отгрузок заказчика (владелец 29.10): вся доска, любая из отмеченных корзин. */}
-            <FilterField label="Количество отгрузок">
+            <Field label="Количество отгрузок">
               <SearchMultiSelect ariaLabel="Количество отгрузок" allLabel="Отгрузок: сколько угодно" unitLabel="вариантов" searchPlaceholder="Поиск"
                 options={SHIP_BUCKETS.map(b => ({ value: b.value, label: `${b.label} · ${rub.format(data?.shipCountCounts?.[b.value] ?? 0)}` }))}
                 value={shipsF} onChange={v => { setShipsF(v); setLimits({}); }}
                 className={`${shipsF.length ? BTN_ACTIVE : BTN_IDLE} w-full justify-start`} />
-            </FilterField>
+            </Field>
             {/* Сумма отгрузок за период (владелец 29.10): период + «от / до» ₽; та же сумма — в сортировке. */}
-            <FilterField label="Сумма отгрузок за период">
+            <Field label="Сумма отгрузок за период">
               <div className="flex min-w-0 flex-col gap-1.5">
                 <ShipDateFilter from={ssf} to={sst} onChange={(f, t) => { setSsf(f); setSst(t); setLimits({}); }} anyLabel="Период: последние 12 месяцев" title="Период суммы отгрузок" />
                 <div className="flex min-w-0 items-center gap-1.5">
@@ -550,14 +552,14 @@ export function RepeatKanbanPage() {
                   <MoneyInput value={smax} onChange={v => { setSmax(v); setLimits({}); }} placeholder="до, ₽" label="Сумма отгрузок до" />
                 </div>
               </div>
-            </FilterField>
+            </Field>
             {/* Дата последней отгрузки (владелец 23.10: «пикер с пресетами, как в типовом отчёте»). */}
-            <FilterField label="Последняя отгрузка">
+            <Field label="Последняя отгрузка">
               <ShipDateFilter from={shf} to={sht} onChange={(f, t) => { setShf(f); setSht(t); setLimits({}); }} />
-            </FilterField>
+            </Field>
             {/* Товарная группа (владелец 20.10 и 22.10): «отгружали газобетон, а после ничего» — группа
                 ПОСЛЕДНЕЙ отгрузки, только пул; или «отгружали когда-либо за период» — на всю доску. */}
-            <FilterField label="Товарная группа">
+            <Field label="Товарная группа">
               <SearchSelect ariaLabel="Как искать товарную группу" value={pgm} onChange={v => { setPgm(v); setLimits({}); }}
                 options={[
                   { value: 'last', label: 'Последняя отгрузка', hint: 'группа последней отгрузки — только пул' },
@@ -588,9 +590,9 @@ export function RepeatKanbanPage() {
                   .concat(poolGroups.filter(g => !groupCounts[g]).map(g => ({ value: g, label: g, hint: ever ? 'за период не отгружали' : 'сейчас 0 в пуле' })))}
                 value={poolGroups} onChange={v => { setPg(v.join('|')); setLimits({}); }}
                 className={`${poolGroups.length ? BTN_ACTIVE : BTN_IDLE} w-full justify-start`} />
-            </FilterField>
+            </Field>
             {/* «Что можно предложить» (владелец 23.10): топ-5 потенциальных групп заказчика, вся доска. */}
-            <FilterField label="Что можно предложить">
+            <Field label="Что можно предложить">
               <SearchMultiSelect ariaLabel="Что можно предложить" allLabel="Любая потенциальная группа"
                 unitLabel="групп" searchPlaceholder="Поиск товарной группы"
                 options={Object.entries(data?.offerCounts ?? {}).sort((x, y) => y[1] - x[1])
@@ -598,12 +600,12 @@ export function RepeatKanbanPage() {
                   .concat(offerGroups.filter(g => !(data?.offerCounts ?? {})[g]).map(g => ({ value: g, label: g, hint: 'сейчас ни у кого в топ-5' })))}
                 value={offerGroups} onChange={v => { setOfferF(v.join('|')); setLimits({}); }}
                 className={`${offerGroups.length ? BTN_ACTIVE : BTN_IDLE} w-full justify-start`} />
-            </FilterField>
-            <FilterField label="Сортировка">
+            </Field>
+            <Field label="Сортировка">
               <SearchSelect ariaLabel="Сортировка" value={sort} onChange={v => { setSort(v); setLimits({}); }}
                 options={SORT_OPTIONS.map(o => ({ value: o.value, label: o.label }))}
                 className={`${sort !== 'default' ? BTN_ACTIVE : BTN_IDLE} w-full justify-start`} />
-            </FilterField>
+            </Field>
           </FiltersButton>
           {/* Быстрая кнопка рядом с «Фильтрами»: только задачи, где я постановщик, соисполнитель или наблюдатель. */}
           <button type="button" aria-pressed={mine === '1'} onClick={() => { setMine(mine === '1' ? '' : '1'); setLimits({}); }}
@@ -885,14 +887,6 @@ function MoneyInput({ value, onChange, placeholder, label }: { value: string; on
   );
 }
 
-function FilterField({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <span className="text-xs font-medium text-[var(--color-text-muted)]">{label}</span>
-      {children}
-    </div>
-  );
-}
 
 /** Колонки, где у карточки есть кнопка задачи (и куда можно поставить массово). */
 // «Продано» — можно (10.11, «Свежие продажи»: задача на повторную продажу в проданную сделку, «на горячую»).

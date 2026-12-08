@@ -5,6 +5,44 @@
 > изменение кода/конфига/инфраструктуры или принятое решение → запись сюда.
 
 ---
+## 2026-12-08 — Единый канбан, этап 1: фундамент `components/task-window` и `components/kanban`
+
+ТЗ `tz/2026-12-08_unify-kanbans.md` (этап 1) + шаги 1–2 из `tz/2026-12-07_unify-task-windows.md`. Ветка
+`claude/kanban-foundation-9ab7ea`, на прод не выкатывалось. Доски не переписывались (это этапы 2–4) — только вынос
+и переиспользование там, где код уже совпадал. В старых местах — реэкспорты, импорты не ломаются.
+
+- **`components/task-window/`**: `TaskWindow.tsx` (переехал из `big-deals-kanban/ui`: `TaskWindowBody`, `TaskStrip`,
+  `RelatedSide/RelatedChat/RelatedList`, `CallsAndAi`, `LinksMenu`), `TaskThread.tsx` (лента + `ThreadComposer`),
+  `Section.tsx` (`BxLink`, `Section`), `Attachments.tsx` (из повторки — большие брали его оттуда, зависимость
+  перевёрнута). Новые: **`TaskWindowShell`** (SlidePanel + шапка в две строки + плашки + ряд действий + слоты
+  left/strip/chat/calls/client; `useTaskWindowNav` — вкладка и «Чат | Задача» снаружи), **`ActionBar` + `MoreMenu`**
+  (кнопки — данные `{label, primary?, onClick, hidden?}`, классы `primaryBtn/secondaryBtn`), **`TaskChatPane`** (лента +
+  композер + ошибка правки; черновик сообщения — `useStoredDraft`, ключ `draft:chat:<раздел>:<id>`).
+- `ThreadComposer` больше не знает про шаблоны больших: `templates` (содержимое «Шаблонов») и `suggest` (подсказка над
+  пустым полем) — пропами. Большие передают `bigComposerTemplates` / `BigStageSuggest` (`big-deals-kanban/ui/TaskThread.tsx`,
+  там же остался `TemplatePicker` форм «Назначить» / «На доработку»). Без `templates` кнопки «Шаблоны» нет (так и было у
+  компактного поля).
+- На `TaskWindowShell` переведены все три окна: БЧ `TaskDrawer` (+ `TaskDrawerChat` → `TaskChatPane`, `TaskActions` →
+  `ActionBar`), ПП `RepeatTaskDrawer` (ряд → `ActionBar`, чат → `TaskChatPane`, «seen» → `useTaskSeen`), Задачник
+  `TaskerWindow` (API для `DealTaskPanel` / `MetricTaskDrawer` прежний; `MoreMenu`, `primaryBtn`, `secondaryBtn` —
+  реэкспорт из `ActionBar`; `TaskerChatPane` → `TaskChatPane`).
+- **`components/kanban/`**: `CardChips.tsx` (`FreshChip`, `CardNoteLine`, реэкспорт `NextActivityChip`), `NextActivity.tsx`
+  (переехал), `FilterFields.tsx` (`Field`, `MoneyInput`, `DaysInput`, `FIELD` из `BigFiltersPanel`; в повторке её
+  `FilterField` заменён на `Field`, свой `MoneyInput` повторки (строка в URL) — пока свой), хуки `useDebouncedSearch`
+  (БЧ и ПП), `useOpenTask` (`?task=` push + снимок; БЧ и Задачник), `useTaskSeen` (отметка «просмотрено»; БЧ и ПП),
+  `useSelection` (`SelectApi` из БЧ; в БЧ `SelectApi` = `SelectApi<BigTaskCard>`). Выбор в ПП (ключ — заказчик) — этап 3.
+- **Видимые изменения** (только в БЧ, по ТЗ): «Вернуть» → **«На доработку»** (кнопка и окно), «Исполнитель: Имя»
+  **крупно** (общая шапка), срок и «с …» темнее (как в ПП/Задачнике), **«Перенести в…» — из ряда в «⋯»** («Перенести в
+  колонку…» → модалка с выбором колонки; закрывающая колонка — прежнее подтверждение). Во всех трёх окнах недописанное
+  сообщение в чате переживает закрытие окна и перезагрузку. Гиды: БЧ (`updated` 08.12 — кнопки, «⋯», исполнитель,
+  черновик чата), ПП (черновик чата).
+- Остаётся в `components/` импорт из `big-deals-kanban`: типы чата/связанных задач, `STATE_META`/`fmtDT`, `BbText` (парсер
+  `engine/bb`) — перенести вместе с типами на этапах 2–4/6.
+- Проверки: `tsc` чисто, `lint:responsive` — только 3 давних `dashboard-test`, `test:tasker` ок. Глазами (мок, временная
+  витрина под `/tv`, удалена): окно БЧ 1440 и 375 (ряд «Принять · На доработку · Срок · ⋯», «⋯» → «Перенести в колонку…»,
+  без горизонтального скролла), окно Задачника 375. ПП живьём не смотрел (мока у окна нет) — тот же Shell, `tsc` чисто.
+
+---
 ## 2026-12-07 — Задачник: окно задачи на общем каркасе больших и повторки (ТЗ «единое окно», шаги 3–4)
 
 Собрание 07.12 (Осипов: «задача — перейти со стрелочкой, как везде, а не кнопка снизу»; «делаем большую шторку, как в

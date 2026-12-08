@@ -3,11 +3,10 @@
 // без перехода в Битрикс). Порядок строк по важности: что и на сколько → стадия сделки →
 // клиент и исполнитель → стадия сделки → сигналы одной строкой (статус, дни в колонке, звонки, ответ по связанным).
 // Компоновка 18.11 (план Fable): 4 строки вместо 7, № и дата создания — в подсказке, полоса-сигнал слева.
-import { ArrowUpRight, Check, Clock, Eye, Link2, MessageCircle, Phone, PhoneOff } from 'lucide-react';
-import type { BigFresh, BigTaskCard } from '../engine/types';
+import { Check, Clock, Link2, Phone, PhoneOff } from 'lucide-react';
+import type { BigTaskCard } from '../engine/types';
 import { STATE_META, cardAmount, fmtD, money, shortName } from './format';
-import { CardNoteLine } from './CardNote';
-import { NextActivityChip } from './NextActivity';
+import { CardNoteLine, FreshChip, NextActivityChip } from '@/components/kanban/CardChips';
 
 /** Клиент сделки, если движок его отдаёт (поле может прийти позже контракта: строка или { name }). */
 function clientName(card: BigTaskCard): string | null {
@@ -131,20 +130,3 @@ export function BigTaskCardView({ card, onOpen, draggable, onDragStart, onDragEn
   );
 }
 
-/** Чип «новое» — только самое важное из видов (порядок в fresh.kinds — по важности). */
-function FreshChip({ fresh }: { fresh: BigFresh }) {
-  const k = fresh.kinds[0];
-  const since = new Date(fresh.since).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-  const more = fresh.kinds.length > 1 ? ` (+ ещё ${fresh.kinds.length - 1})` : '';
-  const meta = {
-    chat: { I: MessageCircle, label: 'сообщение', title: `Новое сообщение в чате задачи${fresh.chatAuthor ? ` — ${fresh.chatAuthor}` : ''}` },
-    related: { I: Link2, label: 'ответ', title: 'Новое в связанной задаче (логист, снабжение)' },
-    control: { I: Eye, label: 'на контроль', title: 'Задача пришла на контроль' },
-    stage: { I: ArrowUpRight, label: 'стадия', title: 'Сменилась стадия сделки' },
-  }[k];
-  return (
-    <span className="inline-flex items-center gap-0.5 rounded bg-[var(--color-accent)] px-1.5 py-0.5 font-semibold text-[var(--color-text-inverse)]" title={`${meta.title}${more} — с вашего прошлого открытия (${since})`}>
-      <meta.I size={11} aria-hidden />{meta.label}
-    </span>
-  );
-}

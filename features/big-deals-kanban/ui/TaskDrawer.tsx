@@ -9,8 +9,7 @@
 // Звонки — все разговоры клиента расшифровкой (CallsTab); Задачи по сделке — с их чатом; Клиент — ClientSummaryPanel.
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Clock } from 'lucide-react';
-import { SlidePanel } from '@/components/ui/SlidePanel';
+import { TaskWindowShell, useTaskWindowNav } from '@/components/task-window/TaskWindowShell';
 import { PhoneLink } from '@/components/ui/PhoneLink';
 import { LogistRequestButton } from '@/features/logist-kanban/form/LogistRequestForm';
 import { CustomerCardLoader } from '@/features/customers/ui/CustomerCardLoader';
@@ -30,7 +29,7 @@ import { CallsTab } from './CallsTab';
 import { StageBadge } from './StageHistory';
 import { BigTaskCardView } from './BigTaskCardView';
 import { STATE_META, cardAmount, fmtDT, money } from './format';
-import { CallsAndAi, LinksMenu, RelatedChat, RelatedSide, TaskStrip, TaskWindowBody, type RelData, type TaskPane } from './TaskWindow';
+import { CallsAndAi, RelatedChat, RelatedSide, TaskStrip, type RelData } from '@/components/task-window/TaskWindow';
 import { TaskChat } from './TaskDrawerChat';
 import { BxLink, postBigAction } from './TaskDrawerShared';
 import { CardNoteField } from './CardNote';
@@ -50,9 +49,9 @@ export function TaskDrawer(props: { card: BigTaskCard; canManage: boolean; manag
   const { card, managers, onClose, onChanged, mock = false, lastSeenAt = null } = props;
   const qc = useQueryClient();
   const [fullClient, setFullClient] = useState<ClientCardTab | null>(null);
-  const [pane, setPane] = useState<TaskPane>('work');
   // Телефон и планшет: внутри «Работы» — «Чат | Задача» (Fable 25.11), по умолчанию чат; две колонки — от 1024px.
-  const [seg, setSeg] = useState<'chat' | 'task'>('chat');
+  const nav = useTaskWindowNav('chat');
+  const { setPane, setSeg } = nav;
   const [inject, setInject] = useState<{ text: string; key: number } | null>(null);
   const details = useQuery<BigTaskDetails>({
     queryKey: ['big-deals-task', card.id, mock ? 'mock' : ''],
@@ -101,52 +100,47 @@ export function TaskDrawer(props: { card: BigTaskCard; canManage: boolean; manag
   return (
     <>
     {/* Слайд справа с приклеенной карточкой доски слева (владелец 25.11: «слайдом с приклеенной карточкой, как в
-        повторных; хоть на 80% экрана»). Полная карточка клиента открывается поверх (z выше), слайд не прячется. */}
-    <BigSlide card={card} onClose={onClose} blockEsc={fullClient !== null}>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col text-[13px] text-[var(--color-text)]">
-        {/* Шапка в две строки: что и на сколько, стадия, статус, срок | клиент, телефон, исполнитель; «Ссылки» — дубль ссылок по месту. */}
-        <div className="flex min-w-0 flex-col gap-1.5 border-b border-[var(--color-border)] px-4 py-2.5">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
-            {amount != null && <span className="text-[17px] font-bold tabular-nums">{money(amount)}</span>}
-            {card.productGroup && <span className="min-w-0 truncate font-semibold">{card.productGroup}</span>}
-            {deal && <StageBadge deal={deal} taskId={card.id} mock={mock} onChanged={changed} />}
-            {deal && <BxLink href={deal.url} title="Сделка в Битриксе">Сделка № {deal.id}</BxLink>}
-            <span className={`rounded px-1.5 py-0.5 text-[12px] font-medium ${st.cls}`} title={`Статус задачи · проект ${card.groupShort} · колонка «${card.stageTitle}»`}>{st.label}</span>
-            {card.deadlineAt && (
-              <span className={`inline-flex items-center gap-0.5 text-[12px] ${overdue ? 'font-semibold text-[var(--color-negative)]' : 'text-[var(--color-text-secondary)]'}`} title="Срок задачи">
-                <Clock size={12} aria-hidden />{overdue ? 'просрочена: ' : 'срок '}{fmtDT(card.deadlineAt)}
-              </span>
-            )}
-            <span className={`text-[12px] ${card.stuck ? 'font-semibold text-[var(--color-negative)]' : 'text-[var(--color-text-muted)]'}`} title={`Колонка «${card.stageTitle}»`}>· {card.daysInColumn} дн. в колонке</span>
-            {/* «Дело на» (Попов 07.12): на когда менеджер поставил ближайшее дело по сделке. */}
-            <NextActivityLine deal={deal} className="text-[12px]" />
-          </div>
-          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-[12px] text-[var(--color-text-secondary)]">
-            {card.client && (clientUrl
-              ? <a href={clientUrl} target="_blank" rel="noreferrer" title="Клиент в Битриксе" className="min-w-0 truncate">Клиент: <b className="font-medium text-[var(--color-accent)]">{card.client} ↗</b></a>
-              : <span className="min-w-0 truncate">Клиент: <b className="font-medium text-[var(--color-text)]">{card.client}</b></span>)}
-            {d?.phone && <PhoneLink phone={d.phone} />}
-            <span className="min-w-0 truncate">Исполнитель: <b className="font-medium text-[var(--color-text)]">{card.responsible.name}</b></span>
-            {deal?.assigned && deal.assigned.id !== card.responsible.id && <span className="min-w-0 truncate">По сделке: {deal.assigned.name}</span>}
-            <span className="ml-auto"><LinksMenu copyUrl={`/big-deals-kanban?task=${card.id}`} links={[
-              { href: card.url, label: `Задача № ${card.id} в Битриксе` },
-              ...(card.deal ? [{ href: card.deal.url, label: `Сделка № ${card.deal.id} в Битриксе` }] : []),
-            ]} /></span>
-          </div>
-        </div>
-
-        {/* Работа. Десктоп: слева действия, информация и комментарий ВЫБРАННОЙ задачи, справа вкладки задач и чат
-            на всю высоту. Телефон и планшет (< 1024px): вкладки задач сверху + «Чат | Задача». */}
-        <TaskWindowBody pane={pane} onPane={setPane} seg={seg} onSeg={setSeg} strip={strip}
+        повторных; хоть на 80% экрана»). Полная карточка клиента открывается поверх (z выше), слайд не прячется.
+        Шапка в две строки — общая (TaskWindowShell): что и на сколько, стадия, статус, срок | клиент, телефон,
+        исполнитель крупно, «Ссылки». */}
+    <TaskWindowShell panelTitle={card.title} onClose={onClose} blockEsc={fullClient !== null} aside={<BigTaskCardView card={card} onOpen={() => {}} />}
+      nav={nav}
+      amount={amount != null ? money(amount) : null}
+      heading={card.productGroup && <span className="min-w-0 truncate font-semibold">{card.productGroup}</span>}
+      badges={<>
+        {deal && <StageBadge deal={deal} taskId={card.id} mock={mock} onChanged={changed} />}
+        {deal && <BxLink href={deal.url} title="Сделка в Битриксе">Сделка № {deal.id}</BxLink>}
+        <span className={`rounded px-1.5 py-0.5 text-[12px] font-medium ${st.cls}`} title={`Статус задачи · проект ${card.groupShort} · колонка «${card.stageTitle}»`}>{st.label}</span>
+      </>}
+      deadline={card.deadlineAt ? { text: fmtDT(card.deadlineAt), overdue } : null}
+      meta={<>
+        <span className={`text-[12px] ${card.stuck ? 'font-semibold text-[var(--color-negative)]' : 'text-[var(--color-text-muted)]'}`} title={`Колонка «${card.stageTitle}»`}>· {card.daysInColumn} дн. в колонке</span>
+        {/* «Дело на» (Попов 07.12): на когда менеджер поставил ближайшее дело по сделке. */}
+        <NextActivityLine deal={deal} className="text-[12px]" />
+      </>}
+      clientLine={<>
+        {card.client && (clientUrl
+          ? <a href={clientUrl} target="_blank" rel="noreferrer" title="Клиент в Битриксе" className="min-w-0 truncate">Клиент: <b className="font-medium text-[var(--color-accent)]">{card.client} ↗</b></a>
+          : <span className="min-w-0 truncate">Клиент: <b className="font-medium text-[var(--color-text)]">{card.client}</b></span>)}
+        {d?.phone && <PhoneLink phone={d.phone} />}
+      </>}
+      executor={{ name: card.responsible.name }}
+      people={deal?.assigned && deal.assigned.id !== card.responsible.id ? <span className="min-w-0 truncate">По сделке: {deal.assigned.name}</span> : null}
+      links={{ copyUrl: `/big-deals-kanban?task=${card.id}`, links: [
+        { href: card.url, label: `Задача № ${card.id} в Битриксе` },
+        ...(card.deal ? [{ href: card.deal.url, label: `Сделка № ${card.deal.id} в Битриксе` }] : []),
+      ] }}
+      /* Действия задачи БЧ при открытой связанной — скрыты, но смонтированы: черновик формы не теряется (ТЗ 26.11). */
+      actions={canManage ? <TaskActions card={card} managers={managers} onChanged={changed} questions={d?.questions} mock={mock} /> : null}
+      hideActions={!!rel}
+      strip={strip}
           left={<>
             {rel && (
               <RelatedSide rel={rel} dataUrl={relUrl} mockData={relMock}
                 buttons={card.deal ? <LogistRequestButton dealId={card.deal.id} mock={mock} className={relBtn} /> : null}
                 onMention={() => { if (rel.responsible) { setRelInject({ text: `[USER=${rel.responsible.id}]${rel.responsible.name}[/USER], `, key: Date.now() }); setSeg('chat'); } }} />
             )}
-            {/* Действия задачи БЧ при открытой связанной — скрыты, но смонтированы: черновик формы не теряется (ТЗ 26.11). */}
             <div className={rel ? 'hidden' : 'contents'}>
-              {canManage && <TaskActions card={card} managers={managers} onChanged={changed} questions={d?.questions} mock={mock} />}
               {d?.dealCard && deal && (
                 <DealSection deal={d.dealCard} info={deal} clientUrl={clientUrl} phoneSlot={d.dealCard.phone ? <PhoneLink phone={d.dealCard.phone} /> : null} />
               )}
@@ -184,35 +178,24 @@ export function TaskDrawer(props: { card: BigTaskCard; canManage: boolean; manag
                 className="h-[70dvh] lg:h-auto lg:min-h-0 lg:flex-1" />
             </div>
           </>}
-          calls={
+          callsPane={
             <CallsAndAi hasClient={hasClient} contactId={ref.contactId} companyId={ref.companyId} mock={mock}
               calls={<CallsTab taskId={card.id} contactId={ref.contactId} companyId={ref.companyId} mock={mock} />}
               aiCheck={canManage && !mock ? (
                 <TaskCheckPanel taskId={card.id} state={checks.data?.[String(card.id)]} labels={BIG_CHECK_LABELS} onAsk={items => { askItems(items); setActive('main'); setPane('work'); }} failed={checks.isError} onRetry={() => void checks.refetch()} />
               ) : null} />
           }
-          client={deal || hasClient ? (
+          clientPane={deal || hasClient ? (
             <ClientSummaryPanel contactId={ref.companyId ? null : ref.contactId} companyId={ref.companyId}
               fallbackName={card.client ?? null} enabled
               onOpenFull={hasClient ? tab => setFullClient(tab ?? 'overview') : undefined} />
           ) : (
             <p className="text-[var(--color-text-muted)]">{card.client ? `${card.client} — ` : ''}сделки нет, карточку клиента не открыть.</p>
           )} />
-      </div>
-    </BigSlide>
     {fullClient !== null && hasClient && (
       <CustomerCardLoader contactId={ref.contactId} companyId={ref.companyId} initialTab={fullClient} zIndex={70} onClose={() => setFullClient(null)} />
     )}
     </>
-  );
-}
-
-/** Шторка с приклеенной карточкой доски — общая SlidePanel (components/ui, вынесена 03.12 для окна задачи повторки). */
-function BigSlide({ card, onClose, blockEsc, children }: { card: BigTaskCard; onClose: () => void; blockEsc: boolean; children: React.ReactNode }) {
-  return (
-    <SlidePanel title={card.title} onClose={onClose} blockEsc={blockEsc} aside={<BigTaskCardView card={card} onOpen={() => {}} />}>
-      {children}
-    </SlidePanel>
   );
 }
 

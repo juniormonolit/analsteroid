@@ -2,6 +2,7 @@
 // «Сегодня» колонками (владелец 18.11: вертикальные секции не понравились — «как в повторке»): секция = колонка на всю
 // высоту, карточки листаются внутри, доска — горизонтально. Стандартные слева в порядке сервера, «Свои колонки» —
 // отдельной группой справа с плиткой «+ Своя колонка».
+import type { SelectApi as SelectApiOf } from '@/components/kanban/useSelection';
 import { useState } from 'react';
 import { CheckSquare, MoreHorizontal, SlidersHorizontal } from 'lucide-react';
 import { Popover } from '@/components/ui/Popover';
@@ -13,7 +14,8 @@ import { moneyShort } from './format';
 
 const rub = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
 
-export interface SelectApi { has: (id: number) => boolean; toggle: (c: BigTaskCard) => void; addAll: (cs: BigTaskCard[]) => void }
+/** Выбор галочками — общий хук components/kanban/useSelection (ТЗ 08.12, этап 1). */
+export type SelectApi = SelectApiOf<BigTaskCard>;
 export interface MenuItem { label: string; onClick: () => void; danger?: boolean }
 
 /** Меню «⋯» в шапке колонки. */

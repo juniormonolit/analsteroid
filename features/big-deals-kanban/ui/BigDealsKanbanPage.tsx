@@ -11,6 +11,9 @@ import Link from 'next/link';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckSquare, Eye, HelpCircle, RefreshCw, Search, UserX, X } from 'lucide-react';
 import { enumParam, stringParam, useUrlState } from '@/lib/hooks/useUrlState';
+import { useDebouncedSearch } from '@/components/kanban/useDebouncedSearch';
+import { useOpenTask, useTaskSeen } from '@/components/kanban/useOpenTask';
+import { useSelection } from '@/components/kanban/useSelection';
 import { useIsTouch } from '@/lib/hooks/useMediaQuery';
 import { SearchSelect } from '@/components/ui/SearchSelect';
 import { SearchMultiSelect } from '@/components/ui/SearchMultiSelect';
@@ -54,6 +57,8 @@ function placeCard(d: BigBoardResponse, card: BigTaskCard): BigBoardResponse {
   return { ...d, columns, today };
 }
 
+const selKey = (c: BigTaskCard) => c.id;
+
 function findCard(d: BigBoardResponse | undefined, id: number): BigTaskCard | null {
   if (!d || !id) return null;
   for (const col of d.columns) for (const c of col.cards) if (c.id === id) return c;
@@ -68,7 +73,6 @@ export function BigDealsKanbanPage() {
   const [view, setView] = useUrlState('view', { ...enumParam(VIEWS, 'board'), mode: 'push' });
   const f = useBigFilters();
   const { filters, sort } = f;
-  const [taskParam, setTaskParam] = useUrlState('task', { ...stringParam(''), mode: 'push' });
   const [mockParam] = useUrlState('mock', stringParam(''));
   // Моковая доска — только в dev (проверка экрана без движка/входа). В проде флаг ничего не делает.
   const mock = process.env.NODE_ENV !== 'production' && mockParam === '1';
@@ -76,13 +80,8 @@ export function BigDealsKanbanPage() {
 
   // Поиск: печатаем локально, в URL и запрос — с паузой (не дёргать API каждой буквой).
   const { q, setQ } = f;
-  const [qInput, setQInput] = useState(q);
-  useEffect(() => { setQInput(q); }, [q]);
-  useEffect(() => {
-    if (qInput === q) return;
-    const t = setTimeout(() => setQ(qInput.trim()), 400);
-    return () => clearTimeout(t);
-  }, [qInput, q, setQ]);
+  const search = useDebouncedSearch(q, setQ, { syncFromUrl: true });
+  const qInput = search.input, setQInput = search.setInput;
 
   const qs = useMemo(() => filtersToParams(filters, sort).toString(), [filters, sort]);
   const queryKey = useMemo(() => ['big-deals-kanban', mock ? 'mock' : '', qs], [mock, qs]);
@@ -137,34 +136,18 @@ export function BigDealsKanbanPage() {
     else moveCard(card, column);
   }, [moveCard]);
 
-  // Открытая карточка — в URL (?task=), чтобы ссылку можно было переслать. Если после фильтра
-  // задачи на доске нет — держим последний открытый снимок, чтобы окно не схлопнулось.
-  const lastOpened = useRef<BigTaskCard | null>(null);
-  const openCard = useMemo(() => {
-    const id = Number(taskParam);
-    const found = findCard(data, id);
-    if (found) return found;
-    return lastOpened.current?.id === id ? lastOpened.current : null;
-  }, [data, taskParam]);
-  useEffect(() => { if (openCard) lastOpened.current = openCard; }, [openCard]);
-  const onOpen = useCallback((c: BigTaskCard) => { lastOpened.current = c; setTaskParam(String(c.id)); }, [setTaskParam]);
+  // Открытая карточка — в URL (?task=, push), чтобы ссылку можно было переслать. Если после фильтра задачи на доске
+  // нет — держим последний открытый снимок, чтобы окно не схлопнулось (components/kanban/useOpenTask).
+  const findOpen = useCallback((id: number) => findCard(data, id), [data]);
+  const { openTask: openCard, onOpen, close: closeTask } = useOpenTask(findOpen);
 
   // «Новое» (владелец 25.11): открыли карточку — отметить просмотренной (POST …/seen), точку снять сразу; прошлую
   // отметку держим, пока окно открыто, — по ней в ленте разделитель «новое с прошлого раза».
-  const [seenPrev, setSeenPrev] = useState<{ id: number; at: string | null } | null>(null);
-  const markedFor = useRef<number | null>(null);
-  useEffect(() => {
-    if (!openCard) { markedFor.current = null; return; }
-    if (markedFor.current === openCard.id) return;
-    markedFor.current = openCard.id;
-    const card = openCard;
-    setSeenPrev({ id: card.id, at: card.fresh?.since ?? null });
-    if (card.fresh) qc.setQueryData<BigBoardResponse>(queryKey, d => (d ? placeCard(d, { ...card, fresh: null }) : d));
-    if (mock) return;
-    void fetch(`/api/big-deals-kanban/task/${card.id}/seen`, { method: 'POST' })
-      .then(r => r.json()).then((j: { prev?: string | null }) => { if (markedFor.current === card.id) setSeenPrev({ id: card.id, at: j.prev ?? card.fresh?.since ?? null }); })
-      .catch(() => {});
-  }, [openCard, mock, qc, queryKey]);
+  const lastSeenAt = useTaskSeen(openCard, {
+    url: mock ? null : id => `/api/big-deals-kanban/task/${id}/seen`,
+    initial: c => c.fresh?.since ?? null,
+    onMark: c => { if (c.fresh) qc.setQueryData<BigBoardResponse>(queryKey, d => (d ? placeCard(d, { ...c, fresh: null }) : d)); },
+  });
 
   const canManage = !!data?.canManage;
   const onlyControl = f.ctl;
@@ -192,14 +175,8 @@ export function BigDealsKanbanPage() {
   const activeView = view === 'analytics' && data && !canManage ? 'board' : view;
 
   // ── Режим выделения и массовое закрытие (только canManage) ──
-  const [selectMode, setSelectMode] = useState(false);
-  const [selected, setSelected] = useState<Map<number, BigTaskCard>>(new Map());
-  const exitSelect = () => { setSelectMode(false); setSelected(new Map()); };
-  const select: SelectApi | null = useMemo(() => (selectMode && canManage ? {
-    has: id => selected.has(id),
-    toggle: c => setSelected(m => { const n = new Map(m); if (n.has(c.id)) n.delete(c.id); else n.set(c.id, c); return n; }),
-    addAll: cs => setSelected(m => { const n = new Map(m); for (const c of cs) n.set(c.id, c); return n; }),
-  } : null), [selectMode, canManage, selected]);
+  const selection = useSelection<BigTaskCard>(selKey, canManage);
+  const { mode: selectMode, setMode: setSelectMode, exit: exitSelect, selected, setSelected, select } = selection;
   const [mass, setMass] = useState<MassMode | null>(null);
 
   const boardMenu = useCallback((col: BigColumnData): MenuItem[] => (canManage && !FINAL.has(col.key) && col.total > 0 ? [
@@ -279,7 +256,7 @@ export function BigDealsKanbanPage() {
               aria-label="Поиск по задачам" inputMode="search"
               className="min-h-11 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] pl-9 pr-9 text-base text-[var(--color-text)] outline-none focus:border-[var(--color-border-focus)] sm:text-sm" />
             {qInput && (
-              <button type="button" onClick={() => { setQInput(''); setQ(''); }} aria-label="Очистить поиск"
+              <button type="button" onClick={search.clear} aria-label="Очистить поиск"
                 className="tap-target absolute right-2 rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><X size={14} /></button>
             )}
           </label>
@@ -393,8 +370,8 @@ export function BigDealsKanbanPage() {
 
       {openCard && (
         <TaskDrawer card={openCard} canManage={canManage} managers={data?.managers ?? []} mock={mock}
-          lastSeenAt={seenPrev?.id === openCard.id ? seenPrev.at : null}
-          onClose={() => setTaskParam('')}
+          lastSeenAt={lastSeenAt}
+          onClose={closeTask}
           onChanged={card => {
             if (card) qc.setQueryData<BigBoardResponse>(queryKey, d => (d ? placeCard(d, card) : d));
             if (!mock) refreshBoard();

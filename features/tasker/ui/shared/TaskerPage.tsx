@@ -5,7 +5,8 @@
 // Данные — GET /api/tasker/tasks (view, from/to, фильтр), смена статуса — PATCH /api/tasker/tasks/:id
 // с оптимистичным переносом и откатом. Вид, неделя, фильтр и открытая задача — в URL.
 // ?mock=1 в dev — моковые данные без API.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { useOpenTask } from '@/components/kanban/useOpenTask';
 import Link from 'next/link';
 import { useQueryClient } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight, Plus, RefreshCw } from 'lucide-react';
@@ -71,7 +72,6 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
   const [weekParam, setWeek] = useUrlState('week', stringParam(''));
   // Доска: «по дням» — рабочий вид исполнителя (собрание 30.11, п.1), «по статусам» — прежняя аналитика (замер вырос/не вырос).
   const [layout, setLayout] = useUrlState('layout', enumParam(LAYOUTS, 'days'));
-  const [taskParam, setTaskParam] = useUrlState('task', { ...stringParam(''), mode: 'push' });
   const f = useTaskerFilters();
 
   const today = todayMsk();
@@ -111,17 +111,10 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
     }
   }, [qc, queryKey, mock]);
 
-  // Открытая задача — в URL (?task=), держим последний снимок, если после фильтра её не стало в выдаче.
-  const lastOpened = useRef<TaskerTask | null>(null);
-  const openTask = useMemo(() => {
-    const id = Number(taskParam);
-    if (!id) return null;
-    const found = data?.tasks.find(t => t.id === id);
-    if (found) return found;
-    return lastOpened.current?.id === id ? lastOpened.current : null;
-  }, [data, taskParam]);
-  useEffect(() => { if (openTask) lastOpened.current = openTask; }, [openTask]);
-  const onOpen = useCallback((t: TaskerTask) => { lastOpened.current = t; setTaskParam(String(t.id)); }, [setTaskParam]);
+  // Открытая задача — в URL (?task=, push), держим последний снимок, если после фильтра её не стало в выдаче
+  // (общий хук канбанов components/kanban/useOpenTask).
+  const findOpen = useCallback((id: number) => data?.tasks.find(t => t.id === id) ?? null, [data]);
+  const { openTask, onOpen, close: closeTask } = useOpenTask(findOpen);
 
   const [createOpen, setCreateOpen] = useState(false);
 
@@ -192,7 +185,7 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
       ))}
 
       {openTask && (
-        <TaskDrawer task={openTask} mock={mock} busy={busy} onClose={() => setTaskParam('')} onStatus={(t, s, note) => move(t, s, note)} />
+        <TaskDrawer task={openTask} mock={mock} busy={busy} onClose={closeTask} onStatus={(t, s, note) => move(t, s, note)} />
       )}
 
       {canAssign && (

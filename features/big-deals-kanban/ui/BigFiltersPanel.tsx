@@ -1,7 +1,7 @@
 'use client';
 // Панель «Фильтры» канбана больших чеков (как в повторке: кнопка со счётчиком активных; на телефоне — нижний лист Modal,
 // на компьютере — Popover). Всё состояние — в URL (useUrlState) и уходит в GET доски одним набором BigFilters.
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { SlidersHorizontal, X } from 'lucide-react';
 import { boolParam, enumParam, listParam, stringParam, useUrlState, useUrlStateBatch } from '@/lib/hooks/useUrlState';
 import { useIsMobile } from '@/lib/hooks/useMediaQuery';
@@ -12,8 +12,9 @@ import { SearchMultiSelect } from '@/components/ui/SearchMultiSelect';
 import type { BigFilters, BigSort, BigTaskState } from '../engine/types';
 import { DEAL_OPTIONS, SORT_OPTIONS, SORTS, STATE_OPTIONS } from './filters';
 
-const rub = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
-export const FIELD = 'min-h-11 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 text-base text-[var(--color-text)] outline-none focus:border-[var(--color-border-focus)] sm:text-sm';
+import { DaysInput, FIELD, Field, MoneyInput } from '@/components/kanban/FilterFields';
+// Поля фильтров переехали в components/kanban/FilterFields (ТЗ 08.12, этап 1) — реэкспорт, чтобы не ломать импорты.
+export { DaysInput, FIELD, Field, MoneyInput };
 export const PICK = 'inline-flex min-h-11 w-full min-w-0 items-center justify-start gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 text-sm text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]';
 const BTN = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border px-3 text-sm transition-colors';
 const BTN_IDLE = `${BTN} border-[var(--color-border)] bg-[var(--color-bg-surface)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]`;
@@ -83,43 +84,6 @@ export function useBigFilters() {
   };
 }
 export type BigFilterState = ReturnType<typeof useBigFilters>;
-
-export function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <span className="text-xs font-medium text-[var(--color-text-muted)]">{label}</span>
-      {children}
-    </div>
-  );
-}
-
-/** Сумма в ₽ с пробелами-разделителями; наружу — число. Применяется по паузе (live) или по blur. */
-export function MoneyInput({ value, onChange, placeholder, label, live = false }: {
-  value: number | null | undefined; onChange: (v: number | null) => void; placeholder: string; label: string; live?: boolean;
-}) {
-  const [draft, setDraft] = useState(value ? rub.format(value) : '');
-  useEffect(() => { setDraft(value ? rub.format(value) : ''); }, [value]);
-  const commit = (d: string) => { const n = Number(d.replace(/\D/g, '').slice(0, 12)); const v = n > 0 ? n : null; if (v !== (value ?? null)) onChange(v); };
-  useEffect(() => {
-    if (!live) return;
-    const t = setTimeout(() => commit(draft), 500);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draft, live]);
-  return (
-    <input value={draft} onChange={e => setDraft(e.target.value)} onBlur={() => commit(draft)} inputMode="numeric" placeholder={placeholder} aria-label={label}
-      className={`${FIELD} tabular-nums ${value ? 'border-[var(--color-accent)]' : ''}`} />
-  );
-}
-
-/** Целое число дней (≥ N). */
-export function DaysInput({ value, onChange, label, placeholder = 'не важно' }: { value: number | null | undefined; onChange: (v: number | null) => void; label: string; placeholder?: string }) {
-  return (
-    <input type="number" inputMode="numeric" min={1} max={365} value={value ?? ''} placeholder={placeholder} aria-label={label}
-      onChange={e => { const n = Number(e.target.value); onChange(n > 0 ? Math.min(365, Math.round(n)) : null); }}
-      className={`${FIELD} tabular-nums ${value ? 'border-[var(--color-accent)]' : ''}`} />
-  );
-}
 
 export function Check({ checked, onChange, children }: { checked: boolean; onChange: (v: boolean) => void; children: React.ReactNode }) {
   return (
