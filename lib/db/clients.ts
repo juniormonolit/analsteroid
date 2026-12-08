@@ -61,6 +61,8 @@ declare global {
   var __analsteroidSaPool: Pool | undefined;
   // eslint-disable-next-line no-var
   var __analsteroidYcPool: Map<string, Pool> | undefined;
+  // eslint-disable-next-line no-var
+  var __analsteroidReportsPool: Pool | undefined;
 }
 
 // Хотфикс (инцидент YC 08.10): system/analytics можно увести на локальный Postgres
@@ -160,9 +162,24 @@ function limitedPool(pool: Pool, ctx: ReportDbContext): Pool {
   });
 }
 
-function inReportContext(pool: Pool): Pool {
-  const ctx = reportDbContext.getStore();
-  return ctx ? limitedPool(pool, ctx) : pool;
+
+// Пул отчётов (задача 08.12): та же БД и роль, что у SA-пула, но свои соединения. До него
+// интерактивные отчёты стояли в одной очереди с фоновыми снимками канбанов (big-deals каждые
+// 60 с, customer-snapshot, roan-sync…), и после рестартов ловили «timeout exceeded when trying
+// to connect». REPORTS_PG_POOL_MAX (по умолчанию 12); 0 — отчёты снова в общем SA-пуле.
+// Только при SA-подключении: YC-фолбэк analyticsDb и так отдельный пул.
+function reportsPool(): Pool | null {
+  if (!process.env.SA_PG_USER) return null;
+  if (globalThis.__analsteroidReportsPool) return globalThis.__analsteroidReportsPool;
+  const raw = process.env.REPORTS_PG_POOL_MAX;
+  if (raw !== undefined && raw.trim() === '0') return null;
+  return (globalThis.__analsteroidReportsPool = attachIdleErrorHandler(new Pool({
+    ...saConnectionConfig(),
+    onConnect: setSearchPath('sa, public'),
+    max: poolMax('REPORTS_PG_POOL_MAX', 12),
+    idleTimeoutMillis: 10_000,
+    connectionTimeoutMillis: 10_000,
+  })));
 }
 
 let _analytics: Pool | null = null;
@@ -176,7 +193,9 @@ export function analyticsDb(): Pool {
       ? makeSaPool()
       : makeYcPool(process.env.YC_ANALYTICS_DB ?? 'analytics');
   }
-  return inReportContext(_analytics);
+  const ctx = reportDbContext.getStore();
+  if (!ctx) return _analytics;
+  return limitedPool(reportsPool() ?? _analytics, ctx);
 }
 
 // Yandex analytics DB: employees, sales_plans, metrics, report_configs, etc.

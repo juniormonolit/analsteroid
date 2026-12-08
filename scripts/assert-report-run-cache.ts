@@ -68,13 +68,19 @@ assert.equal(peak, 2);
 assert.deepEqual(res.map(r => r.status === 'fulfilled' ? r.value : 'err'), [1, 2, 'err', 4, 5]);
 assert.ok(prof.queueWaitMs > 0);
 
-// analyticsDb() внутри контекста отчёта: query через ограничитель, ожидание пула в замерах,
+// analyticsDb() внутри контекста отчёта: свой пул отчётов, query через ограничитель, ожидание пула в замерах,
 // соединение возвращается (при ошибке SQL — выбрасывается, как в pg-pool). Пул — подделка.
 process.env.SA_PG_USER = 'x';
 let poolActive = 0, poolPeak = 0;
 const released: (string | undefined)[] = [];
+// Общий SA-пул — для фона; внутри отчёта к нему обращаться нельзя (у отчётов свой пул).
 (globalThis as Record<string, unknown>).__analsteroidSaPool = {
-  query: async () => { throw new Error('вне контекста не должен вызываться'); },
+  query: async () => { throw new Error('вне контекста — общий пул'); },
+  connect: async () => { throw new Error('отчёт не должен брать соединения общего пула'); },
+  on() {},
+};
+(globalThis as Record<string, unknown>).__analsteroidReportsPool = {
+  query: async () => { throw new Error('пул отчётов — только через connect'); },
   connect: async () => {
     await new Promise(r => setTimeout(r, 2));
     return {
@@ -100,7 +106,7 @@ assert.deepEqual(results.map(r => r.status === 'fulfilled' ? (r.value as { rows:
 assert.equal(released.length, 6);
 assert.deepEqual(released.filter(Boolean), ['syntax']);
 assert.ok(prof2.poolWaitMs > 0);
-await assert.rejects(analyticsDb().query('x') as Promise<unknown>, /вне контекста/); // без контекста — сам пул
+await assert.rejects(analyticsDb().query('x') as Promise<unknown>, /вне контекста — общий пул/); // без контекста — общий SA-пул
 
 console.log('OK report run cache + limiter + report db context');
 process.exit(0);
