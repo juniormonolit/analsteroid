@@ -24,7 +24,7 @@ export function ManagerTestsList({ managerId }: { managerId: string }) {
             <span className="min-w-0 flex-1 truncate">{r.testTitle}</span>
             <span className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${STATE_CLS[r.state]}`}>{STATE_LABEL[r.state]}</span>
             <span className="w-10 text-right tabular-nums">{r.best ? fmtScore(r.best.scorePercent) : ''}</span>
-            {r.attemptsUsed > 1 && <span className="text-[11.5px] text-[var(--color-text-muted)]">{r.attemptsUsed}/{r.attemptsLimit} поп.</span>}
+            {r.attemptsUsed > 1 && <span className="text-[11.5px] text-[var(--color-text-muted)]">{r.attemptsUsed}{r.attemptsLimit ? `/${r.attemptsLimit}` : ''} поп.</span>}
             <span className="text-[11.5px] text-[var(--color-text-muted)]">{r.best?.submittedAt ? fmtDay(r.best.submittedAt) : `до ${fmtDay(r.dueAt)}`}</span>
           </li>
         ))}

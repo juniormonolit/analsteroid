@@ -9,7 +9,7 @@
 // Правильные ответы и пояснения уходят только тем, кто ведёт тесты; менеджер после отправки видит балл и номера
 // вопросов с ошибкой (не сами ответы — чтобы не утекали коллегам).
 import 'server-only';
-import { MAX_ATTEMPTS, bestOf, mayStartAnother } from './attempts';
+import { MAX_ATTEMPTS, bestOf, isUntilPassed, limitOf, mayStartAnother } from './attempts';
 export { MAX_ATTEMPTS, bestOf, mayStartAnother };
 import { randomUUID } from 'node:crypto';
 import type { SessionUser } from '@/lib/auth/session';
@@ -132,12 +132,16 @@ function cleanSettings(raw: Record<string, unknown>): Partial<TestSettings> {
     if (k in raw) out[k] = raw[k] === true;
   }
   if ('maxAttempts' in raw) {
-    // Без «без ограничений»: после отправки менеджер видит номера вопросов с ошибкой — бесконечные попытки = перебор.
-    const n = Number(raw.maxAttempts);
-    if (!Number.isInteger(n) || n < 1 || n > MAX_ATTEMPTS) throw new TestError(`Попыток — от 1 до ${MAX_ATTEMPTS}`);
-    out.maxAttempts = n;
+    out.maxAttempts = cleanMaxAttempts(raw.maxAttempts);
   }
   return out;
+}
+
+/** Попыток: 1–5 или 0 = «до сдачи» (322). */
+function cleanMaxAttempts(raw: unknown): number {
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 0 || n > MAX_ATTEMPTS) throw new TestError(`Попыток — от 1 до ${MAX_ATTEMPTS} или «до сдачи»`);
+  return n;
 }
 
 // ── Тесты: чтение ──────────────────────────────────────────────────────────
@@ -363,9 +367,13 @@ export async function assignOptions(actor: TestActor): Promise<TestAssignOptions
 
 interface NewAssignment { managerId: string; trainingEventId: number | null; dueAt: Date }
 
+const missingColumn = (e: unknown) => (e as { code?: string })?.code === '42703';
+
 /** Вставить назначения (пропуская тех, у кого этот тест уже висит незавершённым) и уведомить. */
 async function insertAssignments(
   testId: number, items: NewAssignment[], assignedBy: string | null, source: 'manual' | 'training',
+  /** Попытки, выбранные РОПом при назначении (322); undefined — как в настройке теста. */
+  maxAttempts?: number,
 ): Promise<TestAssignResponse> {
   if (!items.length) return { created: 0, skipped: 0 };
   const db = systemDb();
@@ -373,9 +381,10 @@ async function insertAssignments(
   let skipped = 0;
   for (const it of items) {
     // Тест уже висит непройденным (ни одной отправленной попытки) — второе назначение не ставим.
+    const own = maxAttempts !== undefined; // колонка 322 — только когда РОП выбрал попытки, иначе код живёт и без миграции
     const r = await db.query<{ id: string; manager_bitrix_user_id: string; due_at: Date }>(
-      `INSERT INTO tasker_test_assignments (test_id, manager_bitrix_user_id, source, training_event_id, assigned_by, due_at)
-       SELECT $1, $2, $3, $4, $5, $6
+      `INSERT INTO tasker_test_assignments (test_id, manager_bitrix_user_id, source, training_event_id, assigned_by, due_at${own ? ', max_attempts' : ''})
+       SELECT $1, $2, $3, $4, $5, $6${own ? ', $7::int' : ''}
         WHERE NOT EXISTS (
           SELECT 1 FROM tasker_test_assignments a
            WHERE a.test_id = $1 AND a.manager_bitrix_user_id = $2 AND a.cancelled_at IS NULL
@@ -385,8 +394,8 @@ async function insertAssignments(
            WHERE a.test_id = $1 AND a.manager_bitrix_user_id = $2 AND a.training_event_id = $4))
        ON CONFLICT DO NOTHING
        RETURNING id, manager_bitrix_user_id, due_at`,
-      [testId, it.managerId, source, it.trainingEventId, assignedBy, it.dueAt],
-    );
+      [testId, it.managerId, source, it.trainingEventId, assignedBy, it.dueAt, ...(own ? [maxAttempts] : [])],
+    ).catch(e => { throw missingColumn(e) ? new TestError('Выбор попыток при назначении заработает после миграции 322') : e; });
     if (r.rows[0]) created.push(r.rows[0]); else skipped++;
   }
   if (created.length) {
@@ -394,7 +403,7 @@ async function insertAssignments(
       `SELECT t.title, jsonb_array_length(COALESCE(v.questions, t.questions)) AS n, COALESCE(v.time_limit_min, t.time_limit_min) AS time_limit_min,
               COALESCE((to_jsonb(t) ->> 'max_attempts')::int, 1) AS max_attempts
          FROM tasker_tests t LEFT JOIN tasker_test_versions v ON v.id = t.current_version_id WHERE t.id = $1`, [testId]);
-    const info = t.rows[0];
+    const info = t.rows[0] && maxAttempts !== undefined ? { ...t.rows[0], max_attempts: maxAttempts } : t.rows[0];
     // Уведомления — параллельно, ошибка бота не отменяет назначение (пишется в notify_error).
     await Promise.allSettled(created.map(a => notifyAssigned(a.id, a.manager_bitrix_user_id, info, a.due_at)));
     // Задача Битрикса «Пройти тест» (менеджер — исполнитель, РОП — соисполнитель), миграция 309. По одной, чтобы
@@ -406,6 +415,7 @@ async function insertAssignments(
 
 /** Строка про попытки в сообщении менеджеру. */
 const attemptsLine = (max: number, retake: boolean) => retake ? 'Пересдача — одна попытка; проходите, когда будет 10–15 спокойных минут.'
+  : isUntilPassed(max) ? 'Пересдача — до сдачи: не сдали с первого раза — проходите ещё, пока не сдадите. Проходите, когда будет 10–15 спокойных минут.'
   : max > 1 ? `Попыток: ${max}, засчитывается лучшая; после сдачи тест закрывается. Проходите, когда будет 10–15 спокойных минут.`
   : 'Попытка одна — проходите, когда будет 10–15 спокойных минут.';
 
@@ -473,7 +483,8 @@ export async function assignTest(actor: TestActor, testId: number, raw: unknown)
   }
   if (!ids.size) throw new TestError('Выберите менеджеров или отдел');
   if (ids.size > 300) throw new TestError('Слишком много за раз (больше 300)');
-  return insertAssignments(testId, [...ids].map(managerId => ({ managerId, trainingEventId: null, dueAt: due })), actor.session.id, 'manual');
+  const maxAttempts = b.maxAttempts == null ? undefined : cleanMaxAttempts(b.maxAttempts);
+  return insertAssignments(testId, [...ids].map(managerId => ({ managerId, trainingEventId: null, dueAt: due })), actor.session.id, 'manual', maxAttempts);
 }
 
 export async function cancelAssignment(actor: TestActor, id: number): Promise<void> {
@@ -491,6 +502,7 @@ export async function allowRetake(actor: TestActor, id: number, rawDueDays: unkn
   if (!actor.canManage) throw new TestError('Пересдачу разрешает тренер', 403);
   const a = await loadAssignment(id);
   if (a.cancelled_at) throw new TestError('Назначение отменено');
+  if (isUntilPassed(a.max_attempts)) throw new TestError('Тест и так пересдаётся до сдачи — пересдача тренера не нужна');
   const due = dueAtDays(cleanDueDays(rawDueDays));
   const r = await systemDb().query(
     `UPDATE tasker_test_assignments SET retakes_allowed = retakes_allowed + 1, due_at = $2
@@ -525,7 +537,8 @@ const ASSIGNMENT_SELECT = `
          e.title AS training_title,
          -- миграция 309; через to_jsonb — код переживает порядок «код раньше миграции»
          (to_jsonb(a) ->> 'bitrix_task_id') AS bitrix_task_id,
-         COALESCE((to_jsonb(t) ->> 'max_attempts')::int, 1) AS max_attempts -- 319
+         -- 319: попытки теста; 322: выбранные РОПом при назначении (NULL — как в тесте); 0 = «до сдачи»
+         COALESCE((to_jsonb(a) ->> 'max_attempts')::int, (to_jsonb(t) ->> 'max_attempts')::int, 1) AS max_attempts
     FROM tasker_test_assignments a
     JOIN tasker_tests t ON t.id = a.test_id
     LEFT JOIN tasker_test_versions v ON v.id = t.current_version_id
@@ -562,8 +575,8 @@ const attemptResult = (x: AttemptDb): TestAttemptResult => ({
   correct: x.correct_count, total: x.total_count, passed: x.passed,
 });
 
-/** Всего попыток назначения: свои по настройке теста (319) + пересдачи, разрешённые тренером. */
-export const attemptsLimit = (a: Pick<AssignmentDb, 'max_attempts' | 'retakes_allowed'>) => (a.max_attempts ?? 1) + a.retakes_allowed;
+/** Всего попыток назначения: свои (319/322) + пересдачи, разрешённые тренером; 0 — «до сдачи», без лимита. */
+export const attemptsLimit = (a: Pick<AssignmentDb, 'max_attempts' | 'retakes_allowed'>) => limitOf(a.max_attempts ?? 1, a.retakes_allowed);
 
 
 function stateOf(a: AssignmentDb, attempts: AttemptDb[]): {
@@ -618,19 +631,22 @@ async function scoreAndClose(attemptId: string, auto: boolean): Promise<void> {
   if (upd.rowCount) {
     const passed = score >= row.pass_percent;
     // Задача «Пройти тест» закрывается, когда тест сдан ИЛИ попытки кончились (319); иначе — комментарий «осталось N».
+    // «До сдачи» (322, limit 0): попытки не кончаются — задача закрывается только сданным тестом.
     const a = await loadAssignment(Number(row.assignment_id));
     const done = ((await loadAttempts([a.id])).get(a.id) ?? []).filter(x => x.submitted_at);
     const best = bestOf(done);
     const more = mayStartAnother(done.length, a.max_attempts ?? 1, a.retakes_allowed, done.some(x => x.passed));
     const limit = attemptsLimit(a);
-    const head = `[B]Тест ${auto ? 'отправлен автоматически (вышло время)' : 'отправлен'}${limit > 1 ? ` (попытка ${done.length} из ${limit})` : ''}: ${score}% — ${passed ? 'сдан' : 'не сдан'}[/B]`;
+    const head = `[B]Тест ${auto ? 'отправлен автоматически (вышло время)' : 'отправлен'}${limit > 1 ? ` (попытка ${done.length} из ${limit})` : limit === 0 && done.length > 1 ? ` (попытка ${done.length})` : ''}: ${score}% — ${passed ? 'сдан' : 'не сдан'}[/B]`;
     const tail = `[URL=${appBaseUrl()}/tasker/trainings?tab=tests]Результаты в Монолитике[/URL]`;
     if (more && !passed) {
       await commentAssignmentTask(row.assignment_id, [head, `Верно ${correct} из ${total}, порог ${row.pass_percent}%.`,
-        `Осталось попыток: ${limit - done.length} — пересдайте до ${fmtDue(a.due_at)} МСК: [URL=${appBaseUrl()}/profile/tests/${a.id}]открыть тест[/URL].`].join('\n'));
+        limit === 0
+          ? `Пересдача до сдачи — пройдите тест ещё раз до ${fmtDue(a.due_at)} МСК: [URL=${appBaseUrl()}/profile/tests/${a.id}]открыть тест[/URL]. Задача закроется, когда тест будет сдан.`
+          : `Осталось попыток: ${limit - done.length} — пересдайте до ${fmtDue(a.due_at)} МСК: [URL=${appBaseUrl()}/profile/tests/${a.id}]открыть тест[/URL].`].join('\n'));
     } else {
       await closeAssignmentTask(row.assignment_id, [head, `Верно ${correct} из ${total}, порог ${row.pass_percent}%.`,
-        ...(limit > 1 && best ? [`Засчитана лучшая попытка: ${Number(best.score_percent ?? 0)}% — ${best.passed ? 'сдан' : 'не сдан (попытки кончились)'}.`] : []),
+        ...(limit !== 1 && done.length > 1 && best ? [`Засчитана лучшая попытка: ${Number(best.score_percent ?? 0)}% — ${best.passed ? 'сдан' : 'не сдан (попытки кончились)'}.`] : []),
         tail].join('\n'));
     }
   }
@@ -791,7 +807,7 @@ async function assignmentRows(actor: TestActor, where: string, args: unknown[]):
       best: s.best ? attemptResult(s.best) : null,
       attemptsLimit: s.limit,
       attemptsUsed: s.used,
-      canRetake: actor.canManage && !a.cancelled_at && !s.open && s.used >= s.limit,
+      canRetake: actor.canManage && !a.cancelled_at && !s.open && s.limit > 0 && s.used >= s.limit,
       taskUrl: a.bitrix_task_id ? bitrixTaskUrl(Number(a.bitrix_task_id), settings?.groupId ?? null) : null,
     };
   });

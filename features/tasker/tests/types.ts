@@ -23,7 +23,7 @@ export interface TestSettings {
   shuffleQuestions: boolean;
   shuffleOptions: boolean;
   isCertification: boolean;
-  /** Сколько раз менеджер может сдавать сам, пока не сдал (319; 1–5, по умолчанию 1). Пересдачи тренера — сверх. */
+  /** Сколько раз менеджер может сдавать сам, пока не сдал (319; 1–5, по умолчанию 1; 0 — «до сдачи», 322). Пересдачи тренера — сверх. */
   maxAttempts: number;
 }
 
@@ -92,7 +92,7 @@ export interface TestAssignmentRow {
   last: TestAttemptResult | null;
   /** Засчитанная — лучшая завершённая (319): сдана, если сдана хоть одна; балл — максимальный. Она идёт в результаты. */
   best: TestAttemptResult | null;
-  /** Всего попыток с учётом пересдач тренера и сколько использовано. */
+  /** Всего попыток с учётом пересдач тренера (0 — «до сдачи», без лимита, 322) и сколько использовано. */
   attemptsLimit: number;
   attemptsUsed: number;
   canRetake: boolean;
@@ -114,6 +114,8 @@ export interface TestAssignRequest {
   managerIds?: number[];
   departmentIds?: string[];
   dueDays?: number;
+  /** Попытки для этих назначений (322): 1–5 или 0 = «до сдачи»; не задано — как в настройке теста. */
+  maxAttempts?: number | null;
 }
 export interface TestAssignResponse { created: number; skipped: number }
 
@@ -153,6 +155,7 @@ export interface MyTestRow {
   last: TestAttemptResult | null;
   /** Засчитанная (лучшая) попытка. */
   best: TestAttemptResult | null;
+  /** 0 — «до сдачи» (322). */
   attemptsLimit: number;
   attemptsUsed: number;
   canStart: boolean;

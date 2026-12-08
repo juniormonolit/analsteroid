@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { bxHistoryDate, workDaysBetween } from '../features/tasker/engine/deadlineMath';
 import { TASKER_POSTPONE_PLATE_WORKDAYS, type TaskerTask } from '../features/tasker/types';
 import { canRestoreRopOf, canReviewOf, practiceOnManager, submitsForReview } from '../features/tasker/engine/control';
-import { bestOf, mayStartAnother } from '../features/tasker/tests/engine/attempts';
+import { attemptsUsedText, bestOf, limitOf, mayStartAnother, UNTIL_PASSED } from '../features/tasker/tests/engine/attempts';
 import { boardColumn, dayColumn, moveTargets } from '../features/tasker/ui/shared/format';
 
 const msk = (ymd: string, hm = '19:00') => new Date(Date.parse(`${ymd}T${hm}:00+03:00`)).toISOString();
@@ -75,6 +75,16 @@ console.log('assert-tasker-control: OK');
   // тренер разрешил пересдачу сверх своих — доступна, даже если уже сдал
   assert.equal(mayStartAnother(1, 1, 1, true), true);
   assert.equal(mayStartAnother(2, 1, 1, true), false);
+  // «До сдачи» (322): пока не сдал — сколько угодно, после сдачи — стоп; пересдачи тренера не нужны
+  assert.equal(mayStartAnother(0, UNTIL_PASSED, 0, false), true);
+  assert.equal(mayStartAnother(17, UNTIL_PASSED, 0, false), true);
+  assert.equal(mayStartAnother(3, UNTIL_PASSED, 0, true), false);
+  assert.equal(mayStartAnother(3, UNTIL_PASSED, 2, true), false);
+  assert.equal(limitOf(UNTIL_PASSED, 0), 0);
+  assert.equal(limitOf(3, 1), 4);
+  assert.equal(attemptsUsedText(2, 3), 'попыток 2 из 3');
+  assert.equal(attemptsUsedText(4, 0), 'попыток 4 · пересдача до сдачи');
+  assert.equal(attemptsUsedText(0, 0), 'пересдача до сдачи');
   // лучшая: сданная выше несданной с большим баллом, при равенстве — более ранняя
   const a = (id: number, passed: boolean, score: number) => ({ id, passed, score_percent: score });
   assert.equal(bestOf([a(1, false, 70), a(2, true, 60), a(3, false, 90)])?.id, 2);

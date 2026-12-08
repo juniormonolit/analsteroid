@@ -6,6 +6,7 @@ import type { TaskerMetric } from '../../types';
 import type { TestFull, TestQuestion, TestResponse, TestSaveRequest, TestSettings } from '../types';
 import { readDraft, writeDraft } from '@/lib/hooks/useStoredDraft';
 import { parseQuestionsText } from '../importText';
+import { ATTEMPT_CHOICES } from '../engine/attempts';
 import { saveTest, uploadTestImage } from './api';
 import { BTN, BTN_PRIMARY, INPUT } from './format';
 
@@ -24,7 +25,8 @@ const blankQuestion = (): TestQuestion => ({
  * проходили — появится новая, старые результаты остаются на своей).
  */
 // 1–5: «без ограничений» нет — после отправки менеджер видит номера ошибок, бесконечные попытки = перебор ответов.
-const ATTEMPT_OPTIONS = [1, 2, 3, 4, 5].map(n => ({ value: String(n), label: String(n) }));
+// 1–5 или «до сдачи» (0, миграция 322 — просьба РОПа Осипова 08.12).
+const ATTEMPT_OPTIONS = ATTEMPT_CHOICES.map(c => ({ value: String(c.value), label: c.label }));
 
 export function TestEditor({ test, metrics, busy, error, onSave, onSaved }: {
   test: TestFull;
@@ -109,10 +111,10 @@ export function TestEditor({ test, metrics, busy, error, onSave, onSaved }: {
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1">
           {/* Попытки (правка РОПа 07.12): сколько раз менеджер сдаёт сам, пока не сдал; засчитывается лучшая. */}
-          <label className="inline-flex min-h-11 items-center gap-2" title="Сколько раз менеджер может сдавать сам, пока не сдал. Засчитывается лучшая попытка. Пересдачу сверх этого разрешает тренер в результатах.">
+          <label className="inline-flex min-h-11 min-w-0 max-w-full items-center gap-2" title="Сколько раз менеджер может сдавать сам, пока не сдал. Засчитывается лучшая попытка. «До сдачи» — пересдаёт, пока не сдаст. Пересдачу сверх этого разрешает тренер в результатах.">
             Попыток
-            <SearchSelect options={ATTEMPT_OPTIONS} value={String(s.maxAttempts)} onChange={v => setS({ ...s, maxAttempts: Number(v) || 1 })}
-              ariaLabel="Сколько попыток на сдачу" className="min-h-11 w-20" />
+            <SearchSelect options={ATTEMPT_OPTIONS} value={String(s.maxAttempts)} onChange={v => setS({ ...s, maxAttempts: v === '' ? 1 : Number(v) })}
+              ariaLabel="Сколько попыток на сдачу" className="min-h-11 min-w-20 max-w-full" />
           </label>
           {([['shuffleQuestions', 'Перемешивать вопросы'], ['shuffleOptions', 'Перемешивать варианты'], ['isCertification', 'Аттестационный (для грейдов)']] as const).map(([k, label]) => (
             <label key={k} className="inline-flex min-h-11 items-center gap-2">

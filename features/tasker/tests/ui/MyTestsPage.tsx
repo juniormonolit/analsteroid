@@ -5,6 +5,7 @@ import { ChevronRight, ListChecks } from 'lucide-react';
 import type { MyTestRow, MyTestsResponse } from '../types';
 import { MY_TESTS_KEY, getJson } from './api';
 import { STATE_CLS, STATE_LABEL, fmtDay, fmtDayTime, fmtScore } from './format';
+import { attemptsUsedText } from '../engine/attempts';
 
 export function useMyTestsCount(enabled: boolean) {
   return useQuery({
@@ -64,7 +65,7 @@ function Group({ title, rows }: { title: string; rows: MyTestRow[] }) {
                     : <span>до {fmtDayTime(r.dueAt)}</span>}
                   <span>{r.questionCount} вопр.{r.timeLimitMin ? ` · ${r.timeLimitMin} мин` : ''}</span>
                   {r.trainingTitle && <span className="min-w-0 truncate">обучение «{r.trainingTitle}»</span>}
-                  {r.attemptsLimit > 1 && <span>попыток {r.attemptsUsed} из {r.attemptsLimit}</span>}
+                  {r.attemptsLimit !== 1 && <span>{attemptsUsedText(r.attemptsUsed, r.attemptsLimit)}</span>}
                   {r.canStart && r.last && <span className="text-[var(--color-accent)]">можно пересдать до {fmtDayTime(r.dueAt)}</span>}
                 </span>
               </span>

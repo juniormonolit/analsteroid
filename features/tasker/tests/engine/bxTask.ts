@@ -11,6 +11,7 @@ import { systemDb } from '@/lib/db/clients';
 import { bx } from '@/lib/bitrix/notify';
 import { ropOfManager, taskWebhook, writeOnce } from '@/features/repeat-kanban/engine/createDeal';
 import { appBaseUrl, bxDate, loadSettings } from '../../engine/config';
+import { isUntilPassed } from './attempts';
 
 const MAX_ATTEMPTS = 6;
 const markerOf = (assignmentId: string | number) => `TST-A${assignmentId}`;
@@ -27,7 +28,8 @@ async function loadRow(assignmentId: string): Promise<Row | null> {
     `SELECT a.id, a.manager_bitrix_user_id, a.due_at, a.assigned_at, a.source, a.bitrix_task_id, a.task_attempts,
             COALESCE(v.title, t.title) AS test_title, jsonb_array_length(COALESCE(v.questions, t.questions)) AS n,
             COALESCE(v.time_limit_min, t.time_limit_min) AS time_limit_min,
-            COALESCE((to_jsonb(t) ->> 'max_attempts')::int, 1) AS max_attempts, -- 319
+            -- 319 попытки теста; 322 — выбранные РОПом при назначении; 0 = «до сдачи»
+            COALESCE((to_jsonb(a) ->> 'max_attempts')::int, (to_jsonb(t) ->> 'max_attempts')::int, 1) AS max_attempts,
             e.title AS training_title, e.trainer_bitrix_user_id AS trainer
        FROM tasker_test_assignments a
        JOIN tasker_tests t ON t.id = a.test_id
@@ -73,11 +75,12 @@ export async function createAssignmentTask(assignmentId: string): Promise<number
         row.training_title
           ? `Тест по материалам обучения «${row.training_title}». Пройдите его в Монолитике до срока задачи.`
           : 'Вам назначен тест. Пройдите его в Монолитике до срока задачи.',
-        `Вопросов: ${row.n}${row.time_limit_min ? ` · на всё ${row.time_limit_min} мин.` : ''} · ${(row.max_attempts ?? 1) > 1 ? `попыток: ${row.max_attempts}, засчитывается лучшая` : 'попытка одна'}.`,
+        `Вопросов: ${row.n}${row.time_limit_min ? ` · на всё ${row.time_limit_min} мин.` : ''} · ${isUntilPassed(row.max_attempts) ? 'пересдача до сдачи — не сдали, проходите ещё раз' : (row.max_attempts ?? 1) > 1 ? `попыток: ${row.max_attempts}, засчитывается лучшая` : 'попытка одна'}.`,
         `[URL=${link}]Пройти тест[/URL]`,
         '',
         accomplices.length ? 'РОП — соисполнитель: видит результат и помогает разобрать ошибки.' : '',
-        (row.max_attempts ?? 1) > 1 ? 'Задача закроется сама, когда тест будет сдан или кончатся попытки.' : 'Задача закроется сама, когда тест будет отправлен.',
+        isUntilPassed(row.max_attempts) ? 'Задача закроется сама, когда тест будет сдан.'
+          : (row.max_attempts ?? 1) > 1 ? 'Задача закроется сама, когда тест будет сдан или кончатся попытки.' : 'Задача закроется сама, когда тест будет отправлен.',
         `[COLOR=#999999]${markerOf(row.id)}[/COLOR]`,
       ].filter((x, i, a) => x !== '' || a[i - 1] !== '').join('\n');
       const fields: Record<string, unknown> = {
