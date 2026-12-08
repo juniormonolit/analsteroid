@@ -24,6 +24,7 @@
     "test:weather-week": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-weather-week.ts",
     "test:geo-parse": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-geo-parse.ts",
     "test:repeat-auto-issue": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-repeat-auto-issue.ts",
+    "test:report-cache": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-report-run-cache.ts && node --experimental-strip-types --import ./scripts/test-stubs/register.mjs scripts/assert-report-run-route.ts",
     "test:pool": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-pool-singleton-8968.ts",
     "test:logist-requests": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-logist-requests.ts",
     "test:logist-tasks": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs features/logist-kanban/engine/tasks/__tests__/assert-tasks.ts",

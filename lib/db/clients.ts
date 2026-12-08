@@ -1,6 +1,7 @@
 import { Pool, type PoolConfig } from 'pg';
 import fs from 'fs';
 import path from 'path';
+import { reportDbContext, type ReportDbContext } from './reportContext';
 
 function makeYcSslConfig() {
   const caPath = process.env.YC_PG_SSL_CA_PATH;
@@ -129,6 +130,41 @@ function makeSaPool(): Pool {
   })));
 }
 
+// Внутри расчёта отчёта (reportDbContext, задача 08.12) — пул, у которого query идёт через
+// ограничитель запуска и меряет ожидание соединения. Семантика pool.query сохранена:
+// соединение берётся на один запрос и возвращается; при ошибке SQL — выбрасывается
+// (release(err)), ровно как делает pg-pool. Callback-вызовы и всё прочее — как есть.
+function limitedPool(pool: Pool, ctx: ReportDbContext): Pool {
+  const query = (...args: unknown[]) => {
+    if (typeof args[args.length - 1] === 'function') return (pool.query as (...a: unknown[]) => unknown)(...args);
+    return ctx.limit(async () => {
+      const t = Date.now();
+      const client = await pool.connect();
+      ctx.stats.poolWaitMs += Date.now() - t;
+      try {
+        const res = await (client.query as (...a: unknown[]) => Promise<unknown>)(...args);
+        client.release();
+        return res;
+      } catch (e) {
+        client.release(e instanceof Error ? e : new Error(String(e)));
+        throw e;
+      }
+    });
+  };
+  return new Proxy(pool, {
+    get(target, prop) {
+      if (prop === 'query') return query;
+      const v = Reflect.get(target, prop, target);
+      return typeof v === 'function' ? v.bind(target) : v;
+    },
+  });
+}
+
+function inReportContext(pool: Pool): Pool {
+  const ctx = reportDbContext.getStore();
+  return ctx ? limitedPool(pool, ctx) : pool;
+}
+
 let _analytics: Pool | null = null;
 let _ycAnalytics: Pool | null = null;
 let _system: Pool | null = null;
@@ -140,7 +176,7 @@ export function analyticsDb(): Pool {
       ? makeSaPool()
       : makeYcPool(process.env.YC_ANALYTICS_DB ?? 'analytics');
   }
-  return _analytics;
+  return inReportContext(_analytics);
 }
 
 // Yandex analytics DB: employees, sales_plans, metrics, report_configs, etc.
