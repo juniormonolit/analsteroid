@@ -218,7 +218,15 @@ export async function taskDealState(dealId: number): Promise<TaskDealState> {
 /** Старая задача после отката: принять, в чат — куда ушла работа. Не роняет действие — новая уже стоит. */
 export async function closeReplacedTask(input: { taskId: number; authorId: string | null; newTaskId: number; newDealId: number; reopened: boolean; reason?: string }): Promise<boolean> {
   try {
-    await taskAction(input.authorId, 'tasks.task.approve', { taskId: input.taskId });
+    // approve работает только у «ждёт контроля» (4). Смену менеджера (08.12) делают и из задачи «в работе» /
+    // просроченной — её сначала завершаем (с контролем постановщика уйдёт в 4), потом принимаем; как при браке.
+    const cur = await read<{ task?: { status?: string } }>('tasks.task.get', { taskId: input.taskId, select: ['ID', 'STATUS'] }).catch(() => null);
+    const status = String(cur?.task?.status ?? '4');
+    if (status !== '5') {
+      if (status !== '4') await taskAction(input.authorId, 'tasks.task.complete', { taskId: input.taskId });
+      await taskAction(input.authorId, 'tasks.task.approve', { taskId: input.taskId })
+        .catch(e => { if (status === '4') throw e; /* без контроля постановщика complete уже закрыл задачу */ });
+    }
     await rememberTaskStatus(input.taskId, 5, new Date().toISOString());
   } catch (e) {
     console.warn(`[repeat-kanban] старая задача ${input.taskId} при откате не закрылась:`, e instanceof Error ? e.message : e);
