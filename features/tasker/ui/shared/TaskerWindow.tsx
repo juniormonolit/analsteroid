@@ -9,43 +9,25 @@
 // MetricTaskDrawer.
 import { useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Clock, CloudOff, MoreHorizontal } from 'lucide-react';
-import { SlidePanel } from '@/components/ui/SlidePanel';
-import { Popover } from '@/components/ui/Popover';
+import { CloudOff } from 'lucide-react';
 import { useAppMode } from '@/lib/hooks/useAppMode';
-import { LinksMenu, TaskStrip, TaskWindowBody, type TaskPane } from '@/features/big-deals-kanban/ui/TaskWindow';
-import { TaskThread, ThreadComposer, type MentionTarget } from '@/features/big-deals-kanban/ui/TaskThread';
+import { TaskStrip } from '@/components/task-window/TaskWindow';
+import type { MentionTarget } from '@/components/task-window/TaskThread';
+import { TaskChatPane } from '@/components/task-window/TaskChatPane';
+import { TaskWindowShell, useTaskWindowNav } from '@/components/task-window/TaskWindowShell';
+import { primaryBtn, secondaryBtn } from '@/components/task-window/ActionBar';
 import type { BigChatMessage } from '@/features/big-deals-kanban/engine/taskDetails';
 import type { TaskerDealChatResponse } from '@/features/tasker/engine/dealChat';
-import type { TaskerTask } from '../../types';
+import type { TaskerTask, TaskerTemplatesResponse } from '../../types';
 import { BOARD_COLUMN_LABELS, STATUS_COLOR, boardColumn, cleanName, executorOf, fmtD, fmtDT, isOverdue } from './format';
 import { PostponeBadge } from './TaskControl';
+import { BxLink } from '@/components/task-window/Section';
 
-// Кнопки ряда действий — те же, что у больших и повторки: первичная — заливка, остальные — акцентная рамка.
-export const primaryBtn = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-4 text-[13px] font-semibold text-[var(--color-text-inverse)] shadow-sm hover:brightness-110 disabled:opacity-50';
-export const secondaryBtn = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-[var(--color-accent)] bg-[var(--color-accent-soft)] px-3.5 text-[13px] font-medium text-[var(--color-accent)] hover:brightness-95 disabled:opacity-50';
+// Кнопки ряда действий и «⋯» — общие для всех окон задачи (components/task-window/ActionBar, ТЗ 08.12, этап 1).
+export { primaryBtn, secondaryBtn };
+export { MoreMenu, ActionBar, type MoreItem, type ActionItem } from '@/components/task-window/ActionBar';
 export const plainBtn = 'inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--color-border)] px-4 text-sm hover:bg-[var(--color-bg-hover)] disabled:opacity-50';
 export const h3Cls = 'text-xs font-semibold uppercase tracking-wide text-[var(--color-text-muted)]';
-
-/** Пункт меню «⋯». */
-export interface MoreItem { label: string; onClick: () => void; disabled?: boolean; title?: string }
-
-/** «⋯» — редкие действия (как у повторки). Пусто — кнопки нет. */
-export function MoreMenu({ items }: { items: MoreItem[] }) {
-  const [open, setOpen] = useState(false);
-  if (!items.length) return null;
-  const item = 'flex min-h-11 w-full items-center rounded px-2.5 text-left text-[13px] hover:bg-[var(--color-bg-hover)] disabled:opacity-50 sm:min-h-9';
-  return (
-    <Popover open={open} onOpenChange={setOpen} align="end" className="w-64 max-w-[calc(100vw-16px)] p-1"
-      trigger={<button type="button" className={`${secondaryBtn} px-2.5`} aria-label="Ещё действия" title="Ещё действия"><MoreHorizontal size={16} /></button>}>
-      <div className="flex flex-col">
-        {items.map(m => (
-          <button key={m.label} type="button" className={item} disabled={m.disabled} title={m.title} onClick={() => { setOpen(false); m.onClick(); }}>{m.label}</button>
-        ))}
-      </div>
-    </Popover>
-  );
-}
 
 /** Строка «Ключ … значение» в блоках левой колонки. */
 export function Row({ label, children }: { label: string; children: ReactNode }) {
@@ -83,13 +65,14 @@ export function useTaskerChat(t: TaskerTask, mock: boolean) {
 }
 
 /** Чат задачи справа: лента + ввод от имени смотрящего. Файлы в задачу пока не уходят (как было в DealTaskPanel). */
-export function TaskerChatPane({ t, mock, chat, emphasizeId, emphasizeLabel }: {
+export function TaskerChatPane({ t, mock, chat, emphasizeId, emphasizeLabel, lastSeenAt = null }: {
   t: TaskerTask; mock: boolean; chat: ReturnType<typeof useTaskerChat>;
+  /** Прошлое открытие задачи смотрящим — разделитель «новое с прошлого раза» (миграция 323). */
+  lastSeenAt?: string | null;
   /** Чьи сообщения выделять (ответ исполнителя/менеджера). */
   emphasizeId?: string; emphasizeLabel?: string;
 }) {
   const [mockSent, setMockSent] = useState<BigChatMessage[]>([]);
-  const [warn, setWarn] = useState<string | null>(null);
   const me = chat.data?.me ?? null;
   const messages = chat.data ? [...chat.data.messages, ...mockSent] : null;
   const ex = executorOf(t);
@@ -107,48 +90,67 @@ export function TaskerChatPane({ t, mock, chat, emphasizeId, emphasizeLabel }: {
   if (t.rop) add(t.rop.id, t.rop.name, 'РОП');
   const who = ex ? cleanName(ex.person.name) : cleanName(t.manager.name);
   return (
-    <section aria-label="Чат задачи" className="flex h-[70dvh] min-h-0 min-w-0 flex-col rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] lg:h-auto lg:min-h-0 lg:flex-1">
-      {t.bitrixTaskId == null && !mock ? (
-        <p className="p-3 text-[var(--color-text-muted)]">Чат появится, когда задача уйдёт в Битрикс.</p>
-      ) : (
-        <>
-          {chat.error && <p className="px-3 pt-2 text-[var(--color-negative)]">{(chat.error as Error).message}</p>}
-          <TaskThread messages={messages} viewerId={me} roles={roles} loading={chat.isLoading} thinDivider
-            emphasize={emphasizeId ? { [emphasizeId]: emphasizeLabel ?? 'ответ' } : undefined}
-            emptyText="Сообщений пока нет — отпишитесь здесь, что сделали, приложите ссылки" className="min-h-40 flex-1 px-3 py-2"
-            onEdit={mock || chat.data?.legacy ? undefined : async (messageId, text) => {
-              const r = await fetch(`/api/tasker/tasks/${t.id}/chat`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messageId, text }) });
-              const j = await r.json().catch(() => ({}));
-              if (!r.ok) { setWarn(j.error ?? `Ошибка ${r.status}`); return false; }
-              setWarn(null);
-              await chat.refetch();
-              return true;
-            }} />
-          {warn && (
-            <div role="alert" className="mx-3 mb-2 flex items-start justify-between gap-2 rounded-md bg-[var(--color-negative-soft)] px-2.5 py-1.5 text-[12px] text-[var(--color-negative)]">
-              <span className="min-w-0 break-words">{warn}</span>
-              <button type="button" onClick={() => setWarn(null)} aria-label="Скрыть" className="tap-target shrink-0">×</button>
-            </div>
-          )}
-          <div className="border-t border-[var(--color-border)] p-2">
-            <ThreadComposer compact mock={mock} mentions={mentions}
-              placeholder={`Сообщение в задачу (${who}) — от вашего имени. @ — отметить`}
-              onSend={async (text, attachments) => {
-                if (mock) { setMockSent(m => [...m, { id: Date.now(), authorId: me ?? 'me', author: 'Вы', at: new Date().toISOString(), text, system: false }]); return; }
-                if (text.trim()) {
-                  const r = await fetch(`/api/tasker/tasks/${t.id}/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
-                  const j = await r.json().catch(() => ({}));
-                  if (!r.ok) throw new Error(j.error ?? `Ошибка ${r.status}`);
-                  await chat.refetch();
-                }
-                return attachments.length ? ['Файлы из Задачника в задачу пока не уходят — приложите их в чате задачи в Битриксе'] : undefined;
-              }} />
-          </div>
-        </>
-      )}
-    </section>
+    <TaskChatPane messages={messages} me={me} roles={roles} loading={chat.isLoading} thinDivider lastSeenAt={lastSeenAt}
+      notice={t.bitrixTaskId == null && !mock ? 'Чат появится, когда задача уйдёт в Битрикс.' : null}
+      error={chat.error ? (chat.error as Error).message : null}
+      emphasize={emphasizeId ? { [emphasizeId]: emphasizeLabel ?? 'ответ' } : undefined}
+      emptyText="Сообщений пока нет — отпишитесь здесь, что сделали, приложите ссылки"
+      onEdit={mock || chat.data?.legacy ? undefined : async (messageId, text) => {
+        const r = await fetch(`/api/tasker/tasks/${t.id}/chat`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messageId, text }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error ?? `Ошибка ${r.status}`);
+        await chat.refetch();
+      }}
+      composer={{
+        compact: false, mock, mentions, draftKey: `tasker:${t.id}`,
+        // «Шаблоны» — шаблоны Задачника по теме задачи (у задачи по сделке — тема «Сделка»), ТЗ 08.12, этап 2.
+        templates: (insert, close) => <TaskerComposerTemplates metricId={t.metricId} mock={mock} onInsert={x => { insert(x); close(); }} />,
+        placeholder: `Сообщение в задачу (${who}) — от вашего имени. @ — отметить`,
+        onSend: async (text, attachments) => {
+          if (mock) { setMockSent(m => [...m, { id: Date.now(), authorId: me ?? 'me', author: 'Вы', at: new Date().toISOString(), text, system: false }]); return; }
+          if (text.trim()) {
+            const r = await fetch(`/api/tasker/tasks/${t.id}/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+            const j = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(j.error ?? `Ошибка ${r.status}`);
+            await chat.refetch();
+          }
+          return attachments.length ? ['Файлы из Задачника в задачу пока не уходят — приложите их в чате задачи в Битриксе'] : undefined;
+        },
+      }} />
   );
 }
+
+/** «Шаблоны» в композере чата: тексты шаблонов Задачника по теме задачи (GET /api/tasker/templates?metricId). */
+function TaskerComposerTemplates({ metricId, mock, onInsert }: { metricId: string; mock: boolean; onInsert: (text: string) => void }) {
+  const q = useQuery<TaskerTemplatesResponse>({
+    queryKey: ['tasker-templates', metricId, mock],
+    queryFn: async () => {
+      if (mock) return { templates: [{ id: 1, metricId, title: 'Разбор сделок', body: 'Разберите с менеджером 10 последних сделок по теме: где потеряли клиента, что сказать иначе.', sortOrder: 1 }] };
+      const r = await fetch(`/api/tasker/templates?metricId=${encodeURIComponent(metricId)}`);
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error ?? `Ошибка ${r.status}`);
+      return j as TaskerTemplatesResponse;
+    },
+    staleTime: 10 * 60_000,
+  });
+  if (q.isLoading) return <p className="p-2 text-[12px] text-[var(--color-text-muted)]">Загружаю шаблоны…</p>;
+  if (q.error) return <p className="p-2 text-[12px] text-[var(--color-negative)]">{(q.error as Error).message}</p>;
+  const list = q.data?.templates ?? [];
+  if (!list.length) return <p className="p-2 text-[12px] text-[var(--color-text-muted)]">По этой теме шаблонов нет — их заводят на вкладке «Шаблоны».</p>;
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      {list.map(x => (
+        <button key={x.id} type="button" onClick={() => onInsert(stripTemplate(x.body))} title={stripTemplate(x.body)}
+          className="flex min-h-11 min-w-0 flex-col items-start rounded-md px-2 py-1.5 text-left hover:bg-[var(--color-bg-hover)]">
+          <span className="text-[13px] font-medium">{x.title}</span>
+          <span className="line-clamp-2 min-w-0 text-[12px] text-[var(--color-text-muted)]">{stripTemplate(x.body)}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+/** Тело шаблона — обычным текстом: без BB-кодов и картинок (в чат задачи уходит текст). */
+const stripTemplate = (b: string) => b.replace(/\[img[^\]]*\][^[]*\[\/img\]/gi, '').replace(/\[\/?[a-z]+(=[^\]]*)?\]/gi, '').trim();
 
 /** Чип в строке 1 шапки. */
 export function Chip({ cls, title, children }: { cls: string; title?: string; children: ReactNode }) {
@@ -156,8 +158,17 @@ export function Chip({ cls, title, children }: { cls: string; title?: string; ch
 }
 
 /** Шторка окна задачи Задачника: шапка в две строки + плашки + «Работа» (слева блоки, справа чат). */
-export function TaskerWindow({ t, panelTitle, lead, chips, people, links = [], banners, actions, left, chat, stripLabel, blockEsc, onClose }: {
+export function TaskerWindow({ t, panelTitle, lead, chips, people, links = [], banners, actions, left, chat, stripLabel, blockEsc, onClose, aside, callsPane, clientPane, meta, nav: navProp }: {
   t: TaskerTask;
+  /** Карточка доски, приклеенная слева (от 1280 px) — как у больших и повторки (ТЗ 08.12, этап 2). */
+  aside?: ReactNode;
+  /** «Звонки и ИИ» / «Клиент» — у задач по сделке. */
+  callsPane?: ReactNode;
+  clientPane?: ReactNode;
+  /** Добавка в строку 1 после «с … · N дн.» («дело на»). */
+  meta?: ReactNode;
+  /** Состояние вкладок снаружи (переключать «Клиент» по клику в шапке). */
+  nav?: ReturnType<typeof useTaskWindowNav>;
   panelTitle: string;
   /** Начало строки 1: сумма, название (тема / сделка). */
   lead: ReactNode;
@@ -176,8 +187,8 @@ export function TaskerWindow({ t, panelTitle, lead, chips, people, links = [], b
   blockEsc?: boolean;
   onClose: () => void;
 }) {
-  const [pane, setPane] = useState<TaskPane>('work');
-  const [seg, setSeg] = useState<'chat' | 'task'>('task');
+  const ownNav = useTaskWindowNav('task');
+  const nav = navProp ?? ownNav;
   // Внутри портала Битрикса задачу открываем в нём же (_top), иначе — новой вкладкой.
   const { isBitrixIframe } = useAppMode();
   const linkTarget = isBitrixIframe ? '_top' : '_blank';
@@ -187,49 +198,37 @@ export function TaskerWindow({ t, panelTitle, lead, chips, people, links = [], b
   const days = Math.max(0, Math.floor((Date.now() - Date.parse(t.createdAt)) / 86_400_000));
   const allLinks = [...(t.bitrixUrl ? [{ href: t.bitrixUrl, label: `Задача № ${t.bitrixTaskId ?? ''} в Битриксе` }] : []), ...links];
   return (
-    <SlidePanel title={panelTitle} onClose={onClose} blockEsc={blockEsc}>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col text-[13px] text-[var(--color-text)]">
-        <div className="flex min-w-0 flex-col gap-1.5 border-b border-[var(--color-border)] px-4 py-2.5">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
-            {lead}
-            {/* «Открыть в Битриксе» — стрелкой в шапке, а не кнопкой внизу (Осипов 07.12, 53:28). */}
-            {t.bitrixUrl && (
-              <a href={t.bitrixUrl} target={linkTarget} rel="noreferrer" title="Задача в Битриксе"
-                className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded px-1.5 text-[11.5px] text-[var(--color-accent)] hover:bg-[var(--color-accent-soft)]">
-                Задача № {t.bitrixTaskId}<span aria-hidden>↗</span>
-              </a>
-            )}
-            <span className="rounded px-1.5 py-0.5 text-[12px] font-semibold text-white" style={{ background: STATUS_COLOR[col] }} title="Статус задачи">{BOARD_COLUMN_LABELS[col]}</span>
-            {chips}
-            <span className={`inline-flex items-center gap-0.5 text-[12.5px] ${overdue ? 'font-semibold text-[var(--color-negative)]' : 'font-medium text-[var(--color-text)]'}`} title="Срок задачи">
-              <Clock size={12} aria-hidden />{overdue ? 'просрочена: ' : 'срок '}{fmtDT(t.deadline)}
-            </span>
-            <span className="text-[12px]"><PostponeBadge t={t} /></span>
-            <span className="text-[12.5px] font-medium text-[var(--color-text)]" title={`Задача поставлена ${fmtDT(t.createdAt)}`}>· с {fmtD(t.createdAt)} · {days} дн.</span>
+    <TaskWindowShell panelTitle={panelTitle} onClose={onClose} blockEsc={blockEsc} nav={nav} track={{ section: 'tasker', id: t.id, title: panelTitle }} aside={aside} callsPane={callsPane} clientPane={clientPane}
+      heading={<>
+        {lead}
+        {/* «Открыть в Битриксе» — стрелкой в шапке, а не кнопкой внизу (Осипов 07.12, 53:28). */}
+        <BxLink href={t.bitrixUrl} target={linkTarget} title="Задача в Битриксе">Задача № {t.bitrixTaskId}</BxLink>
+      </>}
+      badges={<>
+        <span className="rounded px-1.5 py-0.5 text-[12px] font-semibold text-white" style={{ background: STATUS_COLOR[col] }} title="Статус задачи">{BOARD_COLUMN_LABELS[col]}</span>
+        {chips}
+      </>}
+      deadline={{ text: fmtDT(t.deadline), overdue }}
+      meta={<>
+        <span className="text-[12px]"><PostponeBadge t={t} /></span>
+        <span className="text-[12.5px] font-medium text-[var(--color-text)]" title={`Задача поставлена ${fmtDT(t.createdAt)}`}>· с {fmtD(t.createdAt)} · {days} дн.</span>
+        {meta}
+      </>}
+      executor={ex ? { name: cleanName(ex.person.name), role: ex.role && ex.role !== 'менеджер' ? ex.role : null } : null}
+      people={people}
+      links={allLinks.length > 0 ? { copyUrl: `/tasker?task=${t.id}`, links: allLinks } : null}
+      banner={<>
+        {t.syncState !== 'synced' && (
+          <div className="flex items-start gap-2 rounded-lg bg-[var(--color-negative-soft)] px-3 py-1.5 text-[12.5px] text-[var(--color-negative)]">
+            <CloudOff size={14} className="mt-0.5 shrink-0" aria-hidden />
+            <span className="min-w-0 break-words">{t.syncState === 'pending' ? 'Задача ещё отправляется в Битрикс.' : `Не ушла в Битрикс: ${t.syncError ?? 'ошибка'}`}</span>
           </div>
-          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-[12px] text-[var(--color-text-secondary)]">
-            {/* Исполнитель крупно — как в повторке (собрание 07.12, п. 1: «большие-большие имена»). */}
-            {ex && (
-              <span className="inline-flex min-w-0 flex-wrap items-baseline gap-x-1"><span className="whitespace-nowrap">Исполнитель{ex.role && ex.role !== 'менеджер' ? ` · ${ex.role}` : ''}:</span>
-                <b className="min-w-0 break-words text-[17px] font-semibold text-[var(--color-text)]">{cleanName(ex.person.name)}</b>
-              </span>
-            )}
-            {people}
-            {allLinks.length > 0 && <span className="ml-auto"><LinksMenu copyUrl={`/tasker?task=${t.id}`} links={allLinks} /></span>}
-          </div>
-          {t.syncState !== 'synced' && (
-            <div className="flex items-start gap-2 rounded-lg bg-[var(--color-negative-soft)] px-3 py-1.5 text-[12.5px] text-[var(--color-negative)]">
-              <CloudOff size={14} className="mt-0.5 shrink-0" aria-hidden />
-              <span className="min-w-0 break-words">{t.syncState === 'pending' ? 'Задача ещё отправляется в Битрикс.' : `Не ушла в Битрикс: ${t.syncError ?? 'ошибка'}`}</span>
-            </div>
-          )}
-          {banners}
-        </div>
-        <TaskWindowBody pane={pane} onPane={setPane} seg={seg} onSeg={setSeg}
-          strip={t.bitrixUrl ? <TaskStrip main={{ label: stripLabel, person: ex ? cleanName(ex.person.name) : null, url: t.bitrixUrl }} related={[]} active="main" onPick={() => {}} lastSeenAt={null} /> : null}
-          left={<>{actions}{left}</>}
-          chat={chat} />
-      </div>
-    </SlidePanel>
+        )}
+        {banners}
+      </>}
+      actions={actions}
+      strip={t.bitrixUrl ? <TaskStrip main={{ label: stripLabel, person: ex ? cleanName(ex.person.name) : null, url: t.bitrixUrl }} related={[]} active="main" onPick={() => {}} lastSeenAt={null} /> : null}
+      left={left}
+      chat={chat} />
   );
 }

@@ -4,9 +4,9 @@
 // «дошли до отгрузки за 30 дней: колонка против остальных». Условия — из тех же фильтров, что на доске, плюс LTV и
 // «где заказчик сейчас». Личная по умолчанию, «Показать всем РОПам» — общая. Не больше 5 своих.
 import { useEffect, useState, type ReactNode } from 'react';
-import { MoreHorizontal, Plus, SlidersHorizontal, Users } from 'lucide-react';
-import { Modal } from '@/components/ui/Modal';
-import { Popover } from '@/components/ui/Popover';
+import { Users } from 'lucide-react';
+import { CustomColumnModal as CustomColumnModalBase } from '@/components/kanban/CustomColumns';
+import type { MenuItem } from '@/components/kanban/ColumnHeader';
 import { SearchSelect } from '@/components/ui/SearchSelect';
 import { SearchMultiSelect } from '@/components/ui/SearchMultiSelect';
 import { CLIENT_TYPE_ORDER, CLIENT_TYPE_SHORT, COLUMNS, SHIP_BUCKETS } from '../engine/config';
@@ -101,60 +101,18 @@ export interface ColumnDraft { id?: number; name: string; shared: boolean; filte
 export function CustomColumnModal({ initial, tagDefs, scopeQs, onClose, onSaved }: {
   initial: ColumnDraft | null; tagDefs: TagDef[]; scopeQs: string; onClose: () => void; onSaved: () => void;
 }) {
-  const [name, setName] = useState(initial?.name ?? '');
-  const [f, setF] = useState<CustomFilters>(initial?.filters ?? {});
+  // Форма — общая components/kanban/CustomColumns (ТЗ 08.12 «единый канбан», этап 2); здесь — поля, предпросмотр,
+  // «что считать проблемой» и «показать всем РОПам» повторки.
   const [alert, setAlert] = useState<CustomAlert>(initial?.alert ?? {});
   const [shared, setShared] = useState(initial?.shared ?? false);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const [preview, setPreview] = useState<{ total: number; ltv: number } | null>(null);
-  const set = (patch: Partial<CustomFilters>) => setF(prev => {
-    const n = { ...prev, ...patch } as Record<string, unknown>;
-    for (const k of Object.keys(n)) if (n[k] === undefined || (Array.isArray(n[k]) && !(n[k] as unknown[]).length)) delete n[k];
-    return n as CustomFilters;
-  });
-  const empty = !Object.keys(f).length;
-  // Живой предпросмотр (Fable: «без него РОП сохраняет вслепую»): сколько подходит сейчас в зоне доски.
-  useEffect(() => {
-    if (empty) { setPreview(null); return; }
-    const t = setTimeout(async () => {
-      const r = await fetch(`/api/repeat-kanban?${scopeQs}${scopeQs ? '&' : ''}colPreview=${encodeURIComponent(JSON.stringify(f))}`).catch(() => null);
-      const j = r ? await r.json().catch(() => null) : null;
-      setPreview(j?.preview ?? null);
-    }, 700);
-    return () => clearTimeout(t);
-  }, [f, empty, scopeQs]);
-  const filtersChanged = !!initial?.id && JSON.stringify(f) !== JSON.stringify(initial.filters);
-  const save = async () => {
-    setBusy(true); setErr(null);
-    try {
-      const body = { id: initial?.id, name, shared, filters: f, alert: Object.keys(alert).length ? alert : null };
-      const r = await fetch('/api/repeat-kanban/today-columns', { method: initial?.id ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.error ?? `Ошибка ${r.status}`);
-      onSaved(); onClose();
-    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
-    setBusy(false);
-  };
   return (
-    <Modal open onOpenChange={o => { if (!o) onClose(); }} title={initial?.id ? 'Своя колонка' : 'Новая колонка в «Сегодня»'} desktopWidth="sm:max-w-lg">
-      <div className="flex min-w-0 flex-col gap-3 text-sm">
-        <Field label="Название"><input value={name} onChange={e => setName(e.target.value)} maxLength={40} placeholder="Крупные в работе" className={FIELD} /></Field>
-        {!initial?.id && (
-          <div className="flex flex-wrap gap-1.5">
-            <span className="w-full text-[12px] text-[var(--color-text-muted)]">Заготовки — заполнят условия ниже:</span>
-            {PRESETS.map(p => (
-              <button key={p.label} type="button" onClick={() => { setF(p.f); setAlert(p.alert ?? {}); if (!name.trim()) setName(p.name); }}
-                className="min-h-9 rounded-full border border-[var(--color-border)] px-3 text-[12.5px] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]">{p.label}</button>
-            ))}
-          </div>
-        )}
-        <FilterFields f={f} set={set} tagDefs={tagDefs} shared={shared} />
-        <div className="rounded-lg bg-[var(--color-bg-surface)] px-3 py-2 text-[13px]">
-          {empty ? <span className="text-[var(--color-text-muted)]">Задайте хотя бы одно условие.</span>
-            : preview ? <>Подходит сейчас: <b>{rub.format(preview.total)}</b> {preview.total === 1 ? 'заказчик' : 'заказчиков'}{preview.ltv ? <> · LTV {money(preview.ltv)}</> : null}</>
-              : <span className="text-[var(--color-text-muted)]">Считаю…</span>}
-        </div>
+    <CustomColumnModalBase<CustomFilters, (typeof PRESETS)[number]>
+      title={initial?.id ? 'Своя колонка' : 'Новая колонка в «Сегодня»'}
+      initial={initial ? { name: initial.name, filters: initial.filters } : null} isNew={!initial?.id}
+      presets={PRESETS} onPreset={p => setAlert(p.alert ?? {})} clean={cleanCustom} namePlaceholder="Крупные в работе"
+      fields={(f, set) => <FilterFields f={f} set={set} tagDefs={tagDefs} shared={shared} />}
+      note={(f, empty) => <Preview f={f} empty={empty} scopeQs={scopeQs} />}
+      extra={<>
         <fieldset className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-[var(--color-border)] px-3 py-2">
           <legend className="px-1 text-[13px] text-[var(--color-text-secondary)]">Что считать проблемой (тревожные — сверху и красным)</legend>
           <label className="flex min-h-11 flex-wrap items-center gap-2">
@@ -169,83 +127,86 @@ export function CustomColumnModal({ initial, tagDefs, scopeQs, onClose, onSaved 
           <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={!!alert.noTask} onChange={e => setAlert(a => ({ ...a, noTask: e.target.checked || undefined }))} className="h-4 w-4" />Нет задачи</label>
         </fieldset>
         <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={shared} onChange={e => setShared(e.target.checked)} className="h-4 w-4" />Показать всем РОПам</label>
-        {filtersChanged && <p className="text-[12px] text-[#b45f06]">Условия изменились — метрика «дошли до отгрузки» начнёт копиться заново.</p>}
-        {err && <p className="text-[var(--color-negative)]">{err}</p>}
-        <div className="flex justify-end gap-2">
-          <button type="button" onClick={onClose} className="min-h-11 rounded-lg px-4 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">Отмена</button>
-          <button type="button" disabled={busy || empty || name.trim().length < 2} onClick={save}
-            className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[var(--color-text-inverse)] disabled:opacity-50">{busy ? 'Сохраняю…' : 'Сохранить'}</button>
-        </div>
-      </div>
-    </Modal>
+      </>}
+      warning={f => (!!initial?.id && JSON.stringify(f) !== JSON.stringify(initial.filters)
+        ? <p className="text-[12px] text-[#b45f06]">Условия изменились — метрика «дошли до отгрузки» начнёт копиться заново.</p> : null)}
+      onSave={async d => {
+        const body = { id: initial?.id, name: d.name, shared, filters: d.filters, alert: Object.keys(alert).length ? alert : null };
+        const r = await fetch('/api/repeat-kanban/today-columns', { method: initial?.id ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error ?? `Ошибка ${r.status}`);
+        onSaved();
+      }}
+      onClose={onClose} />
   );
 }
 
-/** Заголовок своей колонки: название, «общая», счётчик, «⋯»; деньги; тревога и метрика гипотезы. */
-export function CustomHeader({ sec, onEdit, onChanged, hidden, extra }: { sec: TodaySection; onEdit: () => void; onChanged: () => void; hidden: number[]; extra?: ReactNode }) {
-  const c = sec.custom!;
-  const [open, setOpen] = useState(false);
-  const m = c.metric;
-  const act = async (what: 'share' | 'delete' | 'hide' | 'copy') => {
-    setOpen(false);
-    if (what === 'delete') {
-      if (!confirm(`Удалить колонку «${sec.title}»?`)) return;
-      await fetch(`/api/repeat-kanban/today-columns?id=${c.id}`, { method: 'DELETE' });
-    } else if (what === 'share') {
-      await fetch('/api/repeat-kanban/today-columns', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: c.id, shared: !c.shared }) });
-    } else if (what === 'hide') {
-      await fetch('/api/me/ui-prefs', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hiddenTodayColumns: [...new Set([...hidden, c.id])] }) });
-    } else {
-      const r = await fetch('/api/repeat-kanban/today-columns', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: sec.title, filters: c.filters, alert: c.alert, shared: false }) });
-      if (!r.ok) { const j = await r.json().catch(() => ({})); alert(j.error ?? 'Не удалось скопировать'); }
-    }
-    onChanged();
-  };
-  // Пример: править может РОП и выше (свои колонки видит только РОП), удалить нельзя; можно скопировать или скрыть.
-  const items = c.example
-    ? [{ k: 'edit', l: 'Изменить условия примера' }, { k: 'copy', l: 'Скопировать себе' }, { k: 'hide', l: 'Скрыть у себя' }]
-    : c.own
-      ? [{ k: 'edit', l: 'Изменить условия' }, { k: 'share', l: c.shared ? 'Сделать личной' : 'Показать всем РОПам' }, { k: 'delete', l: 'Удалить', danger: true }]
-      : [{ k: 'copy', l: 'Скопировать себе' }, { k: 'hide', l: 'Скрыть у себя' }];
-  const metricText = !m ? null : !m.ready ? `копим данные · ${m.days} дн., ${m.inN} в колонке` : `отгрузка за 30 дн.: ${pct(m.inShipped, m.inN)} против ${pct(m.restShipped, m.restN)}`;
-  const metricTitle = m ? `Дошли до отгрузки за 30 дней: в колонке ${m.inShipped} из ${m.inN}, остальные заказчики доски ${m.restShipped} из ${m.restN}. Сравнение, не доказательство. Колонке ${m.days} дн.${!m.ready ? ' Считаем, когда ей 7+ дней и в ней 20+ заказчиков.' : ''}` : undefined;
+/** Пустые условия (undefined, пустые массивы) — убрать: как было в форме повторки. */
+function cleanCustom(f: CustomFilters): CustomFilters {
+  const n = { ...f } as Record<string, unknown>;
+  for (const k of Object.keys(n)) if (n[k] === undefined || (Array.isArray(n[k]) && !(n[k] as unknown[]).length)) delete n[k];
+  return n as CustomFilters;
+}
+
+/** Живой предпросмотр (Fable: «без него РОП сохраняет вслепую»): сколько подходит сейчас в зоне доски. */
+function Preview({ f, empty, scopeQs }: { f: CustomFilters; empty: boolean; scopeQs: string }) {
+  const [preview, setPreview] = useState<{ total: number; ltv: number } | null>(null);
+  useEffect(() => {
+    if (empty) { setPreview(null); return; }
+    const t = setTimeout(async () => {
+      const r = await fetch(`/api/repeat-kanban?${scopeQs}${scopeQs ? '&' : ''}colPreview=${encodeURIComponent(JSON.stringify(f))}`).catch(() => null);
+      const j = r ? await r.json().catch(() => null) : null;
+      setPreview(j?.preview ?? null);
+    }, 700);
+    return () => clearTimeout(t);
+  }, [f, empty, scopeQs]);
   return (
-    // Пунктир вместо сплошной полосы (Fable): рифмуется с плиткой «+ Своя колонка», не путается со стандартными.
-    <div className="rounded-lg border border-dashed border-[color-mix(in_srgb,var(--color-accent)_40%,transparent)] bg-[var(--color-bg)] px-2 py-1.5" title={sec.hint}>
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="flex min-w-0 items-center gap-1 text-sm font-semibold text-[var(--color-text)]">
-          <SlidersHorizontal size={13} className="shrink-0 text-[var(--color-accent)]" />
-          <span className="truncate">{sec.title}</span>
-          {c.example && <span title="Колонка-пример: видят все, условия меняет РОП и выше" className="shrink-0 rounded border border-[var(--color-border)] px-1 text-[10px] font-medium uppercase tracking-wide text-[var(--color-text-muted)]">пример</span>}
-          {c.shared && !c.example && <span title={c.own ? 'Общая: видят все РОПы' : `Общая колонка · ${c.ownerName ?? 'РОП'}`}><Users size={13} className="shrink-0 text-[var(--color-text-muted)]" /></span>}
-        </h2>
-        <span className="flex shrink-0 items-center gap-1">
-          {extra}
-          <span className="text-sm tabular-nums text-[var(--color-text-muted)]">{rub.format(sec.total)}</span>
-          <Popover open={open} onOpenChange={setOpen} align="end" className="w-52 p-1" trigger={
-            <button type="button" aria-label="Действия с колонкой" className="tap-target inline-flex h-6 w-6 items-center justify-center rounded text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)]"><MoreHorizontal size={16} /></button>
-          }>
-            {items.map(i => (
-              <button key={i.k} type="button" onClick={() => (i.k === 'edit' ? (setOpen(false), onEdit()) : act(i.k as 'share' | 'delete' | 'hide' | 'copy'))}
-                className={`flex min-h-11 w-full items-center rounded-md px-2 text-left text-sm hover:bg-[var(--color-bg-hover)] ${'danger' in i && i.danger ? 'text-[#990000]' : 'text-[var(--color-text)]'}`}>{i.l}</button>
-            ))}
-          </Popover>
-        </span>
-      </div>
-      <div className="text-xs text-[var(--color-text-muted)]">LTV {money(c.ltv)}{c.dealSum ? ` · в сделках ${money(c.dealSum)}` : ''}{c.own || c.example ? '' : ` · ${c.ownerName ?? 'РОП'}`}</div>
-      <div className="mt-1 flex flex-wrap gap-1">
-        {c.alertCount > 0 && <span className="rounded bg-[#f4cccc] px-1.5 text-[11px] font-bold text-[#990000]">тревога: {c.alertCount}</span>}
-        {metricText && <span className="rounded bg-[var(--color-bg)] px-1.5 text-[11px] text-[var(--color-text-secondary)]" title={metricTitle}>{metricText}</span>}
-      </div>
+    <div className="rounded-lg bg-[var(--color-bg-surface)] px-3 py-2 text-[13px]">
+      {empty ? <span className="text-[var(--color-text-muted)]">Задайте хотя бы одно условие.</span>
+        : preview ? <>Подходит сейчас: <b>{rub.format(preview.total)}</b> {preview.total === 1 ? 'заказчик' : 'заказчиков'}{preview.ltv ? <> · LTV {money(preview.ltv)}</> : null}</>
+          : <span className="text-[var(--color-text-muted)]">Считаю…</span>}
     </div>
   );
 }
 
-export function AddColumnTile({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
-  return (
-    <button type="button" onClick={onClick} disabled={disabled} title={disabled ? 'Не больше 5 своих колонок' : 'Своя колонка: заказчики по вашим условиям'}
-      className="flex h-full min-h-40 w-28 shrink-0 flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-[var(--color-border)] text-sm text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50 sm:w-40">
-      <Plus size={18} /> Своя колонка
-    </button>
-  );
+/** Своя колонка «Сегодня» для общей шапки ColumnHeader (ТЗ 08.12 «единый канбан», этап 3; раньше — свой CustomHeader):
+ *  подсказка — деньги и чья колонка; extra — «пример» / «общая»; sub — тревога и метрика гипотезы; menu — «⋯».
+ *  ask — подтверждение (ConfirmDialog страницы), fail — сообщение об ошибке. */
+export function customColumnParts(sec: TodaySection, o: {
+  hidden: number[]; onEdit: () => void; onChanged: () => void;
+  ask: (title: string, text: string, run: () => Promise<void>) => void; fail: (msg: string) => void;
+}): { hint: string; extra: ReactNode; sub: ReactNode; menu: MenuItem[] } {
+  const c = sec.custom!;
+  const m = c.metric;
+  const call = async (what: 'share' | 'delete' | 'hide' | 'copy') => {
+    let r: Response;
+    if (what === 'delete') r = await fetch(`/api/repeat-kanban/today-columns?id=${c.id}`, { method: 'DELETE' });
+    else if (what === 'share') r = await fetch('/api/repeat-kanban/today-columns', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: c.id, shared: !c.shared }) });
+    else if (what === 'hide') r = await fetch('/api/me/ui-prefs', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hiddenTodayColumns: [...new Set([...o.hidden, c.id])] }) });
+    else r = await fetch('/api/repeat-kanban/today-columns', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: sec.title, filters: c.filters, alert: c.alert, shared: false }) });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); o.fail(j.error ?? (what === 'copy' ? 'Не удалось скопировать' : `Ошибка ${r.status}`)); }
+    o.onChanged();
+  };
+  // Пример: править может РОП и выше (свои колонки видит только РОП), удалить нельзя; можно скопировать или скрыть.
+  const menu: MenuItem[] = c.example
+    ? [{ label: 'Изменить условия примера', onClick: o.onEdit }, { label: 'Скопировать себе', onClick: () => void call('copy') }, { label: 'Скрыть у себя', onClick: () => void call('hide') }]
+    : c.own
+      ? [{ label: 'Изменить условия', onClick: o.onEdit }, { label: c.shared ? 'Сделать личной' : 'Показать всем РОПам', onClick: () => void call('share') },
+        { label: 'Удалить', danger: true, onClick: () => o.ask('Удалить колонку?', `Удалить колонку «${sec.title}»?`, () => call('delete')) }]
+      : [{ label: 'Скопировать себе', onClick: () => void call('copy') }, { label: 'Скрыть у себя', onClick: () => void call('hide') }];
+  const metricText = !m ? null : !m.ready ? `копим данные · ${m.days} дн., ${m.inN} в колонке` : `отгрузка за 30 дн.: ${pct(m.inShipped, m.inN)} против ${pct(m.restShipped, m.restN)}`;
+  const metricTitle = m ? `Дошли до отгрузки за 30 дней: в колонке ${m.inShipped} из ${m.inN}, остальные заказчики доски ${m.restShipped} из ${m.restN}. Сравнение, не доказательство. Колонке ${m.days} дн.${!m.ready ? ' Считаем, когда ей 7+ дней и в ней 20+ заказчиков.' : ''}` : undefined;
+  return {
+    hint: `LTV ${money(c.ltv)}${c.dealSum ? ` · в сделках ${money(c.dealSum)}` : ''}${c.own || c.example ? '' : ` · ${c.ownerName ?? 'РОП'}`}`,
+    extra: c.example
+      ? <span title="Колонка-пример: видят все, условия меняет РОП и выше" className="shrink-0 rounded border border-[var(--color-border)] px-1 text-[10px] font-medium uppercase tracking-wide text-[var(--color-text-muted)]">пример</span>
+      : c.shared ? <span title={c.own ? 'Общая: видят все РОПы' : `Общая колонка · ${c.ownerName ?? 'РОП'}`}><Users size={13} className="shrink-0" /></span> : null,
+    sub: (c.alertCount > 0 || metricText) ? (
+      <div className="mt-1 flex flex-wrap gap-1">
+        {c.alertCount > 0 && <span className="rounded bg-[#f4cccc] px-1.5 text-[11px] font-bold text-[#990000]">тревога: {c.alertCount}</span>}
+        {metricText && <span className="rounded bg-[var(--color-bg)] px-1.5 text-[11px] text-[var(--color-text-secondary)]" title={metricTitle}>{metricText}</span>}
+      </div>
+    ) : null,
+    menu,
+  };
 }

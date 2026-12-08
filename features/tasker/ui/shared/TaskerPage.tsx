@@ -5,44 +5,68 @@
 // Данные — GET /api/tasker/tasks (view, from/to, фильтр), смена статуса — PATCH /api/tasker/tasks/:id
 // с оптимистичным переносом и откатом. Вид, неделя, фильтр и открытая задача — в URL.
 // ?mock=1 в dev — моковые данные без API.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+// С 08.12 (ТЗ «единый канбан», этап 2) — на общем каркасе components/kanban: KanbanPage (поиск, быстрые фильтры
+// «Ждёт контроля · Новое · Просрочено · Мои», «Фильтры» в поповере, «Выбрать», «Как работать?»), доска — KanbanBoard,
+// массовые «Принять / На доработку / Перенести срок» — тем же PATCH по одной задаче (board/MassActions.tsx).
+// Поиск и быстрые фильтры — на клиенте по уже загруженным задачам (≤ 2000), их видят и «Неделя», и «Сегодня».
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useQueryClient } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, Plus, RefreshCw } from 'lucide-react';
-import { enumParam, stringParam, useUrlState } from '@/lib/hooks/useUrlState';
+import { AlarmClock, ChevronLeft, ChevronRight, Eye, Plus, User } from 'lucide-react';
+import { boolParam, enumParam, stringParam, useUrlState } from '@/lib/hooks/useUrlState';
 import { useStickyHref } from '@/lib/hooks/useStickyParams';
 import { useIsTouch } from '@/lib/hooks/useMediaQuery';
+import { useOpenTask, useTaskSeen } from '@/components/kanban/useOpenTask';
+import { useDebouncedSearch } from '@/components/kanban/useDebouncedSearch';
+import { useSelection } from '@/components/kanban/useSelection';
+import { KanbanNotice, KanbanPage, type QuickFilter } from '@/components/kanban/KanbanPage';
+import { SelectionBar } from '@/components/kanban/SelectionBar';
+import type { KanbanColumn } from '@/components/kanban/KanbanBoard';
+import type { MenuItem } from '@/components/kanban/ColumnHeader';
+import { MAX_CUSTOM_COLUMNS } from '@/components/kanban/CustomColumns';
 import type { TaskerTask, TaskerTasksResponse, TaskerView } from '../../types';
-import { TASKS_KEY, patchTask, useMockFlag, useTaskerFilters, useTaskerMetrics, useTaskerTasks } from './api';
-import { addDays, fmtD, mondayOf, todayMsk, type MoveTarget } from './format';
-import { TaskerFilters } from './TaskerFilters';
+import { TASKS_KEY, patchTask, useMockFlag, useTaskerFilters, useTaskerMetrics, useTaskerTaskById, useTaskerTasks } from './api';
+import { addDays, executorOf, fmtD, isOverdue, mondayOf, todayMsk, type MoveTarget } from './format';
+import { TaskerFilterFields, taskerFilterCount } from './TaskerFilters';
 import { TabStrip } from './TabStrip';
 import { TaskDrawer } from './TaskDrawer';
 import { CreateTaskDrawer } from '../create/CreateTaskDrawer';
-import { TaskerBoard, type BoardLayout } from '../board/TaskerBoard';
+import { TaskerBoard, columnSum, type BoardLayout } from '../board/TaskerBoard';
+import { MASS_ELIGIBLE, MASS_LABEL, MassActionModal, type MassKind } from '../board/MassActions';
+import { TaskerColumnModal, describeColumn, matchColumn, useTaskerColumns, type TaskerColumn } from '../board/customColumns';
 import { TaskerWeek } from '../week/TaskerWeek';
 import { TaskerToday } from '../today/TaskerToday';
 import { useCanManageTemplates } from '../templates/useCanManageTemplates';
+import { useCanAssignTasks } from '../create/useCanAssignTasks';
+import { TaskerAnalyticsView } from '../analytics/TaskerAnalyticsView';
 
 const VIEWS = ['board', 'week', 'today'] as const;
+/** Виды страницы: три вида задач + «Аналитика» (ТЗ 08.12 «единый канбан», решения владельца п.2; как ?view=analytics у БЧ). */
+const PAGE_VIEWS = [...VIEWS, 'analytics'] as const;
+type PageView = (typeof PAGE_VIEWS)[number];
 const LAYOUTS = ['days', 'status'] as const;
 const LAYOUT_LABELS: Record<BoardLayout, string> = { days: 'По дням', status: 'По статусам' };
 const VIEW_LABELS: Record<TaskerView, string> = { board: 'Доска', week: 'Неделя', today: 'Сегодня' };
 const TASKER_STICKY = ['rop', 'manager', 'metric', 'mine'] as const;
 const tabCls = (on: boolean) => `inline-flex min-h-10 items-center gap-1 rounded-md px-3 text-sm ${on ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`;
 const BTN = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-3 text-sm text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]';
+/** Быстрые фильтры (в адресе): ждёт контроля · новое · просрочено · мои. */
+const QUICK = ['ctl', 'fresh', 'overdue', 'my'] as const;
+type Quick = (typeof QUICK)[number];
 
 /**
  * Вкладки раздела. В TaskerPage виды переключаются на месте (onSelect); без onSelect (страница
  * /tasker/trainings) — ссылками на /tasker?view=….
  */
-export function TaskerTabs({ active, onSelect }: { active: TaskerView | 'trainings' | 'meetings' | 'templates' | 'polls'; onSelect?: (v: TaskerView) => void }) {
+export function TaskerTabs({ active, onSelect }: { active: PageView | 'trainings' | 'meetings' | 'templates' | 'polls'; onSelect?: (v: PageView) => void }) {
   const canTemplates = useCanManageTemplates();
+  // «Аналитика» — тем, кто ставит задачи (action.tasker.assign — то же право, что у GET /api/tasker/analytics).
+  const canAnalytics = useCanAssignTasks();
   // Фильтр (РОП, менеджер, метрика, «мои») переживает переход в «Собрания/Обучения/Шаблоны» и обратно (правка владельца 01.12).
   const withFilters = useStickyHref('tasker', TASKER_STICKY);
   // Лента без переноса (правило 12; раньше на 375/768 вкладки уезжали во вторую строку).
-  const tab = (key: string, on: boolean, label: string, href: string) => onSelect && (VIEWS as readonly string[]).includes(key) ? (
-    <button key={key} type="button" data-tab-key={key} aria-current={on ? 'page' : undefined} onClick={() => onSelect(key as TaskerView)} className={`${tabCls(on)} shrink-0`}>{label}</button>
+  const tab = (key: string, on: boolean, label: string, href: string) => onSelect && (PAGE_VIEWS as readonly string[]).includes(key) ? (
+    <button key={key} type="button" data-tab-key={key} aria-current={on ? 'page' : undefined} onClick={() => onSelect(key as PageView)} className={`${tabCls(on)} shrink-0`}>{label}</button>
   ) : (
     <Link key={key} href={withFilters(href)} data-tab-key={key} aria-current={on ? 'page' : undefined} className={`${tabCls(on)} shrink-0`}>{label}</Link>
   );
@@ -55,6 +79,8 @@ export function TaskerTabs({ active, onSelect }: { active: TaskerView | 'trainin
       {(canTemplates || active === 'templates') && tab('templates', active === 'templates', 'Шаблоны', '/tasker/templates')}
       {/* Опросы после собраний (ТЗ 30.11 п.8) — те же админы+, что и шаблоны. */}
       {(canTemplates || active === 'polls') && tab('polls', active === 'polls', 'Опросы собраний', '/tasker/polls')}
+      {/* «Аналитика» (ТЗ 08.12 «единый канбан», решения владельца п.2) — как у больших чеков, ?view=analytics. */}
+      {(canAnalytics || active === 'analytics') && tab('analytics', active === 'analytics', 'Аналитика', '/tasker?view=analytics')}
     </TabStrip>
   );
 }
@@ -63,16 +89,39 @@ function replaceTask(d: TaskerTasksResponse | undefined, t: TaskerTask): TaskerT
   return d && { ...d, tasks: d.tasks.map(x => (x.id === t.id ? t : x)) };
 }
 
+/** Строка поиска по задаче: менеджер, исполнитель, тема, название, сделка, клиент, id. */
+function searchText(t: TaskerTask): string {
+  return [t.id, t.title, t.metricLabel, t.manager.name, executorOf(t)?.person.name, t.rop?.name, t.dealId, t.deal?.title, t.deal?.client, t.note?.text]
+    .filter(Boolean).join(' ').toLowerCase();
+}
+
+const QUICK_TEST: Record<Quick, (t: TaskerTask, now: number) => boolean> = {
+  ctl: t => t.status === 'review',
+  fresh: t => !!t.fresh?.kinds.length,
+  overdue: (t, now) => isOverdue(t, now),
+  my: t => !!t.mine,
+};
+
 export function TaskerPage({ canAssign }: { canAssign: boolean }) {
   const qc = useQueryClient();
   const mock = useMockFlag();
   const isTouch = useIsTouch();
-  const [view, setView] = useUrlState('view', { ...enumParam(VIEWS, 'board'), mode: 'push' });
+  const [pageView, setView] = useUrlState('view', { ...enumParam(PAGE_VIEWS, 'board'), mode: 'push' });
+  // «Аналитика» без права — доска (ссылка от коллеги-РОПа у менеджера); данные задач — те же, что у доски (окно задачи).
+  const analytics = pageView === 'analytics' && canAssign;
+  const view: TaskerView = pageView === 'analytics' ? 'board' : pageView;
   const [weekParam, setWeek] = useUrlState('week', stringParam(''));
   // Доска: «по дням» — рабочий вид исполнителя (собрание 30.11, п.1), «по статусам» — прежняя аналитика (замер вырос/не вырос).
   const [layout, setLayout] = useUrlState('layout', enumParam(LAYOUTS, 'days'));
-  const [taskParam, setTaskParam] = useUrlState('task', { ...stringParam(''), mode: 'push' });
   const f = useTaskerFilters();
+  const [q, setQ] = useUrlState('q', stringParam(''));
+  const search = useDebouncedSearch(q, setQ, { syncFromUrl: true });
+  const [qCtl, setCtl] = useUrlState('ctl', boolParam(false));
+  const [qFresh, setFresh] = useUrlState('fresh', boolParam(false));
+  const [qOverdue, setOverdue] = useUrlState('overdue', boolParam(false));
+  const [qMy, setMy] = useUrlState('my', boolParam(false));
+  const quickOn: Record<Quick, boolean> = { ctl: qCtl, fresh: qFresh, overdue: qOverdue, my: qMy };
+  const quickSet: Record<Quick, (v: boolean) => void> = { ctl: setCtl, fresh: setFresh, overdue: setOverdue, my: setMy };
 
   const today = todayMsk();
   const monday = /^\d{4}-\d{2}-\d{2}$/.test(weekParam) ? mondayOf(weekParam) : mondayOf(today);
@@ -80,6 +129,28 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
 
   const { data, error, isLoading, isFetching, refetch, queryKey } = useTaskerTasks(view, range, f, mock);
   const metrics = useTaskerMetrics(mock);
+  const metricList = useMemo(() => metrics.data?.metrics ?? [], [metrics.data]);
+
+  // ── Поиск → счётчики быстрых фильтров (по найденному) → быстрые фильтры ──
+  const searched = useMemo(() => {
+    const all = data?.tasks ?? [];
+    const needle = q.trim().toLowerCase();
+    return needle ? all.filter(t => searchText(t).includes(needle)) : all;
+  }, [data, q]);
+  const now = Date.now();
+  const quickCounts = useMemo(() => {
+    const c: Record<Quick, number> = { ctl: 0, fresh: 0, overdue: 0, my: 0 };
+    const n = Date.now();
+    for (const t of searched) for (const k of QUICK) if (QUICK_TEST[k](t, n)) c[k]++;
+    return c;
+  }, [searched]);
+  const tasks = useMemo(() => {
+    const on = QUICK.filter(k => quickOn[k]);
+    if (!on.length) return searched;
+    const n = Date.now();
+    return searched.filter(t => on.every(k => QUICK_TEST[k](t, n)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searched, qCtl, qFresh, qOverdue, qMy]);
 
   const [toast, setToast] = useState<string | null>(null);
   useEffect(() => {
@@ -111,102 +182,180 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
     }
   }, [qc, queryKey, mock]);
 
-  // Открытая задача — в URL (?task=), держим последний снимок, если после фильтра её не стало в выдаче.
-  const lastOpened = useRef<TaskerTask | null>(null);
-  const openTask = useMemo(() => {
-    const id = Number(taskParam);
-    if (!id) return null;
-    const found = data?.tasks.find(t => t.id === id);
-    if (found) return found;
-    return lastOpened.current?.id === id ? lastOpened.current : null;
-  }, [data, taskParam]);
-  useEffect(() => { if (openTask) lastOpened.current = openTask; }, [openTask]);
-  const onOpen = useCallback((t: TaskerTask) => { lastOpened.current = t; setTaskParam(String(t.id)); }, [setTaskParam]);
+  // Открытая задача — в URL (?task=, push), держим последний снимок, если после фильтра её не стало в выдаче
+  // (общий хук канбанов components/kanban/useOpenTask).
+  // Задачи нет на доске (из «Аналитики»: итог старше 60 дней) — дочитываем её отдельно (?ids=).
+  const [taskParam] = useUrlState('task', stringParam(''));
+  const wantId = Number(taskParam) || null;
+  const missingId = wantId && data && !data.tasks.some(t => t.id === wantId) ? wantId : null;
+  const orphan = useTaskerTaskById(missingId, mock);
+  const findOpen = useCallback((id: number) => data?.tasks.find(t => t.id === id) ?? (orphan.data?.id === id ? orphan.data : null), [data, orphan.data]);
+  const { openTask, onOpen, close: closeTask } = useOpenTask(findOpen);
+  const orphanGone = missingId !== null && orphan.isFetched && !orphan.data && !orphan.isFetching ? (
+    <KanbanNotice>
+      Задача №{missingId} недоступна: её нет или она вне вашей видимости. <button type="button" onClick={closeTask} className="underline">Скрыть</button>
+    </KanbanNotice>
+  ) : null;
+  // «Новое»: открыли — отметить просмотренной (POST …/seen, миграция 323), точку с карточки снять сразу; прошлая
+  // отметка — для разделителя «новое с прошлого раза» в ленте окна.
+  const lastSeenAt = useTaskSeen(openTask, {
+    url: mock ? null : id => `/api/tasker/tasks/${id}/seen`,
+    initial: t => t.fresh?.since ?? null,
+    onMark: t => { if (t.fresh) qc.setQueryData<TaskerTasksResponse>(queryKey, d => replaceTask(d, { ...t, fresh: null })); },
+  });
 
   const [createOpen, setCreateOpen] = useState(false);
 
+  // ── «Выбрать» и массовые действия: только тем, кто ставит задачи (у остальных и одиночных «Принять» нет) ──
+  const selection = useSelection<TaskerTask>(useCallback((t: TaskerTask) => t.id, []), canAssign);
+  const { mode: selectMode, setMode: setSelectMode, exit: exitSelect, selected, clear: clearSelect, select } = selection;
+  const [mass, setMass] = useState<{ kind: MassKind; tasks: TaskerTask[] } | null>(null);
+  const selectedList = useMemo(() => [...selected.values()], [selected]);
+  const eligible = (k: MassKind, list: TaskerTask[]) => list.filter(MASS_ELIGIBLE[k]).length;
+
+  const menuFor = useCallback((t: TaskerTask): MenuItem[] => {
+    const items: MenuItem[] = [];
+    for (const k of ['accept', 'return', 'deadline'] as MassKind[]) if (MASS_ELIGIBLE[k](t)) items.push({ label: `${MASS_LABEL[k]}…`, onClick: () => setMass({ kind: k, tasks: [t] }) });
+    items.push({
+      label: 'Скопировать ссылку',
+      onClick: () => { void navigator.clipboard?.writeText(`${window.location.origin}/tasker?task=${t.id}`).catch(() => {}); },
+    });
+    return items;
+  }, []);
+
+  // ── Свои колонки ──
+  const custom = useTaskerColumns(mock);
+  const [colEdit, setColEdit] = useState<TaskerColumn | 'new' | null>(null);
+  const customColumns = useMemo<KanbanColumn<TaskerTask>[]>(() => custom.cols.map(c => {
+    const items = tasks.filter(t => matchColumn(t, c.filters, now)).sort((a, b) => a.deadline.localeCompare(b.deadline));
+    return {
+      key: `custom:${c.id}`, title: c.name, hint: describeColumn(c.filters, metricList), color: 'var(--color-accent)', custom: true, items,
+      sum: columnSum(items), emptyText: 'Сейчас под условия ничего не подходит.',
+      menu: [{ label: 'Изменить условия…', onClick: () => setColEdit(c) }],
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [custom.cols, tasks, metricList]);
+
+  const filterCount = taskerFilterCount(f);
+  const anyQuick = QUICK.some(k => quickOn[k]);
+  const resetAll = () => { f.reset(); search.clear(); for (const k of QUICK) quickSet[k](false); };
+
+  const quick: QuickFilter[] = [
+    { key: 'ctl', label: 'Ждёт контроля', icon: <Eye size={14} aria-hidden />, count: data ? quickCounts.ctl : null, active: qCtl, onToggle: () => setCtl(!qCtl), title: 'Исполнитель сдал — принять или вернуть' },
+    { key: 'fresh', label: 'Новое', dot: true, count: data ? quickCounts.fresh : null, active: qFresh, onToggle: () => setFresh(!qFresh), title: 'Что изменилось с вашего прошлого открытия задачи' },
+    { key: 'overdue', label: 'Просрочено', icon: <AlarmClock size={14} aria-hidden />, count: data ? quickCounts.overdue : null, active: qOverdue, onToggle: () => setOverdue(!qOverdue) },
+    { key: 'my', label: 'Мои', icon: <User size={14} aria-hidden />, count: data ? quickCounts.my : null, active: qMy, onToggle: () => setMy(!qMy), title: 'Вы исполнитель или постановщик' },
+  ];
+
+  const lead = view === 'board' ? (
+    <div className="flex shrink-0 rounded-lg border border-[var(--color-border)] p-0.5" role="group" aria-label="Колонки доски">
+      {LAYOUTS.map(l => (
+        <button key={l} type="button" aria-pressed={layout === l} onClick={() => setLayout(l)} className={tabCls(layout === l)}>{LAYOUT_LABELS[l]}</button>
+      ))}
+    </div>
+  ) : view === 'week' ? (
+    // Неделя — в строке фильтров, а не рядом с вкладками: вкладки не прыгают при переключении вида (аудит 23.11, п.35).
+    <div className="flex min-w-0 items-center gap-1" role="group" aria-label="Неделя">
+      <button type="button" onClick={() => setWeek(addDays(monday, -7))} aria-label="Предыдущая неделя" className={BTN}><ChevronLeft size={16} /></button>
+      <button type="button" onClick={() => setWeek('')} disabled={monday === mondayOf(today)} className={`${BTN} tabular-nums disabled:opacity-100`}>
+        {fmtD(monday)}–{fmtD(addDays(monday, 4))}
+      </button>
+      <button type="button" onClick={() => setWeek(addDays(monday, 7))} aria-label="Следующая неделя" className={BTN}><ChevronRight size={16} /></button>
+    </div>
+  ) : null;
+
+  const empty = data && data.tasks.length === 0 && data.sessions.length === 0 && data.trainings.length === 0 && !(data.meetings?.length);
+  const narrowedEmpty = data && !empty && tasks.length === 0 && (anyQuick || !!q);
+
   return (
-    <div className={`flex h-full min-w-0 flex-col overflow-y-auto overflow-x-hidden ${view === 'board' ? 'sm:overflow-y-hidden' : ''}`}>
-      <div className="flex min-w-0 shrink-0 flex-col gap-3 px-4 pt-4 sm:px-6 sm:pt-6">
-        <header className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-          <h1 className="text-xl font-semibold text-[var(--color-text)]">Задачник</h1>
-          {isFetching && !!data && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--color-bg-surface)] px-2 py-0.5 text-xs text-[var(--color-text-muted)]">
-              <RefreshCw size={11} className="animate-spin" aria-hidden />обновляется…
-            </span>
-          )}
-          {mock && <span className="rounded bg-[var(--color-warning)]/15 px-1.5 py-0.5 text-xs text-[var(--color-warning)]">моковые данные (dev)</span>}
-          {canAssign && (
-            <button type="button" onClick={() => setCreateOpen(true)}
-              className="ml-auto inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-[var(--color-text-inverse)] hover:bg-[var(--color-accent-hover)]">
-              <Plus size={16} aria-hidden /> Новая задача
-            </button>
-          )}
-        </header>
-
-        <TaskerTabs active={view} onSelect={v => setView(v)} />
-
-        {/* Неделя — в строке фильтров, а не рядом с вкладками: вкладки не прыгают при переключении вида (аудит 23.11, п.35). */}
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {view === 'board' && (
-            <div className="flex shrink-0 rounded-lg border border-[var(--color-border)] p-0.5" role="group" aria-label="Колонки доски">
-              {LAYOUTS.map(l => (
-                <button key={l} type="button" aria-pressed={layout === l} onClick={() => setLayout(l)} className={tabCls(layout === l)}>{LAYOUT_LABELS[l]}</button>
-              ))}
-            </div>
-          )}
-          {view === 'week' && (
-            <div className="flex min-w-0 items-center gap-1" role="group" aria-label="Неделя">
-              <button type="button" onClick={() => setWeek(addDays(monday, -7))} aria-label="Предыдущая неделя" className={BTN}><ChevronLeft size={16} /></button>
-              <button type="button" onClick={() => setWeek('')} disabled={monday === mondayOf(today)} className={`${BTN} tabular-nums disabled:opacity-100`}>
-                {fmtD(monday)}–{fmtD(addDays(monday, 4))}
-              </button>
-              <button type="button" onClick={() => setWeek(addDays(monday, 7))} aria-label="Следующая неделя" className={BTN}><ChevronRight size={16} /></button>
-            </div>
-          )}
-          <TaskerFilters f={f} data={data} metrics={metrics.data?.metrics ?? []} />
-        </div>
-
+    <KanbanPage
+      title="Задачник"
+      updating={isFetching && !!data}
+      mock={mock}
+      fitBoard={view === 'board' && !analytics}
+      headerRight={canAssign && (
+        <button type="button" onClick={() => setCreateOpen(true)}
+          className="ml-auto inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-[var(--color-text-inverse)] hover:bg-[var(--color-accent-hover)]">
+          <Plus size={16} aria-hidden /> Новая задача
+        </button>
+      )}
+      tabs={<TaskerTabs active={analytics ? 'analytics' : view} onSelect={v => { if (v === 'analytics') exitSelect(); setView(v); }} />}
+      toolbar={analytics ? null : {
+        lead,
+        search: { value: search.input, onChange: search.setInput, onClear: search.clear, placeholder: 'Менеджер, сделка, клиент, тема, №' },
+        quick,
+        filters: { content: <TaskerFilterFields f={f} data={data} metrics={metricList} />, activeCount: filterCount, onReset: f.reset },
+        select: canAssign && view === 'board' ? { active: selectMode, onToggle: () => (selectMode ? exitSelect() : setSelectMode(true)), title: 'Выбрать задачи для массовых действий' } : null,
+        guideHref: '/tasker/guide',
+        reset: { visible: filterCount > 0 || anyQuick || !!q, onReset: resetAll },
+      }}
+      notices={analytics ? orphanGone : <>
+        {orphanGone}
         {error && (
-          <div className="rounded-lg bg-[var(--color-bg-surface)] p-4 text-sm text-[var(--color-negative)]">
+          <KanbanNotice tone="error">
             {error.status === 403 ? 'Недостаточно прав для Задачника.' : error.message}
             {error.status !== 403 && <button type="button" onClick={() => refetch()} className="ml-2 underline">Повторить</button>}
-          </div>
+          </KanbanNotice>
         )}
-        {isLoading && !data && !error && (
-          <div className="rounded-lg bg-[var(--color-bg-surface)] p-4 text-sm text-[var(--color-text-muted)]">Загружаю задачи…</div>
-        )}
-        {data && data.tasks.length === 0 && data.sessions.length === 0 && data.trainings.length === 0 && !(data.meetings?.length) && (
-          <div className="rounded-lg bg-[var(--color-bg-surface)] p-4 text-sm text-[var(--color-text-muted)]">
+        {isLoading && !data && !error && <KanbanNotice>Загружаю задачи…</KanbanNotice>}
+        {empty && (
+          <KanbanNotice>
             {f.active ? 'По фильтру задач нет.' : canAssign ? 'Задач пока нет. Поставьте первую — кнопкой «Новая задача» или из отчёта «По менеджерам».' : 'Задач пока нет.'}
+          </KanbanNotice>
+        )}
+        {narrowedEmpty && (
+          <KanbanNotice>
+            По поиску и быстрым фильтрам задач нет. <button type="button" onClick={resetAll} className="underline">Сбросить</button>
+          </KanbanNotice>
+        )}
+      </>}
+      overlays={<>
+        {openTask && (
+          <TaskDrawer task={openTask} mock={mock} busy={busy} lastSeenAt={lastSeenAt} canAssign={canAssign}
+            onClose={closeTask} onStatus={(t, s, note) => move(t, s, note)} />
+        )}
+        {canAssign && (
+          <CreateTaskDrawer open={createOpen}
+            onClose={() => setCreateOpen(false)}
+            onCreated={() => { if (!mock) qc.invalidateQueries({ queryKey: [TASKS_KEY] }); }}
+            managerIds={f.manager ? [f.manager] : undefined} metricId={f.metric || undefined} />
+        )}
+        {selectMode && view === 'board' && !analytics && (
+          <SelectionBar count={selected.size} onClear={clearSelect} onExit={exitSelect}
+            note={selected.size ? `Подходит: принять — ${eligible('accept', selectedList)}, на доработку — ${eligible('return', selectedList)}, перенести срок — ${eligible('deadline', selectedList)}` : 'Отметьте карточки галочками или «выбрать все» в шапке колонки'}
+            actions={(['accept', 'return', 'deadline'] as MassKind[]).map(k => ({
+              key: k, label: MASS_LABEL[k], tone: k === 'accept' ? 'primary' as const : 'default' as const,
+              disabled: !eligible(k, selectedList), onClick: () => setMass({ kind: k, tasks: selectedList }),
+            }))} />
+        )}
+        {mass && (
+          <MassActionModal kind={mass.kind} tasks={mass.tasks} mock={mock} onClose={() => setMass(null)}
+            onDone={() => { setMass(null); if (mass.tasks.length > 1) exitSelect(); }} />
+        )}
+        {colEdit && (
+          <TaskerColumnModal initial={colEdit === 'new' ? null : colEdit} tasks={tasks} metrics={metricList}
+            onSave={async c => { await custom.save(c); setColEdit(null); }}
+            onDelete={async id => { await custom.remove(id); setColEdit(null); }}
+            onClose={() => setColEdit(null)} />
+        )}
+        {toast && (
+          <div role="alert" className="fixed bottom-4 left-1/2 z-50 w-max max-w-[calc(100vw-32px)] -translate-x-1/2 rounded-lg bg-[var(--color-negative)] px-4 py-3 text-sm text-[var(--color-text-inverse)] shadow-lg">
+            {toast}
           </div>
         )}
-      </div>
-
-      {data && (view === 'board' ? (
-        <TaskerBoard tasks={data.tasks} dragEnabled={!isTouch} onOpen={onOpen} onMove={move} layout={layout} />
+      </>}
+    >
+      {analytics ? (
+        <TaskerAnalyticsView mock={mock} />
+      ) : data && (view === 'board' ? (
+        <TaskerBoard tasks={tasks} dragEnabled={!isTouch && !selectMode} onOpen={onOpen} onMove={move} layout={layout}
+          select={select} menuFor={menuFor}
+          custom={{ columns: customColumns, onAdd: () => setColEdit('new'), addDisabled: custom.cols.length >= MAX_CUSTOM_COLUMNS }} />
       ) : view === 'week' ? (
-        <TaskerWeek monday={monday} tasks={data.tasks} sessions={data.sessions} trainings={data.trainings} meetings={data.meetings ?? []} onOpen={onOpen} />
+        <TaskerWeek monday={monday} tasks={tasks} sessions={data.sessions} trainings={data.trainings} meetings={data.meetings ?? []} onOpen={onOpen} />
       ) : (
-        <TaskerToday tasks={data.tasks} sessions={data.sessions} trainings={data.trainings} meetings={data.meetings ?? []} onOpen={onOpen} />
+        <TaskerToday tasks={tasks} sessions={data.sessions} trainings={data.trainings} meetings={data.meetings ?? []} onOpen={onOpen} />
       ))}
-
-      {openTask && (
-        <TaskDrawer task={openTask} mock={mock} busy={busy} onClose={() => setTaskParam('')} onStatus={(t, s, note) => move(t, s, note)} />
-      )}
-
-      {canAssign && (
-        <CreateTaskDrawer open={createOpen}
-          onClose={() => setCreateOpen(false)}
-          onCreated={() => { if (!mock) qc.invalidateQueries({ queryKey: [TASKS_KEY] }); }}
-          managerIds={f.manager ? [f.manager] : undefined} metricId={f.metric || undefined} />
-      )}
-
-      {toast && (
-        <div role="alert" className="fixed bottom-4 left-1/2 z-50 w-max max-w-[calc(100vw-32px)] -translate-x-1/2 rounded-lg bg-[var(--color-negative)] px-4 py-3 text-sm text-[var(--color-text-inverse)] shadow-lg">
-          {toast}
-        </div>
-      )}
-    </div>
+    </KanbanPage>
   );
 }

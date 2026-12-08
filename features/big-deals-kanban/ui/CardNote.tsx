@@ -2,7 +2,6 @@
 // Комментарий к карточке (Осипов 25.11: «поле комментарий в карточке, и чтоб выводилось на карточке в канбане»).
 // Заметка РОПа на доске: в Битрикс не уходит, видна всем, кто видит задачу. PUT /api/big-deals-kanban/task/{id}/note.
 import { useEffect, useState } from 'react';
-import { StickyNote } from 'lucide-react';
 import type { BigTaskNote } from '../engine/types';
 import { fmtDT } from './format';
 import { Section } from './TaskDrawerShared';
@@ -77,13 +76,5 @@ export function CardNoteField<C extends { id: number; note?: BigTaskNote | null 
   );
 }
 
-/** Строка комментария на карточке доски. */
-export function CardNoteLine({ note }: { note: BigTaskNote }) {
-  return (
-    <div className="flex min-w-0 items-start gap-1 rounded bg-[var(--color-warning)]/10 px-1.5 py-1 text-[11.5px] leading-snug text-[var(--color-text)]"
-      title={`${note.text}\n— ${note.author ?? ''}, ${fmtDT(note.at)}`}>
-      <StickyNote size={11} className="mt-[2px] shrink-0 text-[var(--color-warning)]" aria-hidden />
-      <span className="line-clamp-2 min-w-0 whitespace-pre-wrap break-words">{note.text}</span>
-    </div>
-  );
-}
+/** Строка комментария на карточке доски — переехала в components/kanban/CardChips (ТЗ 08.12, этап 1). */
+export { CardNoteLine } from '@/components/kanban/CardChips';

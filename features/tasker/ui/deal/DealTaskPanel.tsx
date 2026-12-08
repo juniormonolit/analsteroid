@@ -7,8 +7,11 @@
 // что сделать, сделка (при постановке / на проверке), что сделано, кто и когда, переносы срока; справа — чат задачи.
 // «Принять» — закрыть (комментарий по желанию), «На доработку» (07.12, бывш. «Возобновить»; комментарий необязателен,
 // новый срок по желанию); у менеджера — «Сдать на проверку» — PATCH /api/tasker/tasks/:id {review}; чат — /api/tasker/tasks/:id/chat.
+// С 08.12 (ТЗ «единый канбан», этап 2) — как у больших чеков: слева приклеена карточка доски; блок «Сделка» — свежая сделка
+// из Битрикса (DealSection, GET /api/tasker/tasks/:id/deal), снимок «при постановке → на проверке» остаётся отдельным блоком
+// ниже; вкладки «Звонки и ИИ» (все разговоры клиента, расшифровка) и «Клиент»; в шапке — «дело на»; заметка к карточке.
 import { useMemo, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { MessageSquareReply } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { useStoredDraft } from '@/lib/hooks/useStoredDraft';
@@ -20,6 +23,17 @@ import { DealSnapshotCard } from '../create/DealTaskDrawer';
 import { VERDICT_CLS, cleanName, executorOf, fmtD, fmtDT, isOverdue, moveTargets, type MoveTarget } from '../shared/format';
 import { TASKS_KEY, patchTask } from '../shared/api';
 import { DeadlineHistory, ReturnedNote } from '../shared/TaskControl';
+import { useTaskWindowNav } from '@/components/task-window/TaskWindowShell';
+import { CallsAndAi } from '@/components/task-window/TaskWindow';
+import { NextActivityLine } from '@/components/kanban/NextActivity';
+import { DealSection } from '@/features/big-deals-kanban/ui/DealSection';
+import { CallsTab } from '@/features/big-deals-kanban/ui/CallsTab';
+import { ClientSummaryPanel } from '@/features/client-module/ui/ClientSummaryPanel';
+import type { ClientCardTab } from '@/features/client-module/ui/ClientModuleWidget';
+import { CustomerCardLoader } from '@/features/customers/ui/CustomerCardLoader';
+import type { TaskerDealWindow } from '@/features/tasker/engine/dealWindow';
+import { TaskCard } from '../shared/TaskCard';
+import { TaskNote } from '../shared/TaskNote';
 import { Chip, Row, TaskerChatPane, TaskerWindow, h3Cls as h3, plainBtn, primaryBtn as primary, secondaryBtn as secondary, useTaskerChat } from '../shared/TaskerWindow';
 
 const input = 'w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-3 py-2 text-base leading-snug text-[var(--color-text)] outline-none focus:border-[var(--color-accent)] sm:text-sm';
@@ -39,14 +53,34 @@ function managerAnswer(t: TaskerTask, d: TaskerDealChatResponse | undefined): { 
   return msg ? { text: msg.text, at: msg.at, kind: 'chat' } : null;
 }
 
-export function DealTaskPanel({ task: t, mock, onClose, onStatus, busy: boardBusy }: {
+export function DealTaskPanel({ task: t, mock, onClose, onStatus, busy: boardBusy, lastSeenAt = null, canAssign = false }: {
   task: TaskerTask;
   mock: boolean;
   onClose: () => void;
   onStatus: (t: TaskerTask, s: MoveTarget, doneNote?: string) => void | Promise<boolean>;
   busy?: boolean;
+  lastSeenAt?: string | null;
+  /** Может ставить задачи — пишет заметку к карточке. */
+  canAssign?: boolean;
 }) {
   const qc = useQueryClient();
+  const nav = useTaskWindowNav('task');
+  // Сделка «сейчас» из Битрикса + заказчик (для звонков и карточки клиента). В моке — нет.
+  const dealQ = useQuery<TaskerDealWindow>({
+    queryKey: ['tasker-deal-window', t.id],
+    queryFn: async () => {
+      const r = await fetch(`/api/tasker/tasks/${t.id}/deal`);
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error ?? `Ошибка ${r.status}`);
+      return j as TaskerDealWindow;
+    },
+    enabled: !mock,
+    staleTime: 60_000,
+  });
+  const dw = dealQ.data ?? null;
+  const ref = { contactId: dw?.contactId ?? t.dealLive?.contactId ?? null, companyId: dw?.companyId ?? t.dealLive?.companyId ?? null };
+  const hasClient = !!(ref.contactId || ref.companyId);
+  const [fullClient, setFullClient] = useState<ClientCardTab | null>(null);
   const chat = useTaskerChat(t, mock);
   const [mode, setMode] = useState<Mode>(null);
   // Черновик формы — на задачу и действие: закрыли окно / перезагрузилась вкладка — текст не пропал (ТЗ 07.12, шаг 4).
@@ -93,6 +127,8 @@ export function DealTaskPanel({ task: t, mock, onClose, onStatus, busy: boardBus
   const dealTitle = t.deal?.title || `Сделка #${t.dealId ?? '?'}`;
   const dealUrl = t.deal?.url ?? t.dealResult?.url ?? null;
   const stage = t.dealResult ?? t.deal ?? null;
+  // Сумма в шапке — сделки сейчас (Битрикс → sa.deals), иначе снимок.
+  const amountNow = dw?.info.amount || t.dealLive?.amount || stage?.amount || null;
 
   // Ряд действий одной строкой (как у больших и повторки): первичное первым. Редких действий у задачи по сделке нет — «⋯» не рисуем.
   const actions = (
@@ -131,8 +167,13 @@ export function DealTaskPanel({ task: t, mock, onClose, onStatus, busy: boardBus
         </section>
       )}
 
-      <section aria-label="Сделка" className="flex min-w-0 flex-col gap-2">
-        <h3 className={h3}>Сделка</h3>
+      {/* Сделка сейчас — те же поля, что у больших чеков (адрес, поставка, цели, комментарий…). */}
+      {dw?.card ? <DealSection deal={dw.card} info={dw.info} clientUrl={null} />
+        : dealQ.isLoading && !mock ? <div className="h-16 animate-pulse rounded-lg bg-[var(--color-bg-hover)]" aria-label="Загружаю сделку" />
+        : dealQ.error ? <p className="text-xs text-[var(--color-text-muted)]">Сделку из Битрикса не получили: {(dealQ.error as Error).message}</p> : null}
+
+      <section aria-label="Сделка: при постановке и на проверке" className="flex min-w-0 flex-col gap-2">
+        <h3 className={h3}>Сделка: при постановке → на проверке</h3>
         {t.deal ? <DealSnapshotCard s={t.deal} note={<span className="text-[11px] text-[var(--color-text-muted)]">при постановке, {fmtD(t.deal.at)}</span>} />
           : <p className="text-[var(--color-text-muted)]">Снимка сделки нет (#{t.dealId ?? '?'})</p>}
         {t.dealResult ? (
@@ -160,17 +201,32 @@ export function DealTaskPanel({ task: t, mock, onClose, onStatus, busy: boardBus
         {t.closedAt && closed && <Row label="Закрыта">{fmtDT(t.closedAt)}</Row>}
       </section>
 
+      <TaskNote t={t} canEdit={canAssign} mock={mock} />
       <DeadlineHistory t={t} mock={mock} />
     </>
   );
 
   return (
     <>
-      <TaskerWindow t={t} onClose={onClose} blockEsc={mode !== null}
+      <TaskerWindow t={t} onClose={onClose} blockEsc={mode !== null || fullClient !== null}
+        nav={nav}
+        aside={<TaskCard task={t} onOpen={() => {}} />}
+        meta={<NextActivityLine deal={dw?.info ?? t.dealLive} className="text-[12px]" />}
+        callsPane={
+          <CallsAndAi hasClient={hasClient} contactId={ref.contactId} companyId={ref.companyId} mock={mock} aiCheck={null}
+            calls={<CallsTab taskId={t.id} contactId={ref.contactId} companyId={ref.companyId} mock={mock}
+              listUrl={`/api/tasker/tasks/${t.id}/calls`} transcribeBody={{ taskerTaskId: t.id }} since={t.createdAt} />} />
+        }
+        clientPane={hasClient ? (
+          <ClientSummaryPanel contactId={ref.companyId ? null : ref.contactId} companyId={ref.companyId}
+            fallbackName={stage?.client ?? null} enabled onOpenFull={tab => setFullClient(tab ?? 'overview')} />
+        ) : (
+          <p className="text-[var(--color-text-muted)]">{dealQ.isLoading && !mock ? 'Ищу заказчика сделки…' : 'У сделки нет заказчика — карточку клиента не открыть.'}</p>
+        )}
         panelTitle={`${dealTitle} · ${cleanName(t.manager.name)}`}
         stripLabel="Задача по сделке"
         lead={<>
-          {stage?.amount != null && stage.amount > 0 && <span className="text-[17px] font-bold tabular-nums">{money(stage.amount)}</span>}
+          {amountNow != null && amountNow > 0 && <span className="text-[17px] font-bold tabular-nums" title={dw || t.dealLive?.amount != null ? 'Сумма сделки сейчас' : 'Сумма сделки при постановке'}>{money(amountNow)}</span>}
           <span className="min-w-0 truncate font-semibold" title={dealTitle}>{dealTitle}</span>
           {dealUrl && (
             <a href={dealUrl} target="_blank" rel="noreferrer" title="Сделка в Битриксе"
@@ -189,7 +245,11 @@ export function DealTaskPanel({ task: t, mock, onClose, onStatus, busy: boardBus
         links={dealUrl ? [{ href: dealUrl, label: `Сделка № ${t.dealId} в Битриксе` }] : []}
         actions={actions}
         left={left}
-        chat={<TaskerChatPane t={t} mock={mock} chat={chat} emphasizeId={String(t.manager.id)} emphasizeLabel="ответ менеджера" />} />
+        chat={<TaskerChatPane t={t} mock={mock} chat={chat} lastSeenAt={lastSeenAt} emphasizeId={String(t.manager.id)} emphasizeLabel="ответ менеджера" />} />
+
+      {fullClient !== null && hasClient && (
+        <CustomerCardLoader contactId={ref.contactId} companyId={ref.companyId} initialTab={fullClient} zIndex={70} onClose={() => setFullClient(null)} />
+      )}
 
       <Modal open={mode !== null} onOpenChange={o => { if (!o && !busy) { setMode(null); setErr(null); } }}
         title={mode === 'accept' ? 'Принять работу' : mode === 'return' ? 'Вернуть на доработку' : t.submitsForReview ? 'Сдать на проверку' : 'Завершить задачу'} desktopWidth="sm:max-w-xl">

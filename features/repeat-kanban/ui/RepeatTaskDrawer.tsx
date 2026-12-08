@@ -19,27 +19,29 @@ import { ChevronDown } from 'lucide-react';
 import { useClientHistory } from '@/features/client-module/ui/HistoryTabs';
 import { NextActivityLine } from '@/features/big-deals-kanban/ui/NextActivity';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Clock, MoreHorizontal, PhoneCall } from 'lucide-react';
-import { SlidePanel } from '@/components/ui/SlidePanel';
+import { AlertTriangle, PhoneCall } from 'lucide-react';
 import { PhoneLink } from '@/components/ui/PhoneLink';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Modal } from '@/components/ui/Modal';
-import { Popover } from '@/components/ui/Popover';
 import { ClientSummaryPanel } from '@/features/client-module/ui/ClientSummaryPanel';
 import { CustomerCardLoader } from '@/features/customers/ui/CustomerCardLoader';
 import type { ClientCardTab } from '@/features/client-module/ui/ClientModuleWidget';
 import { DealTaskButton } from '@/features/tasker/ui/create/DealTaskButton';
-import { TaskThread, ThreadComposer, type MentionTarget } from '@/features/big-deals-kanban/ui/TaskThread';
+import type { MentionTarget } from '@/components/task-window/TaskThread';
+import { TaskChatPane } from '@/components/task-window/TaskChatPane';
+import { ActionBar, secondaryBtn, type ActionItem, type MoreItem } from '@/components/task-window/ActionBar';
+import { TaskWindowShell, useTaskWindowNav } from '@/components/task-window/TaskWindowShell';
+import { useTaskSeen } from '@/components/kanban/useOpenTask';
 import { CallsTab } from '@/features/big-deals-kanban/ui/CallsTab';
 import { ParticipantsField } from '@/features/big-deals-kanban/ui/ParticipantsField';
 import { StageBadge } from '@/features/big-deals-kanban/ui/StageHistory';
 import { DealSection } from '@/features/big-deals-kanban/ui/DealSection';
 import { TaskBriefSection } from '@/features/big-deals-kanban/ui/TaskBrief';
 import { CardNoteField } from '@/features/big-deals-kanban/ui/CardNote';
-import { BxLink, Section } from '@/features/big-deals-kanban/ui/TaskDrawerShared';
+import { BxLink, Section } from '@/components/task-window/Section';
 import { money } from '@/features/big-deals-kanban/ui/format';
 import { useBigPeople } from '@/features/big-deals-kanban/ui/usePeople';
-import { CallsAndAi, LinksMenu, RelatedChat, RelatedList, RelatedSide, TaskStrip, TaskWindowBody, type TaskPane } from '@/features/big-deals-kanban/ui/TaskWindow';
+import { CallsAndAi, RelatedChat, RelatedList, RelatedSide, TaskStrip } from '@/components/task-window/TaskWindow';
 import type { BigTaskState } from '@/features/big-deals-kanban/engine/types';
 import { taskUrl } from '../engine/config';
 import { LogistRequestButton } from '@/features/logist-kanban/form/LogistRequestForm';
@@ -57,9 +59,8 @@ const fmtDay = (iso: string) => new Date(iso).toLocaleDateString('ru-RU', { ...M
 const rub = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
 const PORTAL = 'https://td.monolit-crm.ru';
 const CHECK_LABELS: TaskCheckLabels = { title: 'Проверка звонка по задаче', empty: 'После постановки задачи звонков с расшифровкой нет — проверять нечего.', run: 'Проверить звонок' };
-// Кнопки действий — как у больших (TaskDrawerActions): второстепенные — акцентная рамка, первичное — заливка.
-const btn = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-[var(--color-accent)] bg-[var(--color-accent-soft)] px-3.5 text-[13px] font-medium text-[var(--color-accent)] hover:brightness-95 disabled:opacity-50';
-const primary = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-4 text-[13px] font-semibold text-[var(--color-text-inverse)] shadow-sm hover:brightness-110 disabled:opacity-50';
+// Кнопки действий — общие (components/task-window/ActionBar): второстепенные — акцентная рамка, первичное — заливка.
+const btn = secondaryBtn;
 
 /** Пункт «⋯» — действие карточки доски повторки (скрыть, теги, объединить, брак, ещё задача…). */
 export interface DrawerMenuItem { label: string; act: string; danger?: boolean }
@@ -88,16 +89,13 @@ export function RepeatTaskDrawer({ card, name, note, canManage, checkState, rend
 }) {
   const task = card.task!;
   const qc = useQueryClient();
-  const [pane, setPane] = useState<TaskPane>('work');
-  const [seg, setSeg] = useState<'chat' | 'task'>(task.state === 'control' ? 'task' : 'chat');
+  const nav = useTaskWindowNav(task.state === 'control' ? 'task' : 'chat');
+  const { setPane, setSeg } = nav;
   const [fullClient, setFullClient] = useState<ClientCardTab | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [redial, setRedial] = useState<{ text: string } | null>(null);
   const [redialBusy, setRedialBusy] = useState(false);
-  const [editError, setEditError] = useState<string | null>(null);
-  const [lastSeenAt, setLastSeenAt] = useState<string | null>(null);
   const [decide, setDecide] = useState<Mode | null>(initialMode ?? null);
-  const [more, setMore] = useState(false);
   const [inject, setInject] = useState<{ text: string; key: number } | null>(null);
   const [relInject, setRelInject] = useState<{ text: string; key: number } | null>(null);
   // Какая задача открыта во вкладках над чатом: эта или другая задача клиента (по его сделкам, контакту, компании).
@@ -113,11 +111,7 @@ export function RepeatTaskDrawer({ card, name, note, canManage, checkState, rend
     staleTime: 30_000,
   });
   // «Новое с прошлого раза» (п. 10): та же отметка просмотра, что у больших (big_task_seen, по id задачи Битрикса).
-  useEffect(() => {
-    let off = false;
-    fetch(`/api/big-deals-kanban/task/${task.id}/seen`, { method: 'POST' }).then(r => r.json()).then(j => { if (!off) setLastSeenAt(j?.prev ?? null); }).catch(() => {});
-    return () => { off = true; };
-  }, [task.id]);
+  const lastSeenAt = useTaskSeen(task, { url: id => `/api/big-deals-kanban/task/${id}/seen` });
   const d = details.data;
   const me = d?.viewer.id ?? null;
   const people = useBigPeople().data;
@@ -177,31 +171,26 @@ export function RepeatTaskDrawer({ card, name, note, canManage, checkState, rend
   const returnMode: Mode = dealState === 'open' ? 'return' : 'rollback';
   const acceptMode: Mode | undefined = dealState === 'lost' ? undefined : 'accept';
   const canClose = dealState !== 'won';
-  const moreItem = 'flex min-h-11 w-full items-center rounded px-2.5 text-left text-[13px] hover:bg-[var(--color-bg-hover)] sm:min-h-9';
+  const actionItems: ActionItem[] = [
+    { key: 'accept', label: 'Принять', primary: true, hidden: !(manage && control), onClick: () => setDecide(acceptMode ?? 'pool'), title: 'Принять задачу: закрыть, закрыть со сделкой или отложить' },
+    { key: 'close', label: dealState === 'lost' ? 'Принять в брак' : 'Принять и закрыть', hidden: !(manage && control && canClose), onClick: () => setDecide('close'),
+      title: dealState === 'lost' ? 'Задача завершится, заказчик — в «Брак»' : 'Задача завершится, сделка закроется в отказ, заказчик — в «Брак»' },
+    { key: 'return', label: 'На доработку', hidden: !(manage && control), onClick: () => setDecide(returnMode),
+      title: returnMode === 'return' ? 'Вернуть менеджеру на доработку' : 'Сделка откатится в работу, менеджеру — новая задача' },
+    { key: 'reassign', label: 'Сменить менеджера', hidden: !(manage && !closed && renderReassign), onClick: () => setDecide('reassign'), title: 'Эта задача закроется, другому менеджеру — новая задача по заказчику' },
+    { key: 'deadline', label: 'Срок', hidden: !(manage && !closed && !control && onReschedule), onClick: () => onReschedule?.(), title: task.deadlineAt ? `Сейчас: ${fmtDT(task.deadlineAt)}` : 'Срок не задан' },
+  ];
+  const moreItems: MoreItem[] = [
+    { label: 'Принять и отложить до…', hidden: !(manage && control), onClick: () => setDecide('postpone') },
+    { label: 'Вернуть: звони, спрашивай', hidden: !(manage && control && noReply && dealState === 'open'), onClick: () => void askRedial() },
+    ...menu.map(m => ({ key: m.act, label: m.label, danger: m.danger, onClick: () => onAct?.(m.act) })),
+  ];
   const actions = (
-    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-      {manage && control && <button type="button" className={primary} onClick={() => setDecide(acceptMode ?? 'pool')} title="Принять задачу: закрыть, закрыть со сделкой или отложить">Принять</button>}
-      {manage && control && canClose && <button type="button" className={btn} onClick={() => setDecide('close')} title={dealState === 'lost' ? 'Задача завершится, заказчик — в «Брак»' : 'Задача завершится, сделка закроется в отказ, заказчик — в «Брак»'}>{dealState === 'lost' ? 'Принять в брак' : 'Принять и закрыть'}</button>}
-      {manage && control && <button type="button" className={btn} onClick={() => setDecide(returnMode)}
-        title={returnMode === 'return' ? 'Вернуть менеджеру на доработку' : 'Сделка откатится в работу, менеджеру — новая задача'}>На доработку</button>}
-      {manage && !closed && renderReassign && <button type="button" className={btn} onClick={() => setDecide('reassign')} title="Эта задача закроется, другому менеджеру — новая задача по заказчику">Сменить менеджера</button>}
-      {manage && !closed && !control && onReschedule && <button type="button" className={btn} onClick={onReschedule} title={task.deadlineAt ? `Сейчас: ${fmtDT(task.deadlineAt)}` : 'Срок не задан'}>Срок</button>}
-      <DealTaskButton dealId={task.dealId} className={btn} />
-      {(menu.length > 0 || (manage && control)) && (
-        <Popover open={more} onOpenChange={setMore} align="end" className="w-64 max-w-[calc(100vw-16px)] p-1"
-          trigger={<button type="button" className={`${btn} px-2.5`} aria-label="Ещё действия" title="Ещё действия"><MoreHorizontal size={16} /></button>}>
-          <div className="flex flex-col">
-            {manage && control && <button type="button" className={moreItem} onClick={() => { setMore(false); setDecide('postpone'); }}>Принять и отложить до…</button>}
-            {manage && control && noReply && dealState === 'open' && <button type="button" className={moreItem} onClick={() => { setMore(false); void askRedial(); }}>Вернуть: звони, спрашивай</button>}
-            {menu.map(m => (
-              <button key={m.act} type="button" className={`${moreItem} ${m.danger ? 'text-[var(--color-negative)]' : ''}`} onClick={() => { setMore(false); onAct?.(m.act); }}>{m.label}</button>
-            ))}
-          </div>
-        </Popover>
-      )}
-      {!manage && !closed && <span className="text-[12.5px] text-[var(--color-text-muted)]">Принять или вернуть задачу может РОП менеджера. Написать — в чате.</span>}
-      {manage && !control && !closed && <span className="text-[12px] text-[var(--color-text-muted)]">Принять или вернуть — после того, как менеджер сдаст задачу.</span>}
-    </div>
+    <ActionBar actions={actionItems} more={moreItems} extra={<DealTaskButton dealId={task.dealId} className={btn} />}
+      note={<>
+        {!manage && !closed && <span className="text-[12.5px] text-[var(--color-text-muted)]">Принять или вернуть задачу может РОП менеджера. Написать — в чате.</span>}
+        {manage && !control && !closed && <span className="text-[12px] text-[var(--color-text-muted)]">Принять или вернуть — после того, как менеджер сдаст задачу.</span>}
+      </>} />
   );
 
   const customer = (
@@ -229,71 +218,68 @@ export function RepeatTaskDrawer({ card, name, note, canManage, checkState, rend
 
   return (
     <>
-      <SlidePanel title={`Задача #${task.id} · ${name}`} onClose={onClose} blockEsc={fullClient !== null || redial !== null || decide !== null} aside={aside}>
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col text-[13px] text-[var(--color-text)]">
-          {/* Шапка в две строки, как у больших: сумма, клиент, стадия, сделка, статус, срок | клиент, телефон, исполнитель, «Ссылки». */}
-          <div className="flex min-w-0 flex-col gap-1.5 border-b border-[var(--color-border)] px-4 py-2.5">
-            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
-              {deal && deal.amount > 0 && <span className="text-[17px] font-bold tabular-nums">{money(deal.amount)}</span>}
-              <button type="button" onClick={() => setPane('client')} className="min-w-0 truncate text-left font-semibold hover:underline" title="Сводка по клиенту">{name}</button>
-              {deal && <StageBadge deal={deal} taskId={task.id} stagesUrl={`/api/repeat-kanban/task/${task.id}/stages`} />}
-              <BxLink href={dealUrl(task.dealId)} title="Сделка в Битриксе">Сделка № {task.dealId}</BxLink>
-              <span className="rounded px-1.5 py-0.5 text-[12px] font-semibold" style={{ background: TASK_STATE[task.state].bg, color: TASK_STATE[task.state].fg }} title="Статус задачи">{TASK_STATE[task.state].label}</span>
-              {task.deadlineAt && (
-                <span className={`inline-flex items-center gap-0.5 text-[12.5px] ${overdue ? 'font-semibold text-[var(--color-negative)]' : 'font-medium text-[var(--color-text)]'}`} title="Срок задачи">
-                  <Clock size={12} aria-hidden />{overdue ? 'просрочена: ' : 'срок '}{fmtDT(task.deadlineAt)}
-                </span>
+      {/* Шапка в две строки — общая (TaskWindowShell): сумма, клиент, стадия, сделка, статус, срок | клиент, телефон,
+          исполнитель крупно, «Ссылки». */}
+      <TaskWindowShell panelTitle={`Задача #${task.id} · ${name}`} onClose={onClose} blockEsc={fullClient !== null || redial !== null || decide !== null} aside={aside}
+        nav={nav} track={{ section: 'repeat', id: task.id, title: name }}
+        amount={deal && deal.amount > 0 ? money(deal.amount) : null}
+        heading={<button type="button" onClick={() => setPane('client')} className="min-w-0 truncate text-left font-semibold hover:underline" title="Сводка по клиенту">{name}</button>}
+        badges={<>
+          {deal && <StageBadge deal={deal} taskId={task.id} stagesUrl={`/api/repeat-kanban/task/${task.id}/stages`} />}
+          <BxLink href={dealUrl(task.dealId)} title="Сделка в Битриксе">Сделка № {task.dealId}</BxLink>
+          <span className="rounded px-1.5 py-0.5 text-[12px] font-semibold" style={{ background: TASK_STATE[task.state].bg, color: TASK_STATE[task.state].fg }} title="Статус задачи">{TASK_STATE[task.state].label}</span>
+        </>}
+        deadline={task.deadlineAt ? { text: fmtDT(task.deadlineAt), overdue } : null}
+        meta={<span className="text-[12.5px] font-medium text-[var(--color-text)]" title={`Задача поставлена ${fmtDT(task.createdAt)}`}>· с {fmtDay(task.createdAt)} · {taskDays} дн.</span>}
+        clientLine={<>
+          <a href={clientUrl} target="_blank" rel="noreferrer" title="Клиент в Битриксе" className="min-w-0 truncate">Клиент: <b className="font-medium text-[var(--color-accent)]">{d?.contacts.contactName ?? d?.contacts.companyName ?? name} ↗</b></a>
+          {/* Телефон крупно (ТЗ 03.12, п. 2): клик — копировать, на таче — позвонить. */}
+          {phones[0] ? <PhoneLink phone={phones[0]} size="lg" /> : details.isLoading ? <span className="text-[var(--color-text-muted)]">телефон…</span> : <span className="text-[var(--color-text-muted)]">телефона в сделке нет</span>}
+          {phones.length > 1 && <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5 text-[var(--color-text-muted)]">ещё: {phones.slice(1).map(p => <PhoneLink key={p} phone={p} />)}</span>}
+        </>}
+        executor={{ name: task.responsibleName ?? 'менеджер' }}
+        people={deal?.assigned && deal.assigned.id !== respId ? <span className="min-w-0 truncate">По сделке: {deal.assigned.name}</span> : null}
+        links={{ copyUrl: `/repeat-kanban?task=${task.id}`, links: [
+          { href: taskUrl(task.id), label: `Задача № ${task.id} в Битриксе` },
+          { href: dealUrl(task.dealId), label: `Сделка № ${task.dealId} в Битриксе` },
+        ] }}
+        banner={<>
+          {/* «Дело на» по сделке (собрание 07.12, п. 9): дальше 14 дней — жёлтым («а чего на январь?»). */}
+          {deal?.nextActivity !== undefined && !deal?.closed && (
+            <div className="flex min-w-0 flex-wrap items-center gap-2 text-[12.5px]">
+              <span className={farActivity(deal) ? 'rounded bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] px-1.5 py-0.5' : ''}>
+                <NextActivityLine deal={deal} />
+                {farActivity(deal) && <span className="ml-1 font-semibold text-[var(--color-warning)]">· дальше 14 дней</span>}
+              </span>
+            </div>
+          )}
+          {stale && (
+            <div role="status" className="rounded-lg bg-[var(--color-bg-hover)] px-3 py-1.5 text-[12.5px] text-[var(--color-text-secondary)]">
+              Карточки этой задачи больше нет на доске — решение принято, задача передана или скрыта фильтрами. Окно открыто для чтения: чат, сделка и ссылки работают, закрыть — крестиком.
+            </div>
+          )}
+          {noReply && (
+            <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg bg-[var(--color-negative-soft)] px-3 py-1.5">
+              <span className="inline-flex items-center gap-1 text-[13px] font-bold text-[var(--color-negative)]"><AlertTriangle size={14} /> Закрыта без ответа</span>
+              <span className="text-[12px] text-[var(--color-text-secondary)]">менеджер сдал задачу, не написав в чат ни слова</span>
+              {manage && control && dealState === 'open' && (
+                <button type="button" onClick={() => void askRedial()}
+                  className="ml-auto inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[var(--color-negative)] px-3 text-[13px] font-semibold text-[var(--color-text-inverse)] sm:min-h-9">
+                  <PhoneCall size={14} /> Вернуть: звони, спрашивай
+                </button>
               )}
-              <span className="text-[12.5px] font-medium text-[var(--color-text)]" title={`Задача поставлена ${fmtDT(task.createdAt)}`}>· с {fmtDay(task.createdAt)} · {taskDays} дн.</span>
             </div>
-            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-[12px] text-[var(--color-text-secondary)]">
-              <a href={clientUrl} target="_blank" rel="noreferrer" title="Клиент в Битриксе" className="min-w-0 truncate">Клиент: <b className="font-medium text-[var(--color-accent)]">{d?.contacts.contactName ?? d?.contacts.companyName ?? name} ↗</b></a>
-              {/* Телефон крупно (ТЗ 03.12, п. 2): клик — копировать, на таче — позвонить. */}
-              {phones[0] ? <PhoneLink phone={phones[0]} size="lg" /> : details.isLoading ? <span className="text-[var(--color-text-muted)]">телефон…</span> : <span className="text-[var(--color-text-muted)]">телефона в сделке нет</span>}
-              {phones.length > 1 && <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5 text-[var(--color-text-muted)]">ещё: {phones.slice(1).map(p => <PhoneLink key={p} phone={p} />)}</span>}
-              {/* Исполнитель крупно, тем же кеглем, что телефон (собрание 07.12, п. 1: «большие-большие имена менеджеров»). */}
-              <span className="inline-flex min-w-0 items-baseline gap-1">Исполнитель: <b className="min-w-0 truncate text-[17px] font-semibold text-[var(--color-text)]">{task.responsibleName ?? 'менеджер'}</b></span>
-              {deal?.assigned && deal.assigned.id !== respId && <span className="min-w-0 truncate">По сделке: {deal.assigned.name}</span>}
-              <span className="ml-auto"><LinksMenu copyUrl={`/repeat-kanban?task=${task.id}`} links={[
-                { href: taskUrl(task.id), label: `Задача № ${task.id} в Битриксе` },
-                { href: dealUrl(task.dealId), label: `Сделка № ${task.dealId} в Битриксе` },
-              ]} /></span>
+          )}
+          {info && (
+            <div role="status" className="flex items-start justify-between gap-2 rounded-md bg-[var(--color-bg-hover)] px-3 py-1.5 text-[12.5px]">
+              <span className="min-w-0 break-words">{info}</span>
+              <button type="button" onClick={() => setInfo(null)} aria-label="Скрыть" className="tap-target shrink-0">×</button>
             </div>
-            {/* «Дело на» по сделке (собрание 07.12, п. 9): дальше 14 дней — жёлтым («а чего на январь?»). */}
-            {deal?.nextActivity !== undefined && !deal?.closed && (
-              <div className="flex min-w-0 flex-wrap items-center gap-2 text-[12.5px]">
-                <span className={farActivity(deal) ? 'rounded bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] px-1.5 py-0.5' : ''}>
-                  <NextActivityLine deal={deal} />
-                  {farActivity(deal) && <span className="ml-1 font-semibold text-[var(--color-warning)]">· дальше 14 дней</span>}
-                </span>
-              </div>
-            )}
-            {stale && (
-              <div role="status" className="rounded-lg bg-[var(--color-bg-hover)] px-3 py-1.5 text-[12.5px] text-[var(--color-text-secondary)]">
-                Карточки этой задачи больше нет на доске — решение принято, задача передана или скрыта фильтрами. Окно открыто для чтения: чат, сделка и ссылки работают, закрыть — крестиком.
-              </div>
-            )}
-            {noReply && (
-              <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg bg-[var(--color-negative-soft)] px-3 py-1.5">
-                <span className="inline-flex items-center gap-1 text-[13px] font-bold text-[var(--color-negative)]"><AlertTriangle size={14} /> Закрыта без ответа</span>
-                <span className="text-[12px] text-[var(--color-text-secondary)]">менеджер сдал задачу, не написав в чат ни слова</span>
-                {manage && control && dealState === 'open' && (
-                  <button type="button" onClick={() => void askRedial()}
-                    className="ml-auto inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[var(--color-negative)] px-3 text-[13px] font-semibold text-[var(--color-text-inverse)] sm:min-h-9">
-                    <PhoneCall size={14} /> Вернуть: звони, спрашивай
-                  </button>
-                )}
-              </div>
-            )}
-            {info && (
-              <div role="status" className="flex items-start justify-between gap-2 rounded-md bg-[var(--color-bg-hover)] px-3 py-1.5 text-[12.5px]">
-                <span className="min-w-0 break-words">{info}</span>
-                <button type="button" onClick={() => setInfo(null)} aria-label="Скрыть" className="tap-target shrink-0">×</button>
-              </div>
-            )}
-          </div>
-
-          <TaskWindowBody pane={pane} onPane={setPane} seg={seg} onSeg={setSeg} strip={strip}
+          )}
+        </>}
+        /* Действия задачи повторки при открытой связанной — скрыты, но смонтированы (черновики не теряются). */
+        actions={actions} hideActions={!!rel}
+        strip={strip}
             left={<>
               {rel && (
                 <RelatedSide rel={rel} dataUrl={relUrl}
@@ -302,7 +288,6 @@ export function RepeatTaskDrawer({ card, name, note, canManage, checkState, rend
               )}
               {/* Блоки задачи повторки при открытой связанной — скрыты, но смонтированы (черновики не теряются). */}
               <div className={rel ? 'hidden' : 'contents'}>
-                {actions}
                 {d?.dealCard && deal && (
                   <DealSection deal={d.dealCard} info={deal} clientUrl={clientUrl} hideCreated phoneSlot={d.dealCard.phone ? <PhoneLink phone={d.dealCard.phone} /> : null} />
                 )}
@@ -337,36 +322,31 @@ export function RepeatTaskDrawer({ card, name, note, canManage, checkState, rend
               )}
               {/* Чат задачи повторки не размонтируем — недописанное сообщение остаётся. */}
               <div className={rel ? 'hidden' : 'contents'}>
-                <section className="flex h-[70dvh] min-h-0 min-w-0 flex-col rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] lg:h-auto lg:min-h-0 lg:flex-1">
-                  {details.error && <p className="px-3 pt-2 text-[var(--color-negative)]">{(details.error as Error).message}</p>}
-                  <TaskThread messages={chat} viewerId={me} roles={roles} lastSeenAt={lastSeenAt} loading={details.isLoading} emphasize={emphasize} thinDivider
-                    emptyText="В чате задачи сообщений нет" className="min-h-40 flex-1 px-3 py-2"
-                    fileHref={f => (f.id ? `/api/repeat-kanban/task/${task.id}/file/${f.id}` : null)}
-                    onEdit={async (messageId, text) => {
-                      setEditError(null);
-                      const r = await fetch('/api/repeat-kanban/task-notes', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskId: task.id, messageId, text }) });
-                      const j = await r.json().catch(() => ({})) as { error?: string };
-                      if (!r.ok) { setEditError(j.error ?? `Ошибка ${r.status}`); return false; }
+                <TaskChatPane messages={chat} me={me} roles={roles} lastSeenAt={lastSeenAt} loading={details.isLoading} emphasize={emphasize} thinDivider
+                  error={details.error ? (details.error as Error).message : null}
+                  emptyText="В чате задачи сообщений нет"
+                  fileHref={f => (f.id ? `/api/repeat-kanban/task/${task.id}/file/${f.id}` : null)}
+                  onEdit={async (messageId, text) => {
+                    const r = await fetch('/api/repeat-kanban/task-notes', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskId: task.id, messageId, text }) });
+                    const j = await r.json().catch(() => ({})) as { error?: string };
+                    if (!r.ok) throw new Error(j.error ?? `Ошибка ${r.status}`);
+                    await details.refetch();
+                  }}
+                  composer={{
+                    mentions, people, canAddAuditor: !!d?.viewer.canManage, inject, draftKey: `repeat:${task.id}`,
+                    participants: d ? [d.responsibleId, d.createdById, ...d.auditors, ...d.accomplices].filter((x): x is string => !!x) : undefined,
+                    templates: (insert, close) => <ReplyTemplatesList ctx={tplCtx} onInsert={insert} onClose={close} />,
+                    placeholder: 'Сообщение менеджеру — уйдёт в чат задачи от вашего имени. @ — отметить',
+                    onSend: async (text, attachments, extra) => {
+                      const j = await postRepeat(card, { action: 'task_comment', taskId: task.id, dealId: task.dealId, text, attachments, ...(extra.addAuditors.length ? { addAuditors: extra.addAuditors } : {}) });
                       await details.refetch();
-                      return true;
-                    }} />
-                  {editError && <p role="alert" className="mx-3 mb-2 rounded-md bg-[var(--color-negative-soft)] px-2.5 py-1.5 text-[12px] text-[var(--color-negative)]">{editError}</p>}
-                  <div className="border-t border-[var(--color-border)] p-2">
-                    <ThreadComposer mentions={mentions} people={people} canAddAuditor={!!d?.viewer.canManage} inject={inject}
-                      participants={d ? [d.responsibleId, d.createdById, ...d.auditors, ...d.accomplices].filter((x): x is string => !!x) : undefined}
-                      templates={(insert, close) => <ReplyTemplatesList ctx={tplCtx} onInsert={insert} onClose={close} />}
-                      placeholder="Сообщение менеджеру — уйдёт в чат задачи от вашего имени. @ — отметить"
-                      onSend={async (text, attachments, extra) => {
-                        const j = await postRepeat(card, { action: 'task_comment', taskId: task.id, dealId: task.dealId, text, attachments, ...(extra.addAuditors.length ? { addAuditors: extra.addAuditors } : {}) });
-                        await details.refetch();
-                        onChanged();
-                        return Array.isArray(j.warnings) ? j.warnings as string[] : undefined;
-                      }} />
-                  </div>
-                </section>
+                      onChanged();
+                      return Array.isArray(j.warnings) ? j.warnings as string[] : undefined;
+                    },
+                  }} />
               </div>
             </>}
-            calls={
+            callsPane={
               <CallsAndAi hasClient contactId={d?.contacts.contactId ?? contactId} companyId={d?.contacts.companyId ?? companyId} mock={false}
                 aiCheckLabel="Проверка звонка"
                 calls={<CallsTab taskId={task.id} contactId={d?.contacts.contactId ?? contactId} companyId={d?.contacts.companyId ?? companyId}
@@ -380,9 +360,7 @@ export function RepeatTaskDrawer({ card, name, note, canManage, checkState, rend
                     onAsk={items => { setInject({ text: `По звонку не увидел — ответь, пожалуйста:\n${items.map((x, i) => `${i + 1}. ${x}`).join('\n')}`, key: Date.now() }); setActive('main'); setPane('work'); setSeg('chat'); }} /></div>
                 ) : null} />
             }
-            client={<ClientSummaryPanel contactId={contactId} companyId={companyId} fallbackName={name} enabled onOpenFull={tab => setFullClient(tab ?? 'overview')} />} />
-        </div>
-      </SlidePanel>
+            clientPane={<ClientSummaryPanel contactId={contactId} companyId={companyId} fallbackName={name} enabled onOpenFull={tab => setFullClient(tab ?? 'overview')} />} />
       {fullClient !== null && (
         <CustomerCardLoader contactId={contactId} companyId={companyId} initialTab={fullClient} zIndex={70} onClose={() => setFullClient(null)} />
       )}

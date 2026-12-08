@@ -1,9 +1,10 @@
 'use client';
 // Общий фильтр трёх видов: РОП · менеджер · тема (метрика) · мои/наблюдаю. Только SearchSelect (CLAUDE.md, правило 14).
+// С этапа 2 «единого канбана» — поля внутри общей кнопки «Фильтры» (components/kanban/KanbanPage).
 // Списки людей собираются из пришедших задач и копятся за сессию страницы: иначе после выбора
 // менеджера в списке остался бы он один.
 import { useEffect, useMemo, useState } from 'react';
-import { RotateCcw, SlidersHorizontal } from 'lucide-react';
+import { Field } from '@/components/kanban/FilterFields';
 import { SearchSelect, type SearchSelectOption } from '@/components/ui/SearchSelect';
 import { TASKER_METRIC_GROUP_LABELS, type TaskerMetric, type TaskerPerson, type TaskerTasksResponse } from '../../types';
 import type { TaskerFilterState } from './api';
@@ -36,7 +37,11 @@ const toOptions = (m: Map<number, string>, selected: string): SearchSelectOption
   return opts;
 };
 
-export function TaskerFilters({ f, data, metrics }: { f: TaskerFilterState; data: TaskerTasksResponse | undefined; metrics: TaskerMetric[] }) {
+/** Сколько условий фильтра включено (для «Фильтры · N»). */
+export const taskerFilterCount = (f: TaskerFilterState) => [f.rop, f.manager, f.metric, f.mine].filter(Boolean).length;
+
+/** Поля фильтра — в поповер «Фильтры» (sm+) и в раскрывающуюся панель на телефоне (общий KanbanPage, ТЗ 08.12, этап 2). */
+export function TaskerFilterFields({ f, data, metrics }: { f: TaskerFilterState; data: TaskerTasksResponse | undefined; metrics: TaskerMetric[] }) {
   const people = usePeople(data);
   const ropOptions = useMemo(() => toOptions(people.rops, f.rop), [people.rops, f.rop]);
   const managerOptions = useMemo(() => toOptions(people.managers, f.manager), [people.managers, f.manager]);
@@ -44,32 +49,18 @@ export function TaskerFilters({ f, data, metrics }: { f: TaskerFilterState; data
     () => [...metrics].sort((a, b) => a.sortOrder - b.sortOrder).map(m => ({ value: m.id, label: m.active === false ? `${m.label} (архив)` : m.label, hint: TASKER_METRIC_GROUP_LABELS[m.group] })),
     [metrics],
   );
-  const cls = 'min-w-0 max-w-full';
-  // Телефон: четыре селекта занимали два ряда до первой карточки — прячем за одну кнопку (аудит 23.11).
-  const [open, setOpen] = useState(false);
-  const activeCount = [f.rop, f.manager, f.metric, f.mine].filter(Boolean).length;
-
+  const cls = 'w-full min-w-0 max-w-full';
   return (
-    <>
-    <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open}
-      className={`inline-flex min-h-11 items-center gap-1.5 self-start rounded-lg border px-3 text-sm sm:hidden ${activeCount ? 'border-[var(--color-accent)] text-[var(--color-accent)]' : 'border-[var(--color-border)] text-[var(--color-text)]'}`}>
-      <SlidersHorizontal size={15} aria-hidden /> Фильтры{activeCount ? ` · ${activeCount}` : ''}
-    </button>
-    <div className={`${open ? 'flex' : 'hidden'} min-w-0 basis-full flex-wrap sm:basis-auto items-center gap-1.5 sm:flex`} role="group" aria-label="Фильтр задач">
+    <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2" role="group" aria-label="Фильтр задач">
       {ropOptions.length > 1 || f.rop ? (
-        <SearchSelect ariaLabel="РОП" value={f.rop} onChange={f.setRop} allLabel="Все РОПы" options={ropOptions} searchPlaceholder="Поиск РОПа" className={cls} />
+        <Field label="РОП"><SearchSelect ariaLabel="РОП" value={f.rop} onChange={f.setRop} allLabel="Все РОПы" options={ropOptions} searchPlaceholder="Поиск РОПа" className={cls} /></Field>
       ) : null}
-      <SearchSelect ariaLabel="Менеджер" value={f.manager} onChange={f.setManager} allLabel="Все менеджеры" options={managerOptions}
-        searchable searchPlaceholder="Поиск менеджера" className={cls} />
-      <SearchSelect ariaLabel="Тема" value={f.metric} onChange={f.setMetric} allLabel="Все темы" options={metricOptions} searchPlaceholder="Поиск темы" className={cls} />
-      <SearchSelect ariaLabel="Чьи задачи" value={f.mine} onChange={v => f.setMine(v as TaskerFilterState['mine'])} allLabel="Все задачи" options={MINE_OPTIONS} className={cls} />
-      {f.active && (
-        <button type="button" onClick={f.reset}
-          className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-sm text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">
-          <RotateCcw size={14} aria-hidden /> Сбросить
-        </button>
-      )}
+      <Field label="Менеджер">
+        <SearchSelect ariaLabel="Менеджер" value={f.manager} onChange={f.setManager} allLabel="Все менеджеры" options={managerOptions}
+          searchable searchPlaceholder="Поиск менеджера" className={cls} />
+      </Field>
+      <Field label="Тема"><SearchSelect ariaLabel="Тема" value={f.metric} onChange={f.setMetric} allLabel="Все темы" options={metricOptions} searchPlaceholder="Поиск темы" className={cls} /></Field>
+      <Field label="Чьи задачи"><SearchSelect ariaLabel="Чьи задачи" value={f.mine} onChange={v => f.setMine(v as TaskerFilterState['mine'])} allLabel="Все задачи" options={MINE_OPTIONS} className={cls} /></Field>
     </div>
-    </>
   );
 }

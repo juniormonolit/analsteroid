@@ -5,9 +5,8 @@
 // Закрытие задачи (перенос в AUTO_COMPLETE_COLUMNS, «Не продано → завершить») — только через ConfirmCloseModal.
 import { useState } from 'react';
 import { useStoredDraft } from '@/lib/hooks/useStoredDraft';
-import { MoreHorizontal } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
-import { Popover } from '@/components/ui/Popover';
+import { ActionBar, primaryBtn, secondaryBtn, type ActionItem, type MoreItem } from '@/components/task-window/ActionBar';
 import { DealTaskButton } from '@/features/tasker/ui/create/DealTaskButton';
 import { SearchSelect } from '@/components/ui/SearchSelect';
 import { AUTO_COMPLETE_COLUMNS, BIG_COLUMNS, type BigColumnKey } from '../engine/config';
@@ -18,14 +17,14 @@ import { postBigAction } from './TaskDrawerShared';
 import { ConfirmCloseModal } from './MassCloseModal';
 import { DeadlineField, mskInputToIso } from './DeadlineField';
 
-type Mode = null | 'reassign' | 'return' | 'accept' | 'approve' | 'renew' | 'deadline';
+type Mode = null | 'reassign' | 'return' | 'accept' | 'approve' | 'renew' | 'deadline' | 'move';
 /** Ждёт подтверждения закрытия: перенос в закрывающую колонку или «Не продано → завершить». */
 type PendingClose = null | { type: 'move'; column: BigColumnKey } | { type: 'complete' };
 
-// Кнопки действий заметнее (собрание 26.11: «кнопочки выделить» — серые рамки терялись на фоне описания):
-// второстепенные — акцентная рамка и мягкая заливка, первичное — сплошная заливка с тенью.
-const btn = 'inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--color-accent)] bg-[var(--color-accent-soft)] px-3.5 text-[13px] font-medium text-[var(--color-accent)] hover:brightness-95 disabled:opacity-50';
-const primary = 'inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--color-accent)] px-4 text-[13px] font-semibold text-[var(--color-text-inverse)] shadow-sm hover:brightness-110 disabled:opacity-50';
+// Кнопки — общие для всех окон задачи (components/task-window/ActionBar): второстепенные — акцентная рамка,
+// первичное — сплошная заливка с тенью.
+const btn = secondaryBtn;
+const primary = primaryBtn;
 type Draft = { mode: Mode; manager: string; tz: string; comment: string; deadline: string };
 const EMPTY_DRAFT: Draft = { mode: null, manager: '', tz: '', comment: '', deadline: '' };
 /** Пусто — нечего хранить: ни текста, ни срока. Открытая форма без текста и выбранный менеджер — не черновик. */
@@ -90,44 +89,32 @@ export function TaskActions({ card, managers, onChanged, questions, mock = false
   const addComment = (t: string) => setDraft(d => ({ ...d, comment: d.comment.trim() ? `${d.comment.trimEnd()}\n${t}` : t }));
 
   const TITLES: Record<Exclude<Mode, null>, string> = {
-    reassign: 'Назначить менеджера', return: 'Вернуть на доработку', approve: 'Принять работу', accept: 'Принял, работаем дальше',
-    deadline: 'Срок задачи', renew: 'Возобновить задачу',
+    reassign: 'Назначить менеджера', return: 'На доработку', approve: 'Принять работу', accept: 'Принял, работаем дальше',
+    deadline: 'Срок задачи', renew: 'Возобновить задачу', move: 'Перенести в колонку',
   };
-  const [more, setMore] = useState(false);
-  const pick = (m: Mode) => { setMore(false); toggle(m); };
   const control = card.state === 'control';
-  const moreItem = 'flex min-h-11 w-full items-center rounded px-2.5 text-left text-[13px] hover:bg-[var(--color-bg-hover)] sm:min-h-9';
+  // Ряд — данными (ТЗ 08.12, этап 1): «Вернуть» → «На доработку», как в повторке и Задачнике; «Перенести в…» — в «⋯».
+  const actions: ActionItem[] = [
+    { key: 'renew', label: 'Возобновить', primary: true, hidden: !closed, onClick: () => toggle('renew') },
+    { key: 'approve', label: 'Принять', primary: true, hidden: !canApprove, onClick: () => toggle('approve'), title: 'Работа принята — задача закроется' },
+    { key: 'return', label: <>На доработку{comment.trim() && <DraftDot />}</>, hidden: !control, onClick: () => toggle('return'), title: 'Вернуть менеджеру на доработку' },
+    { key: 'reassign', label: <>Назначить{tz.trim() && <DraftDot />}</>, primary: card.unassigned, hidden: closed || control, onClick: () => toggle('reassign') },
+    { key: 'deadline', label: 'Срок', hidden: closed, onClick: () => toggle('deadline'), title: card.deadlineAt ? `Сейчас: ${fmtDT(card.deadlineAt)}` : 'Срок не задан' },
+  ];
+  const more: MoreItem[] = [
+    { label: 'Принял, работаем дальше', hidden: closed || !control, onClick: () => toggle('accept') },
+    { label: 'Назначить другого менеджера', hidden: closed || !control, onClick: () => toggle('reassign') },
+    // Для тача, где карточку не перетащить (и для закрытой задачи — тоже, как было в ряду).
+    { label: 'Перенести в колонку…', onClick: () => toggle('move') },
+    { label: 'Не продано → завершить', danger: true, hidden: closed, onClick: () => setPending({ type: 'complete' }) },
+  ];
 
   // Спецификация Fable 25.11: одна строка действий по состоянию задачи (первичное — первым), редкое — в «⋯»;
   // формы — в модалке (на телефоне bottom-sheet), а не раскрываются в потоке и не уталкивают чат за экран.
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-        {closed && <button type="button" className={primary} disabled={busy} onClick={() => toggle('renew')}>Возобновить</button>}
-        {canApprove && <button type="button" className={primary} disabled={busy} onClick={() => toggle('approve')} title="Работа принята — задача закроется">Принять</button>}
-        {control && <button type="button" className={btn} disabled={busy} onClick={() => toggle('return')}>Вернуть{comment.trim() && <DraftDot />}</button>}
-        {!closed && !control && <button type="button" className={card.unassigned ? primary : btn} disabled={busy} onClick={() => toggle('reassign')}>Назначить{tz.trim() && <DraftDot />}</button>}
-        {!closed && <button type="button" className={btn} disabled={busy} onClick={() => toggle('deadline')} title={card.deadlineAt ? `Сейчас: ${fmtDT(card.deadlineAt)}` : 'Срок не задан'}>Срок</button>}
-        <SearchSelect options={columnOptions} value="" placeholder="Перенести в…" ariaLabel="Перенести в колонку" disabled={busy}
-          className="min-h-11 w-44 max-w-full" onChange={v => {
-            if (!v) return;
-            const column = v as BigColumnKey;
-            if (AUTO_COMPLETE_COLUMNS.has(column) && !closed) setPending({ type: 'move', column });
-            else void run({ type: 'move', column });
-          }} />
-        {/* Задача в Задачник по сделке (владелец 26.11) — нет права action.tasker.assign → кнопки нет. */}
-        <DealTaskButton dealId={card.deal?.id} className={btn} />
-        {!closed && (
-          <Popover open={more} onOpenChange={setMore} align="end" className="w-64 max-w-[calc(100vw-16px)] p-1"
-            trigger={<button type="button" className={`${btn} px-2.5`} aria-label="Ещё действия" title="Ещё действия"><MoreHorizontal size={16} /></button>}>
-            <div className="flex flex-col">
-              {control && <button type="button" className={moreItem} onClick={() => pick('accept')}>Принял, работаем дальше</button>}
-              {control && <button type="button" className={moreItem} onClick={() => pick('reassign')}>Назначить другого менеджера</button>}
-              <button type="button" className={`${moreItem} text-[var(--color-negative)]`} onClick={() => { setMore(false); setPending({ type: 'complete' }); }}>Не продано → завершить</button>
-            </div>
-          </Popover>
-        )}
-      </div>
+      {/* Задача в Задачник по сделке (владелец 26.11) — нет права action.tasker.assign → кнопки нет. */}
+      <ActionBar busy={busy} actions={actions} more={more} extra={<DealTaskButton dealId={card.deal?.id} className={btn} />} />
       {!mode && err && <p className="text-[12.5px] text-[var(--color-negative)]">{err}</p>}
       {!mode && warn && <p className="text-[12.5px] text-[var(--color-warning)]">{warn}</p>}
 
@@ -153,7 +140,7 @@ export function TaskActions({ card, managers, onChanged, questions, mock = false
             <DeadlineField label="Новый срок (необязательно)" value={deadline} onChange={setDeadline} />
             <button type="button" className={`${primary} self-end`} disabled={busy}
               onClick={() => run({ type: 'return', comment: comment.trim() || undefined, deadline: deadlineIso })}>
-              {busy ? 'Возвращаю…' : 'Вернуть'}
+              {busy ? 'Возвращаю…' : 'На доработку'}
             </button>
           </div>
         )}
@@ -178,6 +165,19 @@ export function TaskActions({ card, managers, onChanged, questions, mock = false
               onClick={() => run({ type: 'accept', comment: comment.trim() || undefined, deadline: deadlineIso })}>
               {busy ? 'Отправляю…' : 'Принял, работаем дальше'}
             </button>
+          </div>
+        )}
+
+        {mode === 'move' && (
+          <div className="flex flex-col gap-2">
+            <p className="text-[12px] text-[var(--color-text-muted)]">Сейчас — «{BIG_COLUMNS.find(c => c.key === card.column)?.title ?? card.stageTitle}». Перенос в закрывающую колонку закроет задачу — спросим подтверждение.</p>
+            <SearchSelect options={columnOptions} value="" placeholder="Перенести в…" ariaLabel="Перенести в колонку" disabled={busy}
+              className="min-h-11 w-full" onChange={v => {
+                if (!v) return;
+                const column = v as BigColumnKey;
+                if (AUTO_COMPLETE_COLUMNS.has(column) && !closed) { setMode(null); setPending({ type: 'move', column }); }
+                else void run({ type: 'move', column });
+              }} />
           </div>
         )}
 

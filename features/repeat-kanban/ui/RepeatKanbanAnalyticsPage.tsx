@@ -285,7 +285,9 @@ function tercile(values: (number | null)[]): (v: number | null) => keyof typeof 
 }
 
 // ── Страница ──────────────────────────────────────────────────────────────────
-export function RepeatKanbanAnalyticsPage() {
+/** embedded — вкладка «Аналитика» на странице канбана (?view=analytics, ТЗ 08.12 «единый канбан», этап 3): без своей
+ *  прокрутки страницы, ссылки «← Канбан» и заголовка — их даёт KanbanPage. Отдельный адрес /repeat-kanban/analytics — как был. */
+export function RepeatKanbanAnalyticsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [tab, setTab] = useUrlState('tab', stringParam('overview'));
   const [period, setPeriod] = useUrlState('period', stringParam('all'));
   const p = (PERIODS.some(([k]) => k === period) ? period : 'all') as Period;
@@ -369,12 +371,12 @@ export function RepeatKanbanAnalyticsPage() {
   const periodText = p === 'all' ? `за всё время (задачи — с ${fmtD(res.data?.fromDate ?? '2026-09-01')}, журнал канбана — с 20.10)` : p === 'day' ? 'сегодня' : p === 'week' ? 'за 7 дней' : 'за 30 дней';
 
   return (
-    <div className="h-full min-w-0 overflow-y-auto overflow-x-hidden">
-      <div className="flex min-w-0 flex-col gap-4 px-4 py-4 sm:px-6 sm:py-6">
+    <div className={embedded ? 'min-w-0' : 'h-full min-w-0 overflow-y-auto overflow-x-hidden'}>
+      <div className={`flex min-w-0 flex-col gap-4 px-4 sm:px-6 ${embedded ? 'pb-6 pt-3' : 'py-4 sm:py-6'}`}>
         <header className="flex min-w-0 flex-wrap items-end justify-between gap-3">
           <div className="min-w-0">
-            <Link href="/repeat-kanban" className="inline-flex min-h-11 items-center gap-1 text-sm text-[var(--color-accent)] hover:underline"><ArrowLeft size={14} /> Канбан</Link>
-            <h1 className="text-xl font-semibold">Аналитика канбана повторных</h1>
+            {!embedded && <Link href="/repeat-kanban" className="inline-flex min-h-11 items-center gap-1 text-sm text-[var(--color-accent)] hover:underline"><ArrowLeft size={14} /> Канбан</Link>}
+            {!embedded && <h1 className="text-xl font-semibold">Аналитика канбана повторных</h1>}
             <p className="mt-1 text-sm text-[var(--color-text-muted)]">Действия и результат {periodText}. Пул и «ждут приёмки» — текущее состояние.</p>
           </div>
           <div className="grid w-full grid-cols-4 gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-1 sm:flex sm:w-auto" role="tablist" aria-label="Период">

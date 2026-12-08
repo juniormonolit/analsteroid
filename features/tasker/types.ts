@@ -294,6 +294,31 @@ export interface TaskerTask {
   dealResult?: TaskerDealSnapshot | null;
 
   createdAt: string;
+
+  // ── Общий канбан (ТЗ 08.12 «единый канбан», этап 2) — заполняет GET /api/tasker/tasks (engine/board.ts) ──
+  /** Задача «моя»: смотрящий — исполнитель или постановщик (быстрый фильтр «Мои»). */
+  mine?: boolean;
+  /** Что нового для СМОТРЯЩЕГО с его прошлого открытия задачи (миграция 323, tasker_task_seen); null — ничего. */
+  fresh?: TaskerFresh | null;
+  /** Заметка к карточке (миграция 323, tasker_task_notes): видна всем, кто видит задачу; в Битрикс не уходит. */
+  note?: TaskerCardNote | null;
+  /** Сделка задачи «сейчас» (sa.deals) — сумма, стадия, «дело на»; только у kind = deal. null — БД недоступна. */
+  dealLive?: TaskerDealLive | null;
+}
+
+/** «Новое» на карточке: task — новая задача (поставил не смотрящий), control — сдана на проверку, returned — вернули
+ *  на доработку. Порядок — по важности. Вид — как BigFresh у больших (общий FreshChip). */
+export type TaskerFreshKind = 'control' | 'returned' | 'task';
+export interface TaskerFresh { kinds: TaskerFreshKind[]; since: string }
+export interface TaskerCardNote { text: string; author: string | null; at: string }
+export interface TaskerDealLive {
+  amount: number | null;
+  stage: string | null;
+  closed: 'won' | 'lost' | null;
+  /** Ближайшее открытое дело (как «Дело на» больших и отчётов, lib/reports/nextActivity.ts). */
+  nextActivity: { at: string | null; type: string | null; name: string | null } | null;
+  contactId: number | null;
+  companyId: number | null;
 }
 
 /** Плашка «срок перенесён»: суммарный перенос от постановки больше стольких рабочих дней (собрание 03.12 п.3). */

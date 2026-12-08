@@ -4,6 +4,7 @@ import { permError } from '@/lib/auth/perms';
 import { taskerAuth, intParam, ymdParam } from '@/features/tasker/engine/http';
 import { listSessions, listTasks } from '@/features/tasker/engine/repo';
 import { createTasks } from '@/features/tasker/engine/create';
+import { withBoardExtras } from '@/features/tasker/engine/board';
 import { errorResponse } from '@/features/tasker/engine/config';
 import { getTrainingActor, listEnrollments } from '@/features/tasker/trainings/engine';
 import { listMeetings } from '@/features/tasker/meetings/engine/store';
@@ -28,7 +29,10 @@ export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
   const view = (['board', 'week', 'today'] as const).includes(sp.get('view') as TaskerView) ? sp.get('view') as TaskerView : 'board';
   const mine = sp.get('mine');
-  const q: TaskerTasksQuery = {
+  // ?ids=1,2 — конкретные задачи без окна доски (вкладка «Аналитика» открывает задачу, которой нет на доске:
+  // итог старше 60 дней). Видимость — та же (visibilitySql в listTasks).
+  const ids = (sp.get('ids') ?? '').split(',').filter(s => /^\d+$/.test(s)).slice(0, 50).map(Number);
+  const q: TaskerTasksQuery & { ids?: number[] } = ids.length ? { ids } : {
     view,
     from: ymdParam(sp.get('from')) ?? undefined,
     to: ymdParam(sp.get('to')) ?? undefined,
@@ -57,6 +61,8 @@ export async function GET(req: NextRequest) {
         .then(r => r.occurrences)
         .catch(e => { if ((e as { code?: string }).code !== '42P01') console.warn('[tasker] собрания:', e instanceof Error ? e.message : e); return []; })
       : [];
+    // Общий канбан (ТЗ 08.12, этап 2): «новое», заметки, сделки «сейчас» — сбой не ломает список.
+    await withBoardExtras(tasks, String(auth.session.id), auth.session.bitrixUserId ? String(auth.session.bitrixUserId) : null);
     const body: TaskerTasksResponse = { tasks, sessions, trainings, meetings };
     return NextResponse.json(body);
   } catch (e) {

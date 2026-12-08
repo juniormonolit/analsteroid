@@ -23,6 +23,8 @@ import { BOARD_COLUMN_LABELS, VERDICT_CLS, cleanName, executorOf, fmtD, fmtDT, f
 import { ManagerTrainingHistory } from '@/features/tasker/trainings/ui/ManagerTrainingHistory';
 import { TASKS_KEY, patchTask, useTaskerMetrics } from './api';
 import { DeadlineHistory, PracticeOnManagerNote, ReturnedNote, ReviewActions, reviewHint } from './TaskControl';
+import { TaskCard } from './TaskCard';
+import { TaskNote } from './TaskNote';
 import { Chip, MoreMenu, Row, TaskerChatPane, TaskerWindow, h3Cls, plainBtn, primaryBtn, secondaryBtn, useTaskerChat, type MoreItem } from './TaskerWindow';
 
 /** Минимум символов отчёта по умолчанию; действующий — doneNoteMin из /api/tasker/metrics («Шаблоны», собрание 30.11 п.2). */
@@ -165,6 +167,10 @@ type TaskDrawerProps = {
   /** doneNote — при s='done' («Что сделано», обязательно). Promise<boolean> — принял ли сервер (форма закрывается). */
   onStatus: (t: TaskerTask, s: MoveTarget, doneNote?: string) => void | Promise<boolean>;
   busy?: boolean;
+  /** Прошлое открытие задачи смотрящим — разделитель «новое с прошлого раза» в чате (миграция 323). */
+  lastSeenAt?: string | null;
+  /** Может ставить задачи — пишет заметку к карточке. */
+  canAssign?: boolean;
 };
 
 /** Задача по сделке — широкая карточка по образцу больших чеков (ответ менеджера, Принять/Возобновить, чат; 02.12). */
@@ -176,7 +182,7 @@ type NoteDraft = { text: string };
 const EMPTY_NOTE: NoteDraft = { text: '' };
 const noteEmpty = (d: NoteDraft) => !d.text.trim();
 
-function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy }: TaskDrawerProps) {
+function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy, lastSeenAt = null, canAssign = false }: TaskDrawerProps) {
   const live = useLiveValue(t, mock);
   const chat = useTaskerChat(t, mock);
   // Внутри портала ссылки на Битрикс открываем в нём же (_top), иначе — новой вкладкой.
@@ -407,8 +413,9 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy }: TaskDrawer
           <span className="min-w-0 truncate">Поставил: {cleanName(t.creator.name)}</span>
         </>}
         actions={actions}
-        left={left}
-        chat={<TaskerChatPane t={t} mock={mock} chat={chat} emphasizeId={executor ? String(executor.person.id) : undefined} emphasizeLabel="ответ исполнителя" />} />
+        aside={<TaskCard task={t} onOpen={() => {}} />}
+        left={<>{left}<TaskNote t={t} canEdit={canAssign} mock={mock} /></>}
+        chat={<TaskerChatPane t={t} mock={mock} chat={chat} lastSeenAt={lastSeenAt} emphasizeId={executor ? String(executor.person.id) : undefined} emphasizeLabel="ответ исполнителя" />} />
 
       {/* Завершение / сдача с отчётом «Что сделано» (собрание 23.11; порог — «Шаблоны», 30.11 п.2): текст уходит комментарием в Битрикс. */}
       <Modal open={completing} onOpenChange={o => { if (!o && !busy) { setCompleting(false); setShortAsk(null); } }} title={`${doneLabel} · ${t.metricLabel}`} desktopWidth="sm:max-w-xl">

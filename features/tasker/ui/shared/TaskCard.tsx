@@ -1,12 +1,28 @@
 'use client';
-// Карточка задачи Задачника — одна на доску, неделю и «Сегодня».
-// Строки по важности (правка владельца 24.11 «не видно инфы»): ФИО менеджера целиком + тип → тема → цифры →
-// «Ведёт: роль Фамилия И.», срок, сессия. Переносы вместо многоточия; обрезается только длинное название сделки.
+// Карточка задачи Задачника — одна на доску, неделю и «Сегодня». Корпус — общий components/kanban/KanbanCard (ТЗ 08.12
+// «единый канбан», этап 2): полоса-сигнал, точка «новое», галочка «Выбрать», меню «⋯»; здесь — только содержимое.
+// Строки по важности (правка владельца 24.11 «не видно инфы»): ФИО менеджера целиком + тип → тема/сделка (сумма справа) →
+// цифры / стадия и «дело на» → заметка → «Ведёт: роль Фамилия И.», срок, сессия, «новое». Переносы вместо многоточия;
+// обрезается только длинное название сделки.
 import { AlertTriangle, CalendarClock, CloudOff, Handshake, Target } from 'lucide-react';
+import { KanbanCard } from '@/components/kanban/KanbanCard';
+import type { MenuItem } from '@/components/kanban/ColumnHeader';
+import { CardNoteLine, FreshChip, NextActivityChip } from '@/components/kanban/CardChips';
+import { money } from '@/features/big-deals-kanban/ui/format';
 import { TASKER_VERDICT_LABELS, type TaskerTask } from '../../types';
 import { TASK_KIND_LABELS, VERDICT_CLS, cleanName, executorOf, fmtD, fmtDT, fmtValue, isLongPostponed, isOverdue, postponeLabel, shortName } from './format';
 
-export function TaskCard({ task: t, onOpen, draggable, dragging, onDragStart, onDragEnd, compact }: {
+/** Сумма задачи по сделке: сделка «сейчас», иначе — при постановке. null — не сделка / суммы нет. */
+export function taskAmount(t: TaskerTask): number | null {
+  if (t.kind !== 'deal') return null;
+  const a = t.dealLive?.amount ?? t.deal?.amount ?? null;
+  return a && a > 0 ? a : null;
+}
+
+const KIND_CLS = (kind: TaskerTask['kind']) => (kind === 'theory' ? 'bg-[var(--color-warning)]/15 text-[var(--color-warning)]'
+  : kind === 'deal' ? 'bg-[var(--color-positive)]/15 text-[var(--color-positive)]' : 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]');
+
+export function TaskCard({ task: t, onOpen, draggable, dragging, onDragStart, onDragEnd, compact, selected = null, onSelect, menu }: {
   task: TaskerTask;
   onOpen: (t: TaskerTask) => void;
   draggable?: boolean;
@@ -15,14 +31,21 @@ export function TaskCard({ task: t, onOpen, draggable, dragging, onDragStart, on
   onDragEnd?: () => void;
   /** Короче — для ячеек недели. */
   compact?: boolean;
+  /** Режим «Выбрать»: null — выключен. */
+  selected?: boolean | null;
+  onSelect?: () => void;
+  /** Меню «⋯» карточки (доска). */
+  menu?: MenuItem[];
 }) {
   const overdue = isOverdue(t);
   const { kind, doneNote } = t;
   // Кто ведёт — то же поле и та же роль, что в карточке задачи (executorOf; аудит 23.11, раунд 2).
-  // Исполнитель = сам менеджер (старые задачи) — «ведёт сам», без повтора фамилии.
   const executor = executorOf(t);
-  // Задача по сделке (289): вместо темы — сделка, вместо «было → цель» — стадия и дни в ней.
+  // Задача по сделке (289): вместо темы — сделка, вместо «было → цель» — стадия (сейчас, иначе при постановке) и «дело на».
   const deal = kind === 'deal' ? t.deal ?? null : null;
+  const live = kind === 'deal' ? t.dealLive ?? null : null;
+  const amount = taskAmount(t);
+  const fresh = t.fresh?.kinds.length ? t.fresh : null;
   // «Сейчас» (снимок, посчитанный сервером) или итог замера — с цветом направления относительно «было».
   const now = t.measuredValue != null ? { label: 'замер', value: t.measuredValue }
     : t.current?.value != null ? { label: 'сейчас', value: t.current.value } : null;
@@ -31,44 +54,47 @@ export function TaskCard({ task: t, onOpen, draggable, dragging, onDragStart, on
     if (b == null || v === b) return 'text-[var(--color-text-muted)]';
     return (v > b) === t.higherIsBetter ? 'text-[var(--color-positive)]' : 'text-[var(--color-negative)]';
   };
+  const kindChip = kind && <span className={`shrink-0 rounded px-1.5 py-px text-[11px] font-medium ${KIND_CLS(kind)}`}>{TASK_KIND_LABELS[kind]}</span>;
+  const stageNow = live?.stage ?? null;
+  const stageThen = deal?.stage ?? null;
   return (
-    <button
-      type="button"
-      onClick={() => onOpen(t)}
-      draggable={draggable}
-      onDragStart={e => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(t.id)); onDragStart?.(t); }}
-      onDragEnd={() => onDragEnd?.()}
-      data-task-id={t.id}
-      title={`№ ${t.id} · ${t.title}`}
-      className={`relative flex w-full min-w-0 shrink-0 flex-col gap-1 overflow-hidden rounded-lg border bg-[var(--color-bg)] p-2.5 pl-3 text-left text-xs shadow-sm outline-none transition hover:border-[var(--color-border-strong)] hover:shadow focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] active:scale-[0.99] ${overdue || t.noReport ? 'border-[var(--color-negative)]/50' : 'border-[var(--color-border)]'} ${dragging ? 'opacity-40' : ''} ${draggable ? 'cursor-grab' : 'cursor-pointer'}`}
-    >
-      {(overdue || t.noReport) && <span aria-hidden className="absolute inset-y-0 left-0 w-[3px] bg-[var(--color-negative)]" />}
-      {/* 1. Менеджер — ключевой идентификатор: целиком, с переносом, без многоточия (правка владельца 24.11). */}
-      <div className="flex min-w-0 items-start justify-between gap-2">
-        {/* Узкая колонка (неделя): русские переносы с дефисом вместо разрыва посреди слова. */}
-        <span lang="ru" className={`min-w-0 flex-1 break-words font-semibold leading-snug text-[var(--color-text)] [hyphens:auto] ${compact ? 'text-[13px]' : 'text-sm'}`}>{cleanName(t.manager.name)}</span>
+    <KanbanCard id={t.id} onOpen={() => onOpen(t)} compact={compact}
+      titleAttr={`№ ${t.id} · ${t.title}`}
+      title={cleanName(t.manager.name)}
+      badge={<>
         {t.syncState === 'failed' && <CloudOff size={14} className="mt-0.5 shrink-0 text-[var(--color-negative)]" aria-label="Не ушла в Битрикс" />}
         {t.syncState === 'pending' && <CloudOff size={14} className="mt-0.5 shrink-0 text-[var(--color-text-muted)]" aria-label="Отправляется в Битрикс" />}
-        {kind && !compact && <span className={`mt-0.5 shrink-0 rounded px-1.5 py-px text-[11px] font-medium ${kind === 'theory' ? 'bg-[var(--color-warning)]/15 text-[var(--color-warning)]' : kind === 'deal' ? 'bg-[var(--color-positive)]/15 text-[var(--color-positive)]' : 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]'}`}>{TASK_KIND_LABELS[kind]}</span>}
-      </div>
+        {!compact && kindChip && <span className="mt-0.5">{kindChip}</span>}
+      </>}
+      signal={overdue || t.noReport ? 'negative' : t.status === 'review' ? 'accent' : t.returnedAt ? 'warning' : null}
+      fresh={!!fresh}
+      selected={selected} onSelect={onSelect}
+      draggable={draggable} dragging={dragging} onDragStart={() => onDragStart?.(t)} onDragEnd={onDragEnd}
+      menu={menu}>
       {/* Неделя: бейдж типа — отдельной строкой, чтобы ФИО занимало всю ширину узкой колонки. */}
-      {kind && compact && <span className={`self-start rounded px-1.5 py-px text-[11px] font-medium ${kind === 'theory' ? 'bg-[var(--color-warning)]/15 text-[var(--color-warning)]' : kind === 'deal' ? 'bg-[var(--color-positive)]/15 text-[var(--color-positive)]' : 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]'}`}>{TASK_KIND_LABELS[kind]}</span>}
-      {/* 2. Тема — с переносом; название сделки — до 2 строк (длиннее — многоточие + title). */}
+      {kind && compact && <span className="self-start">{kindChip}</span>}
+      {/* Тема — с переносом; название сделки — до 2 строк (длиннее — многоточие + title), сумма справа. */}
       {kind === 'deal' ? (
-        <span className="line-clamp-2 min-w-0 break-words text-[13px] leading-snug text-[var(--color-text)]" title={deal?.title ?? undefined}>
-          {deal?.title ? `«${deal.title}»` : `Сделка #${t.dealId ?? '?'}`}
-        </span>
+        <div className="flex min-w-0 items-start justify-between gap-2">
+          <span className="line-clamp-2 min-w-0 break-words text-[13px] leading-snug text-[var(--color-text)]" title={deal?.title ?? undefined}>
+            {deal?.title ? `«${deal.title}»` : `Сделка #${t.dealId ?? '?'}`}
+          </span>
+          {amount != null && <span className="shrink-0 whitespace-nowrap text-sm font-bold tabular-nums text-[var(--color-text)]" title={live?.amount != null ? 'Сумма сделки сейчас' : 'Сумма сделки при постановке'}>{money(amount)}</span>}
+        </div>
       ) : (
         <span className="min-w-0 break-words text-[13px] leading-snug text-[var(--color-text)]">{t.metricLabel}</span>
       )}
-      {/* 3. Цифры */}
+      {/* Цифры / сделка */}
       {!compact && kind === 'deal' && (
-        <div className="flex min-w-0 items-start gap-1 text-[var(--color-text-secondary)]" title="Стадия сделки при постановке (дней в стадии)">
+        <div className="flex min-w-0 items-start gap-1 text-[var(--color-text-secondary)]" title={stageNow ? 'Стадия сделки сейчас' : 'Стадия сделки при постановке (дней в стадии)'}>
           <Handshake size={12} className="mt-0.5 shrink-0 text-[var(--color-text-muted)]" aria-hidden />
-          <span className="min-w-0 break-words">
-            {deal ? `${deal.stage ?? '—'}${deal.daysInStage != null ? ` · ${deal.daysInStage} дн.` : ''}` : `#${t.dealId ?? '?'}`}
-            {t.dealResult && t.dealResult.stageId !== deal?.stageId && <span className="text-[var(--color-text-muted)]"> → {t.dealResult.stage ?? '—'}</span>}
+          <span className="min-w-0 flex-1 break-words">
+            {stageNow ?? (deal ? `${stageThen ?? '—'}${deal.daysInStage != null ? ` · ${deal.daysInStage} дн.` : ''}` : `#${t.dealId ?? '?'}`)}
+            {stageNow && stageThen && stageThen !== stageNow && <span className="text-[var(--color-text-muted)]"> (было: {stageThen})</span>}
+            {!stageNow && t.dealResult && t.dealResult.stageId !== deal?.stageId && <span className="text-[var(--color-text-muted)]"> → {t.dealResult.stage ?? '—'}</span>}
           </span>
+          {/* «Дело на» (Попов 07.12) — как на карточке больших. */}
+          {live && <span className="shrink-0 pl-1"><NextActivityChip deal={live} /></span>}
         </div>
       )}
       {!compact && kind !== 'deal' && (
@@ -90,8 +116,11 @@ export function TaskCard({ task: t, onOpen, draggable, dragging, onDragStart, on
           <span className="font-medium text-[var(--color-text)]">Сделано: </span>{doneNote}
         </div>
       )}
-      {/* 4. Кто ведёт (роль словом), срок, сессия — переносом, без обрезки. */}
+      {/* Заметка к карточке (как комментарий РОПа на карточке больших). */}
+      {t.note && !compact && <CardNoteLine note={t.note} />}
+      {/* Кто ведёт (роль словом), срок, сессия — переносом, без обрезки. */}
       <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-[var(--color-text-muted)]">
+        {fresh && <FreshChip fresh={fresh} />}
         {!compact && executor && (
           <span className="min-w-0 break-words text-[var(--color-text-secondary)]">
             Ведёт: {executor.role === 'менеджер' ? 'сам менеджер' : `${executor.role ? `${executor.role} ` : ''}${shortName(executor.person.name)}`}
@@ -124,6 +153,6 @@ export function TaskCard({ task: t, onOpen, draggable, dragging, onDragStart, on
         {t.slotStart && !t.verdict && t.status !== 'measuring' && <span className="whitespace-nowrap" title="Слот сессии">сессия {fmtDT(t.slotStart)}</span>}
         {t.checklist.length > 0 && !compact && <span className="whitespace-nowrap" title="Заказчики в чек-листе">☑ {t.checklist.filter(c => c.done).length}/{t.checklist.length}</span>}
       </div>
-    </button>
+    </KanbanCard>
   );
 }

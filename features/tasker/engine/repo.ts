@@ -192,12 +192,13 @@ export function mapTask(
     deal: r.kind === 'deal' ? r.deal_snapshot ?? null : null,
     dealResult: r.kind === 'deal' && r.verdict ? (r.measured_snapshot as TaskerDealSnapshot | null) ?? null : null,
     createdAt: new Date(r.created_at).toISOString(),
+    mine: !!viewer && ((!!viewer.bitrixId && r.executor_bitrix_id === viewer.bitrixId) || r.creator_user_id === viewer.userId),
   };
 }
 
 /** SQL-условие видимости: свой срез менеджеров (менеджер видит задачи про себя — на чтение) + то, что поставил
  *  сам / где исполнитель (РОП, тренер) / РОП / директор / наблюдатель (AUDITORS). */
-function visibilitySql(scope: SessionScope, session: SessionUser, params: unknown[]): string {
+export function visibilitySql(scope: SessionScope, session: SessionUser, params: unknown[]): string {
   if (scope.kind === 'all') return 'TRUE';
   params.push([...scope.managerIds]);
   const a = `t.manager_bitrix_id = ANY($${params.length}::text[])`;
