@@ -461,14 +461,24 @@ export function describeDealFilters(filters: DealFilter[] | undefined | null): s
 
 /** Пункт справочника пикера. hint и count — только для подписи/сортировки в UI
  *  (08.12, «найти источник понятным образом»): в фильтр уходит ТОЛЬКО value. */
-export interface DealFilterOption { value: string; label: string; hint?: string | null; count?: number }
+export interface DealFilterOption { value: string; label: string; hint?: string | null; count?: number; group?: string | null }
 
 const dealsHint = (n: number) => `${n.toLocaleString('ru-RU')} сделок`;
 /** «Пустое» значение справочника (пробелы, прочерк, «не указано») — в конец списка. */
 const isJunk = (s: string) => /^[\s\-–—.?0]*$/.test(s) || /^(не\s*указан|нет$|null$|undefined$)/i.test(s.trim());
 
+/** Заголовок блока неразмеченных источников в пикере. */
+export const NO_SOURCE_GROUP = 'Без группы';
+
+/** Блоки групп в порядке страницы «Источники»; byUsage внутри блока сохраняется (sort стабилен). */
+function groupedSources(rows: (DealFilterOption & { groupSort?: number })[]): DealFilterOption[] {
+  return rows
+    .sort((a, b) => (a.groupSort ?? 0) - (b.groupSort ?? 0) || String(a.group ?? '').localeCompare(String(b.group ?? ''), 'ru'))
+    .map(({ groupSort: _gs, ...o }) => o);
+}
+
 /** Сначала нормальные значения по убыванию частоты, затем по алфавиту; мусор — в конец. */
-function byUsage(rows: (DealFilterOption & { junk?: boolean })[]): DealFilterOption[] {
+function byUsage<T extends DealFilterOption & { junk?: boolean }>(rows: T[]): Omit<T, 'junk'>[] {
   return rows
     .sort((a, b) => Number(!!a.junk) - Number(!!b.junk) || (b.count ?? 0) - (a.count ?? 0) || a.label.localeCompare(b.label, 'ru'))
     .map(({ junk: _junk, ...o }) => o);
@@ -481,10 +491,16 @@ function byUsage(rows: (DealFilterOption & { junk?: boolean })[]): DealFilterOpt
  * берут отчёт «По источникам» и детализация сделок — lib/marketing/sources.ts).
  * Передаётся снаружи, а не грузится здесь: этот модуль импортирует и клиент
  * (describeDealFilters), тащить в него серверные пулы БД нельзя.
+ *
+ * sourceGroupOf — раскладка источников по группам со страницы «Источники»
+ * маркетинга (первая группировка, как страница показывает по умолчанию;
+ * lib/marketing/groupings.ts). Источники в списке идут блоками групп в их
+ * порядке, неразмеченные — «Без группы» в конце (добавка владельца 08.12).
  */
 export async function dealFilterOptions(
   client: PoolClient,
   sourceNames?: Map<string, { name: string; category?: string | null; platform?: string | null }>,
+  sourceGroupOf?: (sourceId: string) => { name: string; sort: number } | undefined,
 ): Promise<Record<string, DealFilterOption[]>> {
   const [funnels, stages, heads, sources, pgroups] = await Promise.all([
     client.query<{ id: number; name: string }>(`SELECT id, name FROM funnels ORDER BY name`),
@@ -515,20 +531,22 @@ export async function dealFilterOptions(
     }))),
     // Источник: в сделке лежит сырой код Битрикса (7779, 8|09138EFC-…); подпись —
     // название из справочника маркетинга, код — мелко в подсказке (по ней тоже
-    // ищется). Коды без названия — в конец, с честной пометкой.
-    sources: byUsage(sources.rows.map(r => {
+    // ищется). Внутри группы — по частоте, коды без названия — в конец группы.
+    sources: groupedSources(byUsage(sources.rows.map(r => {
       const info = sourceNames?.get(r.v);
       const name = info?.name?.trim();
       const named = !!name && name !== r.v;
-      const extra = named ? [info?.category, info?.platform].filter(x => x && x !== name).join(', ') : '';
+      const g = sourceGroupOf?.(r.v);
       return {
         value: r.v,
         label: named ? name! : r.v,
         count: Number(r.n),
-        hint: [named ? `код ${r.v}` : 'нет в справочнике источников', extra || null, dealsHint(Number(r.n))].filter(Boolean).join(' · '),
+        hint: [named ? `код ${r.v}` : 'нет в справочнике источников', dealsHint(Number(r.n))].join(' · '),
+        group: sourceGroupOf ? (g?.name ?? NO_SOURCE_GROUP) : null,
+        groupSort: g ? g.sort : Number.MAX_SAFE_INTEGER,
         junk: !named,
       };
-    })),
+    }))),
     product_groups: byUsage(pgroups.rows.map(r => ({
       value: String(r.id), label: r.name, count: Number(r.n), hint: Number(r.n) ? dealsHint(Number(r.n)) : 'нет сделок',
     }))),

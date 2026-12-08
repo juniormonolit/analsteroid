@@ -1,6 +1,6 @@
 'use client';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, Search, X } from 'lucide-react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Check, ChevronDown, Minus, Search, X } from 'lucide-react';
 import { twMerge } from 'tailwind-merge';
 import { Popover } from '@/components/ui/Popover';
 import type { SearchSelectOption } from '@/components/ui/SearchSelect';
@@ -10,6 +10,11 @@ import type { SearchSelectOption } from '@/components/ui/SearchSelect';
  * смотреть сразу несколько, но не весь отдел»). Тот же вид, что у SearchSelect: поиск
  * сверху, строки 44px, Radix Popover. Пустой выбор = «все» (allLabel). Применяется
  * сразу по клику — без «Применить», как и одиночный выбор.
+ *
+ * Группы (08.12, «Фильтр сделок»: источники по группам страницы «Источники»): если у
+ * опций задан group (передавать отсортированными по группам), над блоком — заголовок с
+ * галочкой «вся группа» (с учётом поиска: отмечает найденных в группе). Значение — всё
+ * тот же плоский список value, группа в нём не хранится.
  */
 export function SearchMultiSelect({
   options, value, onChange, allLabel = 'Все', unitLabel = 'выбрано', searchPlaceholder = 'Поиск…',
@@ -41,8 +46,20 @@ export function SearchMultiSelect({
   const commit = (next: string[]) => { selRef.current = next; setSel(next); onChange(next); };
   const items = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    return needle ? options.filter(o => `${o.label} ${o.hint ?? ''}`.toLowerCase().includes(needle)) : options;
+    return needle ? options.filter(o => `${o.label} ${o.hint ?? ''} ${o.group ?? ''}`.toLowerCase().includes(needle)) : options;
   }, [options, q]);
+
+  const toggleMany = (vals: string[], on: boolean) => {
+    const next = new Set(selRef.current);
+    for (const v of vals) { if (on) next.add(v); else next.delete(v); }
+    commit(options.map(o => o.value).filter(x => next.has(x)));
+  };
+  // Найденные пункты по группам — для галочки заголовка.
+  const groupItems = useMemo(() => {
+    const m = new Map<string, string[]>();
+    for (const o of items) if (o.group) m.set(o.group, [...(m.get(o.group) ?? []), o.value]);
+    return m;
+  }, [items]);
 
   const toggle = (v: string) => {
     const next = new Set(selRef.current);
@@ -87,10 +104,25 @@ export function SearchMultiSelect({
           </button>
         </div>
         <div role="listbox" aria-multiselectable className="max-h-[min(60vh,420px)] overflow-y-auto p-1">
-          {items.map(o => {
+          {items.map((o, i) => {
             const on = selected.has(o.value);
+            const header = o.group && o.group !== items[i - 1]?.group ? o.group : null;
+            const gVals = header ? groupItems.get(header) ?? [] : [];
+            const gOn = gVals.filter(v => selected.has(v)).length;
             return (
-              <button key={o.value} type="button" role="option" aria-selected={on} onClick={() => toggle(o.value)}
+              <Fragment key={o.value}>
+              {header && (
+                <button type="button" onClick={() => toggleMany(gVals, gOn < gVals.length)}
+                  title={gOn < gVals.length ? 'Отметить всю группу' : 'Снять всю группу'}
+                  className="mt-1 flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-left text-[11px] font-semibold uppercase tracking-wide text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] first:mt-0">
+                  <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${gOn > 0 ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'border-[var(--color-border-strong)]'}`}>
+                    {gOn === gVals.length ? <Check size={12} /> : gOn > 0 ? <Minus size={12} /> : null}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate">{header}</span>
+                  <span className="shrink-0 font-normal normal-case tracking-normal tabular-nums">{gOn > 0 ? `${gOn} из ${gVals.length}` : gVals.length}</span>
+                </button>
+              )}
+              <button type="button" role="option" aria-selected={on} onClick={() => toggle(o.value)}
                 className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-left text-sm text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]">
                 <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${on ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'border-[var(--color-border-strong)]'}`}>
                   {on && <Check size={12} />}
@@ -100,6 +132,7 @@ export function SearchMultiSelect({
                   {o.hint && <span className="block truncate text-[11px] text-[var(--color-text-muted)]">{o.hint}</span>}
                 </span>
               </button>
+              </Fragment>
             );
           })}
           {items.length === 0 && <div className="px-2 py-3 text-center text-xs text-[var(--color-text-muted)]">Ничего не нашлось</div>}

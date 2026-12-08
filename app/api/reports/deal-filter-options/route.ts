@@ -3,6 +3,7 @@ import { getSession } from '@/lib/auth/session';
 import { analyticsDb } from '@/lib/db/clients';
 import { dealFilterOptions, DEAL_FILTER_FIELDS, opsForField, STAGE_ENTERED_PRESETS, type DealFilterOption } from '@/lib/metrics/dealFilters';
 import { loadSourceMap } from '@/lib/marketing/sources';
+import { loadGroupings } from '@/lib/marketing/groupings';
 
 // Справочники считают частоты по всем сделкам (сортировка «самые частые сверху»,
 // 07.12) — несколько проходов по sa.deals. Пикер открывают редко, данные
@@ -25,9 +26,16 @@ export async function GET() {
   if (!options) {
     // Справочник маркетинга — в system-БД; не поднялся — покажем сырые коды, а не 500.
     const sourceNames = await loadSourceMap().catch(() => undefined);
+    // Группы источников — как на странице «Источники» маркетинга: её первая
+    // группировка (страница открывается на ней), группы в её порядке.
+    const grouping = await loadGroupings().then(m => [...m.values()][0]).catch(() => undefined);
+    const groupPos = new Map((grouping?.groups ?? []).map((g, i) => [g.id, { name: g.name, sort: i }]));
+    const sourceGroupOf = grouping
+      ? (sid: string) => { const gid = grouping.assign.get(sid); return gid !== undefined ? groupPos.get(gid) : undefined; }
+      : undefined;
     const client = await analyticsDb().connect();
     try {
-      options = await dealFilterOptions(client, sourceNames);
+      options = await dealFilterOptions(client, sourceNames, sourceGroupOf);
     } finally {
       client.release();
     }

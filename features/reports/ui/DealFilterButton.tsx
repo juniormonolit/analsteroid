@@ -36,7 +36,7 @@ interface FieldDef {
   options: string | null;
   ops: DealFilterOp[];
 }
-type Opt = { value: string; label: string; hint?: string | null; count?: number };
+type Opt = { value: string; label: string; hint?: string | null; count?: number; group?: string | null };
 interface OptionsResponse {
   fields: FieldDef[];
   options: Record<string, Opt[]>;
@@ -110,6 +110,31 @@ const fmtDate = (v: unknown) => {
   return m ? `${m[3]}.${m[2]}.${m[1]}` : String(v ?? '');
 };
 
+/**
+ * Выбранные значения с группами: группа, выбранная ЦЕЛИКОМ, сворачивается в один
+ * пункт «Контекст (вся группа)» — иначе выбор группы из 40 источников даёт
+ * простыню чипов. Значение фильтра — по-прежнему плоский список кодов.
+ */
+type Picked = { key: string; label: string; values: string[] };
+function collapseGroups(selected: string[], opts: Opt[]): Picked[] {
+  const sel = new Set(selected);
+  const byGroup = new Map<string, string[]>();
+  for (const o of opts) if (o.group) byGroup.set(o.group, [...(byGroup.get(o.group) ?? []), o.value]);
+  const full = new Set([...byGroup].filter(([, vs]) => vs.length > 1 && vs.every(v => sel.has(v))).map(([g]) => g));
+  const out: Picked[] = [];
+  const done = new Set<string>();
+  const optOf = new Map(opts.map(o => [o.value, o]));
+  for (const v of selected) {
+    const o = optOf.get(v);
+    if (o?.group && full.has(o.group)) {
+      if (!done.has(o.group)) { done.add(o.group); out.push({ key: `g:${o.group}`, label: `${o.group} (вся группа)`, values: byGroup.get(o.group)! }); }
+      continue;
+    }
+    out.push({ key: v, label: o?.label ?? v, values: [v] });
+  }
+  return out;
+}
+
 /** Условие словами для чипа: «Источник: Авито, Сайт», «Сумма сделки ≥ 50 000». */
 export function describeCondition(f: DealFilter, data: OptionsResponse | undefined): string {
   const def = data?.fields.find(x => x.key === f.field);
@@ -127,7 +152,8 @@ export function describeCondition(f: DealFilter, data: OptionsResponse | undefin
     const [a, b] = Array.isArray(f.value) ? f.value : ['', ''];
     return `${label}: ${def?.kind === 'date' ? 'с' : 'от'} ${fmt(a)} ${def?.kind === 'date' ? 'по' : 'до'} ${fmt(b)}`;
   }
-  const vals = (Array.isArray(f.value) ? f.value : [f.value]).map(fmt).filter(Boolean);
+  const raw = (Array.isArray(f.value) ? f.value : [f.value]).map(v => String(v ?? ''));
+  const vals = (opts.some(o => o.group) ? collapseGroups(raw, opts).map(p => p.label) : raw.map(fmt)).filter(Boolean);
   const list = vals.length > 3 ? `${vals.slice(0, 3).join(', ')} и ещё ${vals.length - 3}` : vals.join(', ');
   if (def?.options === 'stage_entered_presets') return `${label}: ${list.toLowerCase()}`;
   if (def?.options === 'bool') return `${label}: ${(f.op === 'neq') !== (String(vals[0]) === 'Да') ? 'да' : 'нет'}`;
@@ -381,24 +407,24 @@ function ValueInput({ def, filter, opts, onChange }: {
   // «равно / не равно». Подписи — названия (источник из справочника маркетинга),
   // код — серой подсказкой; по подсказке тоже ищется.
   if (opts.length > 0) {
-    const options: SearchSelectOption[] = opts.map(o => ({ value: o.value, label: o.label, hint: o.hint ?? null }));
+    const options: SearchSelectOption[] = opts.map(o => ({ value: o.value, label: o.label, hint: o.hint ?? null, group: o.group ?? null }));
     if (isList(filter.op)) {
       const selected = (Array.isArray(filter.value) ? filter.value : filter.value == null || filter.value === '' ? [] : [filter.value]).map(String);
       // Значение из старого сохранённого фильтра, которого уже нет в справочнике, не теряем молча.
       const known = new Set(options.map(o => o.value));
-      const merged = [...selected.filter(v => !known.has(v)).map(v => ({ value: v, label: v, hint: 'нет в справочнике' })), ...options];
-      const labelOf = new Map(merged.map(o => [o.value, o.label]));
+      const merged = [...selected.filter(v => !known.has(v)).map(v => ({ value: v, label: v, hint: 'нет в справочнике', group: options.some(o => o.group) ? 'Нет в справочнике' : null })), ...options];
+      const picked = collapseGroups(selected, merged);
       return (
         <div className="flex min-w-0 flex-col gap-1.5">
           <SearchMultiSelect options={merged} value={selected} onChange={v => onChange(v)}
-            allLabel="Не выбрано" unitLabel="выбрано" searchPlaceholder="Название или код…"
+            allLabel="Не выбрано" unitLabel="выбрано" searchPlaceholder="Название, код или группа…"
             ariaLabel={def.label} className="w-full" panelClassName="w-[380px]" />
           {selected.length > 0 && (
             <span className="flex flex-wrap gap-1">
-              {selected.map(v => (
-                <span key={v} className="inline-flex min-w-0 max-w-full items-center gap-0.5 rounded-full bg-[var(--color-bg-hover)] py-0.5 pl-2 pr-0.5 text-xs">
-                  <span className="min-w-0 truncate">{labelOf.get(v) ?? v}</span>
-                  <button type="button" onClick={() => onChange(selected.filter(x => x !== v))} aria-label={`Убрать ${labelOf.get(v) ?? v}`}
+              {picked.map(p => (
+                <span key={p.key} className="inline-flex min-w-0 max-w-full items-center gap-0.5 rounded-full bg-[var(--color-bg-hover)] py-0.5 pl-2 pr-0.5 text-xs">
+                  <span className="min-w-0 truncate">{p.label}</span>
+                  <button type="button" onClick={() => onChange(selected.filter(x => !p.values.includes(x)))} aria-label={`Убрать ${p.label}`}
                     className="tap-target shrink-0 rounded-full p-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-negative)]">
                     <X size={11} />
                   </button>
