@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { BrandLogo } from '@/components/ui/BrandLogo';
 
@@ -9,6 +9,20 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  // ?next= читаем после монтирования (не useSearchParams — тому нужен Suspense-барьер на всей странице).
+  // «Войти через Битрикс» (08.12): у менеджеров нет пароля, аккаунт им заводит вход из приложения Битрикса.
+  // /api/bitrix/open сам проверяет путь по белому списку и уводит в приложение на портале.
+  const [next, setNext] = useState<string | null>(null);
+  useEffect(() => {
+    const n = new URLSearchParams(window.location.search).get('next');
+    setNext(n);
+    // Пришли за тестом — не держим фокус в «Логине»: на телефоне клавиатура закрыла бы кнопку Битрикса.
+    if (n?.startsWith('/profile/tests') && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  }, []);
+  const forTest = !!next && next.startsWith('/profile/tests');
+  // Query/hash в белый список не входят — в приложение передаём только путь.
+  const nextPath = next?.split(/[?#]/)[0] ?? '';
+  const bitrixHref = `/api/bitrix/open${nextPath ? `?${new URLSearchParams({ to: nextPath })}` : ''}`;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -51,6 +65,20 @@ export default function LoginPage() {
             {'— аналитика для монолита'.toUpperCase()}
           </span>
         </h1>
+        {forTest && (
+          <div className="mb-5 flex flex-col gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4 text-sm text-[var(--color-text)]">
+            <p>
+              <b>Тест открывается через Битрикс.</b> Пароль не нужен — нажмите кнопку, Битрикс узнает вас
+              и сразу откроет тест.
+            </p>
+            <a
+              href={bitrixHref}
+              className="w-full min-h-11 inline-flex items-center justify-center rounded-lg bg-[var(--color-accent)] px-4 py-2 text-sm font-semibold text-[var(--color-text-inverse)] hover:bg-[var(--color-accent-hover)]"
+            >
+              Войти через Битрикс
+            </a>
+          </div>
+        )}
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">
           <div>
             <label htmlFor="login" className="block text-sm text-[var(--color-text-muted)] mb-1">Логин</label>
@@ -92,6 +120,14 @@ export default function LoginPage() {
             {loading ? 'Вход...' : 'Войти'}
           </button>
         </form>
+        {!forTest && (
+          <a
+            href={bitrixHref}
+            className="mt-3 w-full min-h-11 inline-flex items-center justify-center rounded-lg border border-[var(--color-border)] px-4 py-2 text-sm font-medium text-[var(--color-text)] hover:bg-[var(--color-bg)]"
+          >
+            Войти через Битрикс
+          </a>
+        )}
       </div>
     </div>
   );

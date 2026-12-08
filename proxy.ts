@@ -56,7 +56,11 @@ export function proxy(req: NextRequest) {
 
   const session = req.cookies.get('as_session');
   if (!session?.value) {
-    return NextResponse.redirect(new URL('/login', req.url));
+    // ?next= — вернуть человека туда, куда он шёл (08.12: ссылка «открыть тест» из задачи Битрикса терялась
+    // на голом /login). Только путь этого же сайта; /login проверяет next ещё раз и ведёт лишь на «/…».
+    const url = new URL('/login', req.url);
+    if (pathname !== '/') url.searchParams.set('next', pathname + req.nextUrl.search);
+    return NextResponse.redirect(url);
   }
   return NextResponse.next();
 }

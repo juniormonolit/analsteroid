@@ -4,6 +4,7 @@ import { identifyByAuthId, resolveOrCreateAppUser, bitrixPortalOrigin } from '@/
 import { rememberAppToken } from '@/lib/bitrix/appToken';
 import { saveUserTokens } from '@/lib/bitrix/userTokens';
 import { mintHandoff } from '@/lib/bitrix/handoff';
+import { learnBitrixAppId } from '@/lib/bitrix/appLink';
 
 // Общий вход из локального приложения Битрикса (вынесено из /api/bitrix/app 26.10, когда появился
 // второй пункт левого меню — «Канбан повторных»). Битрикс открывает обработчик в iframe POST-запросом
@@ -105,6 +106,8 @@ export async function bitrixAppEntry(req: NextRequest, page: string, loading: st
   await rememberAppToken(resolved.userId, authId);
   // Токены сотрудника — чтобы задачи из канбана ставились и принимались от ЕГО имени (09.11, userTokens.ts).
   await saveUserTokens(identity.bitrixUserId, authId, refreshId || null, authExpires);
+  // ID приложения на портале — для ссылок «открыть тест» прямо в приложение (08.12, lib/bitrix/appLink.ts).
+  await learnBitrixAppId(authId);
 
   // Одноразовый ключ на случай, когда браузер зарежет cookie внутри iframe
   // (инцидент 21.09: Яндекс.Браузер/Safari/встроенный webview). Страница

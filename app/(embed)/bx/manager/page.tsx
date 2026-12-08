@@ -2,6 +2,7 @@ import { redirect } from 'next/navigation';
 import { headers } from 'next/headers';
 import { getSession, SESSION_COOKIE } from '@/lib/auth/session';
 import { EnterButton } from './EnterButton';
+import { safeAppTarget } from '@/lib/bitrix/appTarget';
 
 // Вход из локального приложения Битрикса (правка владельца 05.08: «в локальное
 // приложение Битрикса надо выводить по сути /profile, сейчас там заглушка»).
@@ -14,9 +15,12 @@ import { EnterButton } from './EnterButton';
 // ДО этого редиректа.
 export const metadata = { title: 'Мой кабинет — Монолитика' };
 
-export default async function Page({ searchParams }: { searchParams: Promise<{ t?: string }> }) {
+export default async function Page({ searchParams }: { searchParams: Promise<{ t?: string; to?: string }> }) {
+  const { t, to } = await searchParams;
+  // Целевая страница (тест из задачи Битрикса, 08.12) — только из белого списка; иначе кабинет.
+  const target = safeAppTarget(to);
   const session = await getSession();
-  if (session) redirect('/profile');
+  if (session) redirect(target ?? '/profile');
 
   // Сессии нет — это НЕ «не получилось войти». Обработчик /api/bitrix/app к
   // этому моменту человека уже опознал и сессию в БД завёл; не доехала только
@@ -24,7 +28,6 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
   // (инцидент 21.09 — Яндекс.Браузер, Safari, встроенный webview десктопного
   // Битрикс24; в Chrome Partitioned-cookie проходит). Поэтому вместо тупика
   // предлагаем одноразовую ссылку в обычную вкладку, где cookie своя.
-  const { t } = await searchParams;
   const handoff = typeof t === 'string' && t.length > 20 ? t : null;
 
   // Диагностика инцидента: различаем «cookie не пришла вовсе» и «пришла, но
@@ -46,7 +49,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
             Ваш браузер не разрешает вход внутри окна Битрикса — так устроена его защита
             от чужих cookie. Это не ошибка доступа: вы уже опознаны, нужен один клик.
           </p>
-          <EnterButton href={`/api/bitrix/enter?t=${encodeURIComponent(handoff)}`}>Открыть кабинет</EnterButton>
+          <EnterButton href={`/api/bitrix/enter?${new URLSearchParams(target ? { t: handoff, to: target } : { t: handoff })}`}>
+            {target?.startsWith('/profile/tests') ? 'Открыть тест' : 'Открыть кабинет'}
+          </EnterButton>
           <p className="text-xs">
             Ссылка одноразовая и действует 10 минут. Если вкладка закрылась — вернитесь
             в этот раздел портала и нажмите кнопку ещё раз.
