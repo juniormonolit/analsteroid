@@ -206,7 +206,24 @@ async function ownsClient(managerId: string, clientKey: string): Promise<boolean
   return rows.some(r => r.clientKey === clientKey);
 }
 
+/** Отказы действий (4xx) раньше не оставляли следа: 08.12 «Сменить менеджера» по сделке 204874 не попала ни в журнал,
+ *  ни в app.log — непонятно, дошла ли до сервера. Теперь каждый отказ — строка в логе: кто (id Битрикса), действие,
+ *  задача/сделка, статус и текст ошибки. Без ПДн: ни комментариев, ни имён заказчиков. */
 export async function POST(req: NextRequest) {
+  const probe = await req.clone().json().catch(() => null) as Record<string, unknown> | null;
+  const res = await handlePost(req);
+  if (res.status >= 400 && res.status !== 401) {
+    const err = await res.clone().json().then((j: { error?: unknown }) => String(j.error ?? ''), () => '');
+    const num = (v: unknown) => (typeof v === 'number' || typeof v === 'string') && /^\d{1,12}$/.test(String(v)) ? String(v) : '-';
+    const by = await getSession().then(s => s?.bitrixUserId ?? s?.id ?? '-', () => '-');
+    console.warn(`[repeat-kanban POST] отказ ${res.status}: action=${typeof probe?.action === 'string' ? probe.action.slice(0, 40) : '-'}`
+      + ` task=${num(probe?.taskId)} deal=${num(probe?.dealId)} manager=${num(probe?.managerId)} newManager=${num(probe?.newManagerId)}`
+      + ` rollback=${probe?.rollback === true} by=${by} — ${err.slice(0, 300)}`);
+  }
+  return res;
+}
+
+async function handlePost(req: NextRequest): Promise<NextResponse> {
   const session = await getSession();
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   if (!hasPerm(session, 'section.repeat_kanban')) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
@@ -431,13 +448,17 @@ export async function POST(req: NextRequest) {
         // (владелец 23.10). Кнопку выбирает клиент по доске, стадию сверяем по Битриксу: доска могла отстать.
         const state = await taskDealState(dealId);
         const wantRollback = body.rollback === true;
-        if (wantRollback !== (state !== 'open')) {
+        // «Сменить менеджера» (08.12, сделка 204874): новая задача новому менеджеру ставится при любой стадии сделки
+        // (runTask сам откроет отказную или заведёт новую после отгрузки), поэтому расхождение доски с Битриксом
+        // (доска думает «в работе», а сделку уже закрыли в отказ, или наоборот) смену не блокирует — раньше тут был 409.
+        const wantReassign = typeof body.newManagerId === 'string' && /^\d{1,10}$/.test(body.newManagerId) && body.newManagerId !== managerId;
+        if (!wantReassign && wantRollback !== (state !== 'open')) {
           return NextResponse.json({ error: state === 'open' ? 'Сделка уже снова в работе — обновите доску' : `Сделка #${dealId} уже ${state === 'lost' ? 'закрыта в отказ' : 'отгружена'} — обновите доску` }, { status: 409 });
         }
         // «На доработку» со сменой менеджера (12.11, Коваленко: «одну хотел перевести на другого менеджера» — сделка
         // открыта, а смены не было): задачу не возвращаем, а ставим новую уже новому менеджеру (БП «Сменить
         // ответственного» в runTask), старую закрываем — тот же путь, что «Откатить и создать задачу».
-        const reassignOpen = state === 'open' && typeof body.newManagerId === 'string' && /^\d{1,10}$/.test(body.newManagerId) && body.newManagerId !== managerId;
+        const reassignOpen = wantReassign;
         // «На доработку» по задаче, удалённой в Битриксе (13.11): вернуть её нельзя — ставим новую, как при замене.
         const taskGone = state === 'open' && !reassignOpen && (await checkTask(taskId, dealId, { allowDone: true })).deleted === true;
         if (state !== 'open' || reassignOpen || taskGone) {
