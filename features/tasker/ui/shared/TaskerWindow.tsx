@@ -198,7 +198,7 @@ export function TaskerWindow({ t, panelTitle, lead, chips, people, links = [], b
   const days = Math.max(0, Math.floor((Date.now() - Date.parse(t.createdAt)) / 86_400_000));
   const allLinks = [...(t.bitrixUrl ? [{ href: t.bitrixUrl, label: `Задача № ${t.bitrixTaskId ?? ''} в Битриксе` }] : []), ...links];
   return (
-    <TaskWindowShell panelTitle={panelTitle} onClose={onClose} blockEsc={blockEsc} nav={nav} aside={aside} callsPane={callsPane} clientPane={clientPane}
+    <TaskWindowShell panelTitle={panelTitle} onClose={onClose} blockEsc={blockEsc} nav={nav} track={{ section: 'tasker', id: t.id, title: panelTitle }} aside={aside} callsPane={callsPane} clientPane={clientPane}
       heading={<>
         {lead}
         {/* «Открыть в Битриксе» — стрелкой в шапке, а не кнопкой внизу (Осипов 07.12, 53:28). */}

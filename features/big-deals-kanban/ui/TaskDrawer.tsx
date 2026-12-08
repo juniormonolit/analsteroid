@@ -104,7 +104,7 @@ export function TaskDrawer(props: { card: BigTaskCard; canManage: boolean; manag
         Шапка в две строки — общая (TaskWindowShell): что и на сколько, стадия, статус, срок | клиент, телефон,
         исполнитель крупно, «Ссылки». */}
     <TaskWindowShell panelTitle={card.title} onClose={onClose} blockEsc={fullClient !== null} aside={<BigTaskCardView card={card} onOpen={() => {}} />}
-      nav={nav}
+      nav={nav} track={{ section: 'big', id: card.id, title: card.title }}
       amount={amount != null ? money(amount) : null}
       heading={card.productGroup && <span className="min-w-0 truncate font-semibold">{card.productGroup}</span>}
       badges={<>

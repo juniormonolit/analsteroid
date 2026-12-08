@@ -5,10 +5,13 @@
 // Раздел передаёт только слоты: что в шапке, какие кнопки, что слева, чей чат.
 //  • строка 1: сумма · заголовок (клиент или тема) · чипы (стадия, сделка ↗, статус, вердикт…) · срок · meta («с … · N дн.»);
 //  • строка 2: клиент/телефон · «Исполнитель: Имя» КРУПНО (собрание 07.12, п. 1: «большие-большие имена») · кто ещё · «Ссылки».
+//  • перед строкой 1 — «← Предыдущая» и «Недавние задачи» (этап 5, ./TaskNav + ./recent): раздел передаёт track.
 import { useState, type ReactNode } from 'react';
 import { Clock } from 'lucide-react';
 import { SlidePanel } from '@/components/ui/SlidePanel';
 import { LinksMenu, TaskWindowBody, type TaskPane } from './TaskWindow';
+import { TaskNav } from './TaskNav';
+import type { TaskRef } from './recent';
 
 export type TaskSeg = 'chat' | 'task';
 
@@ -21,7 +24,7 @@ export function useTaskWindowNav(initialSeg: TaskSeg = 'chat') {
 }
 export type TaskWindowNav = ReturnType<typeof useTaskWindowNav>;
 
-export function TaskWindowShell({ panelTitle, onClose, blockEsc, aside, nav, amount, heading, badges, deadline, meta, clientLine, executor, people, links,
+export function TaskWindowShell({ panelTitle, onClose, blockEsc, aside, nav, track, amount, heading, badges, deadline, meta, clientLine, executor, people, links,
   banner, actions, hideActions = false, strip, left, chat, callsPane, clientPane }: {
   /** Заголовок шторки (для скринридера и шапки SlidePanel). */
   panelTitle: string;
@@ -31,6 +34,9 @@ export function TaskWindowShell({ panelTitle, onClose, blockEsc, aside, nav, amo
   /** Карточка доски, приклеенная слева (от 1280px). */
   aside?: ReactNode;
   nav: TaskWindowNav;
+  /** Какая задача открыта — для «← Предыдущая» и «Недавних» (раздел, id, заголовок с экрана; без телефонов).
+   *  null/нет — кнопок нет. */
+  track?: TaskRef | null;
   /** Строка 1 — сумма жирно (нет / 0 — не показываем). */
   amount?: string | null;
   /** Строка 1 — что за задача: клиент, тема, товарная группа. */
@@ -68,6 +74,7 @@ export function TaskWindowShell({ panelTitle, onClose, blockEsc, aside, nav, amo
       <div className="flex min-h-0 min-w-0 flex-1 flex-col text-[13px] text-[var(--color-text)]">
         <div className="flex min-w-0 flex-col gap-1.5 border-b border-[var(--color-border)] px-4 py-2.5">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
+            {track && <TaskNav current={track} />}
             {amount && <span className="text-[17px] font-bold tabular-nums">{amount}</span>}
             {heading}
             {badges}
