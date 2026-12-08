@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createSession, SESSION_COOKIE, SESSION_TTL_DAYS } from '@/lib/auth/session';
 import { consumeHandoff } from '@/lib/bitrix/handoff';
 import { getPublicOrigin } from '@/lib/http/publicOrigin';
+import { safeAppTarget } from '@/lib/bitrix/appTarget';
 
 // Вход по одноразовому ключу из приложения Битрикса (инцидент 21.09).
 // Открывается В ОБЫЧНОЙ ВКЛАДКЕ, то есть в первостороннем контексте: здесь
@@ -29,7 +30,8 @@ export async function GET(req: NextRequest) {
   // Вкладка сделки «Запросы логисту» — та же встроенная страница, но в обычной вкладке; id сделки — только цифры.
   const to = req.nextUrl.searchParams.get('to') ?? '';
   const deal = req.nextUrl.searchParams.get('deal') ?? '';
-  const dest = to === 'deal-requests' && /^\d{1,12}$/.test(deal) ? `/bx/deal-requests?deal=${deal}` : TARGETS[to] ?? '/profile';
+  // Путь страницы (тест из задачи Битрикса, 08.12) — тоже только из белого списка lib/bitrix/appLink.ts.
+  const dest = to === 'deal-requests' && /^\d{1,12}$/.test(deal) ? `/bx/deal-requests?deal=${deal}` : TARGETS[to] ?? safeAppTarget(to) ?? '/profile';
   const res = NextResponse.redirect(new URL(dest, origin));
   res.cookies.set(SESSION_COOKIE, session, {
     httpOnly: true,

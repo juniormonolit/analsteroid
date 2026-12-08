@@ -12,6 +12,7 @@ import { bx } from '@/lib/bitrix/notify';
 import { ropOfManager, taskWebhook, writeOnce } from '@/features/repeat-kanban/engine/createDeal';
 import { appBaseUrl, bxDate, loadSettings } from '../../engine/config';
 import { isUntilPassed } from './attempts';
+import { bitrixAppLink } from '@/lib/bitrix/appLink';
 
 const MAX_ATTEMPTS = 6;
 const markerOf = (assignmentId: string | number) => `TST-A${assignmentId}`;
@@ -69,7 +70,8 @@ export async function createAssignmentTask(assignmentId: string): Promise<number
       const rop = await ropOfManager(managerId).catch(() => null);
       const creator = row.trainer ?? settings.trainerId;
       const accomplices = rop && rop !== managerId ? [rop] : [];
-      const link = `${appBaseUrl()}/profile/tests/${row.id}`;
+      // Через приложение Битрикса (08.12): прямой адрес без сессии уводил на /login, а пароля у менеджеров нет.
+      const link = await bitrixAppLink(`/profile/tests/${row.id}`, appBaseUrl());
       const title = `Пройти тест «${row.test_title}»${row.training_title ? ` по обучению «${row.training_title}»` : ''}`.slice(0, 250);
       const description = [
         row.training_title

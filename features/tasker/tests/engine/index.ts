@@ -19,6 +19,7 @@ import { getEmployeeDirectory } from '@/lib/org/employeeDirectory';
 import { getSalesDepartmentOptions, resolveManagersForDepartments } from '@/lib/org/teamRoster';
 import { canSeeDept, canSeeManager, getSessionScope, type SessionScope } from '@/lib/org/sessionScope';
 import { appBaseUrl, bitrixTaskUrl, loadSettings } from '../../engine/config';
+import { bitrixAppLink } from '@/lib/bitrix/appLink';
 import { closeAssignmentTask, commentAssignmentTask, createAssignmentTask, reopenAssignmentTask, retryAssignmentTasks } from './bxTask';
 import type {
   AssignmentState, MyTestDetailResponse, MyTestRow, TakeQuestion, TestAssignOptionsResponse, TestAssignRequest,
@@ -428,7 +429,8 @@ async function notifyAssigned(
   const db = systemDb();
   try {
     const { sendBitrixBotMessage } = await import('@/lib/bitrix/notify');
-    const link = `${appBaseUrl()}/profile/tests/${assignmentId}`;
+    // Через приложение Битрикса (08.12): менеджер входит без пароля и сразу попадает в тест (lib/bitrix/appLink.ts).
+    const link = await bitrixAppLink(`/profile/tests/${assignmentId}`, appBaseUrl());
     const lines = [
       retake ? `[B]Разрешена пересдача теста[/B] «${info?.title ?? 'Тест'}»` : `[B]Вам назначен тест[/B] «${info?.title ?? 'Тест'}»`,
       `Пройти до ${fmtDue(due)} МСК · вопросов: ${info?.n ?? '?'}${info?.time_limit_min ? ` · на всё ${info.time_limit_min} мин.` : ''}`,
@@ -640,10 +642,11 @@ async function scoreAndClose(attemptId: string, auto: boolean): Promise<void> {
     const head = `[B]Тест ${auto ? 'отправлен автоматически (вышло время)' : 'отправлен'}${limit > 1 ? ` (попытка ${done.length} из ${limit})` : limit === 0 && done.length > 1 ? ` (попытка ${done.length})` : ''}: ${score}% — ${passed ? 'сдан' : 'не сдан'}[/B]`;
     const tail = `[URL=${appBaseUrl()}/tasker/trainings?tab=tests]Результаты в Монолитике[/URL]`;
     if (more && !passed) {
+      const retakeLink = await bitrixAppLink(`/profile/tests/${a.id}`, appBaseUrl());
       await commentAssignmentTask(row.assignment_id, [head, `Верно ${correct} из ${total}, порог ${row.pass_percent}%.`,
         limit === 0
-          ? `Пересдача до сдачи — пройдите тест ещё раз до ${fmtDue(a.due_at)} МСК: [URL=${appBaseUrl()}/profile/tests/${a.id}]открыть тест[/URL]. Задача закроется, когда тест будет сдан.`
-          : `Осталось попыток: ${limit - done.length} — пересдайте до ${fmtDue(a.due_at)} МСК: [URL=${appBaseUrl()}/profile/tests/${a.id}]открыть тест[/URL].`].join('\n'));
+          ? `Пересдача до сдачи — пройдите тест ещё раз до ${fmtDue(a.due_at)} МСК: [URL=${retakeLink}]открыть тест[/URL]. Задача закроется, когда тест будет сдан.`
+          : `Осталось попыток: ${limit - done.length} — пересдайте до ${fmtDue(a.due_at)} МСК: [URL=${retakeLink}]открыть тест[/URL].`].join('\n'));
     } else {
       await closeAssignmentTask(row.assignment_id, [head, `Верно ${correct} из ${total}, порог ${row.pass_percent}%.`,
         ...(limit !== 1 && done.length > 1 && best ? [`Засчитана лучшая попытка: ${Number(best.score_percent ?? 0)}% — ${best.passed ? 'сдан' : 'не сдан (попытки кончились)'}.`] : []),

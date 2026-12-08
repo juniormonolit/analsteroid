@@ -35,7 +35,8 @@
     "test:tasker": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-tasker-time.ts && node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-tasker-control.ts && node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-tasker-analytics.ts",
     "test:task-recent": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-task-recent.ts",
     "test:meeting-polls": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-meeting-polls.ts",
-    "test:security": "node --import ./scripts/test-stubs/register.mjs scripts/assert-security-8256.ts"
+    "test:security": "node --import ./scripts/test-stubs/register.mjs scripts/assert-security-8256.ts",
+    "test:bx-app-target": "node --experimental-strip-types scripts/assert-bx-app-target.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.1",
