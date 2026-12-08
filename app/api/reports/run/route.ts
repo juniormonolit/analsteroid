@@ -50,6 +50,10 @@ import { getSessionScope, scopeDeptIdsBitrix, canSeeManager } from '@/lib/org/se
 import { logReportRequest, withReportErrorLog } from '@/lib/activity/reports';
 import { sectionOfPath } from '@/lib/activity/section';
 import { RunProfile, SLOW_RUN_LOG_MS } from '@/lib/reports/runProfile';
+import { beginFlight, getCached, hashKey, inflight, type Flight, type RunResult } from '@/lib/reports/runCache';
+import { STAGE_SNAPSHOT_METRIC_IDS, DEALS_IN_WORK_METRIC_IDS } from '@/features/reports/engine/stageSnapshot';
+import { DELA_ZADACHI_METRIC_IDS } from '@/features/reports/engine/delaZadachiIds';
+import type { Metric } from '@/lib/metrics/types';
 
 /**
  * Валидация period/comparisonPeriod (баг найден 10.07 при работе над задачей "план
@@ -78,7 +82,40 @@ export async function POST(req: NextRequest) {
   return withReportErrorLog(req, handle);
 }
 
+// ── Кэш результатов (задача 08.12) ─────────────────────────────────────────────
+// TTL: период (или сравнение) захватывает сегодня/вчера, режим пачек или метрики-снимки
+// «сейчас» (стадии, в работе, дела и задачи) — 3 мин; целиком в прошлом — 6 ч.
+const RECENT_TTL_MS = 3 * 60_000;
+const PAST_TTL_MS = 6 * 60 * 60_000;
+const NOW_SNAPSHOT_IDS = new Set<string>([...STAGE_SNAPSHOT_METRIC_IDS, ...DEALS_IN_WORK_METRIC_IDS, ...DELA_ZADACHI_METRIC_IDS]);
+// Версия каталога: правка формулы/зависимостей метрики сбрасывает кэш. loadMetrics отдаёт
+// один и тот же массив до своего обновления — хеш считается раз на обновление каталога.
+const catalogVersions = new WeakMap<Metric[], string>();
+function catalogVersion(all: Metric[]): string {
+  let v = catalogVersions.get(all);
+  if (!v) { v = hashKey(all); catalogVersions.set(all, v); }
+  return v;
+}
+
+// Обёртка: идущий расчёт (single-flight) снимается при любом выходе — ошибка, 4xx, исключение.
+// Ждущие тогда считают сами, а не висят.
 async function handle(req: NextRequest) {
+  const box: { flight?: Flight } = {};
+  try {
+    return await compute(req, box);
+  } finally {
+    box.flight?.abandon();
+  }
+}
+
+/** Ответ из сериализованного тела + свежая meta (meta первой — порядок ключей клиентам не важен). */
+function jsonWithMeta(body: string, meta: Record<string, unknown>): NextResponse {
+  return new NextResponse(`{"meta":${JSON.stringify(meta)},${body.slice(1)}`, {
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+async function compute(req: NextRequest, box: { flight?: Flight }) {
   const t0 = Date.now();
   // Замеры блоков (задача 08.12): строка лога на медленный запуск + blocks_ms в журнале.
   const prof = new RunProfile();
@@ -269,6 +306,49 @@ async function handle(req: NextRequest) {
   const periodToStr = periodDateStr(period.to, 'to');
   const compPeriodFromStr = periodDateStr(comparisonPeriod.from, 'from');
   const compPeriodToStr = periodDateStr(comparisonPeriod.to, 'to');
+
+  // ── Кэш / склейка. Ключ — после проверок доступа: в нём уже срез сессии
+  // (отделы/менеджеры, которых видит человек) — РОП не получит отчёт другого РОПа.
+  // «Обновить» шлёт fresh: true — расчёт заново (и кладёт результат в кэш).
+  const fresh = body.fresh === true;
+  const { fresh: _fresh, ...bodyForKey } = body as Record<string, unknown>;
+  void _fresh;
+  const cacheKey = hashKey({
+    v: 1,
+    body: bodyForKey,
+    scope: scope.kind === 'all' ? 'all' : scope,
+    self: session.bitrixUserId ?? null,
+    effective: { departmentIds: departmentIds ? [...departmentIds].sort() : null, managerId: managerId ?? null },
+    catalog: catalogVersion(allMetrics),
+    today: mskTodayStr,
+  });
+  const yesterdayStr = formatInTimeZone(new Date(Date.now() - 86_400_000), MSK_TZ, 'yyyy-MM-dd');
+  const touchesRecent = periodToStr >= yesterdayStr || compPeriodToStr >= yesterdayStr || !!batch
+    || withDeps.some(m => NOW_SNAPSHOT_IDS.has(m.id));
+  const cacheTtlMs = touchesRecent ? RECENT_TTL_MS : PAST_TTL_MS;
+  const metaBase = {
+    period: { from: period.from, to: period.to },
+    comparisonPeriod: { from: comparisonPeriod.from, to: comparisonPeriod.to },
+  };
+  if (!fresh) {
+    const hit = getCached(cacheKey);
+    let cached: RunResult | null = hit;
+    if (!cached) {
+      const waiting = inflight(cacheKey);
+      if (waiting) cached = await prof.time('shared_flight', () => waiting);
+    }
+    if (cached) {
+      void logReportRequest(session, req, body, { durationMs: Date.now() - t0, blocksMs: prof.blocksMs(), cacheHit: true });
+      return jsonWithMeta(cached.body, {
+        ...metaBase,
+        ...cached.meta,
+        cacheHit: true,
+        ...(hit ? { cacheAgeMs: Date.now() - hit.storedAt } : { cacheShared: true }),
+        durationMs: Date.now() - start,
+      });
+    }
+  }
+  box.flight = beginFlight(cacheKey);
 
   let currentRows: ReportRow[] = [];
   let compRows: ReportRow[] = [];
@@ -1154,17 +1234,19 @@ async function handle(req: NextRequest) {
     slug: reportSlug, src: refererSection(req), metrics: `${requested.length}/${withDeps.length}`, rows: mergedRows.length,
   }));
   void logReportRequest(session, req, body, { durationMs: Date.now() - t0, rows: mergedRows.length, blocksMs });
-  return NextResponse.json({
+  const resultBody = JSON.stringify({
     rows: mergedRows,
     grouped,
     totals,
     metrics: requested.filter(m => !m.isHiddenInUi),
-    meta: {
-      period: { from: period.from, to: period.to },
-      comparisonPeriod: { from: comparisonPeriod.from, to: comparisonPeriod.to },
-      cacheHit: false,
-      durationMs: Date.now() - start,
-      ...(batchMeta ? { batch: batchMeta } : {}),
-    },
+  });
+  // Состав пачки — часть результата (не запуска): кэшируется вместе с телом.
+  const resultMeta = batchMeta ? { batch: batchMeta } : undefined;
+  box.flight?.resolve({ body: resultBody, meta: resultMeta }, cacheTtlMs);
+  return jsonWithMeta(resultBody, {
+    ...metaBase,
+    ...resultMeta,
+    cacheHit: false,
+    durationMs: Date.now() - start,
   });
 }

@@ -972,9 +972,14 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
   const queryKey = ['report', reportSlug, batchActive ? batchMode : null, period, comparison, dealScope, clientType, metricIdsForQuery, departmentIds, productGroupMode, accountType, sourceMode ? sourceDimension : null, sourceSplit, createdTimeFilter, firstTouchFilter, dealFilters,
     periodMode ? periodUnit : null, periodMode ? periodDimension : null, periodMode ? compareMode : null];
 
+  // «Обновить» пробивает серверный кэш отчёта (/api/reports/run, задача 08.12): флаг
+  // живёт до первого запроса после нажатия; обычные перезапросы кэш не трогают.
+  const freshNextRef = useRef(false);
   const { data, isLoading, isFetching, error, refetch } = useQuery({
     queryKey,
     queryFn: async () => {
+      const fresh = freshNextRef.current;
+      freshNextRef.current = false;
       const res = await fetch(periodMode ? '/api/reports/by-periods' : '/api/reports/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -995,6 +1000,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
           dealFilters: dealFilters.length ? dealFilters : undefined,
           ...(batchActive ? { batch: { size: batchMode.size, useZombies: batchMode.useZombies } } : {}),
           ...(periodMode ? { unit: periodUnit, dimension: periodDimension, compareMode } : {}),
+          ...(fresh ? { fresh: true } : {}),
         }),
       });
       if (!res.ok) throw new Error(await res.text());
@@ -1948,7 +1954,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
           clientType,
           onClientTypeChange: setClientType,
           onComparisonDisplayChange: (v: ComparisonDisplay) => { setComparisonDisplay(v); setMetricDisplayModes({}); },
-          onRefresh: () => refetch(),
+          onRefresh: () => { freshNextRef.current = true; void refetch(); },
           isLoading: isFetching,
           viewPrefs,
           onViewPrefsChange: updateViewPrefs,
