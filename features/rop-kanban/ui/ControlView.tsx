@@ -207,7 +207,7 @@ export function ControlView({ headerExtra, canSettings }: { headerExtra?: React.
             <Section title="Необработанные" sub={`«Срочно обработать» ЧЛ и ЮЛ. > 1 ч — рабочих; недозвон — исходящие без разговора > ${TALK_SEC} с; не трогали — ни одного исходящего`}>
               <HierTable people={people} managerIds={scopeIds} cols={UNPROC_COLS} cells={unCells} onDrill={onDrill} />
             </Section>
-            <Section title="Прозвон броней" sub={`Звонок — по сделке или контакту. «Брони на сегодня» — текущие брони с делом на сегодня или просроченным, прозвон — сегодня. «Поставлено вчера» — в бронь за ${ddmm(data.reserveDay)}, кроме уже проданных; прозвон — любой звонок с момента перевода. В списке сделок непрозвоненные — красным`}>
+            <Section title="Прозвон броней" sub={`Звонок — по сделке или контакту. «Брони на сегодня» — текущие брони с делом на сегодня или просроченным, прозвон — сегодня. «Поставлено вчера» — переведённые в бронь (не в подтверждённую) за ${ddmm(data.reserveDay)}, кроме уже проданных; прозвон — любой звонок с момента перевода. В списке сделок непрозвоненные — красным`}>
               <div className="mb-2 flex min-w-0 flex-wrap items-center gap-2">
                 <Seg tall options={[...RES_FILTERS]} labels={RES_FILTER_LABEL} value={resF} onChange={setResF} />
                 <button type="button" onClick={() => setResMore(!resMore)} aria-pressed={resMore}

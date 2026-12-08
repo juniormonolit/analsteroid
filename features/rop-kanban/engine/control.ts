@@ -51,7 +51,9 @@ export const C_DEALS_SQL = `WITH d AS (
        FROM d LEFT JOIN ev ON ev.deal_id = d.deal_id AND ev.stage_id = d.stage_id
        LEFT JOIN sa.stages s ON s.id = d.stage_id`;
 
-/** Переведены в бронь или подтверждённую бронь ($1 — все стадии броней) в прошлый рабочий день [$2, $3) — сделки в
+/** Правка 08.12 (Осипов: «сделай, чтоб только бронь попадала, подтверждёнка не нужна»): база — только перевод в ОБЫЧНУЮ
+ *  бронь ($4); переход «бронь → подтверждённая» в базу больше не попадает ($1 оставлен в запросе формально — тип параметра).
+ *  Было: переведены в бронь или подтверждённую бронь ($1 — все стадии броней) в прошлый рабочий день [$2, $3) — сделки в
  *  любой текущей стадии; kr / kc — в какие из них заходила ($4 — стадии обычной брони). ТЗ 03.12 п.3: проданные после
  *  перевода (sold_at ≥ момента перевода) не считаются — прозванивать нечего (пример Осипова: «в больших уже продажа»). */
 export const C_RESERVE_DAY_SQL = `SELECT d.deal_id, d.deal_name, d.amount::text AS amount, d.stage_id, s.name AS stage_name, d.contact_id,
@@ -59,7 +61,7 @@ export const C_RESERVE_DAY_SQL = `SELECT d.deal_id, d.deal_name, d.amount::text 
        FROM (SELECT e.deal_id, min(e.event_at) AS at,
                     bool_or(e.stage_id = ANY($4::text[])) AS kr, bool_or(NOT (e.stage_id = ANY($4::text[]))) AS kc
                FROM sa.deal_events e
-              WHERE e.stage_id = ANY($1::text[]) AND e.event_at >= $2::timestamptz AND e.event_at < $3::timestamptz
+              WHERE e.stage_id = ANY($4::text[]) AND $1::text[] IS NOT NULL AND e.event_at >= $2::timestamptz AND e.event_at < $3::timestamptz
               GROUP BY 1) x
        JOIN sa.deals d ON d.deal_id = x.deal_id
        LEFT JOIN sa.stages s ON s.id = d.stage_id
