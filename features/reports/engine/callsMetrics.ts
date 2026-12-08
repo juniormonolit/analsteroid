@@ -270,7 +270,11 @@ export async function fetchDealCallAdditive(period: DateRange): Promise<Map<stri
 
   const sql = `
 WITH period_deals AS (
-  SELECT d.deal_id, d.current_manager_id AS manager_id, d.created_at, d.reserved_at, f.is_repeat
+  SELECT d.deal_id, d.current_manager_id AS manager_id, d.created_at, d.reserved_at, f.is_repeat,
+         -- «Хоть один звонок» — EXISTS по индексу (deal_id) только для сделок периода. Было
+         -- any_calls = DISTINCT deal_id по ВСЕЙ va.calls (1,2 млн строк): 1,1 с → 4 мс на
+         -- проде, результат идентичен (EXPLAIN + EXCEPT ALL 0/0, задача 08.12).
+         EXISTS (SELECT 1 FROM va.calls c0 WHERE c0.deal_id = d.deal_id AND c0.failed_at_stage IS NULL) AS has_call
   FROM deals d
   JOIN funnels f ON f.id = d.funnel_id
   WHERE d.created_at >= $1 AND d.created_at < $2
@@ -284,17 +288,15 @@ calls_before_reservation AS (
     AND c.called_at >= pd.created_at AND c.called_at <= pd.reserved_at
   WHERE pd.reserved_at IS NOT NULL
   GROUP BY pd.deal_id
-),
-any_calls AS (SELECT DISTINCT deal_id FROM va.calls WHERE failed_at_stage IS NULL)
+)
 SELECT
   pd.manager_id::text AS manager_id,
   pd.is_repeat,
   GROUPING(pd.is_repeat) AS is_all,
-  count(*) FILTER (WHERE ac.deal_id IS NULL) AS deals_no_calls,
+  count(*) FILTER (WHERE NOT pd.has_call) AS deals_no_calls,
   count(*) FILTER (WHERE pd.reserved_at IS NOT NULL) AS deals_with_reservation,
   COALESCE(sum(cbr.n) FILTER (WHERE pd.reserved_at IS NOT NULL), 0) AS calls_before_reservation_sum
 FROM period_deals pd
-LEFT JOIN any_calls ac ON ac.deal_id = pd.deal_id
 LEFT JOIN calls_before_reservation cbr ON cbr.deal_id = pd.deal_id
 GROUP BY GROUPING SETS ((pd.manager_id, pd.is_repeat), (pd.manager_id))
   `.trim();
@@ -377,6 +379,9 @@ WITH period_deals AS (
 first_completed AS (
   SELECT deal_id, MIN(called_at) AS first_call_at
   FROM va.calls WHERE result = 'completed' AND failed_at_stage IS NULL
+    -- Только сделки периода (дальше всё равно JOIN на period_deals). Без этого MIN(called_at)
+    -- считался по ВСЕЙ va.calls: 2,0 с → 7 мс на проде, результат идентичен (задача 08.12).
+    AND deal_id IN (SELECT deal_id FROM period_deals)
   GROUP BY deal_id
 ),
 joined AS (
