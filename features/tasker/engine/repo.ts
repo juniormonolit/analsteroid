@@ -198,7 +198,7 @@ export function mapTask(
 
 /** SQL-условие видимости: свой срез менеджеров (менеджер видит задачи про себя — на чтение) + то, что поставил
  *  сам / где исполнитель (РОП, тренер) / РОП / директор / наблюдатель (AUDITORS). */
-function visibilitySql(scope: SessionScope, session: SessionUser, params: unknown[]): string {
+export function visibilitySql(scope: SessionScope, session: SessionUser, params: unknown[]): string {
   if (scope.kind === 'all') return 'TRUE';
   params.push([...scope.managerIds]);
   const a = `t.manager_bitrix_id = ANY($${params.length}::text[])`;
