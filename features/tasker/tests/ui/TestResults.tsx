@@ -8,9 +8,13 @@ import { SearchMultiSelect } from '@/components/ui/SearchMultiSelect';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import type { TestAssignOptionsResponse, TestAssignmentRow, TestResultsResponse, TestSummary } from '../types';
 import { TESTS_KEY, allowRetake, assignTest, cancelAssignment, getJson } from './api';
+import { ATTEMPT_CHOICES, attemptsUsedText } from '../engine/attempts';
+
+const attemptsName = (n: number) => ATTEMPT_CHOICES.find(c => c.value === n)?.label.toLowerCase() ?? String(n);
 import { BTN_PRIMARY, INPUT, STATE_CLS, STATE_LABEL, fmtDay, fmtScore, pctOf } from './format';
 
-/** Назначить тест вручную: менеджеры и/или отделы (РОП — только свои), срок. */
+/** Назначить тест вручную: менеджеры и/или отделы (РОП — только свои), срок, попытки (322: РОП не правит тест,
+ *  поэтому «до сдачи» выбирается и здесь — только для этих назначений). */
 export function TestAssign({ test }: { test: TestSummary }) {
   const qc = useQueryClient();
   const opts = useQuery({
@@ -21,9 +25,10 @@ export function TestAssign({ test }: { test: TestSummary }) {
   const [managers, setManagers] = useState<string[]>([]);
   const [depts, setDepts] = useState<string[]>([]);
   const [dueDays, setDueDays] = useState(3);
+  const [attempts, setAttempts] = useState(''); // '' — как в тесте
   const [msg, setMsg] = useState<string | null>(null);
   const mut = useMutation({
-    mutationFn: () => assignTest(test.id, { managerIds: managers.map(Number), departmentIds: depts, dueDays }),
+    mutationFn: () => assignTest(test.id, { managerIds: managers.map(Number), departmentIds: depts, dueDays, maxAttempts: attempts === '' ? null : Number(attempts) }),
     onMutate: () => setMsg(null),
     onSuccess: r => {
       setMsg(`Назначено: ${r.created}${r.skipped ? ` · пропущено ${r.skipped} (тест уже висит непройденным)` : ''}. Менеджерам ушло сообщение от «Аналитика».`);
@@ -48,10 +53,18 @@ export function TestAssign({ test }: { test: TestSummary }) {
         <SearchMultiSelect options={dOptions} value={depts} onChange={setDepts} allLabel="Не выбраны" unitLabel="отделов"
           searchPlaceholder="Поиск отдела" ariaLabel="Отделы" className="min-h-11 w-full min-w-0" />
       </label>
-      <label className="flex min-w-0 flex-col gap-1 sm:max-w-[200px]">
-        <span className="text-[12.5px] text-[var(--color-text-secondary)]">Срок, дней</span>
-        <input type="number" min={1} max={30} inputMode="numeric" value={dueDays} onChange={e => setDueDays(Number(e.target.value) || 1)} className={INPUT} />
-      </label>
+      <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-[200px_minmax(0,1fr)]">
+        <label className="flex min-w-0 flex-col gap-1">
+          <span className="text-[12.5px] text-[var(--color-text-secondary)]">Срок, дней</span>
+          <input type="number" min={1} max={30} inputMode="numeric" value={dueDays} onChange={e => setDueDays(Number(e.target.value) || 1)} className={INPUT} />
+        </label>
+        <label className="flex min-w-0 flex-col gap-1">
+          <span className="text-[12.5px] text-[var(--color-text-secondary)]">Попыток</span>
+          <SearchSelect options={ATTEMPT_CHOICES.map(c => ({ value: String(c.value), label: c.label }))} value={attempts} onChange={setAttempts}
+            allLabel={`Как в тесте (${attemptsName(test.maxAttempts ?? 1)})`} ariaLabel="Сколько попыток на сдачу" className="min-h-11 w-full min-w-0" />
+        </label>
+      </div>
+      {attempts === '0' && <p className="text-[12.5px] text-[var(--color-text-muted)]">Менеджер пересдаёт, пока не сдаст; задача в Битриксе закроется, когда тест будет сдан.</p>}
       <button type="button" disabled={mut.isPending || (!managers.length && !depts.length)} onClick={() => mut.mutate()} className={`${BTN_PRIMARY} self-start`}>
         {mut.isPending ? 'Назначаю…' : 'Назначить'}
       </button>
@@ -130,7 +143,7 @@ export function TestResults({ testId, canManage }: { testId: number; canManage: 
                 </span>
                 <span className={`rounded px-1.5 py-0.5 text-[12px] font-medium ${STATE_CLS[r.state]}`}>{STATE_LABEL[r.state]}</span>
                 <span className="w-12 text-right tabular-nums" title={r.attemptsUsed > 1 ? 'Лучшая попытка — она и засчитана' : undefined}>{r.best ? fmtScore(r.best.scorePercent) : ''}</span>
-                {r.attemptsLimit > 1 && <span className="text-[12px] text-[var(--color-text-muted)]">попыток {r.attemptsUsed} из {r.attemptsLimit}</span>}
+                {r.attemptsLimit !== 1 && <span className="text-[12px] text-[var(--color-text-muted)]">{attemptsUsedText(r.attemptsUsed, r.attemptsLimit)}</span>}
                 {r.attemptsUsed > 1 && (
                   // Все попытки по порядку; засчитанная (лучшая) — с обводкой.
                   <span className="flex w-full min-w-0 flex-wrap items-center gap-1 text-[12px]">

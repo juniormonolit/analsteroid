@@ -47,7 +47,7 @@ export function TakeTestPage({ id }: { id: number }) {
           <span>проходной {r.passPercent}%</span>
           {r.timeLimitMin && <span>на всё {r.timeLimitMin} мин</span>}
           {(r.canStart || !r.last) && <span>до {fmtDayTime(r.dueAt)}</span>}
-          {r.attemptsLimit > 1 && <span>попыток {r.attemptsLimit}, засчитывается лучшая</span>}
+          {r.attemptsLimit === 0 ? <span>пересдача до сдачи</span> : r.attemptsLimit > 1 && <span>попыток {r.attemptsLimit}, засчитывается лучшая</span>}
           {r.best && r.attemptsUsed > 1 && <span>лучший балл {fmtScore(r.best.scorePercent)}</span>}
         </p>
       </header>
@@ -62,7 +62,9 @@ export function TakeTestPage({ id }: { id: number }) {
             <section className="flex min-w-0 flex-col gap-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-4 text-sm">
               {r.description && <p className="whitespace-pre-wrap break-words">{r.description}</p>}
               <ul className="list-disc pl-5 text-[var(--color-text-secondary)]">
-                <li>{r.attemptsLimit > 1
+                <li>{r.attemptsLimit === 0
+                  ? <>{r.attemptsUsed ? `Это попытка ${r.attemptsUsed + 1}` : 'Попыток сколько нужно'} — не сдадите, сможете пройти ещё раз, пока не сдадите; засчитывается лучшая. Начните, когда будет 10–15 спокойных минут.</>
+                  : r.attemptsLimit > 1
                   ? <>Это попытка {r.attemptsUsed + 1} из {r.attemptsLimit}{r.attemptsLimit - r.attemptsUsed > 1 ? ' — если не сдадите, будет ещё шанс; засчитывается лучшая' : ' — последняя'}. Начните, когда будет 10–15 спокойных минут.</>
                   : <>Попытка одна — начните, когда будет 10–15 спокойных минут.</>}</li>
                 {r.timeLimitMin ? <li>После «Начать» пойдёт таймер на {r.timeLimitMin} мин; по его окончании ответы отправятся сами.</li>
@@ -71,7 +73,7 @@ export function TakeTestPage({ id }: { id: number }) {
               </ul>
               {err && <p className="text-[var(--color-negative)]">{err}</p>}
               <button type="button" disabled={mut.isPending} onClick={() => mut.mutate(() => myTestAction(id, 'start'))} className={`${BTN_PRIMARY} w-full sm:w-auto sm:self-start`}>
-                {mut.isPending ? 'Открываю…' : r.last ? `Начать попытку ${r.attemptsUsed + 1} из ${r.attemptsLimit}` : 'Начать тест'}
+                {mut.isPending ? 'Открываю…' : r.last ? `Начать попытку ${r.attemptsUsed + 1}${r.attemptsLimit ? ` из ${r.attemptsLimit}` : ''}` : 'Начать тест'}
               </button>
             </section>
           ) : !r.last ? <p className="text-sm text-[var(--color-text-muted)]">Тест недоступен.</p>
@@ -212,7 +214,7 @@ function Attempt({ assignmentId, attempt, no, limit, busy, error, onSubmit }: {
       <div className="sticky bottom-0 z-10 -mx-3 border-t border-[var(--color-border)] bg-[var(--color-bg)]/95 backdrop-blur sm:-mx-5" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
         <div className="flex w-full min-w-0 items-center gap-3 px-3 py-2 sm:px-5">
           <span className="flex min-w-0 flex-1 flex-col text-[13px]">
-            <span className="tabular-nums">Отвечено {answered} из {attempt.questions.length}{limit > 1 ? ` · попытка ${no} из ${limit}` : ''}</span>
+            <span className="tabular-nums">Отвечено {answered} из {attempt.questions.length}{limit > 1 ? ` · попытка ${no} из ${limit}` : limit === 0 && no > 1 ? ` · попытка ${no}` : ''}</span>
             <span className="text-[11.5px] text-[var(--color-text-muted)]">
               {saveState === 'saving' ? 'Сохраняю…' : saveState === 'saved' ? 'Ответы сохранены' : saveState === 'error' ? 'Не сохранилось — проверьте связь' : ' '}
             </span>
@@ -228,7 +230,7 @@ function Attempt({ assignmentId, attempt, no, limit, busy, error, onSubmit }: {
         </div>
       </div>
       <ConfirmDialog open={confirm} title="Отправить с пропусками?"
-        description={`Без ответа ${attempt.questions.length - answered} из ${attempt.questions.length} — они засчитаются как ошибка.${limit > 1 ? ` Это попытка ${no} из ${limit}.` : ' Попытка одна.'}`}
+        description={`Без ответа ${attempt.questions.length - answered} из ${attempt.questions.length} — они засчитаются как ошибка.${limit > 1 ? ` Это попытка ${no} из ${limit}.` : limit === 0 ? ' Не сдадите — можно будет пройти ещё раз.' : ' Попытка одна.'}`}
         confirmLabel="Отправить" cancelLabel="Вернуться" pending={busy}
         onCancel={() => setConfirm(false)} onConfirm={() => { setConfirm(false); submit(); }} />
     </>
