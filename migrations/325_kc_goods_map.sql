@@ -22,7 +22,10 @@
 --   name_pattern) название содержит одну из частей.
 --
 -- Сид — по данным, на момент наката: для каждой категории КЦ берутся группы позиций её сделок за
--- последние 12 месяцев по СУММЕ позиций: первая по сумме всегда + остальные с долей ≥ 25 % (до 3), если группа не главная у другой категории,
+-- последние 12 месяцев по ЧИСЛУ СДЕЛОК (доля = сделок категории, где есть позиция группы / сделок категории
+-- с товарами). Не по сумме: на проде мусорные позиции на миллиарды («Грунт и навоз» → «Теплоизоляция» 99 % по
+-- сумме при 15 сделках из 907) переворачивали выбор. Первая по числу сделок — всегда + до двух с долей ≥ 30 %,
+-- если группа не главная у другой категории,
 -- плюс группа, с названия которой начинается название категории («Щебень, ЩПС…» → «Щебень»).
 -- Сопутствующие услуги (Перевозка, Аренда спецтехники, Служебная, Ошибка, Разное, Для логистов)
 -- товаром категории не считаются — кроме категорий-услуг (название начинается с «Вывоз», «Услуг»,
@@ -64,7 +67,7 @@ BEGIN
   WITH lines AS (
     SELECT d.product_group_id AS pg_id,
            (p->>'head_group_id')::bigint AS hg_id,
-           CASE WHEN p->>'sum' ~ '^-?[0-9]+(\.[0-9]+)?$' THEN (p->>'sum')::numeric ELSE 0 END AS s
+           d.deal_id
       FROM sa.deals d
       CROSS JOIN LATERAL jsonb_array_elements(
         CASE WHEN jsonb_typeof(d.products) = 'array' THEN d.products ELSE '[]'::jsonb END) p
@@ -80,21 +83,23 @@ BEGIN
      WHERE d.created_at >= now() - interval '12 months' AND p->>'head_group_id' ~ '^[0-9]+$'
      GROUP BY 1
   ),
-  agg AS (SELECT pg_id, hg_id, sum(s) AS s, count(*) AS n FROM lines GROUP BY 1, 2),
+  agg AS (SELECT pg_id, hg_id, count(DISTINCT deal_id) AS n FROM lines GROUP BY 1, 2),
+  -- знаменатель доли — сделки категории с товарами (хоть одна позиция с группой)
+  cat AS (SELECT pg_id, count(DISTINCT deal_id) AS cat_deals FROM lines GROUP BY 1),
   named AS (
-    SELECT a.*, pg.name AS pg_name, hg.hg_name,
+    SELECT a.*, c.cat_deals, pg.name AS pg_name, hg.hg_name,
            (pg.name ~* '^\s*(вывоз|услуг|аренд|доставк|перевоз)') AS pg_is_service,
            (a.hg_id IN (95, 101, 181, 344, 571)
              OR lower(btrim(hg.hg_name)) IN ('перевозка', 'аренда спецтехники', 'служебная', 'ошибка', 'разное', 'для логистов')
            ) AS hg_is_service
-      FROM agg a
+      FROM agg a JOIN cat c ON c.pg_id = a.pg_id
       JOIN sa.product_groups pg ON pg.id = a.pg_id
       LEFT JOIN hg ON hg.hg_id = a.hg_id
   ),
   ranked AS (
     SELECT e.*,
-           e.s / NULLIF(sum(e.s) OVER (PARTITION BY e.pg_id), 0) AS share,
-           row_number() OVER (PARTITION BY e.pg_id ORDER BY e.s DESC, e.n DESC) AS rn
+           e.n::numeric / NULLIF(e.cat_deals, 0) AS share,
+           row_number() OVER (PARTITION BY e.pg_id ORDER BY e.n DESC, e.hg_id) AS rn
       FROM named e
      WHERE NOT e.hg_is_service OR e.pg_is_service
   ),
@@ -103,7 +108,7 @@ BEGIN
      WHERE rn = 1
         -- вторая/третья группа — только если она не ГЛАВНАЯ у другой категории: «Песок» в сделках
         -- «Щебня» — сопутствующий товар, а не щебень (иначе сделка с одним песком посчиталась бы «есть»).
-        OR (rn <= 3 AND share >= 0.25
+        OR (rn <= 3 AND share >= 0.30
             AND hg_id NOT IN (SELECT r2.hg_id FROM ranked r2 WHERE r2.rn = 1 AND r2.pg_id <> ranked.pg_id))
         OR position(lower(btrim(hg_name)) IN lower(pg_name)) = 1
   )

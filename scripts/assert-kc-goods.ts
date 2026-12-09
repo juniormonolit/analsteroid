@@ -80,6 +80,8 @@ check(patternKeywords(' А | |б ').join(',') === 'а,б', 'ключевые с�
   check(r.status === 'mismatch' && r.otherGroups[0] === 'без группы', 'позиция без группы: нет');
 }
 
+check(shortMoney(111_234_567_890) === '111 млрд', `мусорная сумма: «${shortMoney(111_234_567_890)}»`);
+
 // ── Обвязка метрики ──
 check(JSON.stringify(kcGoodsParts('primary_kc_goods_pct')) === JSON.stringify({
   match: 'primary_kc_goods_match_count', base: 'primary_kc_goods_base_count', empty: 'primary_kc_goods_empty_count' }), 'части перв.');

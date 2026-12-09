@@ -163,6 +163,8 @@ export function kcGoodsDrillBaseMetricId(metricId: string): string | null {
 /** «312 тыс.» / «1,2 млн» / «850 ₽» — коротко для чипа. */
 export function shortMoney(v: number): string {
   const a = Math.abs(v);
+  // Мусорные суммы позиций бывают на миллиарды (видели 111 млрд «утеплителя») — коротко, без поломки вёрстки.
+  if (a >= 1_000_000_000) return `${Math.round(v / 1_000_000_000).toLocaleString('ru-RU')} млрд`;
   if (a >= 1_000_000) return `${(v / 1_000_000).toLocaleString('ru-RU', { maximumFractionDigits: 1 })} млн`;
   if (a >= 1_000) return `${Math.round(v / 1_000).toLocaleString('ru-RU')} тыс.`;
   return `${Math.round(v).toLocaleString('ru-RU')} ₽`;

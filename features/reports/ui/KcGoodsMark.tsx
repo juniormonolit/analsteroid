@@ -17,7 +17,7 @@ export function KcGoodsDealCell({ mark }: { mark: KcGoodsDealMark | null | undef
   if (mark.status === 'match') {
     const text = `есть · ${positionsWord(mark.matchedCount)}${mark.matchedSum > 0 ? `, ${shortMoney(mark.matchedSum)}` : ''}`;
     title = `В сделке есть товар категории «${kc}»: ${text.slice(6)}`;
-    chip = <span className={CHIP} style={{ background: 'color-mix(in srgb, var(--color-positive) 14%, transparent)', color: 'var(--color-positive)' }}>{text}</span>;
+    chip = <span className={`${CHIP} max-w-[220px]`} style={{ background: 'color-mix(in srgb, var(--color-positive) 14%, transparent)', color: 'var(--color-positive)' }}><span className="truncate">{text}</span></span>;
   } else if (mark.status === 'no_products') {
     title = 'Список товаров сделки пуст — не считается ни совпадением, ни расхождением';
     chip = <span className={`${CHIP} bg-[var(--color-bg-hover)] text-[var(--color-text-muted)]`}>товаров нет</span>;
