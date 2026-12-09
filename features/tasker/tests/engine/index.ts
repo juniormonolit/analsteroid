@@ -20,9 +20,10 @@ import { getSalesDepartmentOptions, resolveManagersForDepartments } from '@/lib/
 import { canSeeDept, canSeeManager, getSessionScope, type SessionScope } from '@/lib/org/sessionScope';
 import { appBaseUrl, bitrixTaskUrl, loadSettings } from '../../engine/config';
 import { bitrixAppLink } from '@/lib/bitrix/appLink';
-import { closeAssignmentTask, commentAssignmentTask, createAssignmentTask, reopenAssignmentTask, retryAssignmentTasks } from './bxTask';
+import { acceptAssignmentTask, closeAssignmentTask, commentAssignmentTask, createAssignmentTask, readAssignmentTask, reopenAssignmentTask, retryAssignmentTasks } from './bxTask';
+import { reviewItems, taskInfo } from './answers';
 import type {
-  AssignmentState, MyTestDetailResponse, MyTestRow, TakeQuestion, TestAssignOptionsResponse, TestAssignRequest,
+  AssignmentAnswersResponse, AssignmentState, MyTestDetailResponse, MyTestRow, TakeQuestion, TestAssignOptionsResponse, TestAssignRequest,
   TestAssignResponse, TestAssignmentRow, TestAttemptResult, TestFull, TestQuestion, TestQuestionStat, TestResultsResponse,
   TestSaveRequest, TestSettings, TestStatus, TestSummary, TrainingTestLink, TrainingTestPeriodRow, TrainingTestStats,
 } from '../types';
@@ -849,6 +850,51 @@ export async function testResults(actor: TestActor, testId: number): Promise<Tes
   const agg = await testAggregates(actor, [t.id]);
   return { test: toSummary(t, agg.get(t.id)), rows, hardest, scope: actor.canManage || actor.scope.kind === 'all' ? 'all' : 'own' };
 }
+
+/** Ответы менеджера по попыткам + задача Битрикса (окно результатов, вкладка «Ответы»). Права — как у результатов:
+ *  тренер — все, РОП — свои менеджеры. Правильные ответы РОПу видны (он разбирает ошибки), пояснения — только тренеру. */
+export async function assignmentAnswers(actor: TestActor, id: number): Promise<AssignmentAnswersResponse> {
+  if (!actor.canAssign) throw new TestError('Ответы видят тренер и руководители', 403);
+  const { rows, attempts } = await assignmentRows(actor, 'a.id = $1', [id]);
+  const row = rows[0];
+  if (!row) throw new TestError('Назначение не найдено или это не ваш менеджер', 404);
+  const list = attempts.get(String(id)) ?? [];
+  const done = list.filter(x => x.submitted_at);
+  const versions = new Map<string, TestQuestion[]>();
+  for (const v of new Set(done.map(x => x.version_id))) versions.set(v, await versionQuestions(v));
+  const out = done.map(x => ({
+    attempt: attemptResult(x), isBest: Number(x.id) === row.best?.id,
+    items: reviewItems(x, versions.get(x.version_id) ?? [], actor.canManage),
+  }));
+  const inProgress = list.some(x => !x.submitted_at);
+  const taskId = await assignmentTaskId(id);
+  let status: number | null = null, closedAt: string | null = null, readError: string | null = null;
+  if (taskId) {
+    try { ({ status, closedAt } = await readAssignmentTask(taskId)); } catch (e) { readError = e instanceof Error ? e.message : String(e); }
+  }
+  const task = taskInfo({ taskId, url: row.taskUrl, status, closedAt, readError, submitted: done.length, inProgress, cancelled: row.state === 'cancelled' });
+  return { row, attempts: out, inProgress, task };
+}
+
+async function assignmentTaskId(id: number): Promise<number | null> {
+  const r = await systemDb().query<{ t: string | null }>(`SELECT (to_jsonb(a) ->> 'bitrix_task_id') AS t FROM tasker_test_assignments a WHERE a.id = $1`, [id]);
+  return Number(r.rows[0]?.t ?? 0) || null;
+}
+
+/** Принять задачу «Пройти тест» от имени нажавшего (тренер / РОП своего менеджера). */
+export async function acceptTestTask(actor: TestActor, id: number): Promise<AssignmentAnswersResponse> {
+  const before = await assignmentAnswers(actor, id); // те же права, что на просмотр
+  if (!before.task.canAccept || !before.task.taskId) throw new TestError(`Принимать нечего: ${before.task.statusText.toLowerCase()}`, 409);
+  const me = actor.session.bitrixUserId ? String(actor.session.bitrixUserId) : null;
+  if (!me) throw new TestError('Аккаунт не привязан к Битриксу — принять задачу можно только в Битриксе', 403);
+  const b = before.row.best;
+  const comment = `Результат теста принят в Монолитике (${actor.session.displayName})${b ? `: засчитана попытка ${fmtPct(b.scorePercent)} — ${b.passed ? 'сдан' : 'не сдан'}` : ''}.`;
+  const r = await acceptAssignmentTask(String(id), before.task.taskId, me, comment);
+  if (!r.ok) throw new TestError(r.message, r.code);
+  return assignmentAnswers(actor, id);
+}
+
+const fmtPct = (x: number | null) => `${Math.round(Number(x ?? 0))}%`;
 
 /** Тесты менеджера (карточка менеджера, блок «Задачи и обучения»). */
 export async function managerTests(actor: TestActor, managerId: string): Promise<TestAssignmentRow[]> {

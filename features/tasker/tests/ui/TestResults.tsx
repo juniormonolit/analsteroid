@@ -74,7 +74,7 @@ export function TestAssign({ test }: { test: TestSummary }) {
 }
 
 /** Результаты теста: сводка, самые трудные вопросы, таблица назначений (тренер — все, РОП — свои). */
-export function TestResults({ testId, canManage }: { testId: number; canManage: boolean }) {
+export function TestResults({ testId, canManage, onOpenAnswers }: { testId: number; canManage: boolean; onOpenAnswers?: (assignmentId: number) => void }) {
   const qc = useQueryClient();
   // Как в карточке задачи (TaskDrawer): внутри портала ссылка на Битрикс — в нём же, иначе новой вкладкой.
   const { isBitrixIframe } = useAppMode();
@@ -136,7 +136,11 @@ export function TestResults({ testId, canManage }: { testId: number; canManage: 
             {rows.map(r => (
               <li key={r.id} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-[var(--color-border)] px-3 py-2">
                 <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="min-w-0 truncate font-medium">{r.manager.name}</span>
+                  {onOpenAnswers ? (
+                    // Клик по менеджеру — его ответы по вопросам и приёмка задачи (вкладка «Ответы»).
+                    <button type="button" onClick={() => onOpenAnswers(r.id)} title="Ответы по вопросам и задача в Битриксе"
+                      className="tap-target min-w-0 self-start truncate text-left font-medium text-[var(--color-accent)] hover:underline">{r.manager.name}</button>
+                  ) : <span className="min-w-0 truncate font-medium">{r.manager.name}</span>}
                   <span className="min-w-0 truncate text-[12px] text-[var(--color-text-muted)]">
                     {r.departmentName ?? '—'} · до {fmtDay(r.dueAt)}{r.trainingTitle ? ` · обучение «${r.trainingTitle}»` : ''}
                   </span>

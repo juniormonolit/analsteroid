@@ -9,8 +9,10 @@ import { TESTS_KEY, createTest, getJson, saveTest } from './api';
 import { BTN_PRIMARY, fmtScore, pctOf } from './format';
 import { TestEditor } from './TestEditor';
 import { TestAssign, TestResults } from './TestResults';
+import { TestAnswers } from './TestAnswers';
 
-type Pane = 'edit' | 'assign' | 'results';
+type Pane = 'edit' | 'assign' | 'results' | 'answers';
+const PANE_LABEL: Record<Pane, string> = { edit: 'Вопросы', assign: 'Назначить', results: 'Результаты', answers: 'Ответы' };
 const STATUS_LABEL: Record<TestStatus, string> = { draft: 'Черновик', published: 'Опубликован', archived: 'Архив' };
 const subTab = (on: boolean) => `inline-flex min-h-11 items-center border-b-2 px-2.5 text-sm ${on ? 'border-[var(--color-accent)] font-medium text-[var(--color-accent)]' : 'border-transparent text-[var(--color-text-secondary)]'}`;
 
@@ -23,6 +25,8 @@ export function TestsView({ metrics }: { metrics: TaskerMetric[] }) {
   const q = useQuery({ queryKey: TESTS_KEY, queryFn: () => getJson<TestsListResponse>('/api/tasker/tests') });
   const [openId, setOpenId] = useState<number | null>(null);
   const [pane, setPane] = useState<Pane>('results');
+  // Вкладка «Ответы»: чьё назначение открыто (клик по менеджеру в «Результатах» или выбор в самой вкладке).
+  const [answersFor, setAnswersFor] = useState<number | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const canManage = q.data?.canManage ?? false;
@@ -56,7 +60,7 @@ export function TestsView({ metrics }: { metrics: TaskerMetric[] }) {
     setOpenId(r.test.id); setPane('edit');
     return r;
   });
-  const open = (t: TestSummary) => { setErr(null); setOpenId(t.id); setPane(canManage && t.status === 'draft' ? 'edit' : 'results'); };
+  const open = (t: TestSummary) => { setErr(null); setOpenId(t.id); setAnswersFor(null); setPane(canManage && t.status === 'draft' ? 'edit' : 'results'); };
   const save = (req: TestSaveRequest) => (openId ? mut.mutateAsync(() => saveTest(openId, req)) : Promise.resolve(null));
   // Автосохранение редактора: свежий тест в кэш без перемонтирования редактора (ключ — только id).
   const saved = (r: TestResponse) => { qc.setQueryData([...TESTS_KEY, 'full', r.test.id], r); qc.invalidateQueries({ queryKey: TESTS_KEY, exact: true }); };
@@ -123,9 +127,9 @@ export function TestsView({ metrics }: { metrics: TaskerMetric[] }) {
         {openId !== null && (
           <div className="flex min-w-0 flex-col gap-3">
             <div role="tablist" aria-label="Тест" className="flex flex-wrap gap-x-1 border-b border-[var(--color-border)]">
-              {(canManage ? (['edit', 'assign', 'results'] as const) : (['assign', 'results'] as const)).map(p => (
+              {(canManage ? (['edit', 'assign', 'results', 'answers'] as const) : (['assign', 'results', 'answers'] as const)).map(p => (
                 <button key={p} type="button" role="tab" aria-selected={pane === p} onClick={() => setPane(p)} className={subTab(pane === p)}>
-                  {p === 'edit' ? 'Вопросы' : p === 'assign' ? 'Назначить' : 'Результаты'}
+                  {PANE_LABEL[p]}
                 </button>
               ))}
             </div>
@@ -133,7 +137,8 @@ export function TestsView({ metrics }: { metrics: TaskerMetric[] }) {
               ? <TestEditor key={full.data.test.id} test={full.data.test} metrics={metrics} busy={mut.isPending} error={err} onSave={save} onSaved={saved} />
               : <p className="text-sm text-[var(--color-text-muted)]">{full.isError ? (full.error as Error).message : 'Загружаю…'}</p>)}
             {pane === 'assign' && (current ?? full.data?.test) && <TestAssign test={(current ?? full.data?.test)!} />}
-            {pane === 'results' && <TestResults testId={openId} canManage={canManage} />}
+            {pane === 'results' && <TestResults testId={openId} canManage={canManage} onOpenAnswers={id => { setAnswersFor(id); setPane('answers'); }} />}
+            {pane === 'answers' && <TestAnswers testId={openId} assignmentId={answersFor} onSelect={setAnswersFor} />}
           </div>
         )}
       </Drawer>

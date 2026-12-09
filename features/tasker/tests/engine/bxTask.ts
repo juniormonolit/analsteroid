@@ -9,7 +9,8 @@
 import 'server-only';
 import { systemDb } from '@/lib/db/clients';
 import { bx } from '@/lib/bitrix/notify';
-import { ropOfManager, taskWebhook, writeOnce } from '@/features/repeat-kanban/engine/createDeal';
+import { read, ropOfManager, taskWebhook, writeOnce } from '@/features/repeat-kanban/engine/createDeal';
+import { callAsUserDetailed, UserCallUnsure } from '@/lib/bitrix/userTokens';
 import { appBaseUrl, bxDate, loadSettings } from '../../engine/config';
 import { isUntilPassed } from './attempts';
 import { bitrixAppLink } from '@/lib/bitrix/appLink';
@@ -168,3 +169,56 @@ export async function reopenAssignmentTask(assignmentId: string, due: Date): Pro
   }
 }
 
+
+/** Живой статус задачи «Пройти тест» (чтение вебхуком). */
+export async function readAssignmentTask(taskId: number): Promise<{ status: number; closedAt: string | null }> {
+  const r = await read<{ task?: { status?: string; closedDate?: string | null } }>('tasks.task.get', { taskId, select: ['ID', 'STATUS', 'CLOSED_DATE'] });
+  const status = Number(r?.task?.status ?? 0);
+  if (!status) throw new Error('Битрикс не отдал задачу (удалена или нет доступа)');
+  return { status, closedAt: r?.task?.closedDate || null };
+}
+
+export type AcceptOutcome = { ok: true; status: number } | { ok: false; code: number; message: string };
+
+/**
+ * Принять задачу «Пройти тест» из окна результатов — СТРОГО от имени нажавшего (его OAuth-токен), без отката на вебхук:
+ * приёмку видно в Битриксе под его именем. Из «ждёт контроля» (4) — approve; открытую — complete (без контроля
+ * постановщика она сразу 5; с контролем станет 4 — тогда approve). Нет входа — честная ошибка, ничего не пишем.
+ */
+export async function acceptAssignmentTask(assignmentId: string, taskId: number, asBitrixId: string, comment: string): Promise<AcceptOutcome> {
+  const fail = (code: number, message: string): AcceptOutcome => ({ ok: false, code, message });
+  const call = async (method: string): Promise<AcceptOutcome | null> => {
+    let r;
+    try { r = await callAsUserDetailed<unknown>(asBitrixId, method, { taskId }); } catch (e) {
+      if (e instanceof UserCallUnsure) return fail(504, 'Битрикс не ответил вовремя — откройте задачу и проверьте статус, прежде чем повторять');
+      throw e;
+    }
+    if (r.ok) return null;
+    if (r.reason === 'no_token' || r.reason === 'no_portal') {
+      return fail(409, 'Нет вашего входа в Битрикс: откройте Монолитику из Битрикса (левое меню портала) и повторите — задача принимается от вашего имени. Ничего не изменено.');
+    }
+    if (r.error === 'insufficient_scope') return fail(403, 'У приложения Монолитики в Битриксе нет прав на задачи — сообщите администратору');
+    if (/ACCESS|DENIED|PERMISSION|ERROR_CORE|ACTION_NOT_ALLOWED/i.test(`${r.error} ${r.description}`)) {
+      return fail(403, method === 'tasks.task.approve'
+        ? 'Битрикс не дал вам принять задачу: из «ждёт контроля» её принимает постановщик (тренер). Откройте задачу в Битриксе.'
+        : 'Битрикс не дал вам закрыть задачу — откройте её в Битриксе.');
+    }
+    return fail(502, `Битрикс не принял задачу: ${r.description || r.error}`);
+  };
+  const before = await readAssignmentTask(taskId);
+  if (before.status === 5 || before.status === 7) return fail(409, 'Задача уже закрыта');
+  if (before.status !== 4) {
+    const e = await call('tasks.task.complete');
+    if (e) return e;
+  }
+  let st = (await readAssignmentTask(taskId)).status;
+  if (st === 4) {
+    const e = await call('tasks.task.approve');
+    if (e) return e;
+    st = (await readAssignmentTask(taskId)).status;
+  }
+  // Комментарий — тоже от него; не вышел — не страшно, задача уже закрыта.
+  await callAsUserDetailed(asBitrixId, 'task.commentitem.add', { TASKID: taskId, FIELDS: { POST_MESSAGE: comment } }).catch(() => null);
+  if (st === 5) await systemDb().query(`UPDATE tasker_test_assignments SET task_closed_at = now() WHERE id = $1`, [assignmentId]).catch(() => {});
+  return { ok: true, status: st };
+}

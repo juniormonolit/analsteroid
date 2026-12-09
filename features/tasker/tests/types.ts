@@ -183,3 +183,39 @@ export interface MyTestDetailResponse {
 }
 
 export interface ManagerTestsResponse { rows: TestAssignmentRow[] }
+
+// ── Ответы менеджера и приёмка задачи (окно результатов, просьба РОПа 09.12) ──
+
+export interface AnswerReviewOption { id: string; text: string; correct: boolean; chosen: boolean }
+export interface AnswerReviewItem {
+  n: number;
+  questionId: string;
+  kind: QuestionKind;
+  text: string;
+  imageUrl: string | null;
+  /** Пояснение к правильному ответу — только тренеру. */
+  explanation: string | null;
+  /** correct — верно, wrong — ошибка, empty — без ответа. */
+  verdict: 'correct' | 'wrong' | 'empty';
+  options: AnswerReviewOption[];
+}
+export interface AttemptAnswers { attempt: TestAttemptResult; isBest: boolean; items: AnswerReviewItem[] }
+
+/** Задача «Пройти тест» в Битриксе: статус (живой, из Битрикса) и можно ли её принять. */
+export interface AssignmentTaskInfo {
+  taskId: number | null;
+  url: string | null;
+  status: number | null;
+  statusText: string;
+  canAccept: boolean;
+  hint: string | null;
+}
+
+export interface AssignmentAnswersResponse {
+  row: TestAssignmentRow;
+  /** Отправленные попытки по порядку. */
+  attempts: AttemptAnswers[];
+  /** Идёт ли сейчас попытка (её ответы не показываем — она не отправлена). */
+  inProgress: boolean;
+  task: AssignmentTaskInfo;
+}

@@ -1,5 +1,5 @@
 import type {
-  MyTestDetailResponse, TestAssignRequest, TestAssignResponse, TestResponse, TestSaveRequest,
+  AssignmentAnswersResponse, MyTestDetailResponse, TestAssignRequest, TestAssignResponse, TestResponse, TestSaveRequest,
 } from '../types';
 
 export const TESTS_KEY = ['tasker-tests'] as const;
@@ -26,6 +26,8 @@ export const assignTest = (id: number, req: TestAssignRequest) =>
   call<TestAssignResponse>(`/api/tasker/tests/${id}/assign`, { method: 'POST', body: JSON.stringify(req) });
 export const allowRetake = (assignmentId: number, dueDays = 3) =>
   call<{ ok: true }>(`/api/tasker/tests/assignments/${assignmentId}`, { method: 'POST', body: JSON.stringify({ action: 'retake', dueDays }) });
+export const acceptTestTask = (assignmentId: number) =>
+  call<AssignmentAnswersResponse>(`/api/tasker/tests/assignments/${assignmentId}`, { method: 'POST', body: JSON.stringify({ action: 'accept_task' }) });
 export const cancelAssignment = (assignmentId: number) =>
   call<{ ok: true }>(`/api/tasker/tests/assignments/${assignmentId}`, { method: 'DELETE' });
 

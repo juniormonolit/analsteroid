@@ -5,6 +5,7 @@ import { bxHistoryDate, workDaysBetween } from '../features/tasker/engine/deadli
 import { TASKER_POSTPONE_PLATE_WORKDAYS, type TaskerTask } from '../features/tasker/types';
 import { canRestoreRopOf, canReviewOf, practiceOnManager, submitsForReview } from '../features/tasker/engine/control';
 import { attemptsUsedText, bestOf, limitOf, mayStartAnother, UNTIL_PASSED } from '../features/tasker/tests/engine/attempts';
+import { reviewItems, taskInfo } from '../features/tasker/tests/engine/answers';
 import { boardColumn, dayColumn, moveTargets } from '../features/tasker/ui/shared/format';
 
 const msk = (ymd: string, hm = '19:00') => new Date(Date.parse(`${ymd}T${hm}:00+03:00`)).toISOString();
@@ -125,4 +126,31 @@ console.log('assert-tasker-control: OK');
   assert.equal(canRestoreRopOf(onMgr, v('20')), true);
   assert.equal(canRestoreRopOf(onMgr, v('50')), false);
   console.log('tasker practice executor: ok');
+}
+
+// ── Ответы менеджера и приёмка задачи теста (окно результатов, 09.12) ──
+{
+  const qs = [
+    { id: 'q1', kind: 'single' as const, text: 'A?', imageUrl: null, explanation: 'потому что', options: [{ id: 'a', text: 'да', correct: true }, { id: 'b', text: 'нет', correct: false }] },
+    { id: 'q2', kind: 'multi' as const, text: 'B?', imageUrl: null, explanation: '', options: [{ id: 'c', text: '1', correct: true }, { id: 'd', text: '2', correct: true }] },
+    { id: 'q3', kind: 'single' as const, text: 'C?', imageUrl: null, explanation: '', options: [{ id: 'e', text: 'x', correct: true }, { id: 'f', text: 'y', correct: false }] },
+  ];
+  const att = { question_order: [{ q: 'q3', o: ['f', 'e'] }, { q: 'q1', o: ['b', 'a'] }, { q: 'q2', o: ['d', 'c'] }], answers: { q1: ['a'], q3: ['f'] }, wrong_question_ids: ['q3', 'q2'] };
+  const r = reviewItems(att, qs, false);
+  // порядок вопросов и вариантов — как видел менеджер
+  assert.deepEqual(r.map(x => [x.n, x.questionId, x.verdict]), [[1, 'q3', 'wrong'], [2, 'q1', 'correct'], [3, 'q2', 'empty']]);
+  assert.deepEqual(r[0].options.map(o => [o.id, o.chosen, o.correct]), [['f', true, false], ['e', false, true]]);
+  assert.equal(r[1].explanation, null); // пояснение — только тренеру
+  assert.equal(reviewItems(att, qs, true)[1].explanation, 'потому что');
+  // задача: закрыта / нет результата / ждёт контроля / открыта с результатом / проходит сейчас
+  const base = { taskId: 7, url: null, closedAt: null, submitted: 1, inProgress: false, cancelled: false };
+  assert.equal(taskInfo({ ...base, status: 5 }).canAccept, false);
+  assert.equal(taskInfo({ ...base, status: 2, submitted: 0 }).canAccept, false);
+  assert.equal(taskInfo({ ...base, status: 4 }).canAccept, true);
+  assert.equal(taskInfo({ ...base, status: 2 }).canAccept, true);
+  assert.equal(taskInfo({ ...base, status: 3, inProgress: true }).canAccept, false);
+  assert.equal(taskInfo({ ...base, status: 2, cancelled: true }).canAccept, false);
+  assert.equal(taskInfo({ ...base, taskId: null, status: null }).canAccept, false);
+  assert.equal(taskInfo({ ...base, status: null, readError: 'нет связи' }).canAccept, false);
+  console.log('tasker test answers: ok');
 }
