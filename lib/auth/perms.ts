@@ -102,6 +102,10 @@ export const PERM_SECTIONS = [
   // маркетинга заводит группировки/группы и раскладывает по ним source_id Битрикса; на этой
   // структуре строится «Маркетинг → Общий отчёт». Пункт «Ещё»: админ ИЛИ явное право роли.
   { key: 'section.marketing_sources', label: 'Источники (структура маркетинга)' },
+  // «Товары КЦ: соответствия» (задача владельца 09.12, миграция 325) — какие группы товаров
+  // считаются товаром КЦ-категории сделки (метрика «Товары КЦ в сделке»). Пункт «Ещё»: админ ИЛИ
+  // явное право роли.
+  { key: 'section.kc_goods_map', label: 'Товары КЦ: соответствия' },
 ] as const;
 
 export const PERM_ACTIONS = [
@@ -238,6 +242,7 @@ export const MORE_MENU_PERMS: ReadonlyArray<{ key: PermKey; label: string }> = [
   { key: 'section.widget_constructor', label: 'Виджеты' },
   { key: 'section.modules', label: 'Модули' },
   { key: 'section.marketing_sources', label: 'Источники' },
+  { key: 'section.kc_goods_map', label: 'Товары КЦ: соответствия' },
   // «Снять с продажи» (задача #6260) — action.*, как «Чаты»: гейт по действию,
   // не по section.*, джокер «Все разделы» его НЕ покрывает.
   { key: 'action.deals.unsell', label: 'Снять с продажи' },

@@ -9,7 +9,7 @@ import {
   ChevronDown, ChevronRight, ChevronLeft, LogOut, Settings,
   BarChart2, ClipboardList, ListChecks, Network, Gauge, X, Bell, LayoutGrid, Smartphone,
   MessageCircle, LineChart, Trophy, PackageOpen, Users, CalendarRange, Presentation, Tv,
-  Lightbulb, Repeat2, Grid3x3, RotateCcw, Map, Truck, LayoutDashboard, Target, Puzzle, Waypoints, Columns3, Megaphone, Tags, GitFork, UserX, Eye,
+  Lightbulb, Repeat2, Grid3x3, RotateCcw, Map, Truck, LayoutDashboard, Target, Puzzle, Waypoints, Columns3, Megaphone, Tags, PackageCheck, GitFork, UserX, Eye,
   Star, ArrowUp, ArrowDown, ArrowUpDown,
 } from 'lucide-react';
 import { useAppMode } from '@/lib/hooks/useAppMode';
@@ -534,6 +534,9 @@ function SidebarBody({
     // «Источники» (задача владельца 22.10) — структура маркетинговых источников: группировки
     // и группы, по которым строится «Маркетинг → Общий отчёт».
     { href: '/marketing-sources', label: 'Источники', icon: <Tags size={18} />, ok: canMore('section.marketing_sources') },
+    // «Товары КЦ: соответствия» (задача владельца 09.12) — категория КЦ → группы товаров, на них
+    // считается метрика «Товары КЦ в сделке».
+    { href: '/kc-goods-map', label: 'Товары КЦ', icon: <PackageCheck size={18} />, ok: canMore('section.kc_goods_map') },
     // «Снять с продажи» (задача #6260, санкция Серёги 11.09) — ручная очистка
     // sold_at ошибочно проданной сделки. Гейт по действию (как «Чаты»), не по
     // section.*: директор и выше, РОПу право не выдаётся по умолчанию.
