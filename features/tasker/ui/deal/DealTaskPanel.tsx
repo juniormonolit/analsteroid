@@ -10,6 +10,9 @@
 // С 08.12 (ТЗ «единый канбан», этап 2) — как у больших чеков: слева приклеена карточка доски; блок «Сделка» — свежая сделка
 // из Битрикса (DealSection, GET /api/tasker/tasks/:id/deal), снимок «при постановке → на проверке» остаётся отдельным блоком
 // ниже; вкладки «Звонки и ИИ» (все разговоры клиента, расшифровка) и «Клиент»; в шапке — «дело на»; заметка к карточке.
+// С 09.12 (владелец: менеджер продал, а в окне стадия при постановке «Созвонился и озвучил цены») — чип стадии в шапке
+// = стадия СЕЙЧАС с историей по нажатию (StageBadge, как у больших); в блоке снимков — «Сейчас: было → стало» и лента
+// смен стадии с постановки (StageTrail, последняя сверху); история — GET /api/tasker/tasks/:id/stages (crm.stagehistory.list).
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { MessageSquareReply } from 'lucide-react';
@@ -27,6 +30,8 @@ import { useTaskWindowNav } from '@/components/task-window/TaskWindowShell';
 import { CallsAndAi } from '@/components/task-window/TaskWindow';
 import { NextActivityLine } from '@/components/kanban/NextActivity';
 import { DealSection } from '@/features/big-deals-kanban/ui/DealSection';
+import { StageBadge, StageTrail, useStageSteps } from '@/features/big-deals-kanban/ui/StageHistory';
+import type { BigDealInfo } from '@/features/big-deals-kanban/engine/types';
 import { CallsTab } from '@/features/big-deals-kanban/ui/CallsTab';
 import { ClientSummaryPanel } from '@/features/client-module/ui/ClientSummaryPanel';
 import type { ClientCardTab } from '@/features/client-module/ui/ClientModuleWidget';
@@ -125,6 +130,19 @@ export function DealTaskPanel({ task: t, mock, onClose, onStatus, busy: boardBus
   };
 
   const dealTitle = t.deal?.title || `Сделка #${t.dealId ?? '?'}`;
+  // Сделка СЕЙЧАС для чипа стадии и ленты: из Битрикса (окно), до ответа — sa.deals с доски; в моке — собранная из задачи.
+  const infoNow: BigDealInfo | null = dw?.info ?? (t.dealId && (mock || t.dealLive?.stage) ? {
+    id: t.dealId, title: dealTitle, amount: t.dealLive?.amount ?? t.deal?.amount ?? 0, stageId: '',
+    stageName: t.dealLive?.stage ?? (mock ? 'Продано' : '—'), closed: t.dealLive?.closed ?? (mock ? 'won' : null),
+    assigned: null, nextActivity: t.dealLive?.nextActivity ?? null, url: t.deal?.url ?? '',
+    contactId: t.dealLive?.contactId ?? null, companyId: t.dealLive?.companyId ?? null,
+  } : null);
+  const stagesUrl = `/api/tasker/tasks/${t.id}/stages`;
+  const stepsQ = useStageSteps({ deal: infoNow ?? { id: t.dealId ?? 0, title: dealTitle, amount: 0, stageId: '', stageName: '—', closed: null, assigned: null, url: '', contactId: null, companyId: null },
+    taskId: t.id, mock, stagesUrl, enabled: !!t.dealId });
+  const stageThen = t.deal?.stage ?? null;
+  const stageNow = infoNow && infoNow.stageName !== '—' ? infoNow.stageName : null;
+  const stageMoved = !!(stageNow && stageThen && stageNow !== stageThen);
   const dealUrl = t.deal?.url ?? t.dealResult?.url ?? null;
   const stage = t.dealResult ?? t.deal ?? null;
   // Сумма в шапке — сделки сейчас (Битрикс → sa.deals), иначе снимок.
@@ -172,12 +190,31 @@ export function DealTaskPanel({ task: t, mock, onClose, onStatus, busy: boardBus
         : dealQ.isLoading && !mock ? <div className="h-16 animate-pulse rounded-lg bg-[var(--color-bg-hover)]" aria-label="Загружаю сделку" />
         : dealQ.error ? <p className="text-xs text-[var(--color-text-muted)]">Сделку из Битрикса не получили: {(dealQ.error as Error).message}</p> : null}
 
-      <section aria-label="Сделка: при постановке и на проверке" className="flex min-w-0 flex-col gap-2">
-        <h3 className={h3}>Сделка: при постановке → на проверке</h3>
-        {t.deal ? <DealSnapshotCard s={t.deal} note={<span className="text-[11px] text-[var(--color-text-muted)]">при постановке, {fmtD(t.deal.at)}</span>} />
+      <section aria-label="Сделка: при постановке, сейчас и на проверке" className="flex min-w-0 flex-col gap-2">
+        <h3 className={h3}>Сделка: при постановке · сейчас · на проверке</h3>
+        {t.deal ? <DealSnapshotCard s={t.deal} note={<span className="text-[11px] text-[var(--color-text-muted)]">снимок при постановке, {fmtD(t.deal.at)}</span>} />
           : <p className="text-[var(--color-text-muted)]">Снимка сделки нет (#{t.dealId ?? '?'})</p>}
+        {/* Сейчас: стадия из Битрикса/базы сделок — чтобы снимок при постановке не принимали за текущую стадию. */}
+        {stageNow && (
+          <div className={`flex min-w-0 flex-col gap-2 rounded-xl border p-3 ${stageMoved ? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)]' : 'border-[var(--color-border)] bg-[var(--color-bg-surface)]'}`}>
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-[13px]">
+              <span className="font-semibold">Сейчас:</span>
+              {stageMoved && <><span className="break-words text-[var(--color-text-muted)] line-through decoration-1">{stageThen}</span><span aria-hidden className="text-[var(--color-text-muted)]">→</span></>}
+              <b className={`break-words ${infoNow?.closed === 'won' ? 'text-[var(--color-positive)]' : infoNow?.closed === 'lost' ? 'text-[var(--color-negative)]' : 'text-[var(--color-text)]'}`}>{stageNow}</b>
+              {!stageMoved && stageThen && <span className="text-[11.5px] text-[var(--color-text-muted)]">стадия с постановки не менялась</span>}
+            </div>
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--color-text-muted)]">Смены стадии с постановки</div>
+            {stepsQ.isLoading ? <div className="h-8 animate-pulse rounded bg-[var(--color-bg-hover)]" aria-label="Загружаю историю стадий" />
+              : stepsQ.isError ? (
+                <p className="flex flex-wrap items-center gap-2 text-[12.5px] text-[var(--color-text-muted)]">
+                  {(stepsQ.error as Error).message}
+                  <button type="button" onClick={() => void stepsQ.refetch()} className="tap-target underline">Повторить</button>
+                </p>
+              ) : <StageTrail steps={stepsQ.data?.steps ?? []} since={t.createdAt} />}
+          </div>
+        )}
         {t.dealResult ? (
-          <DealSnapshotCard s={t.dealResult} note={<span className="text-[11px] text-[var(--color-text-muted)]">на проверке, {fmtD(t.dealResult.at)}</span>} />
+          <DealSnapshotCard s={t.dealResult} note={<span className="text-[11px] text-[var(--color-text-muted)]">снимок на проверке, {fmtD(t.dealResult.at)}</span>} />
         ) : (
           <p className="text-xs text-[var(--color-text-muted)]">К сроку ({fmtD(t.deadline)}) Задачник сам проверит сделку: сменила стадию, продана, проиграна или без движения.</p>
         )}
@@ -234,7 +271,9 @@ export function DealTaskPanel({ task: t, mock, onClose, onStatus, busy: boardBus
               Сделка № {t.dealId}<span aria-hidden>↗</span>
             </a>
           )}
-          {stage?.stage && <Chip cls={stage.stageType === 'lost' ? 'bg-[var(--color-negative-soft)] text-[var(--color-negative)]' : stage.stageType === 'sold' || stage.stageType === 'shipped' ? 'bg-[var(--color-positive)]/15 text-[var(--color-positive)]' : 'bg-[var(--color-bg-hover)] text-[var(--color-text)]'} title={`Стадия сделки${t.dealResult ? ' на проверке' : ' при постановке'}`}>{stage.stage}</Chip>}
+          {/* Стадия СЕЙЧАС (как у больших): по нажатию — история стадий. Нет сделки «сейчас» — снимок с пометкой. */}
+          {infoNow ? <StageBadge deal={infoNow} taskId={t.id} mock={mock} stagesUrl={stagesUrl} />
+            : stage?.stage && <Chip cls={stage.stageType === 'lost' ? 'bg-[var(--color-negative-soft)] text-[var(--color-negative)]' : stage.stageType === 'sold' || stage.stageType === 'shipped' ? 'bg-[var(--color-positive)]/15 text-[var(--color-positive)]' : 'bg-[var(--color-bg-hover)] text-[var(--color-text)]'} title={`Стадия сделки${t.dealResult ? ' на проверке' : ' при постановке'}`}>{stage.stage}{t.dealResult ? ' · на проверке' : ' · при постановке'}</Chip>}
         </>}
         chips={t.verdict && <Chip cls={VERDICT_CLS[t.verdict]} title="Автопроверка сделки к сроку">{TASKER_VERDICT_LABELS[t.verdict]}</Chip>}
         people={<>

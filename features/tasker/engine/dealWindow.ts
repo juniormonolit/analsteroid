@@ -7,6 +7,7 @@ import type { ClientRef } from '@/features/client-module/engine/types';
 import { fetchDealCard } from '@/features/big-deals-kanban/engine/taskDetails';
 import type { BigDealCard } from '@/features/big-deals-kanban/engine/taskDetails';
 import type { BigDealInfo } from '@/features/big-deals-kanban/engine/types';
+import { dealStageNames } from '@/features/big-deals-kanban/engine/enrich';
 import { TaskerError } from './config';
 import { getTaskRow, type TaskRow } from './repo';
 import { canTouchTask } from './patch';
@@ -32,10 +33,12 @@ export async function dealTaskForViewer(session: SessionUser, scope: SessionScop
 
 export async function loadDealWindow(session: SessionUser, scope: SessionScope, taskId: number): Promise<TaskerDealWindow> {
   const { dealId } = await dealTaskForViewer(session, scope, taskId);
-  const [bx, snaps, live] = await Promise.all([
+  const [bx, snaps, live, names] = await Promise.all([
     fetchDealCard(dealId).catch(e => { console.warn('[tasker deal window] crm.deal.get:', e instanceof Error ? e.message : e); return null; }),
     loadDealSnapshots([dealId]).catch(() => new Map()),
     loadDealsLive([dealId]),
+    // Цвет стадии для чипа в шапке (как у больших); справочник стадий кэшируется на час.
+    dealStageNames().catch(() => null),
   ]);
   const s = snaps.get(dealId);
   const l = live?.get(dealId) ?? null;
@@ -47,6 +50,7 @@ export async function loadDealWindow(session: SessionUser, scope: SessionScope, 
     amount: bx?.card.amount ?? l?.amount ?? s?.amount ?? 0,
     stageId: s?.stageId ?? bx?.card.stageId ?? '',
     stageName: s?.stage ?? l?.stage ?? '—',
+    stageColor: (bx?.card.stageId && names?.get(bx.card.stageId)?.color) || null,
     closed: l?.closed ?? (s?.soldAt ? 'won' : s?.lostAt ? 'lost' : null),
     assigned: s?.managerId ? { id: String(s.managerId), name: s.managerName ?? `#${s.managerId}` } : null,
     nextActivity: l?.nextActivity ?? null,
