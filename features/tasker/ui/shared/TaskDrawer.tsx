@@ -164,7 +164,8 @@ type TaskDrawerProps = {
   task: TaskerTask;
   mock: boolean;
   onClose: () => void;
-  /** doneNote — при s='done' («Что сделано», обязательно). Promise<boolean> — принял ли сервер (форма закрывается). */
+  /** doneNote — при s='done' («Что сделано», обязательно). Promise<boolean> — принял ли сервер (форма закрывается).
+   *  Ошибку сервера окно ждёт ИСКЛЮЧЕНИЕМ (reject) и показывает в своём диалоге — не тостом страницы под затемнением. */
   onStatus: (t: TaskerTask, s: MoveTarget, doneNote?: string) => void | Promise<boolean>;
   busy?: boolean;
   /** Прошлое открытие задачи смотрящим — разделитель «новое с прошлого раза» в чате (миграция 323). */
@@ -229,13 +230,21 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy, lastSeenAt =
       setReportBusy(false);
     }
   };
+  // Ошибка сдачи/завершения — в самом диалоге (владелец 09.12: была под затемнением), диалог не закрываем.
+  const [doneErr, setDoneErr] = useState<string | null>(null);
   const submitDone = async (force = false) => {
     if (!noteLen) return;
     if (noteLen < minNote && !force) { setShortAsk('done'); return; }
-    setShortAsk(null);
-    const ok = await onStatus(t, 'done', note.trim());
-    if (ok !== false) { setCompleting(false); clearNote(); }
+    setShortAsk(null); setDoneErr(null);
+    try {
+      const ok = await onStatus(t, 'done', note.trim());
+      if (ok !== false) { setCompleting(false); clearNote(); }
+    } catch (e) {
+      setDoneErr(e instanceof Error ? e.message : String(e));
+    }
   };
+  // «Перевести в…» из «⋯» — ошибка под рядом действий окна.
+  const [statusErr, setStatusErr] = useState<string | null>(null);
 
   // Ряд действий (ТЗ 07.12): приёмка — первой, затем сдача/завершение и отчёт; «Перевести в…» — в «⋯».
   const doneLabel = t.submitsForReview ? 'Сдать на проверку' : 'Завершить';
@@ -243,7 +252,7 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy, lastSeenAt =
   const more: MoreItem[] = targets.filter(s => s !== 'done').map(s => ({
     label: (t.status === 'done' || t.status === 'measuring') && s === 'in_progress' ? 'Вернуть в работу' : `Перевести в «${BOARD_COLUMN_LABELS[s]}»`,
     disabled: busy,
-    onClick: () => { void onStatus(t, s); },
+    onClick: () => { setStatusErr(null); void Promise.resolve(onStatus(t, s)).catch(e => setStatusErr(e instanceof Error ? e.message : String(e))); },
   }));
   const actions = (
     <div className="flex min-w-0 flex-col gap-1.5">
@@ -254,6 +263,7 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy, lastSeenAt =
         {canReport && <button type="button" className={primaryBtn} onClick={() => setReporting(true)} title="Дописать отчёт «Что сделано» к закрытой задаче">Написать отчёт</button>}
         <MoreMenu items={more} />
       </div>
+      {statusErr && <p role="alert" className="text-[12.5px] leading-snug text-[var(--color-negative)]">{statusErr}</p>}
       {hint && <p className="text-[12.5px] leading-snug text-[var(--color-text-secondary)]">{hint}</p>}
       {!hint && lockReason && !(t.status === 'review' && t.canReview) && <p className="text-[12px] leading-snug text-[var(--color-text-muted)]">{lockReason}</p>}
     </div>
@@ -418,7 +428,7 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy, lastSeenAt =
         chat={<TaskerChatPane t={t} mock={mock} chat={chat} lastSeenAt={lastSeenAt} emphasizeId={executor ? String(executor.person.id) : undefined} emphasizeLabel="ответ исполнителя" />} />
 
       {/* Завершение / сдача с отчётом «Что сделано» (собрание 23.11; порог — «Шаблоны», 30.11 п.2): текст уходит комментарием в Битрикс. */}
-      <Modal open={completing} onOpenChange={o => { if (!o && !busy) { setCompleting(false); setShortAsk(null); } }} title={`${doneLabel} · ${t.metricLabel}`} desktopWidth="sm:max-w-xl">
+      <Modal open={completing} onOpenChange={o => { if (!o && !busy) { setCompleting(false); setShortAsk(null); setDoneErr(null); } }} title={`${doneLabel} · ${t.metricLabel}`} desktopWidth="sm:max-w-xl">
         <div className="flex min-w-0 flex-col gap-2 text-[13px]">
           <label htmlFor={`done-note-${t.id}`} className="text-xs font-semibold text-[var(--color-text-muted)]">{t.submitsForReview ? 'Результат — что сделано' : 'Что сделано'}</label>
           <ReportField id={`done-note-${t.id}`} value={note} onChange={v => { setNoteDraft({ text: v }); if (shortAsk === 'done') setShortAsk(null); }} min={minNote} />
@@ -428,8 +438,9 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy, lastSeenAt =
               ? `Уйдёт комментарием в задачу Битрикса. Задача перейдёт в «Ждёт контроля»: закрывает её РОП/постановщик (${cleanName(t.creator.name)}) — примет или вернёт на доработку.`
               : `Уйдёт комментарием в задачу Битрикса и будет видно директору. После завершения — автозамер ${fmtD(t.controlDate)}; ошибочно завершили — «Вернуть в работу» в «⋯», пока нет итога.`}
           </p>
+          {doneErr && <p role="alert" className="text-[13px] leading-snug text-[var(--color-negative)]">{doneErr}</p>}
           <div className="flex min-w-0 flex-wrap justify-end gap-2">
-            <button type="button" disabled={busy} onClick={() => { setCompleting(false); setShortAsk(null); }} className={plainBtn}>Отмена</button>
+            <button type="button" disabled={busy} onClick={() => { setCompleting(false); setShortAsk(null); setDoneErr(null); }} className={plainBtn}>Отмена</button>
             <button type="button" disabled={busy || !noteLen || shortAsk === 'done'} onClick={() => submitDone()} className={primaryBtn}>
               {busy ? (t.submitsForReview ? 'Сдаю…' : 'Завершаю…') : doneLabel}
             </button>

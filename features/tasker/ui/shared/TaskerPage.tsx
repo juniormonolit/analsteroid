@@ -161,7 +161,9 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
 
   const [busy, setBusy] = useState(false);
   // doneNote — «Что сделано» (обязательно при завершении, форма в карточке). true — сервер принял.
-  const move = useCallback(async (t: TaskerTask, status: MoveTarget, doneNote?: string): Promise<boolean> => {
+  // rethrow — вызов из окна задачи: ошибку показывает само окно / его диалог (владелец 09.12: красный текст тоста
+  // оказывался ПОД затемнением диалога «Сдать на проверку» и не читался). С доски (перетаскивание) — тост, как было.
+  const move = useCallback(async (t: TaskerTask, status: MoveTarget, doneNote?: string, rethrow = false): Promise<boolean> => {
     if (t.status === status) return true;
     await qc.cancelQueries({ queryKey });
     const prev = qc.getQueryData<TaskerTasksResponse>(queryKey);
@@ -175,6 +177,7 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
       return true;
     } catch (e) {
       qc.setQueryData(queryKey, prev);
+      if (rethrow) throw e;
       setToast(`Не удалось сменить статус задачи «${t.kind === 'deal' ? `Сделка #${t.dealId ?? '?'}` : t.metricLabel}» (${t.manager.name}): ${e instanceof Error ? e.message : String(e)}`);
       return false;
     } finally {
@@ -312,7 +315,7 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
       overlays={<>
         {openTask && (
           <TaskDrawer task={openTask} mock={mock} busy={busy} lastSeenAt={lastSeenAt} canAssign={canAssign}
-            onClose={closeTask} onStatus={(t, s, note) => move(t, s, note)} />
+            onClose={closeTask} onStatus={(t, s, note) => move(t, s, note, true)} />
         )}
         {canAssign && (
           <CreateTaskDrawer open={createOpen}
