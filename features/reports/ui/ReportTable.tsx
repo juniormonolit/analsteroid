@@ -18,6 +18,8 @@ import { useIsMobile } from '@/lib/hooks/useMediaQuery';
 import { aggregateGroupDeltas } from '@/features/reports/lib/aggregateDeltas';
 import { useDimColWidth } from '@/features/reports/lib/useDimColWidth';
 import { ColResizeHandle } from './ColResizeHandle';
+import { KcGoodsMetricCell } from './KcGoodsMark';
+import { kcGoodsParts } from '@/lib/reports/kcGoods';
 
 // Ручной режим подсветки значений (п.9 спеки analsteroid-edits-spec-agreed-20260708.md):
 // пороги (значение+цвет, любое количество ≥1) + aboveColor — цвет «выше последнего порога»
@@ -925,8 +927,10 @@ export function ReportTable({
   // (у них своя семантика) и метрики без списка сделок (план/рейтинг/календарь/
   // логин/замороженные снапшоты — NO_DEAL_LIST_METRIC_IDS, аудит 02.09) не
   // открывают панель вообще, вместо панели с объяснением.
+  // «Товары КЦ в сделке» — процент, но кликабелен: разбивка = все сделки охвата с отметкой
+  // «есть/нет/товаров нет» и фильтром «только несовпадения» (app/api/reports/deals).
   const isClickableMetric = (m: Metric) =>
-    m.dataType !== 'percent' && !NO_DEAL_LIST_METRIC_IDS.includes(m.id);
+    (m.dataType !== 'percent' || kcGoodsParts(m.id) !== null) && !NO_DEAL_LIST_METRIC_IDS.includes(m.id);
   const hasAnyWideMode = displayMetrics.some(m => colSpanFor(m.id) > 1);
   const hasConfigureButton = !!onMetricConfigure;
 
@@ -1036,7 +1040,13 @@ export function ReportTable({
         </button>
       ) : null;
 
+      // «Товары КЦ в сделке» (миграция 325): «38 из 47 · 81%» + полоска + «5 без товаров» из служебных
+      // счётчиков той же строки (у отдела/«Итого» — суммы, не среднее процентов). Только текущий период.
+      const kcParts = kcGoodsParts(m.id);
       function HlValue({ value }: { value: number | null }) {
+        if (kcParts && value !== null && row.deltas?.[kcParts.base]) {
+          return <KcGoodsMetricCell match={row.deltas[kcParts.match]?.current} base={row.deltas[kcParts.base]?.current} empty={row.deltas[kcParts.empty]?.current} />;
+        }
         const formatted = formatValue(value, m.dataType, decFor(m));
         // Чистый чёрный #000 у числовых значений (п.9 правок 09.07/2) — только у САМОГО
         // значения (текущий/«Итого»), не у заголовков/подписей (--color-text там не
@@ -2017,7 +2027,9 @@ export function ReportTable({
                         if (kind === 'current') {
                           return (
                             <td key={kind} className={`text-center px-[length:var(--report-cell-px)] py-[var(--row-py)] tabular-nums text-[var(--color-num,#000)] ${clickCls} ${sb.cls}`} style={sb.style} onClick={handleClick}>
-                              {formatValue(tv?.current ?? null, m.dataType, decFor(m))}
+                              {kcGoodsParts(m.id) && tv?.current != null && totals[kcGoodsParts(m.id)!.base]
+                              ? <KcGoodsMetricCell match={totals[kcGoodsParts(m.id)!.match]?.current} base={totals[kcGoodsParts(m.id)!.base]?.current} empty={totals[kcGoodsParts(m.id)!.empty]?.current} />
+                              : formatValue(tv?.current ?? null, m.dataType, decFor(m))}
                             </td>
                           );
                         }
@@ -2048,7 +2060,9 @@ export function ReportTable({
                 const one = sub(0, edgeBase(0, 0));
                 return (
                   <td key={m.id} className={`relative text-center px-3 py-[var(--row-py)] tabular-nums text-[var(--color-num,#000)] ${clickCls} ${one.cls}`} style={one.style} onClick={handleClick}>
-                    {formatValue(tv?.current ?? null, m.dataType, decFor(m))}
+                    {kcGoodsParts(m.id) && tv?.current != null && totals[kcGoodsParts(m.id)!.base]
+                              ? <KcGoodsMetricCell match={totals[kcGoodsParts(m.id)!.match]?.current} base={totals[kcGoodsParts(m.id)!.base]?.current} empty={totals[kcGoodsParts(m.id)!.empty]?.current} />
+                              : formatValue(tv?.current ?? null, m.dataType, decFor(m))}
                     {pinSep}
                   </td>
                 );

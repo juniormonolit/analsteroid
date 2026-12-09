@@ -16,6 +16,8 @@ import { selectBatchDeals } from '@/features/reports/engine/dealBatches';
 import { getSessionScope, scopeDeptIdsBitrix, canSeeManager } from '@/lib/org/sessionScope';
 import { SERVICE_HEAD_GROUP_IDS } from '@/lib/metrics/serviceGroups';
 import { nextActivityAtSql } from '@/lib/reports/nextActivity';
+import { isKcGoodsMetric, kcGoodsDrillBaseMetricId } from '@/lib/reports/kcGoods';
+import { fetchKcGoodsMarks } from '@/lib/reports/kcGoodsMarks';
 import {
   PRODUCT_STATUSES, DEAL_PRODUCTS_ARR, productKeySql, productStatusStageWhere,
   type ProductStatus, type ProductDetailResponse,
@@ -272,7 +274,10 @@ export async function GET(req: NextRequest) {
     if (rule.object === 'activity') population = 'activities';
     metricDateFilter = `(${rule.where})`;
   } else if (metricFilter) {
-    const legs = resolveDrilldownLegs(metricFilter, await loadMetrics());
+    // «Товары КЦ в сделке» (миграция 325): список — ВСЕ сделки охвата ячейки (и с товарами, и без),
+    // не только числитель: в панели у каждой отметка «есть/нет/товаров нет» и фильтр «только
+    // несовпадения». Охват — «Кол-во сделок» той же воронки (тот же created_at).
+    const legs = resolveDrilldownLegs(kcGoodsDrillBaseMetricId(metricFilter) ?? metricFilter, await loadMetrics());
     const metric = legs[0] ?? null;
     if (!metric?.dateField) {
       // Правила нет — раньше здесь молча оставалось дефолтное окно «любая дата
@@ -692,5 +697,20 @@ export async function GET(req: NextRequest) {
     branch_name: mgrInfo.get(r.manager_id)?.branch ?? 'СПб',
   }));
 
-  return NextResponse.json({ deals, total_count: totalCount, total_amount: totalAmount, ...(population ? { population } : {}) });
+  // Отметка «Товары КЦ в сделке» — по запросу панели (kcGoods=1: режим «Категория КЦ») и всегда в
+  // разбивке самой метрики. Отдельный запрос по id сделок списка (≤ 1000), без N+1; до миграции
+  // 325 отметок нет (null), список не падает.
+  let kcMarks: Awaited<ReturnType<typeof fetchKcGoodsMarks>> = null;
+  if ((sp.get('kcGoods') === '1' || isKcGoodsMetric(metricFilter)) && deals.length > 0) {
+    try {
+      kcMarks = await fetchKcGoodsMarks(db, deals.map(d => String((d as unknown as { deal_id: unknown }).deal_id)));
+    } catch (e) {
+      console.error(`[reports/deals] отметки КЦ: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+  const dealsOut = kcMarks
+    ? deals.map(d => ({ ...d, kc_goods: kcMarks!.get(String((d as unknown as { deal_id: unknown }).deal_id)) ?? null }))
+    : deals;
+
+  return NextResponse.json({ deals: dealsOut, total_count: totalCount, total_amount: totalAmount, ...(population ? { population } : {}), ...(kcMarks ? { kcGoods: true } : {}) });
 }

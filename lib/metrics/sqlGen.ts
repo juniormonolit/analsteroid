@@ -1,6 +1,7 @@
 import type { Metric, MetricFilter } from './types';
 import { dealHasGoodsWhere } from './serviceGroups';
 import { isNewPurchaseSql } from './repeatRule';
+import { kcGoodsMatchSql } from '../reports/kcGoods';
 
 // ── Реестр «виртуальных» полей повторности / n-й сделки клиента ──────────────
 // Ключ — имя поля в фильтре метрики (по конвенции с ведущим «_»). Значение —
@@ -251,6 +252,9 @@ export function resolveFilterClause(f: MetricFilter, tableAlias: string): string
   // Раздел «Клиенты»: товарность сделки и порядок ТОВАРНЫХ отгрузок клиента
   // (см. goodsDeliverySubquery выше).
   if (f.field === '_has_goods') return dealHasGoodsWhere('d');
+  // «Товары КЦ в сделке» (миграция 325): среди позиций есть товар КЦ-категории сделки по таблице
+  // kc_goods_map. То же правило в коде — classifyKcGoods (lib/reports/kcGoods.ts).
+  if (f.field === '_kc_goods_match') return kcGoodsMatchSql(a);
   // «Доля прозвона повторных продаж» (задача владельца 24.08, миграция 184):
   // _has_call — по сделке есть хотя бы один звонок (va.calls, та же SA-БД).
   // ПРАВИЛО (#10823): любое чтение va.calls по умолчанию фильтруется `failed_at_stage IS NULL` —

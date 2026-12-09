@@ -45,6 +45,8 @@ import { PeriodRangeControls, DepartmentPicker, GroupingSelector } from './Filte
 import { FiltersMenu } from './FiltersMenu';
 import { ProductDetailView } from './ProductDetailView';
 import { trackExport } from '@/lib/activity/client';
+import type { KcGoodsDealMark } from '@/lib/reports/kcGoodsMarks';
+import { KcGoodsDealCell, isKcMismatch } from './KcGoodsMark';
 
 export interface Deal {
   deal_id: number;
@@ -79,6 +81,9 @@ export interface Deal {
   head_group_name?: string | null;
   team_name: string | null;
   branch_name: string | null;
+  /** «Товары КЦ в сделке» (миграция 325): есть ли среди позиций товар КЦ-категории сделки.
+   *  Поле приходит, только когда роут его считал (режим «Категория КЦ» / метрика). */
+  kc_goods?: KcGoodsDealMark | null;
 }
 
 export interface DrilldownTarget {
@@ -511,6 +516,8 @@ export function DealsTable({ deals, fields, sortKey, sortDir, onSort, stickyHead
 }) {
   // Column order follows the configured `fields` order.
   const cols = fields.map(k => DEAL_FIELDS.find(f => f.key === k)).filter(Boolean) as typeof DEAL_FIELDS;
+  // «Товары КЦ» — колонка появляется сама, когда роут прислал отметки (kcGoods=1 / метрика).
+  const showKc = deals.some(d => d.kc_goods !== undefined);
 
   // Статусы чатов по видимым сделкам (индикация кнопки «Сообщение»). 403 = права
   // нет — statuses остаётся null и кнопка не рендерится вовсе; refetchInterval
@@ -577,6 +584,7 @@ export function DealsTable({ deals, fields, sortKey, sortDir, onSort, stickyHead
                 отдельно от ID сделки (колонка «#» ниже — реальный ID из CRM). */}
             <th className="px-2 py-2 font-medium text-[var(--color-text-muted)] text-right whitespace-nowrap">№</th>
             <SortHead label="#" col="deal_id" sortKey={sortKey} sortDir={sortDir} onSort={onSort} />
+            {showKc && <th className="px-3 py-2 font-medium text-[var(--color-text-muted)] text-left whitespace-nowrap">Товары КЦ</th>}
             {cols.map(c => (
               <SortHead key={c.key} label={c.label} col={c.key} align={c.align} sortKey={sortKey} sortDir={sortDir} onSort={onSort} />
             ))}
@@ -611,6 +619,11 @@ export function DealsTable({ deals, fields, sortKey, sortDir, onSort, stickyHead
                   {deal.deal_id}
                 </span>
               </td>
+              {showKc && (
+                <td className="px-3 py-[var(--deals-row-py)] whitespace-nowrap">
+                  <KcGoodsDealCell mark={deal.kc_goods} />
+                </td>
+              )}
               {cols.map(c => (
                 <td key={c.key}
                     className={`px-3 py-[var(--deals-row-py)] whitespace-nowrap ${c.align === 'right' ? 'text-right tabular-nums' : ''} ${c.kind !== 'text' ? 'text-[var(--color-text-muted)]' : ''} ${c.key === 'amount' ? 'font-medium !text-[var(--color-num,#000)]' : ''}`}>
@@ -692,6 +705,8 @@ export function DealsListBody({ query, fetchOverride, dealFields, onDealOpen, ta
 }) {
   const dealCols = dealFields ?? DEFAULT_DEAL_FIELDS;
   const [dealSort, setDealSort] = useState<DealSort>(null);
+  // «Только несовпадения» (Товары КЦ в сделке): товары есть, а товара КЦ-категории среди них нет.
+  const [kcOnlyMismatch, setKcOnlyMismatch] = useState(false);
   function onDealSort(k: string) {
     setDealSort(p => (p && p.key === k ? { key: k, dir: p.dir === 'asc' ? 'desc' : 'asc' } : { key: k, dir: 'asc' }));
   }
@@ -709,16 +724,27 @@ export function DealsListBody({ query, fetchOverride, dealFields, onDealOpen, ta
       return body;
     },
   });
-  const deals: Deal[] = data?.deals ?? [];
+  const allDeals: Deal[] = data?.deals ?? [];
+  const kcOn = !!(data as { kcGoods?: boolean } | undefined)?.kcGoods;
+  const kcStats = useMemo(() => {
+    if (!kcOn) return null;
+    let match = 0, mismatch = 0, empty = 0;
+    for (const d of allDeals) {
+      const st = d.kc_goods?.status;
+      if (st === 'match') match++; else if (st === 'no_products') empty++; else if (st) mismatch++;
+    }
+    return { match, mismatch, empty };
+  }, [kcOn, allDeals]);
+  const deals: Deal[] = kcOn && kcOnlyMismatch ? allDeals.filter(d => isKcMismatch(d.kc_goods)) : allDeals;
   // Задача #2369: «Итого» должно отражать ПОЛНУЮ выборку, а не только пришедший
   // список (бэк режет его LIMIT 1000, см. app/api/reports/deals/route.ts). Роут
   // теперь всегда отдаёт total_count/total_amount отдельным безлимитным агрегатом —
   // берём их. Фолбэк на reduce по списку — только если ответ старый (без полей),
   // например если фронт не успел обновиться синхронно с бэком.
   const hasTotals = data?.total_count != null && data?.total_amount != null;
-  const totalCount  = hasTotals ? Number(data.total_count)  : deals.length;
-  const totalAmount = hasTotals ? Number(data.total_amount) : deals.reduce((s, d) => s + (Number(d.amount) || 0), 0);
-  const isTruncated = totalCount > deals.length;
+  const totalCount  = hasTotals ? Number(data.total_count)  : allDeals.length;
+  const totalAmount = hasTotals ? Number(data.total_amount) : allDeals.reduce((s, d) => s + (Number(d.amount) || 0), 0);
+  const isTruncated = totalCount > allDeals.length;
   // noRule (аудит 02.09) — у метрики нет правила населения списком сделок:
   // либо объекта не существует (план/рейтинг/календарь), либо правило не
   // написано. Раньше в этом месте показывался ПРАВДОПОДОБНЫЙ, но чужой список
@@ -734,7 +760,7 @@ export function DealsListBody({ query, fetchOverride, dealFields, onDealOpen, ta
   useEffect(() => {
     if (!onTotals) return;
     onTotals(data
-      ? { count: totalCount, amount: totalAmount, shown: deals.length, truncated: isTruncated, noRule, unit: population === 'calls' ? 'calls' : population === 'activities' ? 'activities' : 'deals' }
+      ? { count: totalCount, amount: totalAmount, shown: allDeals.length, truncated: isTruncated, noRule, unit: population === 'calls' ? 'calls' : population === 'activities' ? 'activities' : 'deals' }
       : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, onTotals]);
@@ -745,7 +771,7 @@ export function DealsListBody({ query, fetchOverride, dealFields, onDealOpen, ta
   if (isLoading) {
     return <div className="p-6 space-y-3">{Array.from({ length: 8 }).map((_, i) => <div key={i} className="h-8 bg-[var(--color-border)] rounded animate-pulse" />)}</div>;
   }
-  if (deals.length === 0) {
+  if (allDeals.length === 0) {
     if (noRule) {
       return (
         <div className="p-10 text-center text-sm text-[var(--color-text-muted)]">
@@ -773,12 +799,28 @@ export function DealsListBody({ query, fetchOverride, dealFields, onDealOpen, ta
         )}
         {isTruncated && (
           <span className="ml-2 text-[var(--color-text-muted)]">
-            (показаны первые {deals.length} из {totalCount})
+            (показаны первые {allDeals.length} из {totalCount})
           </span>
         )}
       </div>
+      {kcStats && (
+        <div className="px-6 py-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs border-b border-[var(--color-border)] shrink-0">
+          <span className="text-[var(--color-text-muted)]">
+            Товары КЦ{isTruncated ? ' (в показанных)' : ''}:{' '}
+            <span className="text-[var(--color-positive)]">есть {kcStats.match}</span> ·{' '}
+            <span className="text-[var(--color-negative)]">нет {kcStats.mismatch}</span> · товаров нет {kcStats.empty}
+          </span>
+          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none min-h-11 sm:min-h-0">
+            <input type="checkbox" className="accent-[var(--color-accent)]" checked={kcOnlyMismatch}
+              onChange={e => setKcOnlyMismatch(e.target.checked)} />
+            только несовпадения
+          </label>
+        </div>
+      )}
       <div className="flex-1 overflow-hidden">
-        <DealsTable deals={sortDealsBy(deals, dealSort)} fields={dealCols} sortKey={dealSort?.key} sortDir={dealSort?.dir} onSort={onDealSort} stickyHead onDealOpen={onDealOpen} tableScale={tableScale} showChat={showChat} mark={mark} />
+        {deals.length === 0
+          ? <div className="p-10 text-center text-[var(--color-text-muted)] text-sm">Несовпадений нет</div>
+          : <DealsTable deals={sortDealsBy(deals, dealSort)} fields={dealCols} sortKey={dealSort?.key} sortDir={dealSort?.dir} onSort={onDealSort} stickyHead onDealOpen={onDealOpen} tableScale={tableScale} showChat={showChat} mark={mark} />}
       </div>
     </div>
   );
@@ -812,6 +854,9 @@ function baseDealParams(p: Pick<Props, 'period' | 'dealScope' | 'clientType' | '
     // ровно тот разрыв, из-за которого дрилл и заводился (см. комментарий про
     // «Фильтр сделок» выше: единая точка, чтобы следующий сборщик не забыл).
     ...(p.batch ? { batchSize: String(p.batch.size), batchZombies: p.batch.useZombies ? '1' : '0' } : {}),
+    // «Товары КЦ в сделке» (миграция 325): в режиме «Категория КЦ» у каждой сделки — отметка, есть
+    // ли среди позиций товар её КЦ-категории. В разбивке самой метрики роут считает её всегда.
+    ...(p.productGroupMode === 'kc' ? { kcGoods: '1' } : {}),
   };
 }
 
