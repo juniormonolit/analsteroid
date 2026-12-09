@@ -1,7 +1,7 @@
 'use client';
 import { useState, useMemo, useEffect, useRef } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { X, ArrowLeft, Copy, Check, MessageCircle, ChevronDown, ChevronRight, ListPlus } from 'lucide-react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { X, ArrowLeft, Copy, Check, MessageCircle, ChevronDown, ChevronRight, ListPlus, ListChecks, ExternalLink } from 'lucide-react';
 import { format } from 'date-fns';
 import { ru } from 'date-fns/locale';
 import type { DateRange } from '@/lib/period';
@@ -30,9 +30,13 @@ import { ReportTable, type RowDeltas } from './ReportTable';
 import { DealCard } from './DealCard';
 import { DealChatPanel } from './DealChatPanel';
 import { useCanAssignTasks } from '@/features/tasker/ui/create/useCanAssignTasks';
-import { fetchAssignableManagers } from '@/features/tasker/ui/create/api';
+import { fetchAssignableManagers, fetchDealTaskStatus } from '@/features/tasker/ui/create/api';
+import type { TaskerDealTaskStatusResponse } from '@/features/tasker/types';
+import { Popover } from '@/components/ui/Popover';
 // Форма «Задача по сделке» (Задачник, миграция 289) — лениво: нужна только тем, у кого есть право.
 const DealTaskDrawer = dynamic(() => import('@/features/tasker/ui/create/DealTaskDrawer').then(m => m.DealTaskDrawer), { ssr: false });
+// Окно уже поставленной задачи (отметка «задача уже стоит», 09.12) — тоже лениво.
+const DealTaskOverlay = dynamic(() => import('@/features/tasker/ui/deal/DealTaskOverlay').then(m => m.DealTaskOverlay), { ssr: false });
 import { useSlideClose } from '@/lib/hooks/useSlideClose';
 import { useEscapeClose } from '@/lib/hooks/useEscapeClose';
 import { PanelCloseTab } from '@/components/ui/PanelCloseTab';
@@ -285,11 +289,13 @@ type ChatStatusMap = Record<number, { status: 'sent' | 'replied'; unread: boolea
 // (.row-reveal-item — на таче видны всегда, правило CLAUDE.md №5), НО кнопка
 // сообщения с существующим тредом видна всегда: зелёная — отправлено, красная —
 // есть непрочитанный ответ менеджера.
-function DealNameCell({ deal, chat, onTask }: {
+function DealNameCell({ deal, chat, onTask, task }: {
   deal: Deal;
   chat: { map: ChatStatusMap; onOpen: (d: Deal) => void } | null;
   /** «Поставить задачу по сделке» (Задачник): есть право action.tasker.assign и менеджер сделки в зоне. */
   onTask?: (d: Deal) => void;
+  /** Уже стоящие задачи по сделке (отметка 09.12) — см. DealTaskButton. */
+  task?: { status: DealTaskStatus; onOpen: (taskId: number) => void };
 }) {
   const [copied, setCopied] = useState(false);
   const url = `https://td.monolit-crm.ru/crm/deal/details/${deal.deal_id}/`;
@@ -324,7 +330,9 @@ function DealNameCell({ deal, chat, onTask }: {
           <MessageCircle size={13} fill={st ? 'currentColor' : 'none'} />
         </button>
       )}
-      {onTask && (
+      {onTask && task && (task.status.mark || task.status.boards) ? (
+        <DealTaskButton status={task.status} onOpen={task.onOpen} onNew={() => onTask(deal)} />
+      ) : onTask && (
         <button
           onClick={e => { e.stopPropagation(); onTask(deal); }}
           className="row-reveal-item tap-target shrink-0 p-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-accent)] transition-colors"
@@ -334,6 +342,78 @@ function DealNameCell({ deal, chat, onTask }: {
         </button>
       )}
     </span>
+  );
+}
+
+// ── «Задача уже стоит» (просьба РОПа 09.12: «около сделки отметку, что поставлена задача… кнопка поставить
+// задачу меняется») ──
+// Вместо «Поставить задачу» (ListPlus, до hover) — ListChecks, видна ВСЕГДА (и на таче): красная — срок задачи
+// Задачника прошёл, акцентная — менеджер сдал, ждёт приёмки, зелёная — в работе. Нет задачи Задачника, но есть
+// открытые задачи досок ПП/БЧ по сделке — нейтральная. Клик — меню: открыть задачу (окно Задачника поверх
+// отчёта), поставить ещё одну. Данные — /api/tasker/deal-tasks/status (как статусы чатов: пакетом на таблицу).
+type DealTaskStatus = {
+  mark: TaskerDealTaskStatusResponse['tasks'][number] | null;
+  boards: TaskerDealTaskStatusResponse['boards'][number] | null;
+};
+
+const MSK_TZ = 'Europe/Moscow';
+/** «чт 10.12 17:50» по Москве (срок задачи). */
+function fmtTaskDeadline(iso: string): string {
+  const d = new Date(iso);
+  const wd = d.toLocaleDateString('ru-RU', { weekday: 'short', timeZone: MSK_TZ });
+  const dm = d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', timeZone: MSK_TZ });
+  const hm = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: MSK_TZ });
+  return `${wd} ${dm} ${hm}`;
+}
+
+const TASK_STATE_TEXT = { overdue: 'срок прошёл', review: 'ждёт приёмки', in_progress: 'в работе' } as const;
+
+function boardsLine(b: DealTaskStatus['boards']): string | null {
+  if (!b) return null;
+  const parts = [b.repeat ? `ПП — ${b.repeat}` : null, b.big ? `БЧ — ${b.big}` : null].filter(Boolean);
+  return parts.length ? `На досках открыто: ${parts.join(', ')}` : null;
+}
+
+function DealTaskButton({ status, onOpen, onNew }: { status: DealTaskStatus; onOpen: (taskId: number) => void; onNew: () => void }) {
+  const [open, setOpen] = useState(false);
+  const { mark } = status;
+  const boards = boardsLine(status.boards);
+  const color = !mark ? 'text-[var(--color-text)]'
+    : mark.state === 'overdue' ? 'text-[var(--color-negative,#e03131)]'
+    : mark.state === 'review' ? 'text-[var(--color-accent)]'
+    : 'text-[var(--color-positive,#2f9e44)]';
+  const head = mark
+    ? `Задача уже стоит: до ${fmtTaskDeadline(mark.deadline)}${mark.executorName ? `, исполнитель ${mark.executorName}` : ''}`
+    : 'В Задачнике задачи по сделке нет';
+  const title = [mark ? `${head} — открыть` : head, mark && mark.state !== 'in_progress' ? TASK_STATE_TEXT[mark.state] : null, boards]
+    .filter(Boolean).join(' · ');
+  const item = 'flex min-h-11 w-full items-center gap-2 rounded-md px-2.5 text-left text-sm text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]';
+  return (
+    <Popover open={open} onOpenChange={setOpen} align="start" className="w-72 p-1.5"
+      trigger={
+        <button type="button" onClick={e => e.stopPropagation()}
+          className={`tap-target shrink-0 p-0.5 transition-colors hover:opacity-80 ${color}`}
+          title={title} aria-label={title}>
+          <ListChecks size={13} strokeWidth={2.5} />
+        </button>
+      }>
+      {/* Клики внутри поповера всплывают по React-дереву до строки таблицы (onDealOpen) — гасим. */}
+      <div onClick={e => e.stopPropagation()} className="flex flex-col">
+        <div className="px-2.5 pb-1.5 pt-1 text-xs leading-snug text-[var(--color-text-muted)]">
+          <span className={mark ? `font-medium ${color}` : ''}>{head}</span>
+          {mark && <span> · {TASK_STATE_TEXT[mark.state]}{mark.count > 1 ? ` · открыто задач: ${mark.count}` : ''}</span>}
+          {boards && <div className="mt-0.5">{boards}</div>}
+        </div>
+        {mark && (
+          <button type="button" className={item} onClick={() => { setOpen(false); onOpen(mark.taskId); }}>
+            <ExternalLink size={14} className="shrink-0 text-[var(--color-text-muted)]" /> Открыть задачу
+          </button>
+        )}
+        <button type="button" className={item} onClick={() => { setOpen(false); onNew(); }}>
+          <ListPlus size={14} className="shrink-0 text-[var(--color-text-muted)]" /> {mark ? 'Поставить ещё одну' : 'Поставить задачу'}
+        </button>
+      </div>
+    </Popover>
   );
 }
 
@@ -458,6 +538,25 @@ export function DealsTable({ deals, fields, sortKey, sortDir, onSort, stickyHead
   const assignableIds = useMemo(() => new Set((assignable ?? []).map(m => String(m.id))), [assignable]);
   const [taskDealIds, setTaskDealIds] = useState<number[] | null>(null);
   const onTask = canAssign && assignableIds.size ? (d: Deal) => setTaskDealIds([d.deal_id]) : undefined;
+  // «Задача уже стоит» (09.12): открытые задачи по видимым сделкам — тем, кто может ставить задачи. Без права / ошибка
+  // — null, кнопка как была. Ключ под префиксом 'tasker' — постановка/смена статуса в Задачнике его освежают.
+  const qc = useQueryClient();
+  const taskStatusKey = ['tasker', 'deal-task-status', chatIdsKey];
+  const { data: taskStatus } = useQuery({
+    queryKey: taskStatusKey,
+    queryFn: () => fetchDealTaskStatus(deals.map(d => d.deal_id)),
+    enabled: !!onTask && deals.length > 0,
+    refetchInterval: 60_000,
+    staleTime: 15_000,
+  });
+  const refreshTaskStatus = () => { void qc.invalidateQueries({ queryKey: ['tasker', 'deal-task-status'] }); };
+  const [openTaskId, setOpenTaskId] = useState<number | null>(null);
+  const taskOf = (id: number) => {
+    if (!taskStatus) return undefined;
+    const mark = taskStatus.tasks[id] ?? null;
+    const boards = taskStatus.boards[id] ?? null;
+    return mark || boards ? { status: { mark, boards }, onOpen: setOpenTaskId } : undefined;
+  };
   // «Масштаб таблиц» ЛК (бриф 09.07, п.3): базовые 7px/12px (text-xs) масштабируются
   // ОБА на tableScale — тот же приём, что basePy/fontSize в ReportTable.tsx (line-height
   // text-xs — унитарный множитель, значит масштабируется вместе с fontSize сам), поэтому
@@ -517,7 +616,8 @@ export function DealsTable({ deals, fields, sortKey, sortDir, onSort, stickyHead
                     className={`px-3 py-[var(--deals-row-py)] whitespace-nowrap ${c.align === 'right' ? 'text-right tabular-nums' : ''} ${c.kind !== 'text' ? 'text-[var(--color-text-muted)]' : ''} ${c.key === 'amount' ? 'font-medium !text-[var(--color-num,#000)]' : ''}`}>
                   {c.key === 'deal_name'
                     ? <DealNameCell deal={deal} chat={chatStatuses !== null ? { map: chatStatuses, onOpen: setChatDeal } : null}
-                        onTask={onTask && assignableIds.has(String(deal.manager_id)) ? onTask : undefined} />
+                        onTask={onTask && assignableIds.has(String(deal.manager_id)) ? onTask : undefined}
+                        task={taskOf(deal.deal_id)} />
                     : dealCell(deal, c.key)}
                 </td>
               ))}
@@ -535,7 +635,8 @@ export function DealsTable({ deals, fields, sortKey, sortDir, onSort, stickyHead
           onClose={() => setChatDeal(null)}
         />
       )}
-      {taskDealIds && <DealTaskDrawer open dealIds={taskDealIds} onClose={() => setTaskDealIds(null)} />}
+      {taskDealIds && <DealTaskDrawer open dealIds={taskDealIds} onClose={() => setTaskDealIds(null)} onCreated={refreshTaskStatus} />}
+      {openTaskId !== null && <DealTaskOverlay taskId={openTaskId} onClose={() => { setOpenTaskId(null); refreshTaskStatus(); }} />}
     </div>
   );
 }

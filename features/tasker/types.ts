@@ -496,6 +496,24 @@ export interface TaskerDealPreviewResponse {
   missing: number[];
 }
 
+/** Отметка «задача уже стоит» в строке сделки (дриллдаун отчёта, просьба РОПа 09.12). state: overdue — срок прошёл,
+ *  review — менеджер сдал, ждёт приёмки, in_progress — остальное открытое. Если открытых несколько — самая свежая. */
+export interface TaskerDealTaskMark {
+  taskId: number;
+  deadline: string;
+  executorName: string | null;
+  state: 'in_progress' | 'review' | 'overdue';
+  /** Сколько всего открытых задач Задачника по сделке (дубли разрешены). */
+  count: number;
+}
+
+/** GET /api/tasker/deal-tasks/status?dealIds=1,2 — только сделки, чей менеджер в зоне смотрящего.
+ *  boards — открытые задачи досок по сделке (ПП — проект повторных, БЧ — проекты больших сделок; из копии Битрикса). */
+export interface TaskerDealTaskStatusResponse {
+  tasks: Record<number, TaskerDealTaskMark>;
+  boards: Record<number, { repeat: number; big: number }>;
+}
+
 /** PATCH /api/tasker/tasks/:id */
 export interface TaskerPatchRequest {
   status?: TaskerPatchableStatus;

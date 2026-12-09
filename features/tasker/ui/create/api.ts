@@ -2,7 +2,7 @@
 // Контракт — features/tasker/types.ts / ai_docs/fresh_docs/TASKER_SPEC.md.
 import type {
   TaskerCreateRequest, TaskerCreateResponse, TaskerCreatorsResponse, TaskerCustomersResponse, TaskerManagerOption, TaskerManagersResponse, TaskerMetricsResponse,
-  TaskerDealCreateRequest, TaskerDealPreviewResponse, TaskerPeriod, TaskerSessionsResponse, TaskerSnapshotResponse, TaskerTemplatesResponse,
+  TaskerDealCreateRequest, TaskerDealPreviewResponse, TaskerDealTaskStatusResponse, TaskerPeriod, TaskerSessionsResponse, TaskerSnapshotResponse, TaskerTemplatesResponse,
 } from '@/features/tasker/types';
 
 export class TaskerApiError extends Error {
@@ -96,6 +96,12 @@ export async function fetchUpcomingTrainings(): Promise<TrainingOption[] | null>
 // ── Задачи по сделке (миграция 289) ──
 export const fetchDealPreview = (dealIds: number[]) =>
   call<TaskerDealPreviewResponse>(`/api/tasker/deal-tasks?dealIds=${dealIds.join(',')}`);
+
+/** Отметка «задача уже стоит» по сделкам (DealsTable). null — нет права / ошибка: кнопка остаётся «Поставить задачу». */
+export async function fetchDealTaskStatus(dealIds: number[]): Promise<TaskerDealTaskStatusResponse | null> {
+  const res = await fetch(`/api/tasker/deal-tasks/status?dealIds=${dealIds.join(',')}`);
+  return res.ok ? (res.json() as Promise<TaskerDealTaskStatusResponse>) : null;
+}
 
 export const createDealTasks = (req: TaskerDealCreateRequest) =>
   call<TaskerCreateResponse>('/api/tasker/deal-tasks', json(withOrigin(req)));
