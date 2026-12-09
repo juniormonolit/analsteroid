@@ -47,18 +47,14 @@ function mockChange(deal: BigDealInfo): BigDealStageOptions {
   };
 }
 
-export function StageBadge({ deal, taskId, mock = false, stagesUrl, onChanged }: { deal: BigDealInfo; taskId: number; mock?: boolean;
-  /** Откуда брать историю (повторка — свой роут с проверкой доступа повторки); по умолчанию — роут больших. */ stagesUrl?: string;
-  /** Окно больших: показать выбор новой стадии; вызывается с обновлённой карточкой после смены. */
-  onChanged?: (card?: BigTaskCard) => void }) {
-  const [busy, setBusy] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [warn, setWarn] = useState<string | null>(null);
-  const label = deal.stageName || (deal.closed === 'won' ? 'сделка выиграна' : deal.closed === 'lost' ? 'сделка проиграна' : '—');
-  const since = deal.stageAt ?? null;
-  const q = useQuery<{ steps: BigStageStep[]; change?: BigDealStageOptions | null }>({
+/** История стадий сделки задачи — один кэш на чип в шапке и ленту в окне (Задачник, 09.12): открыли поповер после
+ *  ленты — второй раз в Битрикс не ходим. enabled: false — грузит только refetch (поповер по открытию). */
+export function useStageSteps({ deal, taskId, mock = false, stagesUrl, enabled }: {
+  deal: BigDealInfo; taskId: number; mock?: boolean; stagesUrl?: string; enabled: boolean;
+}) {
+  return useQuery<{ steps: BigStageStep[]; change?: BigDealStageOptions | null }>({
     queryKey: ['big-deals-stages', taskId, mock, stagesUrl ?? ''],
-    enabled: false, // грузим по открытию поповера
+    enabled,
     staleTime: 60_000,
     retry: 1,
     queryFn: async () => {
@@ -69,6 +65,58 @@ export function StageBadge({ deal, taskId, mock = false, stagesUrl, onChanged }:
       return j;
     },
   });
+}
+
+/** Лента смен стадии С ПОСТАНОВКИ ЗАДАЧИ, последняя сверху (Задачник, владелец 09.12: «показывал историю изменения»):
+ *  стадия на момент постановки + все переходы после. Длинная — свёрнута до limit, «ещё N». Кто сменил — Битрикс в
+ *  crm.stagehistory.list не отдаёт. Полная история с создания сделки — в поповере чипа стадии в шапке. */
+export function StageTrail({ steps, since, limit = 4 }: { steps: BigStageStep[]; since: string; limit?: number }) {
+  const [all, setAll] = useState(false);
+  const t0 = Date.parse(since);
+  const firstAfter = steps.findIndex(s => Date.parse(s.at) > t0);
+  const from = firstAfter === -1 ? steps.length - 1 : Math.max(0, firstAfter - 1);
+  const rows = steps.slice(Math.max(0, from)).map((s, i, a) => ({ s, before: Date.parse(s.at) <= t0, end: a[i + 1]?.at ?? null })).reverse();
+  if (!rows.length) return <p className="text-[12.5px] text-[var(--color-text-muted)]">Битрикс не хранит историю этой сделки.</p>;
+  const shown = all ? rows : rows.slice(0, limit);
+  const now = Date.now();
+  return (
+    <div className="flex min-w-0 flex-col">
+      <ol className="flex min-w-0 flex-col">
+        {shown.map(({ s, before, end }, i) => (
+          <li key={`${s.at}-${s.stageId}`} className="relative flex min-w-0 gap-2.5 pb-2.5 last:pb-0">
+            {i < shown.length - 1 && <span className="absolute left-[5px] top-3 h-full w-px bg-[var(--color-border)]" aria-hidden />}
+            <span className={`relative mt-1 h-[11px] w-[11px] shrink-0 rounded-full border-2 ${i === 0 ? 'border-[var(--color-accent)]' : 'border-transparent'}`}
+              style={{ background: s.color ?? 'var(--color-text-muted)' }} aria-hidden />
+            <div className="flex min-w-0 flex-1 flex-col">
+              <span className={`min-w-0 break-words text-[13px] ${i === 0 ? 'font-semibold' : ''} text-[var(--color-text)]`}>{s.name}</span>
+              <span className="text-[11.5px] tabular-nums text-[var(--color-text-muted)]">
+                {fmtDT(s.at)}
+                {before ? ' · на момент постановки' : s.kind === 'funnel' ? ' · перенос в другую воронку' : ''}
+                {' · '}{end ? span(Date.parse(end) - Date.parse(s.at)) : s.semantic ? 'итоговая стадия' : `сейчас, уже ${span(now - Date.parse(s.at))}`}
+              </span>
+            </div>
+          </li>
+        ))}
+      </ol>
+      {rows.length > limit && (
+        <button type="button" onClick={() => setAll(v => !v)} className="mt-1 inline-flex min-h-11 items-center self-start text-[12.5px] text-[var(--color-accent)] hover:underline sm:min-h-8">
+          {all ? 'Свернуть' : `Ещё ${rows.length - limit}`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function StageBadge({ deal, taskId, mock = false, stagesUrl, onChanged }: { deal: BigDealInfo; taskId: number; mock?: boolean;
+  /** Откуда брать историю (повторка — свой роут с проверкой доступа повторки); по умолчанию — роут больших. */ stagesUrl?: string;
+  /** Окно больших: показать выбор новой стадии; вызывается с обновлённой карточкой после смены. */
+  onChanged?: (card?: BigTaskCard) => void }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [warn, setWarn] = useState<string | null>(null);
+  const label = deal.stageName || (deal.closed === 'won' ? 'сделка выиграна' : deal.closed === 'lost' ? 'сделка проиграна' : '—');
+  const since = deal.stageAt ?? null;
+  const q = useStageSteps({ deal, taskId, mock, stagesUrl, enabled: false }); // грузим по открытию поповера
   const steps = q.data?.steps ?? [];
   const now = Date.now();
   const change = onChanged ? q.data?.change ?? null : null;
