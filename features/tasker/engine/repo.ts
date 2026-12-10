@@ -214,6 +214,19 @@ export function visibilitySql(scope: SessionScope, session: SessionUser, params:
     OR t.executor_bitrix_id = ${me} OR t.creator_bitrix_id = ${me} OR ${me} = ANY(t.auditor_ids))`;
 }
 
+/**
+ * «Очистить Выполнено у всех» (собрание 10.12): с ДОСКИ уходят задачи, которые к отсечке уже закрыты («Выполнено»/итог):
+ * закрыты в Битриксе до отсечки ИЛИ замерены до неё, и при этом дата замера/проверки прошла ещё до дня отсечки — задача
+ * «На замере» с будущей датой остаётся. Открытые, «ждёт контроля», переоткрытые (closed_at сбрасывается) и закрытые после
+ * отсечки — остаются. Ничего не удаляется; Неделя/Сегодня/аналитика/окно задачи (?ids=) не фильтруются.
+ */
+export function boardDoneClearedSql(at: string, params: unknown[]): string {
+  params.push(at);
+  const p = `$${params.length}::timestamptz`;
+  return `NOT (t.control_date < (${p} AT TIME ZONE 'Europe/Moscow')::date
+    AND ((t.closed_at IS NOT NULL AND t.closed_at <= ${p}) OR (t.verdict IS NOT NULL AND t.measured_at <= ${p})))`;
+}
+
 export async function listTasks(session: SessionUser, scope: SessionScope, q: TaskerTasksQuery & { ids?: number[] }): Promise<TaskerTask[]> {
   const params: unknown[] = [];
   const where = ['t.cancelled_at IS NULL', visibilitySql(scope, session, params)];
@@ -238,10 +251,13 @@ export async function listTasks(session: SessionUser, scope: SessionScope, q: Ta
     // Доска: всё открытое + итоги за последние 60 дней.
     where.push(`(t.verdict IS NULL OR t.measured_at > now() - interval '60 days')`);
   }
+  const [settings, metrics] = await Promise.all([loadSettings(), loadMetricDefs()]);
+  if (q.view === 'board' && !q.from && !q.to && !q.ids?.length && settings.boardDoneClearedAt) {
+    where.push(boardDoneClearedSql(settings.boardDoneClearedAt, params));
+  }
   const r = await systemDb().query<TaskRow>(
     `SELECT ${TASK_COLUMNS} FROM tasker_tasks t WHERE ${where.join(' AND ')} ORDER BY t.deadline, t.id LIMIT 2000`, params,
   );
-  const [settings, metrics] = await Promise.all([loadSettings(), loadMetricDefs()]);
   const mm = new Map(metrics.map(m => [m.id, m]));
   const live = r.rows.some(x => x.bitrix_task_id) ? await loadLiveTasks(settings.groupId) : null;
   const viewer = viewerOf(session);

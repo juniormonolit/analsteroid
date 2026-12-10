@@ -4,6 +4,19 @@
 > даже при потере контекста. Новые записи сверху. Дата в заголовке. Это правило: любое
 > изменение кода/конфига/инфраструктуры или принятое решение → запись сюда.
 
+## 2026-12-10 — Задачник: «Очистить Выполнено у всех» (отсечка доски)
+
+Собрание 10.12 (Осипов просил трижды, владелец утвердил). Та же ветка `claude/tasker-board-1210`, не пушено. Миграции нет.
+- Ничего не удаляется. Отсечка — `tasker_settings` key `board_done_cleared` = `{"at": "<ISO>", "by": "<login>"}`
+  (`setBoardDoneCleared`, `TaskerSettings.boardDoneClearedAt`).
+- `listTasks` (repo.ts), только доска (`view='board'`, без from/to и без `?ids=`), добавляет `boardDoneClearedSql`:
+  `NOT (t.control_date < ($at AT TIME ZONE 'Europe/Moscow')::date AND ((t.closed_at IS NOT NULL AND t.closed_at <= $at)
+  OR (t.verdict IS NOT NULL AND t.measured_at <= $at)))`. «На замере» с датой замера в день отсечки или позже остаётся;
+  открытые, «ждёт контроля», переоткрытые (синк обнуляет closed_at) и закрытые после отсечки — остаются.
+  Неделя/Сегодня (from/to), аналитика (свой запрос), окно задачи по ссылке (`?ids=`) — без изменений.
+- Кнопка — «Шаблоны» → блок «Колонка «Выполнено» на доске» (`NotifySettings.tsx`): подтверждение в Modal, дата последней
+  очистки; `PUT /api/tasker/notify-settings {clearBoardDone: true}`, право прежнее (`canManageTemplates`). Гид дополнен.
+
 ## 2026-12-10 — Доска Задачника: правки собрания 10.12 (РОП, «ждёт N», группы, стадия сделки)
 
 Ветка `claude/tasker-board-1210` (от origin/dev-asteroid 561c3a61), не пушено, не выкатывалось. Миграций нет.

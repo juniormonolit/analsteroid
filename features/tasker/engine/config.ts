@@ -54,6 +54,9 @@ export interface TaskerSettings {
   /** Календарь Битрикса (собрание 30.11 п.5): personal — копия события каждому участнику без приглашения (нет кнопки
    *  «Отказаться», миграция 306); meeting — одна встреча с участниками, как было. Нет ключа (305 не накачена) — meeting. */
   calendarMode: CalendarMode;
+  /** «Очистить Выполнено у всех» (собрание 10.12, владелец утвердил): отсечка — что закрыто/замерено до неё, с доски
+   *  убираем (ничего не удаляется; Неделя/Сегодня/аналитика/окно задачи — как были). tasker_settings 'board_done_cleared'. */
+  boardDoneClearedAt: string | null;
 }
 
 export type CalendarMode = 'personal' | 'meeting';
@@ -74,6 +77,16 @@ export async function saveSettingPatch(key: 'done_note' | 'calendar', patch: Rec
     [key, JSON.stringify(patch)]);
 }
 
+/** Поставить отсечку «Выполнено очищено» на «сейчас» — ключ перезаписывается целиком. Возвращает момент (ISO). */
+export async function setBoardDoneCleared(by: string): Promise<string> {
+  const at = new Date().toISOString();
+  await systemDb().query(
+    `INSERT INTO tasker_settings (key, value, updated_at) VALUES ('board_done_cleared', $1::jsonb, now())
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+    [JSON.stringify({ at, by })]);
+  return at;
+}
+
 export async function loadSettings(): Promise<TaskerSettings> {
   const r = await systemDb().query<{ key: string; value: unknown }>(`SELECT key, value FROM tasker_settings`);
   const map = new Map(r.rows.map(x => [x.key, x.value]));
@@ -84,10 +97,13 @@ export async function loadSettings(): Promise<TaskerSettings> {
   const tr = String(map.get('trainer') ?? '').trim();
   const dn = map.get('done_note') as { min_chars?: unknown } | undefined;
   const cal = map.get('calendar') as { mode?: unknown } | undefined;
+  const bdc = map.get('board_done_cleared') as { at?: unknown } | undefined;
+  const bdcMs = typeof bdc?.at === 'string' ? Date.parse(bdc.at) : NaN;
   return {
     groupId: Number.isInteger(g) && g > 0 ? g : null, directors, trainerId: /^\d+$/.test(tr) ? tr : DEFAULT_TRAINER_BITRIX_ID,
     doneNoteMin: dn?.min_chars != null ? clampDoneNoteMin(dn.min_chars) : DEFAULT_DONE_NOTE_MIN,
     calendarMode: cal?.mode === 'personal' ? 'personal' : 'meeting',
+    boardDoneClearedAt: Number.isFinite(bdcMs) ? new Date(bdcMs).toISOString() : null,
   };
 }
 
