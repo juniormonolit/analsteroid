@@ -8,6 +8,7 @@ import type {
 } from '../../engine/tasks/contract';
 import { LOGIST_COLUMNS, LOGIST_DEAL_COLUMNS } from '../../engine/tasks/contract';
 import { parseTaskDescription, productRows } from '../../engine/tasks/description';
+import type { LogistSuppliersResponse } from '../../engine/suppliers/contract';
 
 // Описание как его пишет БП (BB, таблицы товаров и услуг) — разбор тот же, что на сервере (engine/tasks/description.ts).
 const MOCK_DESC = `[B]Менеджер:[/B] [URL=${'https://td.monolit-crm.ru'}/company/personal/user/1/]Иван Гаврилов[/URL]
@@ -25,6 +26,36 @@ const MOCK_DESC = `[B]Менеджер:[/B] [URL=${'https://td.monolit-crm.ru'}/
 
 [B]Общая сумма по всем товарам:[/B] 153 300.00 руб`;
 const MOCK_FIELDS = parseTaskDescription(MOCK_DESC);
+
+// «Поставщики и закупки» — вымышленные поставщики и контакты (форма ответа — engine/suppliers/contract.ts).
+const MOCK_CONTACT = { name: 'Отдел продаж', phone: '+7 900 000-00-00', email: 'sales@example.ru' };
+const MOCK_SUPPLIERS: LogistSuppliersResponse = {
+  available: true, region: 'МСК', loadedAt: new Date().toISOString(), builtAt: '10.12.2026',
+  positions: [
+    {
+      name: 'Газобетон D500 600×300×200 Бонолит', source: 'task', kind: 'product', qtyText: '24 м3', match: 'exact',
+      products: [{ id: 1, name: 'Газобетон D500 600х300х200 Бонолит', unit: 'м3' }], morePurchases: 4,
+      purchases: [
+        { productId: 1, supplierId: 1, supplier: 'ООО «Тест-Газобетон»', inn: '7700000001', region: 'МСК', sameRegion: true, lastPrice: 5150, lastDate: '2026-11-28', avgPrice: 5020, docs: 37, qty: 912.5, contact: MOCK_CONTACT },
+        { productId: 1, supplierId: 2, supplier: 'ООО «Пример Стройснаб» (очень длинное название поставщика для проверки переноса)', inn: '7700000002', region: 'МСК', sameRegion: true, lastPrice: 5300, lastDate: '2026-10-02', avgPrice: 5210, docs: 5, qty: 120, contact: { name: null, phone: '+7 900 111-11-11', email: null } },
+        { productId: 1, supplierId: 3, supplier: 'ООО «Север-Блок»', inn: '7800000003', region: 'СПб', sameRegion: false, lastPrice: 4890, lastDate: '2026-12-05', avgPrice: 4800, docs: 112, qty: 3400, contact: null },
+      ],
+      quotes: [
+        { id: 1, productId: 1, supplier: 'ООО «Тест-Газобетон»', inn: '7700000001', region: 'МСК', sameRegion: true, date: '2026-12-08', price: 5100, cash: false, taskId: 186700, taskUrl: `${'https://td.monolit-crm.ru'}/company/personal/user/0/tasks/task/view/186700/`, employee: 'Анна Петрова', contact: MOCK_CONTACT },
+      ],
+    },
+    {
+      name: 'Клей для газобетона зимний 25 кг', source: 'task', kind: 'product', qtyText: '30 меш', match: 'similar',
+      products: [{ id: 2, name: 'Клей для газобетона зимний Тестолит 25 кг', unit: 'шт', score: 0.71 }, { id: 3, name: 'Клей для газобетона летний 25 кг', unit: 'шт', score: 0.6 }], morePurchases: 0,
+      purchases: [
+        { productId: 2, supplierId: 1, supplier: 'ООО «Тест-Газобетон»', inn: '7700000001', region: 'МСК', sameRegion: true, lastPrice: 385.5, lastDate: '2026-11-11', avgPrice: 372, docs: 9, qty: 450, contact: MOCK_CONTACT },
+        { productId: 3, supplierId: 4, supplier: 'ИП Пример', inn: null, region: 'КРД', sameRegion: false, lastPrice: 41.5, lastDate: '2025-06-01', avgPrice: 40, docs: 1, qty: 10, contact: null },
+      ],
+      quotes: [],
+    },
+    { name: 'Доставка манипулятором с разгрузкой', source: 'task', kind: 'service', qtyText: '1 шт', match: 'none', products: [], purchases: [], quotes: [], morePurchases: 0 },
+  ],
+};
 
 const H = 3600_000;
 const ago = (h: number) => new Date(Date.now() - h * H).toISOString();
@@ -154,6 +185,8 @@ export function installLogistV2Mock() {
     }
     let m = p.match(/^\/api\/logist-kanban\/v2\/deal\/(\d+)$/);
     if (m) return json({ dealId: Number(m[1]), tasks: tasks.slice(1, 5).map(withCan), hidden: 1, viewer: viewer() } satisfies LogistDealResponse);
+    m = p.match(/^\/api\/logist-kanban\/v2\/task\/(\d+)\/suppliers$/);
+    if (m) return asManager() ? json({ error: 'Поставщики и закупки видны только логистам', code: 'forbidden' }, 403) : json(MOCK_SUPPLIERS);
     m = p.match(/^\/api\/logist-kanban\/v2\/task\/(\d+)\/action$/);
     if (m) { const r = act(Number(m[1]), JSON.parse(String(init?.body ?? '{}'))); return json(r.body, r.status); }
     m = p.match(/^\/api\/logist-kanban\/v2\/task\/(\d+)$/);

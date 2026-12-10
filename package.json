@@ -30,6 +30,7 @@
     "test:logist-requests": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-logist-requests.ts",
     "test:logist-tasks": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs features/logist-kanban/engine/tasks/__tests__/assert-tasks.ts",
     "test:logist-description": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs features/logist-kanban/engine/tasks/__tests__/assert-description.ts",
+    "test:logist-suppliers": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs features/logist-kanban/engine/suppliers/__tests__/assert-match.ts",
     "test:logist-events": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs features/logist-kanban/engine/events/events.test.ts",
     "test:logist-org": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs features/logist-kanban/engine/org/model.test.ts",
     "test:logist-templates": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs features/logist-kanban/engine/templates/assert-templates.ts",

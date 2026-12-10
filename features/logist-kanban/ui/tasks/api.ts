@@ -15,6 +15,7 @@ export const qk = {
   my: () => [LOGIST_V2_KEY, 'my'] as const,
   deal: (dealId: number) => [LOGIST_V2_KEY, 'deal', dealId] as const,
   task: (id: number) => [LOGIST_V2_KEY, 'task', id] as const,
+  suppliers: (id: number) => [LOGIST_V2_KEY, 'suppliers', id] as const,
 };
 
 export class LogistV2Error extends Error {

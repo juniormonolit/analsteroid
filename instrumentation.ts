@@ -95,6 +95,7 @@ export async function register() {
     if (allow.has('activitiesSync')) scheduleActivitiesSync();
     if (allow.has('logistTaskEvents')) scheduleLogistTaskEvents();
     if (allow.has('logistOrgSeed')) scheduleLogistOrgSeed();
+    if (allow.has('supplierDb')) scheduleSupplierDb();
     console.log(`[jobs] DISABLE_BACKGROUND_JOBS=1 — фоновые джобы не запущены${allow.size ? `, кроме: ${[...allow].join(', ')}` : ''}`);
     return;
   }
@@ -125,6 +126,7 @@ export async function register() {
   scheduleLogistQueueMembers();
   scheduleLogistBxSync();
   scheduleLogistRequests();
+  scheduleSupplierDb();
   scheduleTasker();
   scheduleMeetingPolls();
   scheduleIdleWatch();
@@ -1020,6 +1022,56 @@ function scheduleLogistQueueMembers() {
   };
   setTimeout(() => { void tick(); }, 5 * 60 * 1000);
   setInterval(() => { void tick(); }, 6 * 60 * 60 * 1000);
+}
+
+// «Поставщики и закупки» в окне запроса логисту (миграция 326, владелец 10.12): ночная перезаливка копии Базы поставщиков —
+// ssh-архив (учётка только на чтение) → supdb_* одной транзакцией (features/logist-kanban/engine/suppliers/archive.ts).
+// Выключена, пока не заданы SUPPLIER_DB_SSH_TARGET и SUPPLIER_DB_SSH_KEY (ключ на VM кладёт владелец). На проде — ключ
+// supplierDb в BACKGROUND_JOBS_ALLOW. Окно 06:00–07:59 МСК (архив собирается ночью); источник разрешает ≤12 скачиваний
+// в сутки и банит IP за неудачные входы — поэтому не больше 2 попыток в сутки и не чаще раза в час, без повторов в цикле.
+function scheduleSupplierDb() {
+  let running = false;
+  let warned = false;
+  const mem = { date: '', tries: 0, done: false };
+  const tick = async () => {
+    if (running) return;
+    const msk = new Date(Date.now() + 3 * 3600_000);
+    const h = msk.getUTCHours();
+    if (h < 6 || h > 7) return;
+    const date = msk.toISOString().slice(0, 10);
+    running = true;
+    try {
+      const { archiveConfig, fetchAndImport } = await import('./features/logist-kanban/engine/suppliers/archive');
+      if (!archiveConfig()) {
+        if (!warned) console.log('[supplierDb] выключена: не заданы SUPPLIER_DB_SSH_TARGET / SUPPLIER_DB_SSH_KEY');
+        warned = true;
+        return;
+      }
+      if (mem.date !== date) Object.assign(mem, { date, tries: 0, done: false });
+      if (mem.done || mem.tries >= 2) return;
+      const { redisReady } = await import('./lib/cache/redis');
+      const redis = await redisReady().catch(() => null);
+      if (redis) {
+        if (await redis.get(`supplier-db:done:${date}`)) { mem.done = true; return; }
+        if (Number(await redis.get(`supplier-db:tries:${date}`)) >= 2) return;
+        if (!(await redis.set(`supplier-db:try:${date}`, '1', 'EX', 3600, 'NX'))) return;
+        await redis.incr(`supplier-db:tries:${date}`);
+        await redis.expire(`supplier-db:tries:${date}`, 2 * 86400);
+      }
+      mem.tries++;
+      const { systemDb } = await import('./lib/db/clients');
+      const r = await fetchAndImport(systemDb());
+      mem.done = true;
+      if (redis) await redis.set(`supplier-db:done:${date}`, '1', 'EX', 2 * 86400);
+      console.log(`[supplierDb] ${date}: товаров ${r.products}, поставщиков ${r.suppliers}, закупок ${r.purchases}, котировок ${r.quotes}, ${r.ms} мс`);
+    } catch (err) {
+      if ((err as { code?: string }).code === '42P01') console.warn('[supplierDb] нет таблиц supdb_* — миграция 326 не накатана');
+      else console.error('[supplierDb] не удалось:', err instanceof Error ? err.message : err);
+    } finally {
+      running = false;
+    }
+  };
+  setInterval(() => { void tick(); }, 10 * 60 * 1000);
 }
 
 // Канбан запросов логистам, S4: повтор записи в дубль-задачи Битрикса (очередь logist_bx_outbox, бэкофф 1…60 мин).
