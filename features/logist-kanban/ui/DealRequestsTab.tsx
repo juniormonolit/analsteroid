@@ -68,7 +68,7 @@ export function DealRequestsTab({ dealId, mock = false }: { dealId: number; mock
       )}
 
       {taskId !== null && (
-        <LogistTaskDrawer taskId={taskId} hint={d?.tasks.find(t => t.id === taskId) ?? null} onClose={() => setTaskId(null)} />
+        <LogistTaskDrawer key={taskId} taskId={taskId} hint={d?.tasks.find(t => t.id === taskId) ?? null} onClose={() => setTaskId(null)} />
       )}
     </div>
   );

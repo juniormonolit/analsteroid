@@ -9,12 +9,16 @@
 //    (markBack: ← или popstate); «закрыл B, открыл A с доски» — это шаг вперёд, ← тогда ведёт на B.
 // Всё в try/catch: в iframe Битрикса и в приватном окне хранилище бывает недоступно — тогда просто нет кнопок.
 
-export type TaskSection = 'big' | 'repeat' | 'tasker';
+// Запросы логистам (10.12): у логиста — доска /logist-kanban, у менеджера — ЛК /profile/logist-requests (на доску
+// менеджеру нельзя), поэтому два раздела: задача из «Недавних» открывается там, где её открывали.
+export type TaskSection = 'big' | 'repeat' | 'tasker' | 'logist' | 'logist-my';
 
 export const TASK_SECTIONS: Record<TaskSection, { label: string; path: string }> = {
   big: { label: 'Большие чеки', path: '/big-deals-kanban' },
   repeat: { label: 'Повторные', path: '/repeat-kanban' },
   tasker: { label: 'Задачник', path: '/tasker' },
+  logist: { label: 'Канбан логиста', path: '/logist-kanban' },
+  'logist-my': { label: 'Запросы логистам', path: '/profile/logist-requests' },
 };
 
 export interface TaskRef { section: TaskSection; id: number; title: string }
@@ -28,7 +32,7 @@ const TITLE_MAX = 120;
 
 export const recentKey = (login: string | null) => `${RECENT_PREFIX}:${login ?? 'anon'}`;
 const same = (a: { section: TaskSection; id: number }, b: { section: TaskSection; id: number }) => a.section === b.section && a.id === b.id;
-const isSection = (s: unknown): s is TaskSection => s === 'big' || s === 'repeat' || s === 'tasker';
+const isSection = (s: unknown): s is TaskSection => typeof s === 'string' && Object.prototype.hasOwnProperty.call(TASK_SECTIONS, s);
 
 function parse<T>(raw: string | null, ok: (x: unknown) => x is T): T[] {
   if (!raw) return [];

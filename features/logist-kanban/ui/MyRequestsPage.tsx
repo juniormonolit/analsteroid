@@ -93,7 +93,7 @@ export function MyRequestsPage() {
         {tasks.map(t => <TaskCardView key={t.id} task={t} onOpen={x => setTaskId(x.id)} showStatus forManager />)}
       </div>
 
-      {taskId > 0 && <LogistTaskDrawer taskId={taskId} hint={hint} onClose={() => setTaskId(0)} />}
+      {taskId > 0 && <LogistTaskDrawer key={taskId} taskId={taskId} hint={hint} navSection="logist-my" onClose={() => setTaskId(0)} />}
     </div>
   );
 }

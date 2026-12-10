@@ -1,32 +1,41 @@
 'use client';
-// Карточка задачи-запроса логисту v2 (спека LOGIST_REQUESTS_SPEC.md, «v2 (04.12)») — ОДИН компонент для всех:
-// доска логиста (/logist-kanban), вкладка «Запросы» сделки (/bx/deal-requests) и «Запросы логистам» в ЛК.
-// Что можно сделать, решает сервер (task.can, движок engine/tasks/mapper.ts canOf) — здесь только кнопки по can.
+// Окно задачи-запроса логисту v2 (спека LOGIST_REQUESTS_SPEC.md, «v2 (04.12)») — ОДНО для всех: доска логиста
+// (/logist-kanban), вкладка «Запросы» сделки (/bx/deal-requests) и «Запросы логистам» в ЛК. Что можно сделать, решает
+// сервер (task.can, движок engine/tasks/mapper.ts canOf) — здесь только кнопки по can.
 //
-// Шторка справа (components/ui/Drawer: десктоп — панель, телефон — весь экран). Слева контекст: сделка, заказчик,
-// менеджер, разобранный заголовок (товарная группа / объём / адрес, «Париж» = самовывоз), срок, циклы, поля описания,
-// результаты. Справа — чат задачи (общая лента TaskThread и поле ThreadComposer больших сделок): файлы, сообщения-
-// результаты помечены. Режим поля: «Сообщение» / «Вопрос менеджеру» (статус не меняется) / «Ответить результатом»
-// (сообщение → пометка результатом → завершение; подтверждение «задача будет завершена»). Шаблоны — TemplatePicker
-// логистов (вид «вопрос» / «результат», данные задачи подставляются). Взять / принять / вернуть / переназначить — кнопками
-// над чатом. 409 no_token — понятное «откройте Монолитику из Битрикса» со ссылкой на портал.
-// Телефон и планшет (< 1024px): «Чат | Задача» переключателем, по умолчанию чат; от 1024px — две колонки.
+// С 10.12 (владелец: «карточка запроса должна открываться как в других канбанах на всю страницу. Чаты справа, инфа
+// слева») — общее полноэкранное окно components/task-window, как у повторки, больших чеков и Задачника:
+//  • шапка TaskWindowShell: «← Предыдущая» / «Недавние» (если раздел передал navSection), товарная группа · объём,
+//    статус, цикл, сделка ↗, срок | заказчик, логист крупно (исполнитель), менеджер, проект, «Ссылки»;
+//  • ряд действий ActionBar строго по can: взять, ответить результатом, вопрос менеджеру, принять, вернуть,
+//    переназначить; формы — Modal;
+//  • слева — сделка, запрос (разобранный заголовок, «Париж» = самовывоз), слот «Поставщики и закупки» (SuppliersSlot,
+//    пока пусто), циклы, результаты, поля описания; справа — чат задачи (TaskChatPane) с метками «Результат»;
+//  • над полем ответа — режим «Сообщение / Вопрос менеджеру / Ответить результатом» и шаблоны логистов (TemplatePicker);
+//    результат — с подтверждением «задача будет завершена». 409 no_token — плашка «откройте Монолитику из Битрикса»;
+//    504 unsure — карточка перечитывается; noop / warnings — плашкой под шапкой.
+// До 1024px (телефон, планшет, узкая вкладка сделки в iframe Битрикса) — «Чат | Задача» переключателем (общий
+// TaskWindowBody), по умолчанию чат; «Ответить результатом» / «Вопрос менеджеру» в ряду действий сами переключают на чат.
 import { useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, CheckCircle2, Clock, CornerUpLeft, ExternalLink, Hand, Info, RotateCcw, UserRoundCog, X } from 'lucide-react';
-import { Drawer } from '@/components/ui/Drawer';
+import { AlertTriangle, CheckCircle2, ExternalLink, Info, RotateCcw, X } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { SearchSelect } from '@/components/ui/SearchSelect';
 import { useAppMode } from '@/lib/hooks/useAppMode';
 import type { BigChatMessage } from '@/features/big-deals-kanban/engine/taskDetails';
-import { TaskThread, ThreadComposer, type MentionTarget } from '@/features/big-deals-kanban/ui/TaskThread';
-import { BxLink, Section } from '@/features/big-deals-kanban/ui/TaskDrawerShared';
+import type { MentionTarget } from '@/components/task-window/TaskThread';
+import { TaskChatPane } from '@/components/task-window/TaskChatPane';
+import { ActionBar, primaryBtn, type ActionItem } from '@/components/task-window/ActionBar';
+import { TaskWindowShell, useTaskWindowNav } from '@/components/task-window/TaskWindowShell';
+import { BxLink, Section } from '@/components/task-window/Section';
+import { TASK_SECTIONS, type TaskSection } from '@/components/task-window/recent';
 import type {
   LogistActionResponse, LogistPerson, LogistTask, LogistTaskAction, LogistTaskDetailsResponse,
 } from '../../engine/tasks/contract';
 import { TemplatePicker } from '../templates/TemplatePicker';
 import { LogistV2Error, UPLOAD_URL, V2, postTaskAction, qk, useRefreshLogist, v2Fetch } from './api';
-import { BX_STATUS_LABEL, deadlineText, fmtDT, headline, money, portalOf, templateContext } from './format';
+import { BX_STATUS_LABEL, fmtDT, fmtDate, headline, money, portalOf, templateContext } from './format';
+import { SuppliersSlot } from './SuppliersSlot';
 
 type Mode = 'message' | 'ask' | 'answer';
 type Notice = { tone: 'ok' | 'info' | 'warn' | 'error'; text: string } | null;
@@ -43,9 +52,9 @@ const MODE_PLACEHOLDER: Record<Mode, string> = {
   answer: 'Ответ менеджеру: цена, срок, условия — станет результатом задачи',
 };
 
-const BTN = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border px-3 text-[13px] font-medium transition-colors disabled:opacity-50';
-const BTN_PRIMARY = `${BTN} border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)] hover:opacity-90`;
-const BTN_GHOST = `${BTN} border-[var(--color-border)] bg-[var(--color-bg-surface)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]`;
+// Кнопки форм — общие (components/task-window/ActionBar): первичное — заливка, остальное — акцентная рамка.
+const BTN_PRIMARY = primaryBtn;
+const BTN_GHOST = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-3 text-[13px] font-medium text-[var(--color-text)] hover:bg-[var(--color-bg-hover)] disabled:opacity-50';
 const NOTICE_CLS: Record<NonNullable<Notice>['tone'], string> = {
   ok: 'border-[var(--color-positive)] text-[var(--color-positive)]',
   info: 'border-[var(--color-border)] text-[var(--color-text-secondary)]',
@@ -53,12 +62,15 @@ const NOTICE_CLS: Record<NonNullable<Notice>['tone'], string> = {
   error: 'border-[var(--color-negative)] text-[var(--color-negative)] bg-[var(--color-negative-soft)]',
 };
 
-export function LogistTaskDrawer({ taskId, hint = null, logists = [], onClose, onChanged }: {
+export function LogistTaskDrawer({ taskId, hint = null, logists = [], navSection = null, onClose, onChanged }: {
   taskId: number;
   /** Задача с доски/списка — шапка видна сразу, пока грузится карточка. */
   hint?: LogistTask | null;
-  /** Логисты для «Переназначить» (варианты фильтра доски). Пусто — кнопки нет. */
+  /** Логисты для «Переназначить» (варианты фильтра доски). Пусто — пункта нет. */
   logists?: LogistPerson[];
+  /** Раздел для «← Предыдущая» / «Недавние» и ссылки на окно: доска — 'logist', ЛК — 'logist-my'. null — без них
+   *  (вкладка сделки в iframe Битрикса: уводить узкую вкладку сделки на другие разделы незачем). */
+  navSection?: Extract<TaskSection, 'logist' | 'logist-my'> | null;
   onClose: () => void;
   onChanged?: (task: LogistTask | null) => void;
 }) {
@@ -74,11 +86,17 @@ export function LogistTaskDrawer({ taskId, hint = null, logists = [], onClose, o
   const task = d?.task ?? hint;
   const me = d?.viewer.bitrixId ?? null;
 
-  const [seg, setSeg] = useState<'chat' | 'task'>('chat');
+  // Ждёт приёмки у постановщика — сразу «Задача» (кнопки «Принять / Вернуть» и результаты слева), иначе чат.
+  const nav = useTaskWindowNav(hint?.can.accept ? 'task' : 'chat');
   const [notice, setNotice] = useState<Notice>(null);
   const [noToken, setNoToken] = useState(false);
   const [dialog, setDialog] = useState<null | 'accept' | 'return' | 'reassign'>(null);
   const [busy, setBusy] = useState(false);
+  const [modeRaw, setMode] = useState<Mode>('message');
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  // Подтверждение ответа-результата: отправка ждёт решения в окне.
+  const confirmRes = useRef<((ok: boolean) => void) | null>(null);
+  const settle = (ok: boolean) => { confirmRes.current?.(ok); confirmRes.current = null; setConfirmOpen(false); };
 
   const after = (r: LogistActionResponse, okText: string) => {
     setNoToken(false);
@@ -103,70 +121,122 @@ export function LogistTaskDrawer({ taskId, hint = null, logists = [], onClose, o
     finally { setBusy(false); }
   };
 
-  const title = task ? `№ ${task.id} · ${headline(task)}` : `Задача № ${taskId}`;
+  const panelTitle = task ? `Запрос логисту № ${task.id} · ${headline(task)}` : `Запрос логисту № ${taskId}`;
+
+  if (!task) {
+    // Нет ни подсказки с доски, ни ответа сервера (прямая ссылка, задача не видна) — то же окно, без шапки.
+    return (
+      <TaskWindowShell panelTitle={panelTitle} onClose={onClose} nav={nav}
+        left={<p className="text-[var(--color-text-muted)]">Задача откроется, когда загрузится.</p>}
+        chat={(
+          <div className="p-1 text-sm">
+            {details.error
+              ? <p className="text-[var(--color-negative)]">{details.error.status === 403 ? 'Эта задача вам не видна.' : details.error.status === 404 ? 'Задача не найдена — возможно, её удалили в Битриксе.' : details.error.message}</p>
+              : <p className="text-[var(--color-text-muted)]">Загружаю задачу из Битрикса…</p>}
+          </div>
+        )} />
+    );
+  }
+
+  const t = task;
+  const c = t.can;
+  const modes: Mode[] = ['message', ...(c.ask ? ['ask' as const] : []), ...(c.answer ? ['answer' as const] : [])];
+  const mode: Mode = modes.includes(modeRaw) ? modeRaw : 'message';
+  const toChat = (m: Mode) => { setMode(m); nav.setPane('work'); nav.setSeg('chat'); };
+  const canReassign = c.reassign && logists.some(l => l.id !== t.logist?.id);
+  const closed = t.bxStatus === 5 || t.bxStatus === 7;
+  const days = Math.max(0, Math.floor((Date.now() - Date.parse(t.createdAt)) / 86_400_000));
+
+  // Ряд действий: первичное — то, чего от смотрящего ждут сейчас (менеджеру — принять, логисту — взять / ответить).
+  const actionItems: ActionItem[] = [
+    { key: 'accept', label: <><CheckCircle2 size={15} aria-hidden /> Принять ответ</>, primary: true, hidden: !c.accept,
+      onClick: () => setDialog('accept'), title: 'Ответ устраивает — задача закроется' },
+    { key: 'return', label: 'Вернуть на доработку', hidden: !c.return, onClick: () => setDialog('return'),
+      title: 'Ответ не подходит — задача вернётся логисту, начнётся новый цикл' },
+    { key: 'take', label: t.logist ? 'Взять себе' : 'Взять в работу', primary: !t.logist && !c.accept, hidden: !c.take,
+      onClick: () => void run({ type: 'take' }, 'Задача ваша и в работе.'),
+      title: t.logist ? `Сейчас на: ${t.logist.name}. Задача перейдёт на вас` : 'Стать исполнителем и начать работу' },
+    { key: 'answer', label: <><CheckCircle2 size={15} aria-hidden /> Ответить результатом</>, primary: !c.take && !c.accept, hidden: !c.answer,
+      onClick: () => toChat('answer'), title: 'Ответ уйдёт в чат результатом, задача завершится — менеджер примет или вернёт' },
+    { key: 'ask', label: 'Вопрос менеджеру', hidden: !c.ask, onClick: () => toChat('ask'),
+      title: 'Уточнить у менеджера в чате — статус и срок не меняются' },
+    { key: 'reassign', label: 'Переназначить', hidden: !canReassign, onClick: () => setDialog('reassign'),
+      title: t.logist ? `Сейчас: ${t.logist.name}. Выбрать другого логиста` : 'Назначить логиста' },
+  ];
+  const nothing = !actionItems.some(a => !a.hidden);
+  const actions = (
+    <ActionBar actions={actionItems} busy={busy}
+      note={<>
+        {busy && <span className="text-[12px] text-[var(--color-text-muted)]">Отправляю в Битрикс…</span>}
+        {!busy && nothing && !closed && <span className="text-[12.5px] text-[var(--color-text-muted)]">Действий по задаче для вас нет — написать можно в чате.</span>}
+        {!busy && nothing && closed && <span className="text-[12.5px] text-[var(--color-text-muted)]">Задача закрыта — переписка и результаты остаются для чтения.</span>}
+      </>} />
+  );
+
+  const links = [{ href: t.url, label: `Задача № ${t.id} в Битриксе` }, ...(t.deal ? [{ href: t.deal.url, label: `Сделка № ${t.deal.id} в Битриксе` }] : [])];
+  const copyUrl = `${TASK_SECTIONS[navSection ?? 'logist'].path}?task=${t.id}`;
+
   return (
-    <Drawer open onOpenChange={o => { if (!o) onClose(); }} title={title} desktopWidth="sm:max-w-[1120px]"
-      bodyClassName="flex flex-col overflow-hidden p-0">
-      {!task ? (
-        <div className="p-4 text-sm">
-          {details.error
-            ? <p className="text-[var(--color-negative)]">{details.error.status === 403 ? 'Эта задача вам не видна.' : details.error.status === 404 ? 'Задача не найдена — возможно, её удалили в Битриксе.' : details.error.message}</p>
-            : <p className="text-[var(--color-text-muted)]">Загружаю задачу из Битрикса…</p>}
-        </div>
-      ) : (
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col text-[13px] text-[var(--color-text)]">
-          <Header task={task} />
-          <ActionBar task={task} busy={busy} logists={logists}
-            onTake={() => void run({ type: 'take' }, 'Задача ваша и в работе.')}
-            onOpen={setDialog} />
-          {(noToken || notice || details.error) && (
-            <div className="flex min-w-0 flex-col gap-1.5 px-4 pt-2">
-              {noToken && <NoTokenBanner taskUrl={task.url} onHide={() => setNoToken(false)} />}
-              {notice && (
-                <div role={notice.tone === 'error' ? 'alert' : 'status'} className={`flex min-w-0 items-start gap-2 rounded-lg border px-3 py-2 text-[12.5px] ${NOTICE_CLS[notice.tone]}`}>
-                  <span className="min-w-0 flex-1 break-words">{notice.text}</span>
-                  <button type="button" onClick={() => setNotice(null)} aria-label="Скрыть" className="tap-target shrink-0 rounded p-0.5 hover:bg-[var(--color-bg-hover)]"><X size={14} /></button>
-                </div>
-              )}
-              {details.error && d && <p className="text-[12px] text-[var(--color-warning)]">Не удалось обновить карточку: {details.error.message}</p>}
-            </div>
+    <>
+      <TaskWindowShell panelTitle={panelTitle} onClose={onClose} blockEsc={dialog !== null || confirmOpen}
+        nav={nav} track={navSection ? { section: navSection, id: t.id, title: headline(t) } : null}
+        amount={t.deal?.amount ? money(t.deal.amount) : null}
+        heading={<span className="min-w-0 break-words text-[15px] font-semibold">{headline(t)}</span>}
+        badges={<>
+          {t.title.pickup && <span className="rounded bg-[var(--color-bg-hover)] px-1.5 py-0.5 text-[11.5px] font-medium" title="«Париж» в адресе — самовывоз">самовывоз</span>}
+          <span className={`rounded px-1.5 py-0.5 text-[12px] font-semibold ${statusCls(t.bxStatus)}`} title="Статус задачи в Битриксе">{BX_STATUS_LABEL[t.bxStatus]}</span>
+          {t.waitingManager && <span className="rounded bg-[var(--color-accent-soft)] px-1.5 py-0.5 text-[12px] font-medium text-[var(--color-accent)]" title="Логист спросил в чате — ждёт ответа менеджера">вопрос менеджеру</span>}
+          {t.cycles.n > 1 && (
+            <span className="inline-flex items-center gap-0.5 text-[12px] font-medium text-[var(--color-negative)]" title="Цикл = 1 + возвраты на доработку">
+              <RotateCcw size={12} aria-hidden />цикл {t.cycles.n}
+            </span>
           )}
-
-          <div className="flex rounded-lg bg-[var(--color-bg-hover)] p-1 mx-4 mt-2 lg:hidden" role="tablist" aria-label="Чат или задача">
-            {(['chat', 'task'] as const).map(k => (
-              <button key={k} type="button" role="tab" aria-selected={seg === k} onClick={() => setSeg(k)}
-                className={`min-h-11 flex-1 rounded-md text-[13px] font-medium ${seg === k ? 'bg-[var(--color-bg-surface)] shadow-sm' : 'text-[var(--color-text-secondary)]'}`}>
-                {k === 'chat' ? `Чат${d?.chat.length ? ` · ${d.chat.filter(m => !m.system).length}` : ''}` : 'Задача'}
-              </button>
-            ))}
+          {t.deal && <BxLink href={t.deal.url} title="Сделка в Битриксе">Сделка № {t.deal.id}</BxLink>}
+        </>}
+        deadline={t.deadlineAt && !closed ? { text: fmtDT(t.deadlineAt), overdue: t.overdue } : null}
+        meta={<span className="text-[12.5px] font-medium text-[var(--color-text)]" title={`Задача поставлена ${fmtDT(t.createdAt)}`}>· с {fmtDate(t.createdAt)} · {days} дн.</span>}
+        clientLine={<span className="min-w-0 truncate">Заказчик: <b className="font-medium text-[var(--color-text)]">{t.client ?? t.deal?.title ?? '—'}</b></span>}
+        executor={{ name: t.logist?.name ?? 'логист не назначен', role: 'логист' }}
+        people={<>
+          <span className="min-w-0 truncate">Менеджер: <b className="font-medium text-[var(--color-text)]">{t.manager?.name ?? '—'}</b></span>
+          <span className="min-w-0 truncate">{t.project.name}{t.project.region ? ` · ${t.project.region}` : ''}</span>
+        </>}
+        links={{ copyUrl, links }}
+        banner={(noToken || notice || (details.error && d)) ? (
+          <div className="flex min-w-0 flex-col gap-1.5">
+            {noToken && <NoTokenBanner taskUrl={t.url} onHide={() => setNoToken(false)} />}
+            {notice && (
+              <div role={notice.tone === 'error' ? 'alert' : 'status'} className={`flex min-w-0 items-start gap-2 rounded-lg border px-3 py-2 text-[12.5px] ${NOTICE_CLS[notice.tone]}`}>
+                <span className="min-w-0 flex-1 break-words">{notice.text}</span>
+                <button type="button" onClick={() => setNotice(null)} aria-label="Скрыть" className="tap-target shrink-0 rounded p-0.5 hover:bg-[var(--color-bg-hover)]"><X size={14} /></button>
+              </div>
+            )}
+            {details.error && d && <p className="text-[12px] text-[var(--color-warning)]">Не удалось обновить карточку: {details.error.message}</p>}
           </div>
-
-          <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-3 lg:overflow-hidden">
-            <div className="flex min-w-0 flex-col gap-3 lg:grid lg:h-full lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] lg:gap-4">
-              <div className={`${seg === 'task' ? 'flex' : 'hidden'} min-w-0 flex-col gap-3 lg:flex lg:min-h-0 lg:overflow-y-auto lg:pr-1`}>
-                <Context task={task} d={d} loading={details.isLoading} />
-              </div>
-              <div className={`${seg === 'chat' ? 'flex' : 'hidden'} min-w-0 flex-col lg:flex lg:min-h-0`}>
-                <ChatPane task={task} d={d} me={me} loading={details.isLoading}
-                  onSent={(r, okText) => after(r, okText)} onFail={fail}
-                  className="h-[68dvh] lg:h-auto lg:min-h-0 lg:flex-1" />
-              </div>
-            </div>
+        ) : null}
+        actions={actions}
+        left={<Context task={t} d={d} loading={details.isLoading} slot={<SuppliersSlot task={t} viewer={d?.viewer ?? null} />} />}
+        chat={<ChatPane task={t} d={d} me={me} loading={details.isLoading} mode={mode} modes={modes} setMode={setMode}
+          askConfirm={() => new Promise<boolean>(res => { confirmRes.current = res; setConfirmOpen(true); })}
+          onSent={after} onFail={fail} />} />
+      <ActionDialogs task={t} kind={dialog} logists={logists} busy={busy} onClose={() => setDialog(null)}
+        onSubmit={async a => {
+          const ok = await run(a, a.type === 'accept' ? 'Ответ принят, задача закрыта.' : a.type === 'return' ? 'Задача возвращена логисту на доработку.' : 'Задача переназначена.');
+          if (ok) setDialog(null);
+        }} />
+      <Modal open={confirmOpen} onOpenChange={o => { if (!o) settle(false); }} title="Ответить результатом?" desktopWidth="sm:max-w-md">
+        <div className="flex min-w-0 flex-col gap-3 text-[13px]">
+          <p>Сообщение уйдёт в чат задачи и будет <b>помечено результатом</b>, а <b>задача будет завершена</b> — менеджер получит её на контроль и примет или вернёт на доработку.</p>
+          <p className="text-[var(--color-text-muted)]">Отменить завершение из Монолитики нельзя — только возобновить задачу в Битриксе.</p>
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <button type="button" onClick={() => settle(false)} className={BTN_GHOST}>Отмена</button>
+            <button type="button" autoFocus onClick={() => settle(true)} className={BTN_PRIMARY}><CheckCircle2 size={15} aria-hidden /> Ответить и завершить</button>
           </div>
         </div>
-      )}
-      {task && (
-        <ActionDialogs task={task} kind={dialog} logists={logists} busy={busy} onClose={() => setDialog(null)}
-          onSubmit={async a => {
-            const ok = await run(a, a.type === 'accept' ? 'Ответ принят, задача закрыта.' : a.type === 'return' ? 'Задача возвращена логисту на доработку.' : 'Задача переназначена.');
-            if (ok) setDialog(null);
-          }} />
-      )}
-    </Drawer>
+      </Modal>
+    </>
   );
 }
-
-// ── шапка ───────────────────────────────────────────────────────────────────
 
 function statusCls(s: LogistTask['bxStatus']): string {
   if (s === 4) return 'bg-[color-mix(in_srgb,var(--color-positive)_14%,transparent)] text-[var(--color-positive)]';
@@ -175,73 +245,6 @@ function statusCls(s: LogistTask['bxStatus']): string {
   return 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]';
 }
 
-function Header({ task: t }: { task: LogistTask }) {
-  const dl = deadlineText(t);
-  return (
-    <div className="flex min-w-0 flex-col gap-1.5 border-b border-[var(--color-border)] px-4 py-2.5">
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
-        <span className={`rounded px-1.5 py-0.5 text-[12px] font-medium ${statusCls(t.bxStatus)}`} title="Статус задачи в Битриксе">{BX_STATUS_LABEL[t.bxStatus]}</span>
-        <span className="min-w-0 break-words text-[15px] font-semibold">{headline(t)}</span>
-        {t.title.pickup && <span className="rounded bg-[var(--color-bg-hover)] px-1.5 py-0.5 text-[11.5px] font-medium" title="«Париж» в адресе — самовывоз">самовывоз</span>}
-        {dl && (
-          <span className={`inline-flex items-center gap-0.5 text-[12px] ${dl.late ? 'font-semibold text-[var(--color-negative)]' : 'text-[var(--color-text-secondary)]'}`} title={`Срок задачи: ${fmtDT(t.deadlineAt)}`}>
-            <Clock size={12} aria-hidden />{dl.text}
-          </span>
-        )}
-        {t.cycles.n > 1 && (
-          <span className="inline-flex items-center gap-0.5 text-[12px] text-[var(--color-negative)]" title="Цикл = 1 + возвраты на доработку">
-            <RotateCcw size={12} aria-hidden />цикл {t.cycles.n}
-          </span>
-        )}
-      </div>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[var(--color-text-secondary)]">
-        <span className="min-w-0 truncate">Менеджер: <b className="font-medium text-[var(--color-text)]">{t.manager?.name ?? '—'}</b></span>
-        <span className="min-w-0 truncate">Логист: <b className="font-medium text-[var(--color-text)]">{t.logist?.name ?? 'не назначен'}</b></span>
-        <span className="min-w-0 truncate">{t.project.name}{t.project.region ? ` · ${t.project.region}` : ''}</span>
-        <span className="flex flex-wrap items-center gap-1 sm:ml-auto">
-          <BxLink href={t.url} title="Задача в Битриксе">Задача № {t.id}</BxLink>
-          {t.deal && <BxLink href={t.deal.url} title="Сделка в Битриксе">Сделка № {t.deal.id}</BxLink>}
-        </span>
-      </div>
-    </div>
-  );
-}
-
-// ── действия над чатом ──────────────────────────────────────────────────────
-
-function ActionBar({ task: t, busy, logists, onTake, onOpen }: {
-  task: LogistTask; busy: boolean; logists: LogistPerson[]; onTake: () => void; onOpen: (k: 'accept' | 'return' | 'reassign') => void;
-}) {
-  const c = t.can;
-  const canReassign = c.reassign && logists.some(l => l.id !== t.logist?.id);
-  if (!c.take && !c.accept && !c.return && !canReassign) return null;
-  return (
-    <div className="flex min-w-0 flex-wrap items-center gap-1.5 border-b border-[var(--color-border)] px-4 py-2">
-      {c.accept && (
-        <button type="button" disabled={busy} onClick={() => onOpen('accept')} className={BTN_PRIMARY} title="Ответ устраивает — задача закроется">
-          <CheckCircle2 size={15} aria-hidden /> Принять ответ
-        </button>
-      )}
-      {c.return && (
-        <button type="button" disabled={busy} onClick={() => onOpen('return')} className={BTN_GHOST} title="Ответ не подходит — задача вернётся логисту, начнётся новый цикл">
-          <CornerUpLeft size={15} aria-hidden /> Вернуть на доработку
-        </button>
-      )}
-      {c.take && (
-        <button type="button" disabled={busy} onClick={onTake} className={t.logist ? BTN_GHOST : BTN_PRIMARY}
-          title={t.logist ? `Сейчас на: ${t.logist.name}. Задача перейдёт на вас` : 'Стать исполнителем и начать работу'}>
-          <Hand size={15} aria-hidden /> {t.logist ? 'Взять себе' : 'Взять в работу'}
-        </button>
-      )}
-      {canReassign && (
-        <button type="button" disabled={busy} onClick={() => onOpen('reassign')} className={BTN_GHOST}>
-          <UserRoundCog size={15} aria-hidden /> Переназначить
-        </button>
-      )}
-      {busy && <span className="text-[12px] text-[var(--color-text-muted)]">Отправляю в Битрикс…</span>}
-    </div>
-  );
-}
 
 const TEXTAREA = 'min-h-24 w-full min-w-0 resize-y rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-base text-[var(--color-text)] outline-none focus:border-[var(--color-border-focus)] sm:text-sm';
 
@@ -323,7 +326,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
-function Context({ task: t, d, loading }: { task: LogistTask; d: LogistTaskDetailsResponse | undefined; loading: boolean }) {
+function Context({ task: t, d, loading, slot }: { task: LogistTask; d: LogistTaskDetailsResponse | undefined; loading: boolean; slot?: React.ReactNode }) {
   const [full, setFull] = useState(false);
   const deal = t.deal;
   return (
@@ -359,6 +362,9 @@ function Context({ task: t, d, loading }: { task: LogistTask; d: LogistTaskDetai
           {t.closedAt && <Row label="Закрыта">{fmtDT(t.closedAt)}</Row>}
         </dl>
       </Section>
+
+      {/* «Поставщики и закупки» — только логисту, блок ждёт Базы поставщиков (SuppliersSlot). */}
+      {slot}
 
       <Section title="Циклы">
         <dl className="flex min-w-0 flex-col">
@@ -406,20 +412,12 @@ function Context({ task: t, d, loading }: { task: LogistTask; d: LogistTaskDetai
 
 // ── чат справа ──────────────────────────────────────────────────────────────
 
-function ChatPane({ task: t, d, me, loading, onSent, onFail, className = '' }: {
+function ChatPane({ task: t, d, me, loading, mode, modes, setMode, askConfirm, onSent, onFail }: {
   task: LogistTask; d: LogistTaskDetailsResponse | undefined; me: string | null; loading: boolean;
-  onSent: (r: LogistActionResponse, okText: string) => void; onFail: (e: unknown) => string; className?: string;
+  mode: Mode; modes: Mode[]; setMode: (m: Mode) => void; askConfirm: () => Promise<boolean>;
+  onSent: (r: LogistActionResponse, okText: string) => void; onFail: (e: unknown) => string;
 }) {
-  const modes: Mode[] = ['message', ...(t.can.ask ? ['ask' as const] : []), ...(t.can.answer ? ['answer' as const] : [])];
-  const [modeRaw, setMode] = useState<Mode>('message');
-  const mode: Mode = modes.includes(modeRaw) ? modeRaw : 'message';
   const [inject, setInject] = useState<{ text: string; key: number } | null>(null);
-  // Подтверждение ответа-результата: onSend ждёт решения в окне.
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const resolver = useRef<((ok: boolean) => void) | null>(null);
-  const askConfirm = () => new Promise<boolean>(res => { resolver.current = res; setConfirmOpen(true); });
-  const settle = (ok: boolean) => { resolver.current?.(ok); resolver.current = null; setConfirmOpen(false); };
-
   const messages = useMemo<BigChatMessage[] | null>(() => (d ? d.chat.map(m => ({
     id: m.id, author: m.author, authorId: m.authorId, at: m.at, text: m.text, bb: m.bb, system: m.system, edited: m.edited,
     files: m.files?.map(f => ({ id: f.id, name: f.name, url: f.url })),
@@ -449,45 +447,35 @@ function ChatPane({ task: t, d, me, loading, onSent, onFail, className = '' }: {
   };
   const chatMissing = !!d && d.chatId == null && d.chat.length === 0;
 
-  return (
-    <section className={`flex min-h-0 min-w-0 flex-col rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] ${className}`}>
-      <TaskThread messages={messages} viewerId={me} roles={roles} marks={marks} loading={loading && !d}
-        emptyText={chatMissing ? 'У задачи нет чата (старый вид задачи) — переписка видна только в Битриксе.' : 'Сообщений пока нет'}
-        fileHref={f => f.url ?? null} className="min-h-40 flex-1 px-3 py-2" />
-      <div className="flex min-w-0 flex-col gap-1.5 border-t border-[var(--color-border)] p-2">
-        {modes.length > 1 && (
-          <div className="flex min-w-0 flex-wrap gap-1" role="radiogroup" aria-label="Что отправить">
-            {modes.map(m => (
-              <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => setMode(m)}
-                className={`inline-flex min-h-11 items-center rounded-full border px-3 text-[12.5px] sm:min-h-9 ${mode === m
-                  ? m === 'answer' ? 'border-[var(--color-positive)] bg-[var(--color-positive)] font-semibold text-[var(--color-text-inverse)]' : 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] font-semibold text-[var(--color-accent)]'
-                  : 'border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'}`}>
-                {m === 'answer' && <CheckCircle2 size={13} className="mr-1" aria-hidden />}{MODE_LABEL[m]}
-              </button>
-            ))}
-          </div>
-        )}
-        {modes.length > 1 && (
-          <p className="flex min-w-0 items-start gap-1 text-[11.5px] text-[var(--color-text-muted)]"><Info size={12} className="mt-px shrink-0" aria-hidden />{MODE_HINT[mode]}</p>
-        )}
-        {(mode === 'ask' || mode === 'answer') && (
-          <TemplatePicker key={mode} kind={mode === 'ask' ? 'question' : 'result'} task={templateContext(t)}
-            onPick={text => setInject({ text, key: Date.now() })} />
-        )}
-        <ThreadComposer compact uploadUrl={UPLOAD_URL} mentions={mentions} inject={inject}
-          placeholder={MODE_PLACEHOLDER[mode]} sendLabel={mode === 'answer' ? 'Ответить' : undefined}
-          onSend={send} />
+  const top = modes.length > 1 ? (
+    <>
+      <div className="flex min-w-0 flex-wrap gap-1" role="radiogroup" aria-label="Что отправить">
+        {modes.map(m => (
+          <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => setMode(m)}
+            className={`inline-flex min-h-11 items-center rounded-full border px-3 text-[12.5px] sm:min-h-9 ${mode === m
+              ? m === 'answer' ? 'border-[var(--color-positive)] bg-[var(--color-positive)] font-semibold text-[var(--color-text-inverse)]' : 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] font-semibold text-[var(--color-accent)]'
+              : 'border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'}`}>
+            {m === 'answer' && <CheckCircle2 size={13} className="mr-1" aria-hidden />}{MODE_LABEL[m]}
+          </button>
+        ))}
       </div>
-      <Modal open={confirmOpen} onOpenChange={o => { if (!o) settle(false); }} title="Ответить результатом?" desktopWidth="sm:max-w-md">
-        <div className="flex min-w-0 flex-col gap-3 text-[13px]">
-          <p>Сообщение уйдёт в чат задачи и будет <b>помечено результатом</b>, а <b>задача будет завершена</b> — менеджер получит её на контроль и примет или вернёт на доработку.</p>
-          <p className="text-[var(--color-text-muted)]">Отменить завершение из Монолитики нельзя — только возобновить задачу в Битриксе.</p>
-          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <button type="button" onClick={() => settle(false)} className={BTN_GHOST}>Отмена</button>
-            <button type="button" autoFocus onClick={() => settle(true)} className={BTN_PRIMARY}><CheckCircle2 size={15} aria-hidden /> Ответить и завершить</button>
-          </div>
-        </div>
-      </Modal>
-    </section>
+      <p className="flex min-w-0 items-start gap-1 text-[11.5px] text-[var(--color-text-muted)]"><Info size={12} className="mt-px shrink-0" aria-hidden />{MODE_HINT[mode]}</p>
+      {(mode === 'ask' || mode === 'answer') && (
+        <TemplatePicker key={mode} kind={mode === 'ask' ? 'question' : 'result'} task={templateContext(t)}
+          onPick={text => setInject({ text, key: Date.now() })} />
+      )}
+    </>
+  ) : null;
+
+  return (
+    <TaskChatPane messages={messages} me={me} roles={roles} marks={marks} loading={loading && !d}
+      emptyText={chatMissing ? 'У задачи нет чата (старый вид задачи) — переписка видна только в Битриксе.' : 'Сообщений пока нет'}
+      fileHref={f => f.url ?? null}
+      composerTop={top}
+      composer={{
+        compact: true, uploadUrl: UPLOAD_URL, mentions, inject, draftKey: `logist:${t.id}`,
+        placeholder: MODE_PLACEHOLDER[mode], sendLabel: mode === 'answer' ? 'Ответить' : undefined,
+        onSend: send,
+      }} />
   );
 }

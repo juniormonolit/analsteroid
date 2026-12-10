@@ -7,11 +7,11 @@
 import { useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Columns3, History, ListChecks, Repeat2 } from 'lucide-react';
+import { ArrowLeft, Columns3, History, ListChecks, Repeat2, Truck } from 'lucide-react';
 import { Popover } from '@/components/ui/Popover';
 import { TASK_SECTIONS, markBack, previousOf, readRecent, rememberOpened, taskHref, type RecentTask, type TaskRef, type TaskSection } from './recent';
 
-const SECTION_ICON: Record<TaskSection, typeof Columns3> = { big: Columns3, repeat: Repeat2, tasker: ListChecks };
+const SECTION_ICON: Record<TaskSection, typeof Columns3> = { big: Columns3, repeat: Repeat2, tasker: ListChecks, logist: Truck, 'logist-my': Truck };
 
 /** Логин смотрящего — ключ «Недавних» (тот же запрос, что у отчётов и Задачника, без второго обращения). */
 function useLogin(): string | null | undefined {
@@ -84,7 +84,7 @@ export function TaskNav({ current }: { current: TaskRef }) {
         }>
         <div className="px-2.5 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--color-text-muted)]">Недавние задачи</div>
         {others.length === 0 ? (
-          <p className="px-2.5 pb-2.5 pt-1 text-[12.5px] text-[var(--color-text-muted)]">Пока пусто — здесь появятся задачи, которые вы открывали в больших чеках, повторке и Задачнике.</p>
+          <p className="px-2.5 pb-2.5 pt-1 text-[12.5px] text-[var(--color-text-muted)]">Пока пусто — здесь появятся задачи, которые вы открывали в больших чеках, повторке, Задачнике и запросах логистам.</p>
         ) : (
           <ul className="flex flex-col">
             {others.map(r => {

@@ -161,7 +161,7 @@ export function LogistKanbanPage({ canManage = false, mock = false }: { canManag
       </div>
 
       {taskId > 0 && (
-        <LogistTaskDrawer taskId={taskId} hint={hint} logists={data?.options.logists ?? []} onClose={() => setTaskId(0)} />
+        <LogistTaskDrawer key={taskId} taskId={taskId} hint={hint} logists={data?.options.logists ?? []} navSection="logist" onClose={() => setTaskId(0)} />
       )}
       {settings.isOpen('settings') && canManage && <SettingsPanel onClose={settings.close} />}
     </div>

@@ -3,14 +3,14 @@
 // TaskThread + поле ThreadComposer (черновик в localStorage, @-упоминания, «Шаблоны» — источник пропом, вложения)
 // + плашка ошибки правки сообщения. Отправка, правка и источник шаблонов — у раздела: большие — вопросы РОПа,
 // повторка — ReplyTemplates, Задачник — без шаблонов (пока).
-import { useState, type ComponentProps } from 'react';
+import { useState, type ComponentProps, type ReactNode } from 'react';
 import type { BigChatFile, BigChatMessage } from '@/features/big-deals-kanban/engine/taskDetails';
 import { TaskThread, ThreadComposer } from './TaskThread';
 
 export type ComposerProps = ComponentProps<typeof ThreadComposer>;
 
 export function TaskChatPane({ messages, me, roles = {}, lastSeenAt = null, loading = false, error, emptyText = 'Сообщений пока нет',
-  emphasize, thinDivider, fileHref, onEdit, title, composer, notice, className = 'h-[70dvh] lg:h-auto lg:min-h-0 lg:flex-1' }: {
+  emphasize, marks, thinDivider, fileHref, onEdit, title, composer, composerTop, notice, className = 'h-[70dvh] lg:h-auto lg:min-h-0 lg:flex-1' }: {
   messages: BigChatMessage[] | null;
   /** Bitrix id смотрящего: свои сообщения — справа. */
   me: string | null;
@@ -22,6 +22,8 @@ export function TaskChatPane({ messages, me, roles = {}, lastSeenAt = null, load
   error?: string | null;
   emptyText?: string;
   emphasize?: Record<string, string>;
+  /** Метки на сообщениях по id (логисты: «Результат» — сообщение-ответ задачи). */
+  marks?: Record<number, string>;
   thinDivider?: boolean;
   fileHref?: (f: BigChatFile) => string | null;
   /** Правка своего сообщения; бросает ошибку — текст ошибки плашкой над полем. Нет — карандаш не показываем. */
@@ -30,6 +32,8 @@ export function TaskChatPane({ messages, me, roles = {}, lastSeenAt = null, load
   title?: string | null;
   /** Поле ответа; null — без поля (например, задача ещё не ушла в Битрикс). */
   composer: ComposerProps | null;
+  /** Над полем ответа, в той же рамке (логисты: «Сообщение / Вопрос менеджеру / Ответить результатом» и шаблоны). */
+  composerTop?: ReactNode;
   /** Вместо ленты (например, «Чат появится, когда задача уйдёт в Битрикс»). */
   notice?: string | null;
   className?: string;
@@ -41,7 +45,7 @@ export function TaskChatPane({ messages, me, roles = {}, lastSeenAt = null, load
         <>
           {title && <h3 className="px-3 pt-3 text-[12px] font-semibold uppercase tracking-wide text-[var(--color-text-muted)]">{title}</h3>}
           {error && <p className="px-3 pt-2 text-[var(--color-negative)]">{error}</p>}
-          <TaskThread messages={messages} viewerId={me} roles={roles} lastSeenAt={lastSeenAt} loading={loading} emphasize={emphasize} thinDivider={thinDivider}
+          <TaskThread messages={messages} viewerId={me} roles={roles} lastSeenAt={lastSeenAt} loading={loading} emphasize={emphasize} marks={marks} thinDivider={thinDivider}
             fileHref={fileHref} emptyText={emptyText} className="min-h-40 flex-1 px-3 py-2"
             onEdit={onEdit ? async (messageId, text) => {
               try { setEditError(null); await onEdit(messageId, text); return true; }
@@ -53,7 +57,7 @@ export function TaskChatPane({ messages, me, roles = {}, lastSeenAt = null, load
               <button type="button" onClick={() => setEditError(null)} aria-label="Скрыть" className="tap-target shrink-0">×</button>
             </div>
           )}
-          {composer && <div className="border-t border-[var(--color-border)] p-2"><ThreadComposer {...composer} /></div>}
+          {composer && <div className="flex min-w-0 flex-col gap-1.5 border-t border-[var(--color-border)] p-2">{composerTop}<ThreadComposer {...composer} /></div>}
         </>
       )}
     </section>
