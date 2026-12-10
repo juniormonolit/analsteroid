@@ -407,8 +407,9 @@ async function fetchLatestRepeatDeals(keys: string[]): Promise<Map<string, Repea
 /** Заказчики (ref k<компания>/p<контакт>) с «живой» повторной сделкой: открытой или заведённой/проигранной с cutIso —
  *  они остаются на доске при любой давности последней отгрузки (период доски не прячет работу в процессе). Один проход
  *  по повторным воронкам, без списка ключей. */
-/** Сколько запрос доски ждёт Битрикс (типы клиентов, имена видимых карточек), прежде чем отдать кэш. */
-const BITRIX_WAIT_MS = 2000;
+/** Сколько запрос доски ждёт медленное «необязательное» — Битрикс (типы клиентов, имена видимых карточек) и холодный
+ *  общий счёт расшифровок, — прежде чем отдать кэш; недостающее доезжает фоном (замер 10.12: холодный старт РОПа 17–44 с). */
+const BOARD_WAIT_MS = 2000;
 
 /** Живые повторные — от зоны не зависят: кэш 2 мин и один запрос на всех (замер 10.12: 0,9–3 с на каждую сборку доски). */
 const liveCache: { day: string; at: number; set: Set<string> | null; p: Promise<Set<string>> | null } = { day: '', at: 0, set: null, p: null };
@@ -711,7 +712,7 @@ export async function buildRepeatBoard(opts: {
   const aiReqP = opts.withAi
     ? fetchPendingRequests([...new Set(rows.flatMap(r => membersOf(r)).map(k => (k.startsWith('x') ? `c${k.slice(1)}` : k)))])
     : Promise.resolve(new Map<string, AiRequest>());
-  const aiCallsP = opts.withAi ? fetchTranscribedCounts().catch(() => new Map<string, number>()) : Promise.resolve(new Map<string, number>());
+  const aiCallsP = opts.withAi ? fetchTranscribedCounts({ maxWaitMs: BOARD_WAIT_MS }).catch(() => new Map<string, number>()) : Promise.resolve(new Map<string, number>());
   // 2. Свежие данные поверх кэша.
   const refOfKey = (k: string) => (k.startsWith('k') ? k : `p${k.slice(1)}`);
   const [dealsRaw, marksRaw, profileTypesRaw, tailTable, lastDelivered, wrongFunnel, inbound] = await Promise.all([
@@ -720,7 +721,7 @@ export async function buildRepeatBoard(opts: {
     // Ночной снимок типы клиентов не использует — не ходим за ними в Битрикс (20.10: первый
     // снимок завис на 214-м менеджере на запросе типов в Битрикс).
     opts.skipNames ? Promise.resolve(new Map<string, string>()) :
-    fetchClientTypesBulk(allKeys, { maxWaitMs: BITRIX_WAIT_MS }).catch(() => new Map<string, string>()),
+    fetchClientTypesBulk(allKeys, { maxWaitMs: BOARD_WAIT_MS }).catch(() => new Map<string, string>()),
     fetchTailTable().catch(() => ({ seg: {} })),
     // Сделка последней отгрузки — из строки снимка (v12); запрос — только для старых строк без неё.
     rows.some(r => r.lastDeliveredDealId === undefined) ? fetchLastDeliveredDeals(keys).catch(() => new Map<string, number>()) : Promise.resolve(new Map<string, number>()),
@@ -768,6 +769,7 @@ export async function buildRepeatBoard(opts: {
   // Последний возврат на доработку по задачам доски (журнал канбана, task_returned) — окно попыток начинается заново
   // (ТЗ 03.12, п. 7). Возврат руками в Битриксе не виден: в копии задач нет истории статусов.
   const returnedAt = await fetchLastReturns([...tasks.values(), ...strayTasks.values()].map(t => t.id));
+  lap('stray');
   const aiMarks = await aiMarksP;
   const aiCallsByKey = await aiCallsP;
   const aiReqByRef = await aiReqP;
@@ -1227,10 +1229,10 @@ export async function buildRepeatBoard(opts: {
     const visible = [...columns.flatMap(c => c.cards), ...today.flatMap(t => t.cards), ...brakPreviewCards];
     const visibleKeys = [...new Set(visible.flatMap(x => [x.clientKey, ...x.members.map(m => m.key)]))];
     lap('custom');
-    // Битрикс ждём не дольше BITRIX_WAIT_MS (замер 10.12: у РОПа этап карточек — 25–30 с, имена шли из Битрикса синхронно,
+    // Битрикс ждём не дольше BOARD_WAIT_MS (замер 10.12: у РОПа этап карточек — 25–30 с, имена шли из Битрикса синхронно,
     // в очереди с фоновым прогревом имён). Не успел — имена из кэша, добор доедет в кэш и появится со следующего обновления.
     const resolving = resolveClientNames(visibleKeys).catch(() => getCachedClientNames(visibleKeys));
-    const names = await Promise.race([resolving, new Promise<null>(r => setTimeout(() => r(null), BITRIX_WAIT_MS))])
+    const names = await Promise.race([resolving, new Promise<null>(r => setTimeout(() => r(null), BOARD_WAIT_MS))])
       ?? await getCachedClientNames(visibleKeys).catch(() => new Map<string, string | null>());
     for (const card of visible) {
       card.name = names.get(card.clientKey) ?? null;

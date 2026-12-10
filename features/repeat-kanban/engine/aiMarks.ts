@@ -17,7 +17,12 @@ const refOf = (k: string) => (k.startsWith('x') ? `c${k.slice(1)}` : k);
 /** Счёт новых звонков — скан сделок ~1,2 с (индекса по контакту в копии нет), доска опрашивается раз в
  *  минуту: держим результат 3 мин на тот же набор «заказчик + момент разбора». */
 const COUNT_TTL = 3 * 60_000;
-let countCache: { sig: string; at: number; counts: Map<string, number> } | null = null;
+/** Кэш по заказчику «primary@id разбора» (замер 10.12: прежний кэш держал ОДИН набор на весь процесс — РОПы с разными
+ *  зонами вытесняли друг друга, и каждая сборка доски заново сканировала сделки; этап ai_tags 7–9 с). */
+const countCache = new Map<string, { at: number; n: number }>();
+/** Сколько запрос доски ждёт счёт новых звонков и общий счёт расшифровок, прежде чем отдать то, что есть. */
+const WAIT_MS = 2000;
+const within = <T,>(p: Promise<T>, ms: number): Promise<T | null> => Promise.race([p, new Promise<null>(r => setTimeout(() => r(null), ms))]);
 
 /** primary → AiMark по последнему готовому разбору любого из исходных ключей заказчика. */
 export async function fetchAiMarks(members: Map<string, string[]>): Promise<Map<string, AiMark>> {
@@ -43,11 +48,30 @@ export async function fetchAiMarks(members: Map<string, string[]>): Promise<Map<
     const best = keys.map(k => byRef.get(refOf(k))).filter(Boolean).sort((a, b) => +b!.created_at - +a!.created_at)[0];
     if (best) since.push({ primary, keys, at: new Date(best.created_at), id: Number(best.id) });
   }
+  const tag = (x: { primary: string; id: number }) => `${x.primary}@${x.id}`;
+  const nowMs = Date.now();
+  const stale = since.filter(x => { const c = countCache.get(tag(x)); return !c || nowMs - c.at >= COUNT_TTL; });
+  if (stale.length) {
+    // Считаем только тех, чьего счёта нет или он старше 3 мин; не успели за WAIT_MS — отдаём прежний счёт (или 0),
+    // запрос доезжает в кэш и виден со следующего обновления доски.
+    const p = countNewCalls(stale).then(m => {
+      const at = Date.now();
+      for (const x of stale) countCache.set(tag(x), { at, n: m.get(x.primary) ?? 0 });
+      if (countCache.size > 50_000) countCache.clear();
+    });
+    await within(p, WAIT_MS);
+  }
+  for (const s of since) {
+    out.set(s.primary, { id: s.id, at: s.at.toISOString(), fresh: s.at.getTime() >= freshMs, newCalls: countCache.get(tag(s))?.n ?? 0 });
+  }
+  return out;
+}
+
+async function countNewCalls(since: { primary: string; keys: string[]; at: Date }[]): Promise<Map<string, number>> {
   const flatKeys = since.flatMap(s => s.keys), flatSince = since.flatMap(s => s.keys.map(() => s.at.toISOString())), flatPrimary = since.flatMap(s => s.keys.map(() => s.primary));
-  const sig = since.map(x => `${x.primary}@${x.id}`).sort().join(',');
-  let counts = countCache && countCache.sig === sig && Date.now() - countCache.at < COUNT_TTL ? countCache.counts : null;
-  if (!counts && flatKeys.length) {
-    counts = new Map<string, number>();
+  const counts = new Map<string, number>();
+  if (!flatKeys.length) return counts;
+  {
     // Звонок считается один раз на заказчика, даже если его сделка — у двух исходных карточек склейки.
     const r = await analyticsDb().query<{ primary_key: string; n: string }>(
       `WITH a AS (SELECT * FROM unnest($1::text[], $2::timestamptz[], $3::text[]) AS a(key, since, primary_key))
@@ -60,12 +84,8 @@ export async function fetchAiMarks(members: Map<string, string[]>): Promise<Map<
         GROUP BY a.primary_key`, [flatKeys, flatSince, flatPrimary],
     ).catch(e => { console.warn('[repeat-kanban] новые звонки после разбора:', e instanceof Error ? e.message : e); return { rows: [] as { primary_key: string; n: string }[] }; });
     for (const x of r.rows) counts.set(x.primary_key, Number(x.n));
-    countCache = { sig, at: Date.now(), counts };
   }
-  for (const s of since) {
-    out.set(s.primary, { id: s.id, at: s.at.toISOString(), fresh: s.at.getTime() >= freshMs, newCalls: counts?.get(s.primary) ?? 0 });
-  }
-  return out;
+  return counts;
 }
 
 // ── Кандидаты на разбор (владелец 23.10: «там, где много расшифрованных звонков, но не было ни одного ИИ разбора»).
@@ -92,8 +112,11 @@ function loadTranscribed(): Promise<Map<string, number>> {
 }
 
 /** Ключ заказчика → звонков с расшифровкой (всего). Сбой — пустая карта (фильтр просто ничего не найдёт). */
-export async function fetchTranscribedCounts(): Promise<Map<string, number>> {
+export async function fetchTranscribedCounts(opts: { maxWaitMs?: number } = {}): Promise<Map<string, number>> {
   if (callsCache && Date.now() - callsCache.at < CALLS_TTL) return callsCache.counts;
   const p = loadTranscribed().catch(e => { console.warn('[repeat-kanban] звонки с расшифровкой:', e instanceof Error ? e.message : e); return callsCache?.counts ?? new Map<string, number>(); });
-  return callsCache ? callsCache.counts : p;
+  if (callsCache) return callsCache.counts;
+  // Доска (maxWaitMs): первый раз после рестарта ждём не дольше, дальше пусто — «кандидаты на разбор» появятся со следующего
+  // обновления (замер 10.12: холодный старт этапа ai_tags — 7–9 с). Статистика разборов (aiStats) ждёт, как раньше.
+  return opts.maxWaitMs === undefined ? p : (await within(p, opts.maxWaitMs)) ?? new Map<string, number>();
 }
