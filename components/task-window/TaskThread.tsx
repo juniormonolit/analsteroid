@@ -138,7 +138,16 @@ export function TaskThread({ messages, viewerId, roles = {}, lastSeenAt = null, 
       {loading && <p className="text-[var(--color-text-muted)]">Загружаю переписку…</p>}
       {!loading && messages && !messages.length && <p className="text-[var(--color-text-muted)]">{emptyText}</p>}
       {items.map(it => {
-        if (it.k === 'day') return <div key={it.key} className="sticky top-0 z-[1] mx-auto my-1 rounded-full bg-[var(--color-bg-surface)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--color-text-muted)] shadow-sm">{it.label}</div>;
+        // Дата — заметная граница дня (просьба 10.12 «выдели»): линия на всю ширину + акцентная плашка; плашка липнет к верху.
+        if (it.k === 'day') return (
+          <div key={it.key} className="sticky top-0 z-[1] my-2 flex items-center gap-2">
+            <span className="h-px flex-1 bg-[var(--color-accent)] opacity-40" />
+            {/* Фон плотный (accent-soft поверх surface): прилипшая к верху плашка не просвечивает сообщениями. */}
+            <span className="rounded-full border border-[var(--color-accent)] px-3 py-0.5 text-[12.5px] font-semibold text-[var(--color-accent)] shadow-sm"
+              style={{ background: 'linear-gradient(var(--color-accent-soft), var(--color-accent-soft)), var(--color-bg-surface)' }}>{it.label}</span>
+            <span className="h-px flex-1 bg-[var(--color-accent)] opacity-40" />
+          </div>
+        );
         if (it.k === 'new' && thinDivider) return (
           <div key={it.key} data-new-divider className="flex items-center gap-2 text-[10px] text-[var(--color-text-muted)]" title={`Новое с прошлого открытия (${fullDT(it.since)})`}>
             <span className="h-px flex-1 bg-[var(--color-border)]" />непрочитанное<span className="h-px flex-1 bg-[var(--color-border)]" />
