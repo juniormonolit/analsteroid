@@ -99,8 +99,10 @@ function fillTypes(refs: string[], full: boolean): Promise<void> {
   return ts.chain;
 }
 
-/** Тип по каждому заказчику (любой набор, хоть вся компания). */
-export async function fetchClientTypesBulk(keys: string[]): Promise<Map<string, string>> {
+/** Тип по каждому заказчику (любой набор, хоть вся компания). maxWaitMs — сколько ждать дотяжку из Битрикса, прежде
+ *  чем отдать то, что есть (доска повторных, замер 10.12: у РОПа «недостающих» ≤ SYNC_LIMIT и он ждал Битрикс синхронно —
+ *  в общей очереди fillTypes, за фоновой перепроверкой; дотяжка доезжает в фоне и видна со следующего обновления). */
+export async function fetchClientTypesBulk(keys: string[], opts: { maxWaitMs?: number } = {}): Promise<Map<string, string>> {
   if (!keys.length) return new Map();
   const refs = [...new Set(keys.map(clientRefOf))];
   await loadTypes();
@@ -108,7 +110,10 @@ export async function fetchClientTypesBulk(keys: string[]): Promise<Map<string, 
   const missing = refs.filter(r => !ts.checked.has(r));
   if (missing.length) {
     const p = fillTypes(missing, false);
-    if (missing.length <= SYNC_LIMIT) await p;
+    if (missing.length <= SYNC_LIMIT) {
+      if (opts.maxWaitMs === undefined) await p;
+      else await Promise.race([p, new Promise<void>(r => setTimeout(r, opts.maxWaitMs))]);
+    }
   }
   const profiles = await analyticsDb().query<{ client_ref: string; client_type: string }>(
     `SELECT client_ref, client_type FROM sa.client_module_profiles WHERE client_ref = ANY($1::text[]) AND client_type IS NOT NULL`,

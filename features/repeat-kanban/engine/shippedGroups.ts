@@ -27,12 +27,28 @@ export function resolvePeriod(period: string | null, from: string | null, to: st
 
 const cache = new Map<string, { at: number; map: Map<string, string[]> }>();
 const TTL = 10 * 60_000;
+/** Запрос по ключу периода, который уже идёт (замер 10.12: два РОПа разом после истечения кэша гнали один и тот же
+ *  тяжёлый запрос по всем сделкам дважды — каждый ждал свой). */
+const inflight = new Map<string, Promise<Map<string, string[]>>>();
+/** Протухший кэш отдаём сразу и обновляем в фоне не дольше этого срока — доска не ждёт пересчёта всей истории. */
+const STALE_OK = 6 * 3600_000;
 
 /** Заказчик (сырой ключ) → товарные группы, отгруженные в [from, to). */
 export async function fetchShippedGroups(from: string, to: string): Promise<Map<string, string[]>> {
   const key = `${from}|${to}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < TTL) return hit.map;
+  let p = inflight.get(key);
+  if (!p) {
+    p = loadShippedGroups(from, to).finally(() => inflight.delete(key));
+    inflight.set(key, p);
+  }
+  if (hit && Date.now() - hit.at < STALE_OK) { p.catch(() => {}); return hit.map; }
+  return p;
+}
+
+async function loadShippedGroups(from: string, to: string): Promise<Map<string, string[]>> {
+  const key = `${from}|${to}`;
   const r = await analyticsDb().query<{ client_key: string; groups: string[] }>(
     `SELECT client_key, array_agg(DISTINCT g) AS groups FROM (
        SELECT (${CLIENT_KEY_SQL}) AS client_key, x.g

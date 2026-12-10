@@ -300,7 +300,17 @@ export function clarifyLines(r: LinksResult, facts: Pick<LinksFacts, 'questions'
 
 /** Группы, которые заказчик сам просил (последний разбор каждого заказчика за 90 дней) — первый ярус
  *  «Что можно предложить» на доске (potentialGroups input.requests). Ключ — client_ref (c<contact>|k<company>). */
-export async function fetchRequestedGroups(): Promise<Map<string, string[]>> {
+/** opts.cached — кэш 2 мин и один запрос на всех (доска повторных, замер 10.12: звала его на каждую сборку). Без него —
+ *  всегда свежо (карточка клиента: только что сделанный разбор должен сразу попасть в «что предложить»). */
+const requestedCache: { at: number; map: Map<string, string[]> | null; p: Promise<Map<string, string[]>> | null } = { at: 0, map: null, p: null };
+export async function fetchRequestedGroups(opts: { cached?: boolean } = {}): Promise<Map<string, string[]>> {
+  if (!opts.cached) return loadRequestedGroups();
+  if (requestedCache.map && Date.now() - requestedCache.at < 120_000) return requestedCache.map;
+  requestedCache.p ??= loadRequestedGroups().then(m => { requestedCache.map = m; requestedCache.at = Date.now(); return m; }).finally(() => { requestedCache.p = null; });
+  return requestedCache.p;
+}
+
+async function loadRequestedGroups(): Promise<Map<string, string[]>> {
   const r = await systemDb().query<{ client_ref: string; reqs: { group: string; check: string }[] | null }>(
     `SELECT DISTINCT ON (client_ref) client_ref, parsed->'links'->'requests' AS reqs
        FROM ai_analyses

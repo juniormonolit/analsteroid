@@ -407,7 +407,21 @@ async function fetchLatestRepeatDeals(keys: string[]): Promise<Map<string, Repea
 /** Заказчики (ref k<компания>/p<контакт>) с «живой» повторной сделкой: открытой или заведённой/проигранной с cutIso —
  *  они остаются на доске при любой давности последней отгрузки (период доски не прячет работу в процессе). Один проход
  *  по повторным воронкам, без списка ключей. */
+/** Сколько запрос доски ждёт Битрикс (типы клиентов, имена видимых карточек), прежде чем отдать кэш. */
+const BITRIX_WAIT_MS = 2000;
+
+/** Живые повторные — от зоны не зависят: кэш 2 мин и один запрос на всех (замер 10.12: 0,9–3 с на каждую сборку доски). */
+const liveCache: { day: string; at: number; set: Set<string> | null; p: Promise<Set<string>> | null } = { day: '', at: 0, set: null, p: null };
 async function fetchLiveRepeatRefs(cutIso: string): Promise<Set<string>> {
+  const day = cutIso.slice(0, 10);
+  if (liveCache.set && liveCache.day === day && Date.now() - liveCache.at < 120_000) return liveCache.set;
+  if (liveCache.p && liveCache.day === day) return liveCache.p;
+  liveCache.day = day;
+  liveCache.p = loadLiveRepeatRefs(cutIso).then(set => { liveCache.set = set; liveCache.at = Date.now(); return set; }).finally(() => { liveCache.p = null; });
+  return liveCache.p;
+}
+
+async function loadLiveRepeatRefs(cutIso: string): Promise<Set<string>> {
   const r = await analyticsDb().query<{ ref: string }>(
     `SELECT DISTINCT r.ref FROM sa.deals d LEFT JOIN sa.stages s ON s.id = d.stage_id
        CROSS JOIN LATERAL unnest(ARRAY[
@@ -706,7 +720,7 @@ export async function buildRepeatBoard(opts: {
     // Ночной снимок типы клиентов не использует — не ходим за ними в Битрикс (20.10: первый
     // снимок завис на 214-м менеджере на запросе типов в Битрикс).
     opts.skipNames ? Promise.resolve(new Map<string, string>()) :
-    fetchClientTypesBulk(allKeys).catch(() => new Map<string, string>()),
+    fetchClientTypesBulk(allKeys, { maxWaitMs: BITRIX_WAIT_MS }).catch(() => new Map<string, string>()),
     fetchTailTable().catch(() => ({ seg: {} })),
     // Сделка последней отгрузки — из строки снимка (v12); запрос — только для старых строк без неё.
     rows.some(r => r.lastDeliveredDealId === undefined) ? fetchLastDeliveredDeals(keys).catch(() => new Map<string, number>()) : Promise.resolve(new Map<string, number>()),
@@ -784,8 +798,9 @@ export async function buildRepeatBoard(opts: {
       fetchCrossSellMatrix().catch(() => null),
       fetchDismissedByRef(),
       // «Просил сам» — из последнего разбора звонков за 90 дн., без последующей отгрузки (сессия ИИ-анализа, links.ts).
-      fetchRequestedGroups().catch(() => new Map<string, string[]>()),
+      fetchRequestedGroups({ cached: true }).catch(() => new Map<string, string[]>()),
     ]);
+  lap('groups');
   const searchGroups = qWords.length ? allShipped : null;
   const offerPick = new Set(opts.offerGroups ?? []);
   const offerCounts: Record<string, number> = {};
@@ -799,6 +814,7 @@ export async function buildRepeatBoard(opts: {
   const everGroupCounts: Record<string, number> = {};
   // Теги: по всем исходным ключам склейки, свёрнуты к каноничному (объединение).
   const tagData = opts.viewerUserId ? await fetchCustomerTags(allKeys, opts.viewerUserId) : null;
+  lap('tags');
   const tagsOf = (r: Row) => [...new Set(membersOf(r).flatMap(k => tagData?.byKey.get(k) ?? []))];
   const tagName = new Map((tagData?.defs ?? []).map(d => [d.id, d.name]));
   const tagRank = new Map((tagData?.defs ?? []).map((d, i) => [d.id, i]));
@@ -1158,6 +1174,7 @@ export async function buildRepeatBoard(opts: {
     });
   }
 
+  lap('loop');
   // «Сегодня» — из колонок до фильтра по задачам (как показатели): что РОПу решить сегодня.
   const TODAY_LIMIT = 60;
   let previewOut: { total: number; ltv: number } | undefined;
@@ -1187,7 +1204,10 @@ export async function buildRepeatBoard(opts: {
     const list = everyCard.filter(c => matchCustom(c, opts.previewColumn!.filters, taskBucketOf(c, now)));
     previewOut = { total: list.length, ltv: list.reduce((s, c) => s + c.sumDelivered, 0) };
   }
-  for (const col of opts.customColumns ?? []) {
+  // Метрика гипотезы — по запросу на колонку; разом, а не по очереди (замер 10.12: у РОПа свои колонки, у админа — нет).
+  const metrics = await Promise.all((opts.customColumns ?? []).map(col => hypothesisMetric(col, everyCard)));
+  lap('today');
+  for (const [ci, col] of (opts.customColumns ?? []).entries()) {
     const list = brakToday(`custom:${col.id}`, everyCard.filter(c => matchCustom(c, col.filters, taskBucketOf(c, now))));
     const alerts: Record<string, string> = {};
     for (const c of list) { const a = alertOf(c, col.alert, taskBucketOf(c, now), now); if (a) alerts[c.clientKey] = a; }
@@ -1198,7 +1218,7 @@ export async function buildRepeatBoard(opts: {
       key: `custom:${col.id}`, title: col.name, hint: col.example ? 'Колонка-пример: видят все, условия меняет РОП и выше' : col.own ? 'Своя колонка' : `Общая колонка · ${col.ownerName ?? 'РОП'}`, total: list.length, cards: list.slice(0, TODAY_LIMIT),
       custom: { id: col.id, own: col.own, shared: col.shared, example: col.example, ownerName: col.ownerName, filters: col.filters, alert: col.alert,
         ltv: list.reduce((s, c) => s + c.sumDelivered, 0), dealSum, alerts, alertCount: Object.keys(alerts).length,
-        metric: await hypothesisMetric(col, everyCard) },
+        metric: metrics[ci] },
     });
   }
 
@@ -1206,14 +1226,19 @@ export async function buildRepeatBoard(opts: {
   if (!opts.skipNames) {
     const visible = [...columns.flatMap(c => c.cards), ...today.flatMap(t => t.cards), ...brakPreviewCards];
     const visibleKeys = [...new Set(visible.flatMap(x => [x.clientKey, ...x.members.map(m => m.key)]))];
-    const names = await resolveClientNames(visibleKeys).catch(() => getCachedClientNames(visibleKeys));
+    lap('custom');
+    // Битрикс ждём не дольше BITRIX_WAIT_MS (замер 10.12: у РОПа этап карточек — 25–30 с, имена шли из Битрикса синхронно,
+    // в очереди с фоновым прогревом имён). Не успел — имена из кэша, добор доедет в кэш и появится со следующего обновления.
+    const resolving = resolveClientNames(visibleKeys).catch(() => getCachedClientNames(visibleKeys));
+    const names = await Promise.race([resolving, new Promise<null>(r => setTimeout(() => r(null), BITRIX_WAIT_MS))])
+      ?? await getCachedClientNames(visibleKeys).catch(() => new Map<string, string | null>());
     for (const card of visible) {
       card.name = names.get(card.clientKey) ?? null;
       for (const m of card.members) m.name = names.get(m.key) ?? null;
     }
   }
 
-  lap('cards');
+  lap('names');
   const allIn = (g: string) => COLUMNS.filter(d => d.group === g).flatMap(d => kpiBuckets.get(d.key)!);
   const openTask = (c: KanbanCard) => !!c.task && c.task.state !== 'done' && c.task.state !== 'deferred';
   const pot = (l: KanbanCard[]) => l.reduce((s, c) => s + (c.potential ?? 0), 0);
