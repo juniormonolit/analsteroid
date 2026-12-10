@@ -358,7 +358,10 @@ function CreateTaskForm({ onClose, managerIds: initialManagers, metricId: initia
   const pickedTraining = trainingId ? trainings?.find(t => String(t.id) === trainingId) ?? null : null;
   const sameEvent = theoryOwn && slotIso && metricId
     ? trainings?.find(t => Date.parse(t.startsAt) === Date.parse(slotIso) && t.metricIds.includes(metricId)) ?? null : null;
-  const sameEventFull = !!sameEvent && sameEvent.capacity != null && sameEvent.enrolledCount + managerIdNums.length > sameEvent.capacity;
+  // Мест нет совсем — отказ. Мест меньше, чем менеджеров, — сервер посадит сколько влезает, остальных разложит
+  // по ближайшим слотам тренера (лимит группы не растягивается, Будковский 10.12).
+  const sameEventFull = !!sameEvent && sameEvent.capacity != null && sameEvent.enrolledCount >= sameEvent.capacity;
+  const sameEventFree = sameEvent && sameEvent.capacity != null ? Math.max(0, sameEvent.capacity - sameEvent.enrolledCount) : null;
   const checkWindow = pickedTraining
     ? { start: Date.parse(pickedTraining.startsAt), end: Date.parse(pickedTraining.startsAt) + pickedTraining.durationMin * 60_000 }
     : kind === 'theory' && slotIso ? { start: Date.parse(slotIso), end: Date.parse(slotIso) + (sameEvent?.durationMin ?? durationMin) * 60_000 } : null;
@@ -608,6 +611,7 @@ function CreateTaskForm({ onClose, managerIds: initialManagers, metricId: initia
 
         {theoryOwn && (
           <TheoryTimeBlock slot={slot} onSlot={setSlot} sameEvent={sameEvent} sameEventFull={sameEventFull} closed={closedHit}
+            overflow={sameEventFree != null && managerIdNums.length > sameEventFree ? managerIdNums.length - sameEventFree : 0}
             availability={slotIso && managerIdNums.length ? {
               bitrixIds: trainer?.id ? [...managerIdNums, trainer.id] : managerIdNums, includeSelf: false,
               slots: [{ start: slotIso, end: new Date(Date.parse(slotIso) + (sameEvent?.durationMin ?? durationMin) * 60_000).toISOString() }],
@@ -810,7 +814,8 @@ function slotAvailability(sessions: TaskerSession[], sessionId: number | null, s
   };
 }
 
-function TheoryTimeBlock({ slot, onSlot, sameEvent, sameEventFull, closed, availability }: {
+function TheoryTimeBlock({ slot, onSlot, sameEvent, sameEventFull, closed, availability, overflow = 0 }: {
+  overflow?: number;
   slot: string; onSlot: (v: string) => void;
   sameEvent: { title: string; enrolledCount: number; capacity: number | null } | null; sameEventFull: boolean;
   closed: { startsAt: string; endsAt: string; allDay: boolean; reason: string | null; id: number; trainerId: number } | null;
@@ -829,7 +834,7 @@ function TheoryTimeBlock({ slot, onSlot, sameEvent, sameEventFull, closed, avail
       ) : sameEvent ? (
         sameEventFull
           ? <Banner tone="error">На это время у тренера уже группа «{sameEvent.title}»: занято {sameEvent.enrolledCount} из {sameEvent.capacity} — выберите другое время.</Banner>
-          : <Banner tone="info">На это время у тренера уже занятие «{sameEvent.title}» по этой теме ({sameEvent.enrolledCount}{sameEvent.capacity != null ? ` из ${sameEvent.capacity}` : ''}) — менеджер добавится в группу.</Banner>
+          : <Banner tone="info">На это время у тренера уже занятие «{sameEvent.title}» по этой теме ({sameEvent.enrolledCount}{sameEvent.capacity != null ? ` из ${sameEvent.capacity}` : ''}) — менеджер добавится в группу.{overflow > 0 ? ` Мест не хватит ещё на ${overflow} — их запишем в ближайшие свободные слоты тренера.` : ''}</Banner>
       ) : null}
       {!closed && slot && (
         <>

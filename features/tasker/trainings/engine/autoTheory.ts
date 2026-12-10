@@ -28,7 +28,18 @@ export interface TheoryPlacement {
   joined: boolean;
   /** Пересечение тренера, которое не запрещает (календарь Битрикса, собрание), — текст для предупреждения. */
   softBusy?: string | null;
+  /** Сколько менеджеров запроса село в это занятие (placeTheoryEvent: не больше свободных мест группы). */
+  taken?: number;
 }
+
+/**
+ * Места, занятые ТЕКУЩИМ запросом: записи менеджеров появляются только после создания задач (syncTaskEnrollments),
+ * поэтому без этого счётчика 2-й, 3-й… менеджер запроса видел в только что созданном занятии 0 записанных и садился
+ * туда же сверх лимита (жалоба Будковского 10.12: занятие 41 — 11 человек при лимите 4).
+ */
+export type SeatReservations = Map<number, number>;
+const reservedIn = (r: SeatReservations | undefined, eventId: number | string) => r?.get(Number(eventId)) ?? 0;
+const reserve = (r: SeatReservations | undefined, eventId: number, n: number) => { if (r) r.set(eventId, reservedIn(r, eventId) + n); };
 
 const fmt = (ms: number) => new Date(ms + 3 * 3600_000).toISOString().slice(11, 16);
 
@@ -49,6 +60,7 @@ async function findSameEvent(trainerId: string, startIso: string, metricId: stri
 export async function placeTheoryEvent(p: {
   trainerId: string; startIso: string; durationMin: number; metricId: string; metricLabel: string;
   managers: number; createdByUserId: string; creatorName: string;
+  reserved?: SeatReservations;
 }): Promise<TheoryPlacement> {
   const start = Date.parse(p.startIso);
   if (!Number.isFinite(start)) throw new TaskerError('Некорректное время занятия');
@@ -64,7 +76,11 @@ export async function placeTheoryEvent(p: {
   const closed = await findClosure(p.trainerId, start, end);
   if (closed) throw new TaskerError(closureMessage(closed), 'bad_request', 409);
 
-  const fits = (ev: { capacity: number | null; n: string }) => ev.capacity == null || Number(ev.n) + p.managers <= ev.capacity;
+  // Лимит группы не растягиваем под число менеджеров: в выбранное время садятся, сколько влезает (остальных
+  // create.ts раскладывает по следующим слотам). Ни одного места — отказ, как раньше.
+  const free = (ev: { id: string; capacity: number | null; n: string }) =>
+    ev.capacity == null ? p.managers : Math.max(0, ev.capacity - Number(ev.n) - reservedIn(p.reserved, ev.id));
+  const fits = (ev: { id: string; capacity: number | null; n: string }) => free(ev) > 0;
   const full = (ev: { capacity: number | null; n: string }) => new TaskerError(
     `На ${fmt(start)} у тренера уже группа по «${p.metricLabel}»: занято ${ev.n} из ${ev.capacity} — выберите другое время`, 'bad_request', 409);
 
@@ -93,18 +109,20 @@ export async function placeTheoryEvent(p: {
     if (again) {
       if (!fits(again)) throw full(again);
       const st = again.start_at.getTime();
-      out = { eventId: Number(again.id), startIso: new Date(st).toISOString(), endIso: new Date(st + again.duration_min * 60_000).toISOString(), joined: true };
+      const taken = Math.min(p.managers, free(again));
+      out = { eventId: Number(again.id), startIso: new Date(st).toISOString(), endIso: new Date(st + again.duration_min * 60_000).toISOString(), joined: true, taken };
     } else {
-      const capacity = Math.max(await groupMaxFor([p.metricId]), p.managers);
+      const capacity = await groupMaxFor([p.metricId]);
       const r = await client.query<{ id: string }>(
         `INSERT INTO tasker_training_events (title, description, start_at, duration_min, place, capacity, trainer_bitrix_user_id, created_by,
                                              metric_ids, measure_before_days, measure_after_days)
          VALUES ($1, $2, $3, $4, NULL, $5, $6, $7, $8, $9, $9) RETURNING id`,
         [p.metricLabel, `${AUTO_EVENT_NOTE} (${p.creatorName}).`, startIso, durationMin,
           capacity, p.trainerId, p.createdByUserId, [p.metricId], DEFAULT_MEASURE_DAYS]);
-      out = { eventId: Number(r.rows[0].id), startIso, endIso: new Date(end).toISOString(), joined: false };
+      out = { eventId: Number(r.rows[0].id), startIso, endIso: new Date(end).toISOString(), joined: false, taken: Math.min(p.managers, capacity) };
     }
     await client.query('COMMIT');
+    reserve(p.reserved, out.eventId, out.taken ?? p.managers);
     return { ...out, softBusy };
   } catch (e) {
     await client.query('ROLLBACK').catch(() => {});
@@ -128,6 +146,7 @@ const weekdayOf = (ymd: string) => { const d = new Date(`${ymd}T00:00:00Z`).getU
 
 export async function autoPlaceTheory(p: {
   trainerId: string; managerId: string; metricId: string; metricLabel: string; createdByUserId: string; creatorName: string;
+  reserved?: SeatReservations;
 }): Promise<TheoryPlacement | null> {
   const [slots, group] = await Promise.all([loadSlots(p.trainerId), groupSettings()]);
   // Слот «из Excel» без выбранных отделов (только подпись) автоматически не берём — как в подсказке очереди.
@@ -179,7 +198,7 @@ export async function autoPlaceTheory(p: {
     const ev = evAt.get(c.start);
     if (ev) {
       if (ev.has_me) continue;
-      if (ev.capacity != null && Number(ev.n) + 1 > ev.capacity) continue;
+      if (ev.capacity != null && Number(ev.n) + reservedIn(p.reserved, ev.id) + 1 > ev.capacity) continue;
     }
     // Своё же занятие в этом слоте занятостью не считается.
     const selfTitle = (t: string) => ev && t.startsWith('Обучение · ');
@@ -202,7 +221,7 @@ export async function autoPlaceTheory(p: {
       const cur = again.rows[0];
       let out: TheoryPlacement | null = null;
       if (cur) {
-        if (cur.capacity == null || Number(cur.n) + 1 <= cur.capacity) {
+        if (cur.capacity == null || Number(cur.n) + reservedIn(p.reserved, cur.id) + 1 <= cur.capacity) {
           if (!(cur.metric_ids ?? []).includes(p.metricId)) {
             await client.query('UPDATE tasker_training_events SET metric_ids = array_append(metric_ids, $2), updated_at = now() WHERE id = $1', [cur.id, p.metricId]);
           }
@@ -224,7 +243,7 @@ export async function autoPlaceTheory(p: {
         out = { eventId: Number(r.rows[0].id), startIso, endIso: new Date(c.end).toISOString(), joined: false };
       }
       await client.query('COMMIT');
-      if (out) return out;
+      if (out) { reserve(p.reserved, out.eventId, 1); return out; }
     } catch (e) {
       await client.query('ROLLBACK').catch(() => {});
       throw e;
@@ -233,4 +252,19 @@ export async function autoPlaceTheory(p: {
     }
   }
   return null;
+}
+
+/**
+ * Откат авторасписания, если постановка «Теории» сорвалась до создания задач: занятия, созданные этим запросом
+ * и так и оставшиеся пустыми (ни записей, ни задач), удаляем — иначе в сетке тренера висели бы пустые группы.
+ * В календарь они ещё не ставились (это делает запись менеджеров), поэтому удаление ничего не оставляет в Битриксе.
+ */
+export async function dropUnusedAutoEvents(eventIds: number[]): Promise<void> {
+  if (!eventIds.length) return;
+  await systemDb().query(
+    `DELETE FROM tasker_training_events e
+      WHERE e.id = ANY($1::bigint[]) AND e.calendar_event_id IS NULL
+        AND NOT EXISTS (SELECT 1 FROM tasker_training_enrollments x WHERE x.event_id = e.id)
+        AND NOT EXISTS (SELECT 1 FROM tasker_tasks t WHERE t.training_event_id = e.id)`, [eventIds],
+  ).catch(e => console.warn('[tasker/trainings] откат пустых автозанятий:', e instanceof Error ? e.message : e));
 }

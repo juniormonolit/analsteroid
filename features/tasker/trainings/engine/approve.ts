@@ -44,9 +44,13 @@ export async function repeatEvent(actor: TrainingActor, id: number, raw: unknown
   const { gridSlotFor } = await import('./slots');
   const grid = await gridSlotFor(src.trainer ? String(src.trainer.id) : null, start);
   if (grid.error) throw new TrainingError(grid.error, 409);
+  // Лимит повтора = лимит исходного занятия, без растягивания под число людей (Будковский 10.12).
+  if (src.capacity != null && people.length > src.capacity) {
+    throw new TrainingError(`В занятии лимит ${src.capacity} мест, а в повтор выбрано ${people.length} — уберите лишних или сначала увеличьте лимит в окне занятия`);
+  }
   const event = await createEvent(actor, {
     title: src.title, description: src.description, startsAt: new Date(start).toISOString(), durationMin: grid.slot?.durationMin ?? src.durationMin,
-    place: src.place, capacity: src.capacity == null ? null : Math.max(src.capacity, people.length),
+    place: src.place, capacity: src.capacity,
     trainerId: src.trainer?.id ?? null, metricIds: src.metricIds,
     measureBeforeDays: src.measureBeforeDays, measureAfterDays: src.measureAfterDays,
     slotId: grid.slot?.id ?? null, departmentLabel: src.departmentLabel,
