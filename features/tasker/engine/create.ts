@@ -29,7 +29,8 @@ import { getTask, OPEN_TASK_SQL, viewerOf } from './repo';
 import { invalidateLive } from './live';
 import { creatorOptions } from './creators';
 import { defaultGoal, goalWorseThanCurrent } from '../goal';
-import { autoPlaceTheory, placeTheoryEvent } from '../trainings/engine/autoTheory';
+import { autoPlaceTheory, dropUnusedAutoEvents, placeTheoryEvent, type SeatReservations, type TheoryPlacement } from '../trainings/engine/autoTheory';
+import { groupMaxFor } from '../trainings/engine/slots';
 import { hardConflictMessage } from './availability';
 import { notifyManagersNow } from './managerNotify';
 import { fmtWhen, slotsOverlap } from './when';
@@ -363,6 +364,7 @@ export async function createTasks(
   // а в расписании тренера — групповое 16:15.
   // Занятие у каждого менеджера своё: «Теория» без времени раскладывается по слотам ОТДЕЛА менеджера (п.7).
   const eventOf = new Map<string, { id: number; start: string; end: string }>();
+  const seats: SeatReservations = new Map(); // места в занятиях, занятые этим запросом (записи появятся позже)
   if (req.trainingEventId) {
     const ev = await systemDb().query<{ start_at: Date; duration_min: number; trainer_bitrix_user_id: string | null }>(
       'SELECT start_at, duration_min, trainer_bitrix_user_id FROM tasker_training_events WHERE id = $1 AND cancelled_at IS NULL', [req.trainingEventId]);
@@ -388,8 +390,40 @@ export async function createTasks(
     const placed = await placeTheoryEvent({
       trainerId: settings.trainerId, startIso, durationMin: req.durationMin,
       metricId: metric.id, metricLabel: metric.label, managers: eligible.length, createdByUserId: session.id, creatorName,
+      reserved: seats,
     });
-    for (const id of eligible) eventOf.set(id, { id: placed.eventId, start: placed.startIso, end: placed.endIso });
+    // Лимит группы не растягиваем (жалоба Будковского 10.12: 11 человек в одном занятии при лимите 4). В выбранное
+    // время — сколько влезает, остальные — в ближайшие свободные слоты сетки, как «Теория» без времени у одного
+    // менеджера. Кому места не нашлось в horizon_days — отказ ДО создания задач, созданные пустые занятия убираем.
+    const taken = Math.min(eligible.length, placed.taken ?? eligible.length);
+    const createdEvents = placed.joined ? [] : [placed.eventId];
+    for (const id of eligible.slice(0, taken)) eventOf.set(id, { id: placed.eventId, start: placed.startIso, end: placed.endIso });
+    const rest = eligible.slice(taken);
+    const restPlaced: { id: string; at: TheoryPlacement }[] = [];
+    const homeless: string[] = [];
+    for (const id of rest) {
+      const at = await autoPlaceTheory({
+        trainerId: settings.trainerId, managerId: id, metricId: metric.id, metricLabel: metric.label,
+        createdByUserId: session.id, creatorName, reserved: seats,
+      }).catch(e => { console.warn('[tasker] раскладка «Теории» сверх группы:', e instanceof Error ? e.message : e); return null; });
+      if (!at) { homeless.push(id); continue; }
+      if (!at.joined) createdEvents.push(at.eventId);
+      restPlaced.push({ id, at });
+    }
+    const max = rest.length ? await groupMaxFor([metric.id]) : 0;
+    if (homeless.length) {
+      await dropUnusedAutoEvents(createdEvents);
+      throw new TaskerError(
+        `В группе по «${metric.label}» не больше ${max} человек. На ${fmtWhen(placed.startIso, placed.endIso)} помещается ${taken}, `
+        + `а для ${homeless.map(id => nameOf(id) ?? `#${id}`).join(', ')} в ближайшие дни нет свободного слота тренера с местом. `
+        + 'Задачи не поставлены: выберите для части менеджеров другое время или попросите тренера увеличить лимит в окне занятия.',
+        'bad_request', 409);
+    }
+    for (const { id, at } of restPlaced) {
+      eventOf.set(id, { id: at.eventId, start: at.startIso, end: at.endIso });
+      warnings.push({ managerId: Number(id), code: 'training_auto', message: `${nameOf(id) ?? `#${id}`}: в группе на выбранное время мест нет — записан на ${fmtWhen(at.startIso, at.endIso)}${at.joined ? ' (в группу)' : ''}` });
+    }
+    if (rest.length) warnings.push({ managerId: null, code: 'training_split', message: `Группа по «${metric.label}» — не больше ${max} человек: на выбранное время записаны ${taken}, остальные ${rest.length} — в ближайшие слоты тренера` });
     if (placed.joined) warnings.push({ managerId: null, code: 'training_joined', message: 'На это время у тренера уже стоит занятие по этой теме — менеджеры добавлены в группу' });
     if (placed.softBusy) warnings.push({ managerId: null, code: 'training_trainer_busy', message: `Занятие поставлено, но у тренера в это время в календаре: ${placed.softBusy} — он решит, что переносить` });
   } else if (kind === 'theory') {
@@ -398,7 +432,7 @@ export async function createTasks(
     for (const id of eligible) {
       const placed = await autoPlaceTheory({
         trainerId: settings.trainerId, managerId: id, metricId: metric.id, metricLabel: metric.label,
-        createdByUserId: session.id, creatorName,
+        createdByUserId: session.id, creatorName, reserved: seats,
       }).catch(e => { console.warn('[tasker] авторасписание «Теории»:', e instanceof Error ? e.message : e); return null; });
       const nm = nameOf(id) ?? `#${id}`;
       if (placed) {

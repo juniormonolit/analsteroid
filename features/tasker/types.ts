@@ -461,6 +461,7 @@ export type TaskerWarningCode =
   | 'bitrix_failed'
   | 'training_joined'
   | 'training_trainer_busy'
+  | 'training_split'
   | 'training_auto'
   | 'training_queue'
   | 'time_conflict'

@@ -210,10 +210,13 @@ export async function assemble(actor: TrainingActor, raw: unknown): Promise<Trai
   const depts = [...new Set(chosen.map(i => i.departmentName).filter((x): x is string => !!x))];
   const departmentLabel = b.departmentLabel != null && String(b.departmentLabel).trim()
     ? String(b.departmentLabel) : depts.length && depts.length <= 2 ? depts.join(', ') : null;
+  // Лимит группы — ровно groupMaxFor (выше уже отказ при taskIds.length > max); не растягиваем под число людей
+  // (Будковский 10.12). Нужно больше — тренер явно меняет лимит в окне занятия.
   const managersCount = new Set(chosen.map(i => i.manager.id)).size;
+  if (managersCount > max) throw new TrainingError(`В группе не больше ${max} человек`);
   const event = await createEvent(actor, {
     title: b.title, description: b.description ?? '', startsAt: b.startsAt, durationMin: b.durationMin, place: b.place ?? null,
-    capacity: Math.max(max, managersCount), trainerId: Number(await defaultTrainerId()), metricIds,
+    capacity: max, trainerId: Number(await defaultTrainerId()), metricIds,
     slotId: b.slotId ?? null, departmentLabel,
   });
 
