@@ -10,6 +10,7 @@ import {
 import type { KanbanCard, RepeatBoard } from '../../engine/board';
 import { ParticipantsPicker, initialParticipants, participantsPayload } from '../ParticipantsPicker';
 import { PostponePicker } from '../PostponePicker';
+import { ReplyTemplateButton } from '../ReplyTemplates';
 import { BTN_ACTIVE, BTN_IDLE, dealUrl, fmtSec, cardName, fieldCls, fmtDT, fmtDay, keyLabel, plural, post } from './format';
 import { ReassignPicker, type ReassignOpts } from './TaskModals';
 
@@ -208,6 +209,8 @@ export function ReviewModal({ card, reassign, onClose, onSaved }: { card: Kanban
   // Правило: брак без дозвона и до трёх попыток — только с комментарием РОПа.
   const done = card.attempts?.reached ? TOUCHES : Math.min(card.attempts?.count ?? 0, TOUCHES);
   const needComment = decision === 'brak' && done < TOUCHES;
+  // Шаблон дописывается к уже набранному, как в окне задачи (TaskDecision).
+  const addText = (t: string) => setComment(c => (c.trim() ? `${c.trimEnd()}\n${t}` : t));
 
   const submit = async () => {
     setBusy(true); setErr(null);
@@ -278,10 +281,18 @@ export function ReviewModal({ card, reassign, onClose, onSaved }: { card: Kanban
               className="w-full justify-start bg-[var(--color-bg)]" />
           </label>
         )}
-        <label className="flex flex-col gap-1 text-[var(--color-text-secondary)]">
-          {decision === 'return' ? 'Сообщение менеджеру — уйдёт в задачу (обязательно)' : decision === 'postpone' ? 'Почему откладываем (обязательно)' : needComment ? `Комментарий (обязательно: попыток ${done} из ${TOUCHES}, без дозвона)` : 'Комментарий'}
-          <textarea value={comment} onChange={e => setComment(e.target.value)} rows={3} className={fieldCls} />
-        </label>
+        <div className="flex flex-col gap-1 text-[var(--color-text-secondary)]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label htmlFor="review-comment" className="min-w-0">
+              {decision === 'return' ? 'Сообщение менеджеру — уйдёт в задачу (обязательно)' : decision === 'postpone' ? 'Почему откладываем (обязательно)' : needComment ? `Комментарий (обязательно: попыток ${done} из ${TOUCHES}, без дозвона)` : 'Комментарий'}
+            </label>
+            {/* Шаблоны ответов — только у «Вернуть менеджеру» (просьба РОПа 10.12): это сообщение менеджеру в задачу. У «Брака» и
+                «Отложить до…» комментарий уходит в закрытие сделки и журнал, а не менеджеру, — шаблоны ответов там не к месту.
+                Подстановки ({{Менеджер}}, {{Имя менеджера}}) — по новому менеджеру, если его сменили. */}
+            {decision === 'return' && <ReplyTemplateButton ctx={{ clientKey: card.clientKey, managerId: newManager || card.managerId }} onInsert={addText} />}
+          </div>
+          <textarea id="review-comment" value={comment} onChange={e => setComment(e.target.value)} rows={3} className={fieldCls} />
+        </div>
         {err && <p className="text-[var(--color-negative)]">{err}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="min-h-11 rounded-lg px-4 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">Отмена</button>
