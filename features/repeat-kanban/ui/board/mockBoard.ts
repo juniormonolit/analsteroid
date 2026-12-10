@@ -127,7 +127,7 @@ export function mockRepeatBoard(o: { q: string; mine: boolean; tasks: string[]; 
       tasksOverdue: overdue.length, tasksControl: control.length, noTaskInWork: 5, review: 3, reviewEarly: 1, brak: 2, hidden: 1,
       hot: 7, hotPotential: 3_200_000, hotClosing: 2, workedByTask: 14,
     },
-    viewerBitrixId: ME, canSeeAnalytics: true, canManageSettings: true, notice: null, canManage: true, taskLimit: 10, reassignEnabled: true,
+    horizon: { months: 12, shown: 21_340, total: 54_102 }, viewerBitrixId: ME, canSeeAnalytics: true, canManageSettings: true, notice: null, canManage: true, taskLimit: 10, reassignEnabled: true,
     managerLoad: Object.fromEntries(MOCK_MANAGERS.map(m => [m.id, m.load])), mergeEnabled: true,
     brak: {}, today,
   };

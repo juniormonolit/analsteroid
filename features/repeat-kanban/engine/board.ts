@@ -254,6 +254,9 @@ export interface RepeatBoard {
   /** Сколько заказчиков в каждом состоянии задачи (до фильтра по задачам). */
   taskCounts: Record<string, number>;
   kpi: BoardKpi | null;
+  /** Период доски (собрание 10.12): months — сколько месяцев (null — все), shown — заказчиков на доске после периода
+   *  (до остальных фильтров), total — всего заказчиков зоны. Показатели и счётчики — по shown. */
+  horizon?: { months: number | null; shown: number; total: number };
   /** Битрикс-id смотрящего — менеджеру «Скрыть из пула» доступно по своим заказчикам. */
   viewerBitrixId?: string | null;
   /** Кнопка «Аналитика» — директорам и выше. */
@@ -324,8 +327,10 @@ async function fetchLatestRepeatDeals(keys: string[]): Promise<Map<string, Repea
   const contactsOf = new Map<string, string[]>();
   if (companyIds.length) {
     const cr = await analyticsDb().query<{ company_id: string; contact_id: string }>(
-      `SELECT DISTINCT company_id::text AS company_id, contact_id::text AS contact_id FROM sa.deals
-        WHERE company_id = ANY($1::bigint[]) AND coalesce(contact_id, 0) <> 0 AND funnel_id IN (0, 1, 2, 3)`, [companyIds],
+      // Замер 10.12: join с unnest вместо `= ANY(массив)` — на десятках тысяч ключей ANY проверялся построчно.
+      `SELECT DISTINCT d.company_id::text AS company_id, d.contact_id::text AS contact_id
+         FROM unnest($1::bigint[]) AS k(id) JOIN sa.deals d ON d.company_id = k.id
+        WHERE coalesce(d.contact_id, 0) <> 0 AND d.funnel_id IN (0, 1, 2, 3)`, [companyIds],
     ).catch(() => ({ rows: [] as { company_id: string; contact_id: string }[] }));
     for (const r of cr.rows) {
       const l = contactsOf.get(`k${r.company_id}`) ?? [];
@@ -337,31 +342,44 @@ async function fetchLatestRepeatDeals(keys: string[]): Promise<Map<string, Repea
   // Сделки, у которых синк потерял клиента, — клиент из Битрикса (dealFixes.ts, 21.10).
   const fix = await fetchOrphanDealClients().catch(() => new Map<number, { contactId: number | null; companyId: number | null }>());
   const fixIds = [...fix.keys()];
+  // Замер на проде 10.12 (25 тыс. заказчиков): прежняя форма — LATERAL unnest по ВСЕМ сделкам воронок 2/3, фильтр по ключу
+  // после развёртки и EXISTS в задачи на каждую сделку — шла 25–36 с (за год — 15–21 с). Теперь: сначала сделки ТОЛЬКО
+  // нужных заказчиков (join ключей по company_id / contact_id), «есть открытая задача проекта» — одним join по задачам
+  // группы, потом DISTINCT ON. Смысл тот же: сделка принадлежит и компании, и контакту; «сироты» — клиент из Битрикса.
   const res = await analyticsDb().query<RepeatDealRow>(
-    `WITH fix AS (SELECT * FROM unnest($3::bigint[], $4::bigint[], $5::bigint[]) AS f(deal_id, contact_id, company_id))
-     SELECT * FROM (
-       SELECT DISTINCT ON (client_key) * FROM (
-         SELECT r.ref AS client_key,
-                d.deal_id, d.funnel_id, d.stage_id, s.name AS stage_name,
-                d.amount, d.created_at, d.lost_at, d.sold_at, d.delivered_at, d.current_manager_id, d.head_group_name,
-                -- Открытая (не отказ и не отгружена, в т.ч. «Продано») — важнее самой свежей (21.10,
-                -- контакт 238334: открытая 215670 «Бронь» была старше отгруженной 267699).
-                coalesce(s.event_type NOT IN ('lost', 'shipped'), false) AS is_open,
-                -- Открытых повторных сделок несколько — главная та, где открытая задача проекта (16.11, «Хэдс», компания
-                -- 42284: канбан поставил задачу в 279646, назавтра менеджер завёл копию 279845 — карточка показывала
-                -- свежую 279845, задача 176842 пропала с доски: ни приёмки, ни переноса).
-                EXISTS (SELECT 1 FROM sa.bitrix_task_current tk WHERE tk.deal_id = d.deal_id AND tk.group_id = ${REPEAT_PROJECT_GROUP_ID}
-                          AND NOT tk.is_deleted AND tk.status IN (1, 2, 3, 4, 6)) AS has_task
-           FROM sa.deals d LEFT JOIN sa.stages s ON s.id = d.stage_id
-           LEFT JOIN fix f ON f.deal_id = d.deal_id
-           CROSS JOIN LATERAL unnest(ARRAY[
-             CASE WHEN coalesce(nullif(d.company_id, 0), f.company_id, 0) <> 0 THEN 'k'||coalesce(nullif(d.company_id, 0), f.company_id) END,
-             CASE WHEN coalesce(nullif(d.contact_id, 0), f.contact_id, 0) <> 0 THEN 'p'||coalesce(nullif(d.contact_id, 0), f.contact_id) END
-           ]) AS r(ref)
-          WHERE d.funnel_id = ANY($2::int[]) AND r.ref IS NOT NULL
-       ) t WHERE client_key = ANY($1::text[])
-       ORDER BY client_key, is_open DESC, has_task DESC, created_at DESC, deal_id DESC
-     ) x`,
+    `WITH refs AS (SELECT DISTINCT unnest($1::text[]) AS ref),
+          -- id 0 — «клиента нет» (ключ c0/p0 бывает у сделок без контакта): как прежний coalesce(…, 0) <> 0 — такие не
+          -- склеиваем со всеми сделками без клиента (сверка на проде 10.12: единственная лишняя пара была именно такой).
+          comp AS (SELECT substr(ref, 2)::bigint AS id FROM refs WHERE ref ~ '^k[1-9][0-9]*$'),
+          cont AS (SELECT substr(ref, 2)::bigint AS id FROM refs WHERE ref ~ '^p[1-9][0-9]*$'),
+          fix AS (SELECT * FROM unnest($3::bigint[], $4::bigint[], $5::bigint[]) AS f(deal_id, contact_id, company_id)),
+          cand AS (
+            SELECT 'k'||d.company_id AS ref, d.deal_id FROM comp JOIN sa.deals d ON d.company_id = comp.id
+             WHERE d.funnel_id = ANY($2::int[])
+            UNION ALL
+            SELECT 'p'||d.contact_id, d.deal_id FROM cont JOIN sa.deals d ON d.contact_id = cont.id
+             WHERE d.funnel_id = ANY($2::int[])
+            UNION ALL
+            -- Сделки, у которых синк потерял клиента: клиент из Битрикса (только где своего нет — как coalesce раньше).
+            SELECT x.ref, d.deal_id FROM fix f JOIN sa.deals d ON d.deal_id = f.deal_id
+              CROSS JOIN LATERAL unnest(ARRAY[
+                CASE WHEN coalesce(d.company_id, 0) = 0 AND coalesce(f.company_id, 0) <> 0 THEN 'k'||f.company_id END,
+                CASE WHEN coalesce(d.contact_id, 0) = 0 AND coalesce(f.contact_id, 0) <> 0 THEN 'p'||f.contact_id END]) AS x(ref)
+              JOIN refs ON refs.ref = x.ref
+             WHERE d.funnel_id = ANY($2::int[])),
+          open_tasks AS (SELECT DISTINCT deal_id FROM sa.bitrix_task_current
+                          WHERE group_id = ${REPEAT_PROJECT_GROUP_ID} AND NOT is_deleted AND status IN (1, 2, 3, 4, 6) AND deal_id IS NOT NULL)
+     SELECT DISTINCT ON (c.ref) c.ref AS client_key,
+            d.deal_id, d.funnel_id, d.stage_id, s.name AS stage_name,
+            d.amount, d.created_at, d.lost_at, d.sold_at, d.delivered_at, d.current_manager_id, d.head_group_name,
+            -- Открытая (не отказ и не отгружена, в т.ч. «Продано») — важнее самой свежей (21.10, контакт 238334).
+            coalesce(s.event_type NOT IN ('lost', 'shipped'), false) AS is_open,
+            -- Открытых повторных несколько — главная та, где открытая задача проекта (16.11, «Хэдс», компания 42284).
+            (t.deal_id IS NOT NULL) AS has_task
+       FROM cand c JOIN sa.deals d ON d.deal_id = c.deal_id
+       LEFT JOIN sa.stages s ON s.id = d.stage_id
+       LEFT JOIN open_tasks t ON t.deal_id = d.deal_id
+      ORDER BY c.ref, is_open DESC, has_task DESC, d.created_at DESC, d.deal_id DESC`,
     [refs, [...REPEAT_FUNNEL_IDS], fixIds, fixIds.map(id => fix.get(id)!.contactId), fixIds.map(id => fix.get(id)!.companyId)],
   );
   const iso = (d: Date | null) => (d ? new Date(d).toISOString() : null);
@@ -384,6 +402,22 @@ async function fetchLatestRepeatDeals(keys: string[]): Promise<Map<string, Repea
     if (cands[0]) out.set(k, byRef.get(cands[0])!);
   }
   return out;
+}
+
+/** Заказчики (ref k<компания>/p<контакт>) с «живой» повторной сделкой: открытой или заведённой/проигранной с cutIso —
+ *  они остаются на доске при любой давности последней отгрузки (период доски не прячет работу в процессе). Один проход
+ *  по повторным воронкам, без списка ключей. */
+async function fetchLiveRepeatRefs(cutIso: string): Promise<Set<string>> {
+  const r = await analyticsDb().query<{ ref: string }>(
+    `SELECT DISTINCT r.ref FROM sa.deals d LEFT JOIN sa.stages s ON s.id = d.stage_id
+       CROSS JOIN LATERAL unnest(ARRAY[
+         CASE WHEN coalesce(d.company_id, 0) <> 0 THEN 'k'||d.company_id END,
+         CASE WHEN coalesce(d.contact_id, 0) <> 0 THEN 'p'||d.contact_id END]) AS r(ref)
+      WHERE d.funnel_id = ANY($1::int[]) AND r.ref IS NOT NULL
+        AND (coalesce(s.event_type NOT IN ('lost', 'shipped'), false) OR d.created_at >= $2::timestamptz OR d.lost_at >= $2::timestamptz)`,
+    [[...REPEAT_FUNNEL_IDS], cutIso],
+  );
+  return new Set(r.rows.map(x => x.ref));
 }
 
 async function fetchDealCalls(dealIds: number[], sinceIso: string): Promise<Map<number, CallInfo[]>> {
@@ -438,12 +472,16 @@ async function fetchReviews(dealIds: number[]): Promise<Map<number, ReviewInfo>>
 async function fetchInboundCalls(refs: string[]): Promise<Map<string, { at: string; missed: boolean }>> {
   if (!refs.length) return new Map();
   const r = await analyticsDb().query<{ ref: string; called_at: Date; result: string | null }>(
-    `SELECT DISTINCT ON (r.ref) r.ref, c.called_at, c.result FROM va.calls c
+    // Замер 10.12 (5–10 с): сначала входящие за 30 дней (их мало), потом ключи — join, а не `= ANY(массив)` построчно.
+    `WITH c AS MATERIALIZED (
+       SELECT contact_id, company_id, called_at, result FROM va.calls
+        WHERE direction = 'inbound' AND called_at > now() - interval '30 days' AND failed_at_stage IS NULL),
+     refs AS (SELECT DISTINCT unnest($1::text[]) AS ref)
+     SELECT DISTINCT ON (r.ref) r.ref, c.called_at, c.result FROM c
        CROSS JOIN LATERAL unnest(ARRAY[
          CASE WHEN coalesce(c.contact_id, 0) <> 0 THEN 'p'||c.contact_id END,
          CASE WHEN coalesce(c.company_id, 0) <> 0 THEN 'k'||c.company_id END]) AS r(ref)
-      WHERE c.direction = 'inbound' AND c.called_at > now() - interval '30 days' AND r.ref = ANY($1::text[])
-        AND c.failed_at_stage IS NULL
+       JOIN refs ON refs.ref = r.ref
       ORDER BY r.ref, c.called_at DESC`, [refs],
   ).catch(e => { console.warn('[repeat-kanban] входящие звонки:', e instanceof Error ? e.message : e); return { rows: [] }; });
   return new Map(r.rows.map(x => [x.ref, { at: new Date(x.called_at).toISOString(), missed: x.result === 'missed' }]));
@@ -561,8 +599,15 @@ export async function buildRepeatBoard(opts: {
   canManage: boolean;
   /** Ночной снимок: имена и типы клиентов не нужны — не ходим в Битрикс. */
   skipNames?: boolean;
+  /** Период доски (собрание 10.12): только заказчики с отгрузкой за последние N мес. (+ с живой повторной сделкой —
+   *  см. HORIZONS в config.ts). null/не задано — все, как раньше (ночной снимок, автобрак, аналитика). */
+  horizonMonths?: number | null;
 }): Promise<RepeatBoard> {
   const now = Date.now();
+  // Замер по этапам (собрание 10.12: «сначала замерь, что занимает время») — одна строка в app.log на сборку доски.
+  const tm: [string, number][] = [];
+  let tPrev = now;
+  const lap = (label: string) => { const t = Date.now(); tm.push([label, t - tPrev]); tPrev = t; };
   const pick = new Set(opts.selectedManagers);
   const roster = pick.size ? opts.managers.filter(m => pick.has(m.id)) : opts.managers;
   const base = {
@@ -574,7 +619,7 @@ export async function buildRepeatBoard(opts: {
 
   // 1. Заказчики менеджеров — срез общего снимка компании (companySnapshot.ts, 21.10: лимит
   // «150 менеджеров за раз» снят — вся компания читается так же быстро, как один менеджер).
-  const rows: Row[] = [];
+  let rows: Row[] = [];
   let dataAt: string | null = null;
   // Смена менеджера из Монолитики — сразу, не дожидаясь пересчёта снимка (reassigns.ts, 27.10).
   const moves = await fetchRecentReassigns().catch(() => new Map<string, Reassign>());
@@ -608,6 +653,19 @@ export async function buildRepeatBoard(opts: {
   } else {
     return { ...base, columns: emptyCols(), warming: true, notice: 'Список заказчиков компании готовится — меньше минуты, доска обновится сама.' };
   }
+  lap('rows');
+  // Период доски: режем ДО всех запросов по заказчикам — иначе ускорения нет (собрание 10.12).
+  const rowsAll = rows.length;
+  if (opts.horizonMonths) {
+    const cut = new Date(now);
+    cut.setUTCMonth(cut.getUTCMonth() - opts.horizonMonths);
+    const cutIso = cut.toISOString();
+    const live = await fetchLiveRepeatRefs(cutIso).catch(e => { console.warn('[repeat-kanban] живые повторные сделки:', e instanceof Error ? e.message : e); return new Set<string>(); });
+    const refOf = (k: string) => (k.startsWith('k') ? k : `p${k.slice(1)}`);
+    rows = rows.filter(r => (r.lastDeliveredAt !== null && r.lastDeliveredAt >= cutIso) || (r.memberKeys ?? [r.clientKey]).some(k => live.has(refOf(k))));
+    lap('horizon');
+  }
+  const horizon = { months: opts.horizonMonths ?? null, shown: rows.length, total: rowsAll };
   const keys = rows.map(r => r.clientKey);
   // Склейка заказчиков (merge.ts): отметки, сделки, звонки, очередь могли быть записаны на любой
   // исходный ключ человека — читаем по всем членам и сворачиваем к каноничному ключу строки.
@@ -655,6 +713,7 @@ export async function buildRepeatBoard(opts: {
     fetchWrongFunnelDeals([...new Set(allKeys.map(k => (k.startsWith('k') ? k : `p${k.slice(1)}`)))]),
     fetchInboundCalls([...new Set(allKeys.map(refOfKey))]),
   ]);
+  lap('deals');
   // Открытая сделка важнее закрытой, дальше — свежая; брак любого члена сильнее отсрочки.
   const deals = fold(dealsRaw, (a, b) => (isOpen(a) !== isOpen(b) ? isOpen(a) : !!a.hasTask !== !!b.hasTask ? !!a.hasTask : a.createdAt > b.createdAt));
   const marks = fold(marksRaw, (a, b) => (MARK_RANK[a.kind] ?? 0) > (MARK_RANK[b.kind] ?? 0)
@@ -690,6 +749,7 @@ export async function buildRepeatBoard(opts: {
     fetchKanbanSettings(),
     opts.skipNames ? Promise.resolve({} as Record<string, number>) : fetchManagerLoad(roster.map(m => m.id)),
   ]);
+  lap('calls_tasks');
   const strayTasks = await strayP;
   // Последний возврат на доработку по задачам доски (журнал канбана, task_returned) — окно попыток начинается заново
   // (ТЗ 03.12, п. 7). Возврат руками в Битриксе не виден: в копии задач нет истории статусов.
@@ -699,6 +759,7 @@ export async function buildRepeatBoard(opts: {
   const aiReqByRef = await aiReqP;
   const aiCounts: Record<string, number> = {};
 
+  lap('ai_tags');
   const typeCounts: Record<string, number> = {};
   const poolGroupCounts: Record<string, number> = {};
   const outcomeCounts: Record<string, number> = {};
@@ -1152,6 +1213,7 @@ export async function buildRepeatBoard(opts: {
     }
   }
 
+  lap('cards');
   const allIn = (g: string) => COLUMNS.filter(d => d.group === g).flatMap(d => kpiBuckets.get(d.key)!);
   const openTask = (c: KanbanCard) => !!c.task && c.task.state !== 'done' && c.task.state !== 'deferred';
   const pot = (l: KanbanCard[]) => l.reduce((s, c) => s + (c.potential ?? 0), 0);
@@ -1181,11 +1243,16 @@ export async function buildRepeatBoard(opts: {
     const na = ids.length ? await fetchNextActivities(ids).catch(() => null) : null;
     if (na) for (const c of withTask) c.deal = { ...c.deal!, nextActivity: na.get(c.deal!.dealId) ?? null };
   }
+  lap('finish');
+  if (!opts.skipNames && !opts.brakCollect && !opts.previewColumn && !opts.brakPreview) {
+    console.info(`[repeat-kanban timing] total=${Date.now() - now}ms customers=${rows.length}/${rowsAll} horizon=${opts.horizonMonths ?? 'all'} `
+      + tm.map(([l, ms]) => `${l}=${ms}`).join(' '));
+  }
   const found = columns.reduce((s, c) => s + c.total, 0);
   const notice = q && found === 0
-    ? `По запросу «${opts.search}» никого не нашли. Ищется по имени или названию, тегам и товарным группам отгрузок (все слова) и по номерам: ID заказчика (контакт/компания), сделка, задача; имена из Битрикса ещё докачиваются — попробуйте через пару минут.`
+    ? `По запросу «${opts.search}» никого не нашли. Ищется по имени или названию, тегам и товарным группам отгрузок (все слова) и по номерам: ID заказчика (контакт/компания), сделка, задача; имена из Битрикса ещё докачиваются — попробуйте через пару минут.${opts.horizonMonths ? ' Ищем среди заказчиков выбранного периода доски — давних найдёт период «Все заказчики».' : ''}`
     : null;
-  return { ...base, columns, typeCounts, poolGroupCounts, everGroupCounts: shipped ? everGroupCounts : undefined, tagDefs: tagData?.defs, tagCounts: tagData ? tagCounts : undefined, aiCounts: opts.withAi ? aiCounts : undefined, offerCounts: opts.skipNames ? undefined : offerCounts, taskCounts, kpi, notice, dataAt,
+  return { ...base, horizon, columns, typeCounts, poolGroupCounts, everGroupCounts: shipped ? everGroupCounts : undefined, tagDefs: tagData?.defs, tagCounts: tagData ? tagCounts : undefined, aiCounts: opts.withAi ? aiCounts : undefined, offerCounts: opts.skipNames ? undefined : offerCounts, taskCounts, kpi, notice, dataAt,
     taskLimit: settings.managerTaskLimit, reassignEnabled: settings.reassignEnabled, managerLoad, outcomeCounts, shipCountCounts, today, preview: previewOut,
     brak: (() => { for (const k of Object.keys(brakOut)) if (k.startsWith('preview:')) brakOut[k].candidates = brakPreviewCards.map(toCand); return Object.keys(brakOut).length ? brakOut : undefined; })(),
     brakAll: brakAllOut };

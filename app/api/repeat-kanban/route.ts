@@ -11,7 +11,7 @@ const TASK_BUCKETS = ['none', 'unread', 'work', 'overdue', 'control', 'done'] as
 const SORTS = ['default', 'ltv', 'potential', 'fresh', 'task', 'ev', 'tag', 'psum'] as const;
 import { resolveManagersForDepartments } from '@/lib/org/teamRoster';
 import { analyticsDb } from '@/lib/db/clients';
-import { BRAK_REASONS, COLUMNS, type ColumnKey, type ReviewDecision } from '@/features/repeat-kanban/engine/config';
+import { BRAK_REASONS, COLUMNS, horizonOf, type ColumnKey, type ReviewDecision } from '@/features/repeat-kanban/engine/config';
 import { createRepeatTask, DealCreateError, ropOfManager, closeDealAsLost } from '@/features/repeat-kanban/engine/createDeal';
 import { logEvent, newRequestId, type KanbanEventType } from '@/features/repeat-kanban/engine/log';
 import { dealClientKey, decideHideRequest, decideReview, hideFromPool, markBrakNow, postponeCustomer, requestHide, restoreFromBrak, ReviewError, unhide } from '@/features/repeat-kanban/engine/reviews';
@@ -184,6 +184,9 @@ export async function GET(req: NextRequest) {
       brakRules: canManage && !preview && !abPreview ? (await fetchBrakRules(session.id).catch(() => [])).map(r => ({ column: r.column, mode: r.mode, filters: r.filters, auto: r.auto })) : [],
       showAutoBrak: sp.get('showab') === '1',
       brakPreview: abPreview,
+      // Период доски (собрание 10.12): ?hz=1y|2y|3y|all, по умолчанию — год. Окно автобрака — по всем заказчикам колонки,
+      // как ночной прогон и «Применить» (иначе предпросмотр разошёлся бы с тем, что уйдёт в брак).
+      horizonMonths: abPreview ? null : horizonOf(sp.get('hz')).months,
     });
     if (preview) return NextResponse.json({ preview: board.preview ?? { total: 0, ltv: 0 } }, { headers: { 'Cache-Control': 'no-store' } });
     if (abPreview) return NextResponse.json({ brak: board.brak?.[`preview:${abPreview.column}`] ?? null }, { headers: { 'Cache-Control': 'no-store' } });

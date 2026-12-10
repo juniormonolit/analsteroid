@@ -27,6 +27,20 @@ export const fmtHideUntil = (until: string) => (until >= HIDE_FOREVER ? 'нав�
  *  разбор не идут — иначе колонка с первого дня была бы на тысячи карточек. */
 export const REVIEW_SINCE = '2026-10-21T00:00:00+03:00';
 
+/** Период доски (собрание 10.12, Коваленко; владелец утвердил): по умолчанию — только заказчики с отгрузкой за последние
+ *  12 месяцев (доска тянула всех ~54 тыс. и грузилась медленно). Ограничение — на сервере, до запросов сделок/звонков/задач,
+ *  поэтому и ускоряет, и честно сужает счётчики и показатели. Заказчик с открытой повторной сделкой или повторной сделкой,
+ *  заведённой/проигранной в периоде, остаётся на доске при любой давности отгрузки — работу в процессе фильтр не прячет.
+ *  «3 года» убран (замер 10.12): отгрузки в данных — меньше двух лет, «2 года» и «3 года» давали всех (25,4 тыс.), «год» — 14 тыс. */
+export const HORIZONS = [
+  { key: '1y', months: 12, label: 'За последний год', short: 'за год' },
+  { key: '2y', months: 24, label: 'За 2 года', short: 'за 2 года' },
+  { key: 'all', months: null, label: 'Все заказчики', short: 'все' },
+] as const;
+export type HorizonKey = (typeof HORIZONS)[number]['key'];
+export const DEFAULT_HORIZON: HorizonKey = '1y';
+export const horizonOf = (k: string | null | undefined) => HORIZONS.find(h => h.key === k) ?? HORIZONS.find(h => h.key === DEFAULT_HORIZON)!;
+
 export type ColumnKey =
   | 'pool_hot' | 'pool_1' | 'pool_2_4' | 'pool_5'
   | 'touch_0' | 'touch_1' | 'touch_2' | 'touch_3'

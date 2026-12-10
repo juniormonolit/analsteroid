@@ -27,7 +27,8 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { SearchMultiSelect } from '@/components/ui/SearchMultiSelect';
 import { CustomerCardLoader } from '@/features/customers/ui/CustomerCardLoader';
 import type { ClientCardTab } from '@/features/client-module/ui/ClientModuleWidget';
-import { LOST_STAGES, WON_STAGES, fmtHideUntil, type ColumnGroup, type ColumnKey } from '../engine/config';
+import { DEFAULT_HORIZON, HORIZONS, LOST_STAGES, WON_STAGES, fmtHideUntil, horizonOf, type ColumnGroup, type ColumnKey } from '../engine/config';
+import { SearchSelect } from '@/components/ui/SearchSelect';
 import type { KanbanCard, RepeatBoard } from '../engine/board';
 import type { TaskNote } from '../engine/taskNotes';
 import { RepeatKanbanSettingsButton } from './RepeatKanbanSettings';
@@ -65,6 +66,9 @@ export function RepeatKanbanPage() {
   const mock = process.env.NODE_ENV !== 'production' && mockParam === '1';
   const [mgrs, setMgrs] = useUrlState('managers', listParam([]));
   const [depts, setDepts] = useUrlState('dept', listParam([]));
+  // Период доски (собрание 10.12): по умолчанию — заказчики с отгрузкой за последний год, выбор помним на аккаунте.
+  const [hz, setHz] = useUrlState('hz', stringParam(''));
+  const horizon = horizonOf(hz);
   const f = useRepeatFilters();
   // Отдел сохраняется на аккаунте (владелец 29.10, users.ui_prefs): нет ?dept= в ссылке — подставляем сохранённый,
   // доску грузим после этого (иначе сначала прилетит вся зона, потом отдел).
@@ -75,20 +79,27 @@ export function RepeatKanbanPage() {
   const loadHidden = useCallback(() => fetch('/api/me/ui-prefs').then(r => (r.ok ? r.json() : null)).then(j => { if (Array.isArray(j?.prefs?.hiddenTodayColumns)) setHiddenCols(j.prefs.hiddenTodayColumns as number[]); return j; }).catch(() => null), []);
   useEffect(() => {
     if (mock) { setPrefsReady(true); return; }
-    if (new URLSearchParams(window.location.search).has('dept')) {
+    const sp = new URLSearchParams(window.location.search);
+    if (sp.has('dept') && sp.has('hz')) {
       setPrefsReady(true);
       void loadHidden();
       return;
     }
     loadHidden().then(j => {
       const saved = j?.prefs?.repeatKanbanDepts;
-      if (Array.isArray(saved) && saved.length) setDepts(saved as string[]);
+      if (!sp.has('dept') && Array.isArray(saved) && saved.length) setDepts(saved as string[]);
+      const savedHz = j?.prefs?.repeatKanbanHorizon;
+      if (!sp.has('hz') && typeof savedHz === 'string' && HORIZONS.some(h => h.key === savedHz)) setHz(savedHz === DEFAULT_HORIZON ? '' : savedHz);
     }).finally(() => setPrefsReady(true));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const changeDepts = (ids: string[]) => {
     setDepts(ids);
     if (!mock) void fetch('/api/me/ui-prefs', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repeatKanbanDepts: ids.length ? ids : null }) }).catch(() => {});
+  };
+  const changeHorizon = (k: string) => {
+    setHz(k === DEFAULT_HORIZON ? '' : k);
+    if (!mock) void fetch('/api/me/ui-prefs', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repeatKanbanHorizon: k === DEFAULT_HORIZON ? null : k }) }).catch(() => {});
   };
   // Автобрак колонки (12.11 п. 4+7): окно фильтра колонки.
   const [abCol, setAbCol] = useState<{ key: string; title: string } | null>(null);
@@ -132,13 +143,14 @@ export function RepeatKanbanPage() {
   const [jump, setJump] = useState<{ key: string; seq: number } | null>(null);
 
   const { data, isLoading, error, refetch, isFetching } = useQuery<RepeatBoard, ApiError>({
-    queryKey: ['repeat-kanban', mock ? 'mock' : '', mgrs, depts, ...f.key, q, limits],
+    queryKey: ['repeat-kanban', mock ? 'mock' : '', mgrs, depts, horizon.key, ...f.key, q, limits],
     enabled: prefsReady,
     queryFn: async () => {
       if (mock) return mockRepeatBoard({ q, mine: f.mine === '1', tasks: f.taskF, limits });
       const qs = new URLSearchParams();
       if (mgrs.length) qs.set('managers', mgrs.join(','));
       if (depts.length) qs.set('dept', depts.join(','));
+      qs.set('hz', horizon.key);
       f.params(qs);
       if (q) qs.set('q', q);
       for (const [k, v] of Object.entries(limits)) qs.set(`n_${k}`, String(v));
@@ -303,11 +315,22 @@ export function RepeatKanbanPage() {
   const onBoard = activeView === 'board' || activeView === 'today';
   const scopeQs = new URLSearchParams({ ...(mgrs.length ? { managers: mgrs.join(',') } : {}), ...(depts.length ? { dept: depts.join(',') } : {}) }).toString();
   const askFn = (title: string, text: string, run: () => Promise<void>) => setAsk({ title, text, run });
+  // Подпись к показателям (собрание 10.12: «цифры шапки честно по фильтру — подпиши, что это за год»): по ответу сервера.
+  const hzData = data?.horizon;
+  const hzOf = hzData?.months ? HORIZONS.find(h => h.months === hzData.months) : null;
+  const scopeNote = hzData && hzOf
+    ? `Цифры — по заказчикам с отгрузкой ${hzOf.short} (и с живой повторной сделкой): ${rub.format(hzData.shown)} из ${rub.format(hzData.total)}`
+    : null;
 
   // Отделы и менеджеры работают вместе: отделы сужают список менеджеров, внутри можно отметить нескольких; не отмечен
   // никто — все менеджеры отделов/зоны.
   const scope = (
     <>
+      {/* Период доски (собрание 10.12): кого грузить — заказчиков с отгрузкой за год (по умолчанию), 2, 3 года или всех. */}
+      <SearchSelect ariaLabel="Период доски: отгрузка за" value={horizon.key} onChange={v => { changeHorizon(v); touch(); }}
+        options={HORIZONS.map(h => ({ value: h.key, label: h.months ? `Отгрузка ${h.short}` : 'Все заказчики',
+          hint: h.months ? '+ все с живой повторной сделкой' : 'вся база — грузится дольше' }))}
+        className={`${horizon.key !== DEFAULT_HORIZON ? BTN_ACTIVE : BTN_IDLE} min-w-0 justify-start`} />
       <DepartmentPicker departmentIds={depts} onDepartmentIdsChange={ids => { changeDepts(ids); setMgrs([]); touch(); }} triggerClassName={depts.length ? BTN_ACTIVE : BTN_IDLE} />
       {managerOptions.length > 0 && (
         <SearchMultiSelect ariaLabel="Менеджеры" allLabel={depts.length ? 'Все менеджеры отделов' : 'Все менеджеры зоны'}
@@ -381,13 +404,13 @@ export function RepeatKanbanPage() {
         // Отдел и менеджеры — «чья доска»: на sm+ в общем ряду (владелец 21.10: всё управление — в одну строку), на телефоне —
         // под кнопкой «Фильтры» (решение 08.12: первый экран — карточки).
         extra: <div className="hidden min-w-0 flex-wrap items-center gap-1.5 sm:flex">{scope}</div>,
-        extraCount: Number(depts.length > 0) + Number(mgrs.length > 0),
+        extraCount: Number(depts.length > 0) + Number(mgrs.length > 0) + Number(horizon.key !== DEFAULT_HORIZON),
         guideHref: '/repeat-kanban/guide',
         reset: { visible: anyFilter, onReset: () => { f.reset(); f.setMine(''); search.clear(); touch(); } },
       } : null}
       notices={<>
         {data?.kpi && onBoard && (!kpiHidden || isPhone) && (
-          <KpiStrip k={data.kpi} activeTask={f.taskF.length === 1 ? f.taskF[0] : null}
+          <KpiStrip k={data.kpi} scopeNote={scopeNote} activeTask={f.taskF.length === 1 ? f.taskF[0] : null}
             onTask={tb => { const on = f.taskF.length === 1 && f.taskF[0] === tb; f.setTaskF(on ? [] : [tb]); f.setSort(on ? 'default' : 'task'); touch(); }}
             onJump={(g: ColumnGroup) => { if (activeView !== 'board') goView('board'); setJump(j => ({ key: g, seq: (j?.seq ?? 0) + 1 })); }} />
         )}
