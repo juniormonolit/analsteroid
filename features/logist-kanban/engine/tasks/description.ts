@@ -1,0 +1,131 @@
+// Разбор описания задачи-запроса логисту (его пишет бизнес-процесс): поля «[b]Метка:[/b] значение» и BB-таблицы
+// внутри полей — «Продукция из товаров» (Товар / Кол-во / Наша цена / Сумма / Цена конкурента), «Доставка и услуги»
+// (Наименование / Кол-во / Цена). Чистые функции без сети и БД: нужны карточке (таблица вместо склейки — баг прода
+// 10.12, задача 186766: «ТоварКол-воНаша ценаСумма…») и следующему шагу — блоку «Поставщики и закупки», который ищет
+// закупки по позициям (productRows). Проверки — __tests__/assert-description.ts на реальных описаниях (обезличены).
+//
+// Поля режутся тем же правилом, что у больших чеков (big-deals-kanban/engine/taskDetails.ts parseDescription), но
+// значение не схлопывается в текст: таблица остаётся таблицей. Нумерованные «1. …» в нетабличных полях — вопросы БП,
+// их из значений убираем, как там же.
+import { parseBb, type Inline } from '@/features/big-deals-kanban/engine/bb';
+
+export interface DescTable { head: string[]; rows: string[][] }
+export interface DescField {
+  label: string;
+  /** Текст поля. У табличного — строки «ячейка · ячейка · …» (для поиска и текстовых потребителей). */
+  value: string;
+  /** Таблица из поля, если была ([TABLE]); заголовок — первая строка. Несколько таблиц в поле — склеены по строкам,
+   *  если у них одинаковая шапка, иначе берётся первая. */
+  table?: DescTable;
+}
+
+/** Позиция из таблицы: товар или услуга. Числа — рубли; null — «не указана» / пусто / не число. */
+export interface DescProductRow {
+  kind: 'product' | 'service';
+  name: string;
+  /** Как в описании: «200 м3», «1 рул». */
+  qtyText: string;
+  qty: number | null;
+  unit: string | null;
+  price: number | null;
+  sum: number | null;
+  competitorPrice: number | null;
+}
+
+const FIELD_RE = /\[b\]\s*([^\[\]:]{2,60}):\s*\[\/b\]([\s\S]*?)(?=\[b\]\s*[^\[\]:]{2,60}:\s*\[\/b\]|$)/gi;
+const DEAL_LINK = /https?:\/\/\S+\/crm\/deal\/details\/\d+\/?/g;
+const QRE = /^\s*\d{1,2}[.)]\s+(.{3,300})$/;
+
+/** Инлайн-дерево → текст с переносами (ссылки — их текстом, [USER] — именем). */
+function textOf(c: Inline[]): string {
+  return c.map(n => (n.t === 'text' ? n.v : n.t === 'br' ? '\n' : 'c' in n ? textOf(n.c) : '')).join('');
+}
+const cell = (c: Inline[]) => textOf(c).replace(/\s+/g, ' ').trim();
+
+/** Текст значения без BB (таблицы — строками «a · b · c»). */
+function plain(raw: string): string {
+  return parseBb(raw).map(b => (b.t === 'inline' ? textOf(b.c) : b.rows.map(r => r.map(cell).join(' · ')).join('\n'))).join('\n');
+}
+
+function tableOf(raw: string): DescTable | undefined {
+  const tables = parseBb(raw).filter((b): b is Extract<typeof b, { t: 'table' }> => b.t === 'table')
+    .map(b => b.rows.map(r => r.map(cell)).filter(r => r.some(Boolean)))
+    .filter(rows => rows.length > 0);
+  if (!tables.length) return undefined;
+  const [first, ...rest] = tables;
+  const head = first[0];
+  const rows = first.slice(1);
+  for (const t of rest) if (t[0].join('|') === head.join('|')) rows.push(...t.slice(1));
+  return { head, rows };
+}
+
+/** Поля описания по порядку. Таблица — в field.table, текст — построчно в value. */
+export function parseTaskDescription(raw: string): DescField[] {
+  const src = String(raw ?? '').replace(/\r/g, '');
+  const out: DescField[] = [];
+  for (const m of src.matchAll(FIELD_RE)) {
+    const label = m[1].trim();
+    const body = m[2];
+    const table = /\[table\]/i.test(body) ? tableOf(body) : undefined;
+    let value = plain(body).replace(DEAL_LINK, '');
+    // В товарах и таблицах нумерацию не трогаем — там позиции, не вопросы БП.
+    if (!table && !/^товары/i.test(label)) value = value.split('\n').filter(l => !QRE.test(l)).join('\n');
+    value = value.replace(/\n{3,}/g, '\n\n').trim();
+    out.push(table ? { label, value, table } : { label, value });
+  }
+  return out;
+}
+
+/** Описание целиком текстом (для «Описание целиком»): BB снят, таблицы — строками «a · b · c», не склейкой. */
+export function descriptionText(raw: string): string {
+  return plain(String(raw ?? '').replace(/\r/g, '')).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/** «20 000.00 руб», «3778 руб», «2400», «1 520,50 ₽» → число; «не указана», «-», пусто → null. */
+export function parseMoney(s: string): number | null {
+  const t = s.replace(/\s| /g, '').replace(/руб\.?|₽|р\.?$/gi, '').replace(',', '.');
+  if (!/^-?\d+(\.\d+)?$/.test(t)) return null;
+  return Number(t);
+}
+
+/** «200 м3» → 200, «м3»; «1,5 т» → 1.5, «т»; «3 000 шт» → 3000, «шт». */
+export function parseQty(s: string): { qty: number | null; unit: string | null } {
+  const m = /^\s*(\d[\d\s ]*(?:[.,]\d+)?)\s*(.*)$/.exec(s);
+  if (!m) return { qty: null, unit: s.trim() || null };
+  return { qty: Number(m[1].replace(/\s| /g, '').replace(',', '.')), unit: m[2].trim() || null };
+}
+
+type Col = 'name' | 'qty' | 'price' | 'sum' | 'competitor';
+function colOf(h: string): Col | null {
+  const x = h.toLowerCase();
+  if (/конкурент/.test(x)) return 'competitor';
+  if (/^(товар|наименование|продукция|позиция)/.test(x)) return 'name';
+  if (/^кол/.test(x)) return 'qty';
+  if (/сумма/.test(x)) return 'sum';
+  if (/цена/.test(x)) return 'price';
+  return null;
+}
+
+/** Позиции из табличных полей: «Продукция из товаров» / «Товары» — товары, «Доставка и услуги» — услуги. */
+export function productRows(fields: DescField[]): DescProductRow[] {
+  const out: DescProductRow[] = [];
+  for (const f of fields) {
+    if (!f.table) continue;
+    const kind: DescProductRow['kind'] | null = /(продукция|товар)/i.test(f.label) ? 'product' : /(доставка|услуг)/i.test(f.label) ? 'service' : null;
+    if (!kind) continue;
+    const idx = new Map<Col, number>();
+    f.table.head.forEach((h, i) => { const c = colOf(h); if (c && !idx.has(c)) idx.set(c, i); });
+    if (!idx.has('name')) continue;
+    const at = (r: string[], c: Col) => (idx.has(c) ? r[idx.get(c)!] ?? '' : '');
+    for (const r of f.table.rows) {
+      const name = at(r, 'name');
+      if (!name) continue;
+      const qtyText = at(r, 'qty');
+      out.push({
+        kind, name, qtyText, ...parseQty(qtyText),
+        price: parseMoney(at(r, 'price')), sum: parseMoney(at(r, 'sum')), competitorPrice: parseMoney(at(r, 'competitor')),
+      });
+    }
+  }
+  return out;
+}

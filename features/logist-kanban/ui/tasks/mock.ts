@@ -7,6 +7,24 @@ import type {
   LogistTaskAction, LogistTaskDetailsResponse, LogistViewer,
 } from '../../engine/tasks/contract';
 import { LOGIST_COLUMNS, LOGIST_DEAL_COLUMNS } from '../../engine/tasks/contract';
+import { parseTaskDescription, productRows } from '../../engine/tasks/description';
+
+// Описание как его пишет БП (BB, таблицы товаров и услуг) — разбор тот же, что на сервере (engine/tasks/description.ts).
+const MOCK_DESC = `[B]Менеджер:[/B] [URL=${'https://td.monolit-crm.ru'}/company/personal/user/1/]Иван Гаврилов[/URL]
+[B]Населенный пункт:[/B] 143500, Московская обл, г Истра
+[B]Форма оплаты:[/B] Безнал с НДС
+[B]Дата поставки материала:[/B] 12.12.2026
+
+[B]Продукция из товаров:[/B]
+[TABLE][TR][TD][B]Товар[/B][/TD][TD][B]Кол-во[/B][/TD][TD][B]Наша цена[/B][/TD][TD][B]Сумма[/B][/TD][TD][B]Цена конкурента[/B][/TD][/TR][TR][TD]Газобетон D500 600×300×200 Бонолит[/TD][TD]24 м3[/TD][TD]5 900 руб[/TD][TD]141 600.00 руб[/TD][TD]5400[/TD][/TR][TR][TD]Клей для газобетона зимний 25 кг[/TD][TD]30 меш[/TD][TD]390 руб[/TD][TD]11 700.00 руб[/TD][TD]не указана[/TD][/TR][/TABLE]
+
+[B]Доставка и услуги:[/B]
+[TABLE][TR][TD][B]Наименование[/B][/TD][TD][B]Кол-во[/B][/TD][TD][B]Цена[/B][/TD][/TR][TR][TD]Доставка манипулятором с разгрузкой[/TD][TD]1 шт[/TD][TD]не указана[/TD][/TR][/TABLE]
+
+[B]Комментарий:[/B] клиент сравнивает с конкурентом, у него 5 400 ₽/м3
+
+[B]Общая сумма по всем товарам:[/B] 153 300.00 руб`;
+const MOCK_FIELDS = parseTaskDescription(MOCK_DESC);
 
 const H = 3600_000;
 const ago = (h: number) => new Date(Date.now() - h * H).toISOString();
@@ -144,8 +162,8 @@ export function installLogistV2Mock() {
       if (!t) return json({ error: 'Задача не найдена', code: 'not_found' }, 404);
       return json({
         task: withCan(t), viewer: viewer(), chatId: 1, chat: chatOf(t),
-        description: 'Менеджер: Иван Гаврилов\nКлиент: ООО «СтройДом Истра»\nТовары: Газобетон D500 600×300×200 — 24 м3\nКомментарий: клиент сравнивает с конкурентом, у него 5 400 ₽/м3',
-        fields: [{ label: 'Клиент', value: 'ООО «СтройДом Истра»' }, { label: 'Товары', value: 'Газобетон D500 600×300×200 — 24 м3' }, { label: 'Форма оплаты', value: 'Безнал с НДС' }],
+        description: MOCK_DESC.replace(/\[[^\]]*\]/g, ' '),
+        fields: MOCK_FIELDS, products: productRows(MOCK_FIELDS),
         results: t.result ? [t.result] : [],
       } satisfies LogistTaskDetailsResponse);
     }

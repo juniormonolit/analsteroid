@@ -1,11 +1,11 @@
 // Карточка задачи-запроса: задача, описание, все результаты, чат задачи с файлами (как в больших: taskDetails.ts / files.ts).
 // Читается по запросу (открыли карточку); видимость проверяет роут той же canSeeTask.
-import { fetchChat, parseDescription } from '@/features/big-deals-kanban/engine/taskDetails';
+import { fetchChat } from '@/features/big-deals-kanban/engine/taskDetails';
 import { fillFileNames } from '@/features/big-deals-kanban/engine/files';
-import { stripBb } from '@/features/repeat-kanban/engine/taskNotes';
 import type { LogistChatMessage, LogistResult, LogistTaskDetails } from './contract';
 import { buildCores, fetchRawTask, projectMap, refreshLiveTask, type RawTask, type TaskCore } from './load';
 import { v3Webhook } from './rest';
+import { descriptionText, parseTaskDescription, productRows } from './description';
 import { visible, withCan, type Viewer } from './board';
 
 export class TaskReadError extends Error {
@@ -45,6 +45,7 @@ export async function buildDetails(taskId: number, v: Viewer): Promise<LogistTas
   await fillFileNames(chat, v.scope.me).catch(() => {});
   const resultMsgs = new Set(results.map(r => Number(r.messageId)).filter(Boolean));
   const desc = String(raw.description ?? '');
+  const fields = parseTaskDescription(desc);
   const out: LogistChatMessage[] = chat.map(m => ({
     id: m.id, authorId: m.authorId, author: m.author, at: m.at, text: m.text, bb: m.bb ?? m.text, system: m.system,
     isResult: resultMsgs.has(m.id),
@@ -57,8 +58,9 @@ export async function buildDetails(taskId: number, v: Viewer): Promise<LogistTas
     .sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? '')));
   return {
     task: withCan({ ...core, result: allResults.at(-1) ?? core.result }, v.scope),
-    description: stripBb(desc).slice(0, 8000),
-    fields: parseDescription(desc).fields,
+    description: descriptionText(desc).slice(0, 8000),
+    fields,
+    products: productRows(fields),
     results: allResults.length ? allResults : core.result ? [core.result] : [],
     chat: out,
     chatId,

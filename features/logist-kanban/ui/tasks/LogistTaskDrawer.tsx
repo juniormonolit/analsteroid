@@ -36,6 +36,7 @@ import { TemplatePicker } from '../templates/TemplatePicker';
 import { LogistV2Error, UPLOAD_URL, V2, postTaskAction, qk, useRefreshLogist, v2Fetch } from './api';
 import { BX_STATUS_LABEL, fmtDT, fmtDate, headline, money, portalOf, templateContext } from './format';
 import { SuppliersSlot } from './SuppliersSlot';
+import type { DescTable } from '../../engine/tasks/description';
 
 type Mode = 'message' | 'ask' | 'answer';
 type Notice = { tone: 'ok' | 'info' | 'warn' | 'error'; text: string } | null;
@@ -363,6 +364,12 @@ function Context({ task: t, d, loading, slot }: { task: LogistTask; d: LogistTas
         </dl>
       </Section>
 
+      {/* Таблицы из описания («Продукция из товаров», «Доставка и услуги») — отдельными блоками сразу под запросом:
+          для логиста это главное (10.12: раньше склеивались в строку «ТоварКол-воНаша цена…»). */}
+      {d?.fields.filter(f => f.table).map((f, i) => (
+        <Section key={i} title={f.label}><DescTableView table={f.table!} /></Section>
+      ))}
+
       {/* «Поставщики и закупки» — только логисту, блок ждёт Базы поставщиков (SuppliersSlot). */}
       {slot}
 
@@ -390,9 +397,9 @@ function Context({ task: t, d, loading, slot }: { task: LogistTask; d: LogistTas
 
       <Section title="Из описания задачи">
         {loading && !d && <p className="text-[var(--color-text-muted)]">Загружаю описание…</p>}
-        {d && d.fields.length > 0 && (
+        {d && d.fields.some(f => !f.table) && (
           <dl className="flex min-w-0 flex-col">
-            {d.fields.map((f, i) => <Row key={i} label={f.label}><span className="whitespace-pre-wrap">{f.value}</span></Row>)}
+            {d.fields.filter(f => !f.table).map((f, i) => <Row key={i} label={f.label}><span className="whitespace-pre-wrap">{f.value}</span></Row>)}
           </dl>
         )}
         {d && d.description && (
@@ -407,6 +414,31 @@ function Context({ task: t, d, loading, slot }: { task: LogistTask; d: LogistTas
         {d && !d.fields.length && !d.description && <p className="text-[var(--color-text-muted)]">Описания нет.</p>}
       </Section>
     </>
+  );
+}
+
+/** Таблица из описания: шапка — первая строка, первая колонка (товар) переносится, остальные — в строку и вправо.
+ *  Широкая — листается внутри scroll-x, страницу не раздвигает (правило 2 CLAUDE.md). */
+function DescTableView({ table }: { table: DescTable }) {
+  return (
+    <div className="scroll-x -mx-1 px-1">
+      <table className="w-full min-w-[480px] border-collapse text-[12.5px]">
+        <thead>
+          <tr className="border-b border-[var(--color-border)] text-left text-[11.5px] text-[var(--color-text-muted)]">
+            {table.head.map((h, i) => <th key={i} scope="col" className={`py-1 pr-2 font-medium ${i ? 'whitespace-nowrap text-right' : ''}`}>{h}</th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {table.rows.map((r, ri) => (
+            <tr key={ri} className="border-b border-[var(--color-border)] last:border-0 align-top">
+              {table.head.map((_, ci) => (
+                <td key={ci} className={`py-1.5 pr-2 ${ci ? 'whitespace-nowrap text-right tabular-nums' : 'min-w-[10rem] break-words font-medium'} ${/^(не указан|—|-)/i.test(r[ci] ?? '') ? 'text-[var(--color-text-muted)]' : ''}`}>{r[ci] ?? ''}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
