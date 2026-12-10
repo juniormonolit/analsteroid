@@ -1,7 +1,7 @@
 'use client';
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { X, ArrowLeft, Copy, Check, MessageCircle, ChevronDown, ChevronRight, ListPlus, ListChecks, ExternalLink, History } from 'lucide-react';
+import { X, ArrowLeft, Copy, Check, MessageCircle, ChevronDown, ChevronRight, ListPlus, ListChecks, History } from 'lucide-react';
 import { format } from 'date-fns';
 import { ru } from 'date-fns/locale';
 import type { DateRange } from '@/lib/period';
@@ -31,12 +31,14 @@ import { DealCard } from './DealCard';
 import { DealChatPanel } from './DealChatPanel';
 import { useCanAssignTasks } from '@/features/tasker/ui/create/useCanAssignTasks';
 import { fetchAssignableManagers, fetchDealTaskStatus } from '@/features/tasker/ui/create/api';
-import { TASKER_VERDICT_LABELS, type TaskerDealTaskStatusResponse } from '@/features/tasker/types';
+import { TASKER_VERDICT_LABELS, type TaskerDealTaskItem, type TaskerDealTaskStatusResponse } from '@/features/tasker/types';
 import { Popover } from '@/components/ui/Popover';
 // Форма «Задача по сделке» (Задачник, миграция 289) — лениво: нужна только тем, у кого есть право.
 const DealTaskDrawer = dynamic(() => import('@/features/tasker/ui/create/DealTaskDrawer').then(m => m.DealTaskDrawer), { ssr: false });
 // Окно уже поставленной задачи (отметка «задача уже стоит», 09.12) — тоже лениво.
 const DealTaskOverlay = dynamic(() => import('@/features/tasker/ui/deal/DealTaskOverlay').then(m => m.DealTaskOverlay), { ssr: false });
+// Задача доски ПП/БЧ из отметки «ПП N» / «БЧ N» (собрание 10.12) — окно только для чтения, лениво.
+const BoardTaskOverlay = dynamic(() => import('@/features/tasker/ui/deal/BoardTaskOverlay').then(m => m.BoardTaskOverlay), { ssr: false });
 import { useSlideClose } from '@/lib/hooks/useSlideClose';
 import { useEscapeClose } from '@/lib/hooks/useEscapeClose';
 import { PanelCloseTab } from '@/components/ui/PanelCloseTab';
@@ -299,8 +301,8 @@ function DealNameCell({ deal, chat, onTask, task }: {
   chat: { map: ChatStatusMap; onOpen: (d: Deal) => void } | null;
   /** «Поставить задачу по сделке» (Задачник): есть право action.tasker.assign и менеджер сделки в зоне. */
   onTask?: (d: Deal) => void;
-  /** Уже стоящие задачи по сделке (отметка 09.12) — см. DealTaskButton. */
-  task?: { status: DealTaskStatus; onOpen: (taskId: number) => void };
+  /** Задачи по сделке (отметки 09.12–10.12) — см. DealTaskMarks. onOpen — окно Задачника, onOpenBoard — задача доски ПП/БЧ. */
+  task?: { status: DealTaskStatus; onOpen: (taskId: number) => void; onOpenBoard: (taskId: number) => void };
 }) {
   const [copied, setCopied] = useState(false);
   const url = `https://td.monolit-crm.ru/crm/deal/details/${deal.deal_id}/`;
@@ -335,16 +337,14 @@ function DealNameCell({ deal, chat, onTask, task }: {
           <MessageCircle size={13} fill={st ? 'currentColor' : 'none'} />
         </button>
       )}
-      {/* «Ставилась раньше» (10.12) — тихая отметка, только когда открытой задачи Задачника нет: при открытой главная —
-          она, а прошлые — строкой в её подсказке/меню. «Поставить задачу» при этом остаётся рядом, как была. */}
-      {task && !task.status.mark && hasPast(task.status) && <PastTaskChip status={task.status} onOpen={task.onOpen} />}
-      {onTask && task && (task.status.mark || boardsOpen(task.status.boards)) ? (
-        <DealTaskButton status={task.status} onOpen={task.onOpen} onNew={() => onTask(deal)} />
-      ) : onTask && (
+      {/* Отметки задач по сделке (09.12 → собрание 10.12): каждая подписана и ведёт на свои задачи — «стоит сейчас»
+          (Задачник, цветная), «ставилась N» (Задачник, прошлые), «ПП N» / «БЧ N» (доски). «Поставить задачу» — рядом, как была. */}
+      {task && <DealTaskMarks status={task.status} onOpen={task.onOpen} onOpenBoard={task.onOpenBoard} />}
+      {onTask && (
         <button
           onClick={e => { e.stopPropagation(); onTask(deal); }}
           className="row-reveal-item tap-target shrink-0 p-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-accent)] transition-colors"
-          title="Поставить задачу по сделке (Задачник)" aria-label="Поставить задачу по сделке"
+          title={task?.status.mark ? 'Поставить ещё одну задачу по сделке (Задачник)' : 'Поставить задачу по сделке (Задачник)'} aria-label="Поставить задачу по сделке"
         >
           <ListPlus size={13} />
         </button>
@@ -353,16 +353,20 @@ function DealNameCell({ deal, chat, onTask, task }: {
   );
 }
 
-// ── «Задача уже стоит» (просьба РОПа 09.12: «около сделки отметку, что поставлена задача… кнопка поставить
-// задачу меняется») ──
-// Вместо «Поставить задачу» (ListPlus, до hover) — ListChecks, видна ВСЕГДА (и на таче): красная — срок задачи
-// Задачника прошёл, акцентная — менеджер сдал, ждёт приёмки, зелёная — в работе. Нет задачи Задачника, но есть
-// открытые задачи досок ПП/БЧ по сделке — нейтральная. Клик — меню: открыть задачу (окно Задачника поверх
-// отчёта), поставить ещё одну. Данные — /api/tasker/deal-tasks/status (как статусы чатов: пакетом на таблицу).
+// ── Отметки задач по сделке ──
+// 09.12 (РОП: «около сделки отметку, что поставлена задача») — «стоит сейчас»; 10.12 — «ставилась раньше» и доски.
+// Собрание 10.12: значки путали («а почему здесь значок другой?») и по ним нельзя было перейти («нажимаю на БЧ 1 —
+// нельзя посмотреть, что там ответили»). Теперь каждая отметка — подписанная плашка-ссылка на СВОИ задачи:
+//   • «стоит до 12.12» / «просрочена» / «ждёт приёмки» — открытая задача Задачника, цветная (зелёная / красная / акцент);
+//   • «ставилась 2» — прошлые задачи Задачника (закрыты, отклонены, отменены), тихая, пунктирная рамка;
+//   • «ПП 2», «БЧ 1» — задачи досок повторных и больших чеков; есть открытые — плотная, только закрытые — пунктир.
+// Одна задача — клик сразу открывает окно поверх отчёта; несколько — список (дата, кто → кому, итог), из него — каждую.
+// Данные — /api/tasker/deal-tasks/status (пакетом на таблицу, items — сами задачи).
 type DealTaskStatus = {
   mark: TaskerDealTaskStatusResponse['tasks'][number] | null;
   past: TaskerDealTaskStatusResponse['past'][number] | null;
   boards: TaskerDealTaskStatusResponse['boards'][number] | null;
+  items: TaskerDealTaskItem[];
 };
 
 const MSK_TZ = 'Europe/Moscow';
@@ -374,125 +378,129 @@ function fmtTaskDeadline(iso: string): string {
   const hm = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: MSK_TZ });
   return `${wd} ${dm} ${hm}`;
 }
-
-const TASK_STATE_TEXT = { overdue: 'срок прошёл', review: 'ждёт приёмки', in_progress: 'в работе' } as const;
-
-function boardsLine(b: DealTaskStatus['boards']): string | null {
-  if (!b) return null;
-  const parts = [b.repeat ? `ПП — ${b.repeat}` : null, b.big ? `БЧ — ${b.big}` : null].filter(Boolean);
-  return parts.length ? `На досках открыто: ${parts.join(', ')}` : null;
-}
-const boardsOpen = (b: DealTaskStatus['boards']) => !!b && (b.repeat > 0 || b.big > 0);
-
-// ── «Ставилась раньше» (просьба РОПа 10.12: «показывать, что задача менеджеру по сделке уже ставилась») ──
-// Закрытые/отклонённые/отменённые задачи Задачника по сделке + завершённые задачи досок. Тише «стоит сейчас»:
-// серая History с числом. Клик — последняя неотменённая прошлая задача в том же окне поверх отчёта (отменённые
-// окно Задачника не открывает); только отменённые / только доски — нажатие показывает те же строки поповером.
-const PAST_OUTCOME_TEXT = { done: 'принята', rejected: 'отклонена', cancelled: 'отменена' } as const;
 const fmtDm = (iso: string) => new Date(iso).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', timeZone: MSK_TZ });
 
-function boardsClosedLine(b: DealTaskStatus['boards']): string | null {
-  if (!b) return null;
-  const parts = [b.repeatClosed ? `ПП — ${b.repeatClosed}` : null, b.bigClosed ? `БЧ — ${b.bigClosed}` : null].filter(Boolean);
-  return parts.length ? `На досках раньше: ${parts.join(', ')}` : null;
-}
-const hasPast = (st: DealTaskStatus) => !!st.past || !!(st.boards && (st.boards.repeatClosed || st.boards.bigClosed));
+const ITEM_STATE_TEXT: Record<TaskerDealTaskItem['state'], string> = {
+  in_progress: 'в работе', review: 'ждёт приёмки', overdue: 'срок прошёл', done: 'завершена', rejected: 'отклонена', cancelled: 'отменена',
+};
+const ITEM_STATE_CLS: Record<TaskerDealTaskItem['state'], string> = {
+  in_progress: 'text-[var(--color-positive,#2f9e44)]', review: 'text-[var(--color-accent)]', overdue: 'text-[var(--color-negative,#e03131)]',
+  done: 'text-[var(--color-text-secondary)]', rejected: 'text-[var(--color-text-muted)]', cancelled: 'text-[var(--color-text-muted)]',
+};
+const isOpenItem = (it: TaskerDealTaskItem) => it.state === 'in_progress' || it.state === 'review' || it.state === 'overdue';
 
-/** Строки «ставилась раньше»: [кратко, кто → кому и итог, доски]. Пусто — прошлых нет. */
-function pastLines(st: DealTaskStatus): string[] {
-  const p = st.past;
-  const out: string[] = [];
-  if (p) {
-    const l = p.last;
-    out.push(`Ставилась: ${p.count} · последняя ${fmtDm(l.createdAt)}, ${PAST_OUTCOME_TEXT[l.outcome]}${l.endedAt ? ` ${fmtDm(l.endedAt)}` : ''}`);
-    const who = [l.creatorName ? `ставил(а) ${l.creatorName}` : null, l.executorName ? `исполнитель ${l.executorName}` : null].filter(Boolean).join(', ');
-    const verdict = l.verdict ? `итог: ${TASKER_VERDICT_LABELS[l.verdict].toLowerCase()}` : null;
-    const tail = [who, verdict].filter(Boolean).join(' · ');
-    if (tail) out.push(tail);
+type MarkGroup = {
+  key: 'now' | 'past' | 'repeat' | 'big';
+  /** Текст на плашке. */
+  label: string;
+  /** Заголовок списка и первая строка подсказки. */
+  heading: string;
+  items: TaskerDealTaskItem[];
+  /** Всего задач (список может быть урезан до последних 30). */
+  total: number;
+  cls: string;
+  icon: React.ReactNode;
+};
+
+/** Плашки отметок по сделке — в порядке важности: стоит сейчас → ставилась → ПП → БЧ. */
+function markGroups(st: DealTaskStatus): MarkGroup[] {
+  const out: MarkGroup[] = [];
+  const tasker = st.items.filter(i => i.source === 'tasker');
+  const now = tasker.filter(isOpenItem);
+  if (st.mark && now.length) {
+    const m = st.mark;
+    const label = now.length > 1 ? `стоит: ${now.length}` : m.state === 'overdue' ? 'просрочена' : m.state === 'review' ? 'ждёт приёмки' : `стоит до ${fmtDm(m.deadline)}`;
+    const tone = m.state === 'overdue' ? 'border-[var(--color-negative,#e03131)] text-[var(--color-negative,#e03131)]'
+      : m.state === 'review' ? 'border-[var(--color-accent)] text-[var(--color-accent)]'
+      : 'border-[var(--color-positive,#2f9e44)] text-[var(--color-positive,#2f9e44)]';
+    out.push({ key: 'now', label, heading: now.length > 1 ? `Задачник: стоят сейчас ${now.length} задачи` : 'Задачник: задача стоит сейчас',
+      items: now, total: m.count, cls: `border font-semibold ${tone}`, icon: <ListChecks size={11} strokeWidth={2.5} aria-hidden /> });
   }
-  const b = boardsClosedLine(st.boards);
-  if (b) out.push(b);
+  const past = tasker.filter(i => !isOpenItem(i));
+  if (st.past && past.length) {
+    out.push({ key: 'past', label: `ставилась ${st.past.count}`, heading: 'Задачник: ставилась раньше (закрыта, отклонена или отменена)',
+      items: past, total: st.past.count, cls: 'border border-dashed border-[var(--color-border-strong,var(--color-border))] text-[var(--color-text-muted)]',
+      icon: <History size={11} aria-hidden /> });
+  }
+  for (const [key, short, name] of [['repeat', 'ПП', 'Доска повторных продаж (ПП)'], ['big', 'БЧ', 'Доска больших чеков (БЧ)']] as const) {
+    const items = st.items.filter(i => i.source === key);
+    if (!items.length) continue;
+    const open = key === 'repeat' ? st.boards?.repeat ?? 0 : st.boards?.big ?? 0;
+    const closed = key === 'repeat' ? st.boards?.repeatClosed ?? 0 : st.boards?.bigClosed ?? 0;
+    out.push({ key, label: `${short} ${open + closed}`,
+      heading: `${name}: ${[open ? `открыто ${open}` : null, closed ? `закрыто ${closed}` : null].filter(Boolean).join(', ')}`,
+      items, total: open + closed,
+      cls: open ? 'border border-[var(--color-text-secondary)] bg-[var(--color-bg-hover)] font-medium text-[var(--color-text)]'
+        : 'border border-dashed border-[var(--color-border-strong,var(--color-border))] text-[var(--color-text-muted)]',
+      icon: null });
+  }
   return out;
 }
 
-function PastTaskChip({ status, onOpen }: { status: DealTaskStatus; onOpen: (taskId: number) => void }) {
-  const lines = pastLines(status);
-  const openId = status.past?.openTaskId ?? null;
-  const n = (status.past?.count ?? 0) + (status.boards ? status.boards.repeatClosed + status.boards.bigClosed : 0);
-  const title = [...lines, openId ? 'Открыть последнюю задачу' : null].filter(Boolean).join('\n');
-  const body = (
-    <>
-      <History size={12} />
-      <span className="text-[10px] tabular-nums leading-none">{n}</span>
-    </>
-  );
-  const cls = 'tap-target shrink-0 inline-flex items-center gap-0.5 px-0.5 text-[var(--color-text-muted)] opacity-80';
-  return openId ? (
-    <button type="button" onClick={e => { e.stopPropagation(); onOpen(openId); }}
-      className={`${cls} hover:text-[var(--color-text)] hover:opacity-100 transition-colors`} title={title} aria-label={lines.join('. ')}>
-      {body}
-    </button>
-  ) : (
-    // Открыть нечего (только отменённые / только доски) — по нажатию те же строки поповером: на таче title не виден.
-    <Popover align="start" className="w-72 p-2.5"
-      trigger={<button type="button" onClick={e => e.stopPropagation()} className={cls} title={title} aria-label={lines.join('. ')}>{body}</button>}>
-      <div onClick={e => e.stopPropagation()} className="flex flex-col gap-0.5 text-xs leading-snug text-[var(--color-text-muted)]">
-        {lines.map((l, i) => <div key={i}>{l}</div>)}
-      </div>
-    </Popover>
-  );
+/** Строка задачи в списке и подсказке: «05.12 · принята 06.12 · Иванов → Петров» (Задачник) или название доски. */
+function itemLines(it: TaskerDealTaskItem): { top: string; bottom: string | null } {
+  const when = isOpenItem(it)
+    ? (it.deadline ? `до ${fmtTaskDeadline(it.deadline)}` : 'без срока')
+    : `${ITEM_STATE_TEXT[it.state]}${it.endedAt ? ` ${fmtDm(it.endedAt)}` : ''}`;
+  const top = `${fmtDm(it.createdAt)} · ${isOpenItem(it) ? `${ITEM_STATE_TEXT[it.state]}, ${when}` : when}`;
+  const who = [it.creatorName, it.executorName].some(Boolean) ? `${it.creatorName ?? '—'} → ${it.executorName ?? '—'}` : null;
+  const verdict = it.verdict ? `итог: ${TASKER_VERDICT_LABELS[it.verdict].toLowerCase()}` : null;
+  const bottom = [it.title, who, verdict].filter(Boolean).join(' · ') || null;
+  return { top, bottom };
 }
 
-function DealTaskButton({ status, onOpen, onNew }: { status: DealTaskStatus; onOpen: (taskId: number) => void; onNew: () => void }) {
+function DealTaskMarks({ status, onOpen, onOpenBoard }: {
+  status: DealTaskStatus; onOpen: (taskId: number) => void; onOpenBoard: (taskId: number) => void;
+}) {
+  const groups = markGroups(status);
+  if (!groups.length) return null;
+  const open = (it: TaskerDealTaskItem) => (it.source === 'tasker' ? onOpen(it.taskId) : onOpenBoard(it.taskId));
+  return <>{groups.map(g => <MarkChip key={g.key} group={g} onPick={open} />)}</>;
+}
+
+function MarkChip({ group: g, onPick }: { group: MarkGroup; onPick: (it: TaskerDealTaskItem) => void }) {
   const [open, setOpen] = useState(false);
-  const { mark } = status;
-  const boards = boardsLine(status.boards);
-  const color = !mark ? 'text-[var(--color-text)]'
-    : mark.state === 'overdue' ? 'text-[var(--color-negative,#e03131)]'
-    : mark.state === 'review' ? 'text-[var(--color-accent)]'
-    : 'text-[var(--color-positive,#2f9e44)]';
-  const head = mark
-    ? `Задача уже стоит: до ${fmtTaskDeadline(mark.deadline)}${mark.executorName ? `, исполнитель ${mark.executorName}` : ''}`
-    : 'В Задачнике задачи по сделке нет';
-  const past = pastLines(status);
-  const pastOpenId = status.past?.openTaskId ?? null;
-  const title = [[mark ? `${head} — открыть` : head, mark && mark.state !== 'in_progress' ? TASK_STATE_TEXT[mark.state] : null, boards]
-    .filter(Boolean).join(' · '), ...past].join('\n');
-  const item = 'flex min-h-11 w-full items-center gap-2 rounded-md px-2.5 text-left text-sm text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]';
+  const single = g.items.length === 1 && g.total <= 1 && g.items[0].openable ? g.items[0] : null;
+  const first = itemLines(g.items[0]);
+  const title = single
+    ? [g.heading, `${first.top}${first.bottom ? ` · ${first.bottom}` : ''}`, 'Нажмите — открыть задачу'].join('\n')
+    : `${g.heading}\nНажмите — список задач`;
+  const chip = 'tap-target inline-flex h-[18px] shrink-0 items-center gap-0.5 whitespace-nowrap rounded px-1 text-[10.5px] leading-none transition-opacity hover:opacity-80';
+  const body = <>{g.icon}{g.label}</>;
+  if (single) {
+    return (
+      <button type="button" onClick={e => { e.stopPropagation(); onPick(single); }} className={`${chip} ${g.cls}`} title={title} aria-label={title}>
+        {body}
+      </button>
+    );
+  }
+  const row = 'flex min-h-11 w-full flex-col justify-center gap-0.5 rounded-md px-2.5 py-1.5 text-left';
   return (
-    <Popover open={open} onOpenChange={setOpen} align="start" className="w-72 p-1.5"
-      trigger={
-        <button type="button" onClick={e => e.stopPropagation()}
-          className={`tap-target shrink-0 p-0.5 transition-colors hover:opacity-80 ${color}`}
-          title={title} aria-label={title}>
-          <ListChecks size={13} strokeWidth={2.5} />
-        </button>
-      }>
+    <Popover open={open} onOpenChange={setOpen} align="start" className="w-80 max-w-[calc(100vw-16px)] p-1.5"
+      trigger={<button type="button" onClick={e => e.stopPropagation()} className={`${chip} ${g.cls}`} title={title} aria-label={title}>{body}</button>}>
       {/* Клики внутри поповера всплывают по React-дереву до строки таблицы (onDealOpen) — гасим. */}
-      <div onClick={e => e.stopPropagation()} className="flex flex-col">
-        <div className="px-2.5 pb-1.5 pt-1 text-xs leading-snug text-[var(--color-text-muted)]">
-          <span className={mark ? `font-medium ${color}` : ''}>{head}</span>
-          {mark && <span> · {TASK_STATE_TEXT[mark.state]}{mark.count > 1 ? ` · открыто задач: ${mark.count}` : ''}</span>}
-          {boards && <div className="mt-0.5">{boards}</div>}
-          {past.length > 0 && (
-            <div className="mt-1.5 border-t border-[var(--color-border)] pt-1.5">
-              {past.map((l, i) => <div key={i}>{l}</div>)}
-            </div>
-          )}
-        </div>
-        {mark && (
-          <button type="button" className={item} onClick={() => { setOpen(false); onOpen(mark.taskId); }}>
-            <ExternalLink size={14} className="shrink-0 text-[var(--color-text-muted)]" /> Открыть задачу
-          </button>
+      <div onClick={e => e.stopPropagation()} className="flex max-h-[60dvh] flex-col overflow-y-auto">
+        <div className="px-2.5 pb-1.5 pt-1 text-xs font-medium leading-snug text-[var(--color-text-secondary)]">{g.heading}</div>
+        {g.items.map(it => {
+          const l = itemLines(it);
+          const inner = (
+            <>
+              <span className={`text-[13px] ${ITEM_STATE_CLS[it.state]}`}>{l.top}</span>
+              {l.bottom && <span className="break-words text-xs text-[var(--color-text-muted)]">{l.bottom}</span>}
+            </>
+          );
+          return it.openable ? (
+            <button key={`${it.source}-${it.taskId}`} type="button" className={`${row} hover:bg-[var(--color-bg-hover)]`}
+              onClick={() => { setOpen(false); onPick(it); }} title="Открыть задачу">
+              {inner}
+            </button>
+          ) : (
+            <div key={`${it.source}-${it.taskId}`} className={`${row} opacity-80`} title="Отменённую задачу окно не открывает">{inner}</div>
+          );
+        })}
+        {g.total > g.items.length && (
+          <div className="px-2.5 pb-1 pt-1.5 text-xs text-[var(--color-text-muted)]">Показаны последние {g.items.length} из {g.total}</div>
         )}
-        {pastOpenId && (
-          <button type="button" className={item} onClick={() => { setOpen(false); onOpen(pastOpenId); }}>
-            <History size={14} className="shrink-0 text-[var(--color-text-muted)]" /> Открыть прошлую задачу
-          </button>
-        )}
-        <button type="button" className={item} onClick={() => { setOpen(false); onNew(); }}>
-          <ListPlus size={14} className="shrink-0 text-[var(--color-text-muted)]" /> {mark ? 'Поставить ещё одну' : 'Поставить задачу'}
-        </button>
       </div>
     </Popover>
   );
@@ -634,12 +642,14 @@ export function DealsTable({ deals, fields, sortKey, sortDir, onSort, stickyHead
   });
   const refreshTaskStatus = () => { void qc.invalidateQueries({ queryKey: ['tasker', 'deal-task-status'] }); };
   const [openTaskId, setOpenTaskId] = useState<number | null>(null);
+  const [openBoardTaskId, setOpenBoardTaskId] = useState<number | null>(null);
   const taskOf = (id: number) => {
     if (!taskStatus) return undefined;
     const mark = taskStatus.tasks[id] ?? null;
     const past = taskStatus.past?.[id] ?? null;
     const boards = taskStatus.boards[id] ?? null;
-    return mark || past || boards ? { status: { mark, past, boards }, onOpen: setOpenTaskId } : undefined;
+    const items = taskStatus.items?.[id] ?? [];
+    return items.length ? { status: { mark, past, boards, items }, onOpen: setOpenTaskId, onOpenBoard: setOpenBoardTaskId } : undefined;
   };
   // «Масштаб таблиц» ЛК (бриф 09.07, п.3): базовые 7px/12px (text-xs) масштабируются
   // ОБА на tableScale — тот же приём, что basePy/fontSize в ReportTable.tsx (line-height
@@ -727,6 +737,7 @@ export function DealsTable({ deals, fields, sortKey, sortDir, onSort, stickyHead
       )}
       {taskDealIds && <DealTaskDrawer open dealIds={taskDealIds} onClose={() => setTaskDealIds(null)} onCreated={refreshTaskStatus} />}
       {openTaskId !== null && <DealTaskOverlay taskId={openTaskId} onClose={() => { setOpenTaskId(null); refreshTaskStatus(); }} />}
+      {openBoardTaskId !== null && <BoardTaskOverlay taskId={openBoardTaskId} onClose={() => setOpenBoardTaskId(null)} />}
     </div>
   );
 }

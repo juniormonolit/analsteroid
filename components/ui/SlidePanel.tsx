@@ -17,6 +17,10 @@ export function SlidePanel({ title, onClose, blockEsc = false, aside, children }
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || blockEsc) return;
       if (document.querySelector('[role="dialog"]:not([data-big-slide])')) return;
+      // Esc закрывает ТОЛЬКО шторку: без этого то же нажатие доходило до стека useEscapeClose и закрывало заодно
+      // панель под ней (окно задачи поверх дриллдауна отчёта — собрание 10.12, п. 2: «выйти неудобно»).
+      e.preventDefault();
+      e.stopPropagation();
       onClose();
     };
     window.addEventListener('keydown', onKey, true);

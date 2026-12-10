@@ -538,6 +538,55 @@ export interface TaskerDealTaskStatusResponse {
   tasks: Record<number, TaskerDealTaskMark>;
   past: Record<number, TaskerDealTaskPast>;
   boards: Record<number, { repeat: number; big: number; repeatClosed: number; bigClosed: number }>;
+  /** Сами задачи по сделке — список для отметок-ссылок (собрание 10.12: «нажимаю на БЧ 1 — нельзя перейти посмотреть,
+   *  что там ответили»). Новые сверху; не больше 30 на сделку и источник (открытые Задачника — все). */
+  items: Record<number, TaskerDealTaskItem[]>;
+}
+
+/** Задача по сделке в списке отметки: Задачник (tasker) или доска — ПП (repeat) / БЧ (big), id — задача Битрикса. */
+export interface TaskerDealTaskItem {
+  source: 'tasker' | 'repeat' | 'big';
+  taskId: number;
+  /** Название задачи Битрикса (доски); у Задачника — null. */
+  title: string | null;
+  createdAt: string;
+  /** Закрыта / отменена; null — открыта или дата неизвестна. */
+  endedAt: string | null;
+  deadline: string | null;
+  creatorName: string | null;
+  executorName: string | null;
+  /** Открытые: in_progress / review (ждёт приёмки, Битрикс 4) / overdue; прошлые: done (5) / rejected (7) / cancelled. */
+  state: 'in_progress' | 'review' | 'overdue' | 'done' | 'rejected' | 'cancelled';
+  verdict: TaskerVerdict | null;
+  /** Окно открывается: отменённые задачи Задачника — нет (listTasks их не отдаёт). */
+  openable: boolean;
+}
+
+/** GET /api/tasker/deal-tasks/board-task/:id — задача доски ПП/БЧ по сделке для окна поверх отчёта (только чтение). */
+export interface TaskerBoardTaskView {
+  id: number;
+  source: 'repeat' | 'big';
+  /** «Повторные продажи» / «Большие сделки НЦ» … */
+  groupName: string;
+  title: string;
+  state: TaskerDealTaskItem['state'];
+  dealId: number | null;
+  createdAt: string | null;
+  deadline: string | null;
+  closedAt: string | null;
+  creatorName: string | null;
+  executorName: string | null;
+  url: string;
+  dealUrl: string | null;
+  /** Результаты задачи Битрикса (что ответили), новые сверху, текст без BB. */
+  results: { text: string; at: string | null }[];
+  /** Описание задачи (BB-разметка, рисует BbText); null — Битрикс не отдал. */
+  descriptionBb: string | null;
+  chat: import('@/features/big-deals-kanban/engine/taskDetails').BigChatMessage[] | null;
+  /** Bitrix id смотрящего — свои сообщения справа. */
+  me: string | null;
+  /** Битрикс не ответил — описание и чат не показаны, остальное из копии. */
+  bitrixError: string | null;
 }
 
 /** PATCH /api/tasker/tasks/:id */
