@@ -113,7 +113,7 @@ const isoOf = (d: Date | string | null | undefined): string | null => (d ? new D
 
 export function mapTask(
   r: TaskRow, metrics: Map<string, TaskerMetricDef>, groupId: number | null,
-  live?: { at: number; byId: Map<number, { status: number; closedDate: string | null }> } | null, viewer?: TaskViewer | null,
+  live?: { at: number; byId: Map<number, { status: number; closedDate: string | null; statusChangedAt?: string | null }> } | null, viewer?: TaskViewer | null,
 ): TaskerTask {
   const m = metrics.get(r.metric_id);
   const bxId = num(r.bitrix_task_id);
@@ -175,6 +175,9 @@ export function mapTask(
     closedAt,
     doneNote: r.done_note ?? null,
     doneAt: isoOf(r.done_at),
+    // «Ждёт контроля» с какого момента (собрание 10.12, п.2): смена статуса на 4 в Битриксе (живой снимок), иначе момент
+    // сдачи из Монолитики (done_at ставит «Сдать на проверку»). Ни того, ни другого — не показываем.
+    reviewSince: status === 'review' ? ((lv?.status === 4 ? lv.statusChangedAt : null) ?? isoOf(r.done_at)) : null,
     doneBy: r.done_by ?? null,
     noReport,
     canReport: noReport && !!viewer && canChangeStatusOf(r, viewer),

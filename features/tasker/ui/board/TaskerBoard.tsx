@@ -10,7 +10,7 @@
 // layout='days' (собрание 30.11, п.1) — доска исполнителя «Новые / На сегодня / На завтра / Выполнено»: колонки по дню
 // слота/срока, задачи переходят сами; перетащить можно только в «Выполнено» (открывает карточку — закрытие с отчётом).
 // Суммы в шапках — по задачам по сделке (сделка «сейчас», иначе при постановке).
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { KanbanBoard, type KanbanColumn } from '@/components/kanban/KanbanBoard';
 import type { MenuItem } from '@/components/kanban/ColumnHeader';
@@ -52,9 +52,14 @@ export function columnSum(list: TaskerTask[]): string | null {
   return s > 0 ? moneyShort(s) : null;
 }
 
-/** Группы колонки по исполнителю: от GROUP_FROM карточек и если исполнителей больше одного; иначе — одна группа без заголовка. */
-const GROUP_FROM = 6;
+/**
+ * Группы колонки по исполнителю — в ЛЮБОЙ колонке от GROUP_FROM карточек, даже если исполнитель один (собрание 10.12, п.3:
+ * «Ведут сами менеджеры · N» сворачивалась только в «Выполнено», где карточек много, а в «Ждёт контроля» — нет).
+ * Одна карточка — без заголовка: сворачивать нечего.
+ */
+const GROUP_FROM = 2;
 function groupsOf(list: TaskerTask[]): { key: string; label: string | null; tasks: TaskerTask[] }[] {
+  if (list.length < GROUP_FROM) return [{ key: 'all', label: null, tasks: list }];
   const m = new Map<string, { label: string; tasks: TaskerTask[] }>();
   for (const t of list) {
     const ex = executorOf(t);
@@ -63,8 +68,19 @@ function groupsOf(list: TaskerTask[]): { key: string; label: string | null; task
     if (!m.has(key)) m.set(key, { label, tasks: [] });
     m.get(key)!.tasks.push(t);
   }
-  if (list.length < GROUP_FROM || m.size < 2) return [{ key: 'all', label: null, tasks: list }];
   return [...m.entries()].map(([key, g]) => ({ key, ...g })).sort((a, b) => b.tasks.length - a.tasks.length || a.label.localeCompare(b.label, 'ru'));
+}
+
+/** Свёрнутые группы — запоминаем в браузере (localStorage может быть недоступен: приватный режим, iframe Битрикса). */
+const COLLAPSED_KEY = 'tasker:board:collapsed:v1';
+function readCollapsed(): Set<string> {
+  try {
+    const v = JSON.parse(window.localStorage.getItem(COLLAPSED_KEY) ?? '[]');
+    return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, 200) : []);
+  } catch { return new Set(); }
+}
+function writeCollapsed(s: Set<string>) {
+  try { window.localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...s].slice(0, 200))); } catch { /* не запомним — не страшно */ }
 }
 
 export function TaskerBoard({ tasks, dragEnabled, onOpen, onMove, layout = 'status', select = null, menuFor, custom }: {
@@ -106,8 +122,14 @@ export function TaskerBoard({ tasks, dragEnabled, onOpen, onMove, layout = 'stat
     });
   }, [tasks, days]);
 
+  // Читаем после монтирования (на сервере localStorage нет — иначе расхождение гидрации).
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const toggleGroup = (k: string) => setCollapsed(prev => { const n = new Set(prev); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+  useEffect(() => { setCollapsed(readCollapsed()); }, []);
+  const toggleGroup = (k: string) => setCollapsed(prev => {
+    const n = new Set(prev); if (n.has(k)) n.delete(k); else n.add(k);
+    writeCollapsed(n);
+    return n;
+  });
 
   return (
     <KanbanBoard<TaskerTask>
@@ -130,7 +152,8 @@ export function TaskerBoard({ tasks, dragEnabled, onOpen, onMove, layout = 'stat
       )}
       // Много карточек — подгруппы по исполнителю (сворачиваются); широкая колонка — карточки в 2+ столбца.
       renderItems={(col, items, renderOne) => groupsOf(items).map(g => {
-        const key = `${col.key}|${g.key}`;
+        // Ключ — вид доски + колонка + группа: «свернул своих в „Ждёт контроля“» переживает перезагрузку.
+        const key = `${layout}|${col.key}|${g.key}`;
         const open = !collapsed.has(key);
         return (
           <div key={g.key} className="flex min-w-0 flex-col gap-2">

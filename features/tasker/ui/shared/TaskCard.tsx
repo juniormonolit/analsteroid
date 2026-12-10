@@ -22,6 +22,41 @@ export function taskAmount(t: TaskerTask): number | null {
 const KIND_CLS = (kind: TaskerTask['kind']) => (kind === 'theory' ? 'bg-[var(--color-warning)]/15 text-[var(--color-warning)]'
   : kind === 'deal' ? 'bg-[var(--color-positive)]/15 text-[var(--color-positive)]' : 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]');
 
+/** «5 ч» / «2 дн.» — сколько прошло с момента (меньше часа — «< 1 ч»). */
+export function waitingFor(sinceIso: string, now = Date.now()): string {
+  const h = Math.max(0, Math.floor((now - Date.parse(sinceIso)) / 3_600_000));
+  if (h < 1) return '< 1 ч';
+  if (h < 24) return `${h} ч`;
+  return `${Math.floor(h / 24)} дн.`;
+}
+
+const short = (s: string, n = 28) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
+
+/** Стадия сделки задачи чипом: сейчас (иначе при постановке); сменилась — «было → сейчас», обрезано, полностью — в title. */
+function DealStageChip({ t }: { t: TaskerTask }) {
+  const deal = t.deal ?? null;
+  // Сейчас — sa.deals; БД недоступна — снимок «на проверке», если он есть.
+  const now = t.dealLive?.stage ?? t.dealResult?.stage ?? null;
+  const then = deal?.stage ?? null;
+  const closed = t.dealLive?.closed ?? (deal?.stageType === 'sold' || deal?.stageType === 'shipped' ? 'won' : deal?.stageType === 'lost' ? 'lost' : null);
+  const cls = closed === 'lost' ? 'bg-[var(--color-negative-soft)] text-[var(--color-negative)]'
+    : closed === 'won' ? 'bg-[var(--color-positive)]/15 text-[var(--color-positive)]'
+    : 'bg-[var(--color-bg-hover)] text-[var(--color-text)]';
+  if (!now && !then) return null;
+  const changed = !!(now && then && now !== then);
+  const title = now
+    ? (changed ? `Стадия сделки: при постановке «${then}» → сейчас «${now}»` : `Стадия сделки сейчас: «${now}»`)
+    : `Стадия сделки при постановке: «${then}»${deal?.daysInStage != null ? `, ${deal.daysInStage} дн. в стадии` : ''}`;
+  return (
+    <span className={`inline-flex min-w-0 max-w-full items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium ${cls}`} title={title}>
+      <Handshake size={11} className="shrink-0 opacity-70" aria-hidden />
+      <span className="min-w-0 truncate">
+        {changed ? <><span className="opacity-60">{short(then!, 18)} → </span>{short(now!)}</> : short(now ?? then!)}
+      </span>
+    </span>
+  );
+}
+
 export function TaskCard({ task: t, onOpen, draggable, dragging, onDragStart, onDragEnd, compact, selected = null, onSelect, menu }: {
   task: TaskerTask;
   onOpen: (t: TaskerTask) => void;
@@ -55,8 +90,6 @@ export function TaskCard({ task: t, onOpen, draggable, dragging, onDragStart, on
     return (v > b) === t.higherIsBetter ? 'text-[var(--color-positive)]' : 'text-[var(--color-negative)]';
   };
   const kindChip = kind && <span className={`shrink-0 rounded px-1.5 py-px text-[11px] font-medium ${KIND_CLS(kind)}`}>{TASK_KIND_LABELS[kind]}</span>;
-  const stageNow = live?.stage ?? null;
-  const stageThen = deal?.stage ?? null;
   return (
     <KanbanCard id={t.id} onOpen={() => onOpen(t)} compact={compact}
       titleAttr={`№ ${t.id} · ${t.title}`}
@@ -84,18 +117,9 @@ export function TaskCard({ task: t, onOpen, draggable, dragging, onDragStart, on
       ) : (
         <span className="min-w-0 break-words text-[13px] leading-snug text-[var(--color-text)]">{t.metricLabel}</span>
       )}
-      {/* Цифры / сделка */}
-      {!compact && kind === 'deal' && (
-        <div className="flex min-w-0 items-start gap-1 text-[var(--color-text-secondary)]" title={stageNow ? 'Стадия сделки сейчас' : 'Стадия сделки при постановке (дней в стадии)'}>
-          <Handshake size={12} className="mt-0.5 shrink-0 text-[var(--color-text-muted)]" aria-hidden />
-          <span className="min-w-0 flex-1 break-words">
-            {stageNow ?? (deal ? `${stageThen ?? '—'}${deal.daysInStage != null ? ` · ${deal.daysInStage} дн.` : ''}` : `#${t.dealId ?? '?'}`)}
-            {stageNow && stageThen && stageThen !== stageNow && <span className="text-[var(--color-text-muted)]"> (было: {stageThen})</span>}
-            {!stageNow && t.dealResult && t.dealResult.stageId !== deal?.stageId && <span className="text-[var(--color-text-muted)]"> → {t.dealResult.stage ?? '—'}</span>}
-          </span>
-          {/* «Дело на» (Попов 07.12) — как на карточке больших. */}
-          {live && <span className="shrink-0 pl-1"><NextActivityChip deal={live} /></span>}
-        </div>
+      {/* Сделка: стадия — чипом в нижнем ряду рядом с вердиктом (собрание 10.12, п.4); здесь — «дело на». */}
+      {!compact && kind === 'deal' && live?.nextActivity && (
+        <div className="flex min-w-0 items-center gap-1"><NextActivityChip deal={live} /></div>
       )}
       {!compact && kind !== 'deal' && (
         <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums text-[var(--color-text)]" title="Значение при постановке → цель">
@@ -132,9 +156,16 @@ export function TaskCard({ task: t, onOpen, draggable, dragging, onDragStart, on
         {t.verdict && (
           <span className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${VERDICT_CLS[t.verdict]}`} title={kind === 'deal' ? 'Автопроверка сделки к сроку' : undefined}>{TASKER_VERDICT_LABELS[t.verdict]}</span>
         )}
+        {/* Где сделка сейчас (собрание 10.12, п.4: «видно, где сделка сейчас») — рядом с «Без движения»: стадия сейчас
+            (sa.deals, одним запросом на доску), иначе при постановке; сменилась с постановки — «было → сейчас» коротко. */}
+        {!compact && kind === 'deal' && <DealStageChip t={t} />}
         {/* Открытая задача по сделке с вердиктом автопроверки (баг 01.12): срок тоже виден — задача ещё не закрыта. */}
         {t.status === 'review' && (
-          <span className="rounded bg-[var(--color-accent-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--color-accent)]" title="Исполнитель сдал — принять или вернуть в карточке">ждёт контроля</span>
+          <span className="rounded bg-[var(--color-accent-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--color-accent)]"
+            title={t.reviewSince ? `Исполнитель сдал ${fmtDT(t.reviewSince)} — принять или вернуть в карточке` : 'Исполнитель сдал — принять или вернуть в карточке'}>
+            {/* Сколько висит на контроле (собрание 10.12, п.2). */}
+            ждёт контроля{t.reviewSince ? ` · ${waitingFor(t.reviewSince)}` : ''}
+          </span>
         )}
         {t.status === 'review' || (t.verdict && t.status === 'result') ? null : t.status === 'measuring' ? (
           <span className="inline-flex items-center gap-1 whitespace-nowrap" title={kind === 'deal' ? 'Проверка сделки к сроку' : 'Дата автозамера'}><CalendarClock size={12} aria-hidden />{kind === 'deal' ? 'проверка' : 'замер'} {fmtD(t.controlDate)}</span>
