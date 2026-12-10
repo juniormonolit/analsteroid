@@ -327,8 +327,10 @@ async function fetchLatestRepeatDeals(keys: string[]): Promise<Map<string, Repea
   const contactsOf = new Map<string, string[]>();
   if (companyIds.length) {
     const cr = await analyticsDb().query<{ company_id: string; contact_id: string }>(
-      `SELECT DISTINCT company_id::text AS company_id, contact_id::text AS contact_id FROM sa.deals
-        WHERE company_id = ANY($1::bigint[]) AND coalesce(contact_id, 0) <> 0 AND funnel_id IN (0, 1, 2, 3)`, [companyIds],
+      // Замер 10.12: join с unnest вместо `= ANY(массив)` — на десятках тысяч ключей ANY проверялся построчно.
+      `SELECT DISTINCT d.company_id::text AS company_id, d.contact_id::text AS contact_id
+         FROM unnest($1::bigint[]) AS k(id) JOIN sa.deals d ON d.company_id = k.id
+        WHERE coalesce(d.contact_id, 0) <> 0 AND d.funnel_id IN (0, 1, 2, 3)`, [companyIds],
     ).catch(() => ({ rows: [] as { company_id: string; contact_id: string }[] }));
     for (const r of cr.rows) {
       const l = contactsOf.get(`k${r.company_id}`) ?? [];
@@ -340,31 +342,42 @@ async function fetchLatestRepeatDeals(keys: string[]): Promise<Map<string, Repea
   // Сделки, у которых синк потерял клиента, — клиент из Битрикса (dealFixes.ts, 21.10).
   const fix = await fetchOrphanDealClients().catch(() => new Map<number, { contactId: number | null; companyId: number | null }>());
   const fixIds = [...fix.keys()];
+  // Замер на проде 10.12 (25 тыс. заказчиков): прежняя форма — LATERAL unnest по ВСЕМ сделкам воронок 2/3, фильтр по ключу
+  // после развёртки и EXISTS в задачи на каждую сделку — шла 25–36 с (за год — 15–21 с). Теперь: сначала сделки ТОЛЬКО
+  // нужных заказчиков (join ключей по company_id / contact_id), «есть открытая задача проекта» — одним join по задачам
+  // группы, потом DISTINCT ON. Смысл тот же: сделка принадлежит и компании, и контакту; «сироты» — клиент из Битрикса.
   const res = await analyticsDb().query<RepeatDealRow>(
-    `WITH fix AS (SELECT * FROM unnest($3::bigint[], $4::bigint[], $5::bigint[]) AS f(deal_id, contact_id, company_id))
-     SELECT * FROM (
-       SELECT DISTINCT ON (client_key) * FROM (
-         SELECT r.ref AS client_key,
-                d.deal_id, d.funnel_id, d.stage_id, s.name AS stage_name,
-                d.amount, d.created_at, d.lost_at, d.sold_at, d.delivered_at, d.current_manager_id, d.head_group_name,
-                -- Открытая (не отказ и не отгружена, в т.ч. «Продано») — важнее самой свежей (21.10,
-                -- контакт 238334: открытая 215670 «Бронь» была старше отгруженной 267699).
-                coalesce(s.event_type NOT IN ('lost', 'shipped'), false) AS is_open,
-                -- Открытых повторных сделок несколько — главная та, где открытая задача проекта (16.11, «Хэдс», компания
-                -- 42284: канбан поставил задачу в 279646, назавтра менеджер завёл копию 279845 — карточка показывала
-                -- свежую 279845, задача 176842 пропала с доски: ни приёмки, ни переноса).
-                EXISTS (SELECT 1 FROM sa.bitrix_task_current tk WHERE tk.deal_id = d.deal_id AND tk.group_id = ${REPEAT_PROJECT_GROUP_ID}
-                          AND NOT tk.is_deleted AND tk.status IN (1, 2, 3, 4, 6)) AS has_task
-           FROM sa.deals d LEFT JOIN sa.stages s ON s.id = d.stage_id
-           LEFT JOIN fix f ON f.deal_id = d.deal_id
-           CROSS JOIN LATERAL unnest(ARRAY[
-             CASE WHEN coalesce(nullif(d.company_id, 0), f.company_id, 0) <> 0 THEN 'k'||coalesce(nullif(d.company_id, 0), f.company_id) END,
-             CASE WHEN coalesce(nullif(d.contact_id, 0), f.contact_id, 0) <> 0 THEN 'p'||coalesce(nullif(d.contact_id, 0), f.contact_id) END
-           ]) AS r(ref)
-          WHERE d.funnel_id = ANY($2::int[]) AND r.ref IS NOT NULL
-       ) t WHERE client_key = ANY($1::text[])
-       ORDER BY client_key, is_open DESC, has_task DESC, created_at DESC, deal_id DESC
-     ) x`,
+    `WITH refs AS (SELECT DISTINCT unnest($1::text[]) AS ref),
+          comp AS (SELECT substr(ref, 2)::bigint AS id FROM refs WHERE ref LIKE 'k%'),
+          cont AS (SELECT substr(ref, 2)::bigint AS id FROM refs WHERE ref LIKE 'p%'),
+          fix AS (SELECT * FROM unnest($3::bigint[], $4::bigint[], $5::bigint[]) AS f(deal_id, contact_id, company_id)),
+          cand AS (
+            SELECT 'k'||d.company_id AS ref, d.deal_id FROM comp JOIN sa.deals d ON d.company_id = comp.id
+             WHERE d.funnel_id = ANY($2::int[])
+            UNION ALL
+            SELECT 'p'||d.contact_id, d.deal_id FROM cont JOIN sa.deals d ON d.contact_id = cont.id
+             WHERE d.funnel_id = ANY($2::int[])
+            UNION ALL
+            -- Сделки, у которых синк потерял клиента: клиент из Битрикса (только где своего нет — как coalesce раньше).
+            SELECT x.ref, d.deal_id FROM fix f JOIN sa.deals d ON d.deal_id = f.deal_id
+              CROSS JOIN LATERAL unnest(ARRAY[
+                CASE WHEN coalesce(d.company_id, 0) = 0 AND coalesce(f.company_id, 0) <> 0 THEN 'k'||f.company_id END,
+                CASE WHEN coalesce(d.contact_id, 0) = 0 AND coalesce(f.contact_id, 0) <> 0 THEN 'p'||f.contact_id END]) AS x(ref)
+              JOIN refs ON refs.ref = x.ref
+             WHERE d.funnel_id = ANY($2::int[])),
+          open_tasks AS (SELECT DISTINCT deal_id FROM sa.bitrix_task_current
+                          WHERE group_id = ${REPEAT_PROJECT_GROUP_ID} AND NOT is_deleted AND status IN (1, 2, 3, 4, 6) AND deal_id IS NOT NULL)
+     SELECT DISTINCT ON (c.ref) c.ref AS client_key,
+            d.deal_id, d.funnel_id, d.stage_id, s.name AS stage_name,
+            d.amount, d.created_at, d.lost_at, d.sold_at, d.delivered_at, d.current_manager_id, d.head_group_name,
+            -- Открытая (не отказ и не отгружена, в т.ч. «Продано») — важнее самой свежей (21.10, контакт 238334).
+            coalesce(s.event_type NOT IN ('lost', 'shipped'), false) AS is_open,
+            -- Открытых повторных несколько — главная та, где открытая задача проекта (16.11, «Хэдс», компания 42284).
+            (t.deal_id IS NOT NULL) AS has_task
+       FROM cand c JOIN sa.deals d ON d.deal_id = c.deal_id
+       LEFT JOIN sa.stages s ON s.id = d.stage_id
+       LEFT JOIN open_tasks t ON t.deal_id = d.deal_id
+      ORDER BY c.ref, is_open DESC, has_task DESC, d.created_at DESC, d.deal_id DESC`,
     [refs, [...REPEAT_FUNNEL_IDS], fixIds, fixIds.map(id => fix.get(id)!.contactId), fixIds.map(id => fix.get(id)!.companyId)],
   );
   const iso = (d: Date | null) => (d ? new Date(d).toISOString() : null);
@@ -457,12 +470,16 @@ async function fetchReviews(dealIds: number[]): Promise<Map<number, ReviewInfo>>
 async function fetchInboundCalls(refs: string[]): Promise<Map<string, { at: string; missed: boolean }>> {
   if (!refs.length) return new Map();
   const r = await analyticsDb().query<{ ref: string; called_at: Date; result: string | null }>(
-    `SELECT DISTINCT ON (r.ref) r.ref, c.called_at, c.result FROM va.calls c
+    // Замер 10.12 (5–10 с): сначала входящие за 30 дней (их мало), потом ключи — join, а не `= ANY(массив)` построчно.
+    `WITH c AS MATERIALIZED (
+       SELECT contact_id, company_id, called_at, result FROM va.calls
+        WHERE direction = 'inbound' AND called_at > now() - interval '30 days' AND failed_at_stage IS NULL),
+     refs AS (SELECT DISTINCT unnest($1::text[]) AS ref)
+     SELECT DISTINCT ON (r.ref) r.ref, c.called_at, c.result FROM c
        CROSS JOIN LATERAL unnest(ARRAY[
          CASE WHEN coalesce(c.contact_id, 0) <> 0 THEN 'p'||c.contact_id END,
          CASE WHEN coalesce(c.company_id, 0) <> 0 THEN 'k'||c.company_id END]) AS r(ref)
-      WHERE c.direction = 'inbound' AND c.called_at > now() - interval '30 days' AND r.ref = ANY($1::text[])
-        AND c.failed_at_stage IS NULL
+       JOIN refs ON refs.ref = r.ref
       ORDER BY r.ref, c.called_at DESC`, [refs],
   ).catch(e => { console.warn('[repeat-kanban] входящие звонки:', e instanceof Error ? e.message : e); return { rows: [] }; });
   return new Map(r.rows.map(x => [x.ref, { at: new Date(x.called_at).toISOString(), missed: x.result === 'missed' }]));
