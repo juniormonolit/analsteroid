@@ -31,8 +31,10 @@ export function WorkedRing({ k }: { k: BoardKpi }) {
   );
 }
 
-export function KpiStrip({ k, activeTask, onTask, onJump }: {
+export function KpiStrip({ k, activeTask, onTask, onJump, scopeNote }: {
   k: BoardKpi; activeTask: string | null;
+  /** Подпись «по кому посчитано» (период доски, собрание 10.12): цифры шапки — только по заказчикам периода. */
+  scopeNote?: string | null;
   /** Клик по плитке задач — фильтр этого состояния + сортировка «по задачам» (владелец 20.10). */
   onTask: (tb: 'control' | 'none' | 'overdue') => void;
   /** Клик по плитке группы — перемотка доски к ней. */
@@ -56,6 +58,7 @@ export function KpiStrip({ k, activeTask, onTask, onJump }: {
   // места», «в 1 строчку без лишних подписей, допинфа по наведению»): синяя плитка — одна строка,
   // плитки — подпись и цифра, пояснение — в title; от 1440 px всё в один ряд ~48 px (было ~190).
   return (
+    <div className="flex min-w-0 flex-col gap-1">
     <div className="flex min-w-0 flex-col gap-2 lg:flex-row lg:items-stretch">
       {/* Главная цифра — сколько денег лежит в пуле, если вернуть заказчиков. */}
       {/* Одна строка (владелец 22.10: «потенциал и кольцо в 1 строчку без лишних подписей, допинфа по
@@ -90,6 +93,8 @@ export function KpiStrip({ k, activeTask, onTask, onJump }: {
           </button>
         ))}
       </div>
+    </div>
+    {scopeNote && <p className="min-w-0 text-[11.5px] leading-snug text-[var(--color-text-muted)]">{scopeNote}</p>}
     </div>
   );
 }

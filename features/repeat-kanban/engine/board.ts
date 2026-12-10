@@ -254,6 +254,9 @@ export interface RepeatBoard {
   /** Сколько заказчиков в каждом состоянии задачи (до фильтра по задачам). */
   taskCounts: Record<string, number>;
   kpi: BoardKpi | null;
+  /** Период доски (собрание 10.12): months — сколько месяцев (null — все), shown — заказчиков на доске после периода
+   *  (до остальных фильтров), total — всего заказчиков зоны. Показатели и счётчики — по shown. */
+  horizon?: { months: number | null; shown: number; total: number };
   /** Битрикс-id смотрящего — менеджеру «Скрыть из пула» доступно по своим заказчикам. */
   viewerBitrixId?: string | null;
   /** Кнопка «Аналитика» — директорам и выше. */
@@ -384,6 +387,22 @@ async function fetchLatestRepeatDeals(keys: string[]): Promise<Map<string, Repea
     if (cands[0]) out.set(k, byRef.get(cands[0])!);
   }
   return out;
+}
+
+/** Заказчики (ref k<компания>/p<контакт>) с «живой» повторной сделкой: открытой или заведённой/проигранной с cutIso —
+ *  они остаются на доске при любой давности последней отгрузки (период доски не прячет работу в процессе). Один проход
+ *  по повторным воронкам, без списка ключей. */
+async function fetchLiveRepeatRefs(cutIso: string): Promise<Set<string>> {
+  const r = await analyticsDb().query<{ ref: string }>(
+    `SELECT DISTINCT r.ref FROM sa.deals d LEFT JOIN sa.stages s ON s.id = d.stage_id
+       CROSS JOIN LATERAL unnest(ARRAY[
+         CASE WHEN coalesce(d.company_id, 0) <> 0 THEN 'k'||d.company_id END,
+         CASE WHEN coalesce(d.contact_id, 0) <> 0 THEN 'p'||d.contact_id END]) AS r(ref)
+      WHERE d.funnel_id = ANY($1::int[]) AND r.ref IS NOT NULL
+        AND (coalesce(s.event_type NOT IN ('lost', 'shipped'), false) OR d.created_at >= $2::timestamptz OR d.lost_at >= $2::timestamptz)`,
+    [[...REPEAT_FUNNEL_IDS], cutIso],
+  );
+  return new Set(r.rows.map(x => x.ref));
 }
 
 async function fetchDealCalls(dealIds: number[], sinceIso: string): Promise<Map<number, CallInfo[]>> {
@@ -561,8 +580,15 @@ export async function buildRepeatBoard(opts: {
   canManage: boolean;
   /** Ночной снимок: имена и типы клиентов не нужны — не ходим в Битрикс. */
   skipNames?: boolean;
+  /** Период доски (собрание 10.12): только заказчики с отгрузкой за последние N мес. (+ с живой повторной сделкой —
+   *  см. HORIZONS в config.ts). null/не задано — все, как раньше (ночной снимок, автобрак, аналитика). */
+  horizonMonths?: number | null;
 }): Promise<RepeatBoard> {
   const now = Date.now();
+  // Замер по этапам (собрание 10.12: «сначала замерь, что занимает время») — одна строка в app.log на сборку доски.
+  const tm: [string, number][] = [];
+  let tPrev = now;
+  const lap = (label: string) => { const t = Date.now(); tm.push([label, t - tPrev]); tPrev = t; };
   const pick = new Set(opts.selectedManagers);
   const roster = pick.size ? opts.managers.filter(m => pick.has(m.id)) : opts.managers;
   const base = {
@@ -574,7 +600,7 @@ export async function buildRepeatBoard(opts: {
 
   // 1. Заказчики менеджеров — срез общего снимка компании (companySnapshot.ts, 21.10: лимит
   // «150 менеджеров за раз» снят — вся компания читается так же быстро, как один менеджер).
-  const rows: Row[] = [];
+  let rows: Row[] = [];
   let dataAt: string | null = null;
   // Смена менеджера из Монолитики — сразу, не дожидаясь пересчёта снимка (reassigns.ts, 27.10).
   const moves = await fetchRecentReassigns().catch(() => new Map<string, Reassign>());
@@ -608,6 +634,19 @@ export async function buildRepeatBoard(opts: {
   } else {
     return { ...base, columns: emptyCols(), warming: true, notice: 'Список заказчиков компании готовится — меньше минуты, доска обновится сама.' };
   }
+  lap('rows');
+  // Период доски: режем ДО всех запросов по заказчикам — иначе ускорения нет (собрание 10.12).
+  const rowsAll = rows.length;
+  if (opts.horizonMonths) {
+    const cut = new Date(now);
+    cut.setUTCMonth(cut.getUTCMonth() - opts.horizonMonths);
+    const cutIso = cut.toISOString();
+    const live = await fetchLiveRepeatRefs(cutIso).catch(e => { console.warn('[repeat-kanban] живые повторные сделки:', e instanceof Error ? e.message : e); return new Set<string>(); });
+    const refOf = (k: string) => (k.startsWith('k') ? k : `p${k.slice(1)}`);
+    rows = rows.filter(r => (r.lastDeliveredAt !== null && r.lastDeliveredAt >= cutIso) || (r.memberKeys ?? [r.clientKey]).some(k => live.has(refOf(k))));
+    lap('horizon');
+  }
+  const horizon = { months: opts.horizonMonths ?? null, shown: rows.length, total: rowsAll };
   const keys = rows.map(r => r.clientKey);
   // Склейка заказчиков (merge.ts): отметки, сделки, звонки, очередь могли быть записаны на любой
   // исходный ключ человека — читаем по всем членам и сворачиваем к каноничному ключу строки.
@@ -655,6 +694,7 @@ export async function buildRepeatBoard(opts: {
     fetchWrongFunnelDeals([...new Set(allKeys.map(k => (k.startsWith('k') ? k : `p${k.slice(1)}`)))]),
     fetchInboundCalls([...new Set(allKeys.map(refOfKey))]),
   ]);
+  lap('deals');
   // Открытая сделка важнее закрытой, дальше — свежая; брак любого члена сильнее отсрочки.
   const deals = fold(dealsRaw, (a, b) => (isOpen(a) !== isOpen(b) ? isOpen(a) : !!a.hasTask !== !!b.hasTask ? !!a.hasTask : a.createdAt > b.createdAt));
   const marks = fold(marksRaw, (a, b) => (MARK_RANK[a.kind] ?? 0) > (MARK_RANK[b.kind] ?? 0)
@@ -690,6 +730,7 @@ export async function buildRepeatBoard(opts: {
     fetchKanbanSettings(),
     opts.skipNames ? Promise.resolve({} as Record<string, number>) : fetchManagerLoad(roster.map(m => m.id)),
   ]);
+  lap('calls_tasks');
   const strayTasks = await strayP;
   // Последний возврат на доработку по задачам доски (журнал канбана, task_returned) — окно попыток начинается заново
   // (ТЗ 03.12, п. 7). Возврат руками в Битриксе не виден: в копии задач нет истории статусов.
@@ -699,6 +740,7 @@ export async function buildRepeatBoard(opts: {
   const aiReqByRef = await aiReqP;
   const aiCounts: Record<string, number> = {};
 
+  lap('ai_tags');
   const typeCounts: Record<string, number> = {};
   const poolGroupCounts: Record<string, number> = {};
   const outcomeCounts: Record<string, number> = {};
@@ -1152,6 +1194,7 @@ export async function buildRepeatBoard(opts: {
     }
   }
 
+  lap('cards');
   const allIn = (g: string) => COLUMNS.filter(d => d.group === g).flatMap(d => kpiBuckets.get(d.key)!);
   const openTask = (c: KanbanCard) => !!c.task && c.task.state !== 'done' && c.task.state !== 'deferred';
   const pot = (l: KanbanCard[]) => l.reduce((s, c) => s + (c.potential ?? 0), 0);
@@ -1181,11 +1224,16 @@ export async function buildRepeatBoard(opts: {
     const na = ids.length ? await fetchNextActivities(ids).catch(() => null) : null;
     if (na) for (const c of withTask) c.deal = { ...c.deal!, nextActivity: na.get(c.deal!.dealId) ?? null };
   }
+  lap('finish');
+  if (!opts.skipNames && !opts.brakCollect && !opts.previewColumn && !opts.brakPreview) {
+    console.info(`[repeat-kanban timing] total=${Date.now() - now}ms customers=${rows.length}/${rowsAll} horizon=${opts.horizonMonths ?? 'all'} `
+      + tm.map(([l, ms]) => `${l}=${ms}`).join(' '));
+  }
   const found = columns.reduce((s, c) => s + c.total, 0);
   const notice = q && found === 0
-    ? `По запросу «${opts.search}» никого не нашли. Ищется по имени или названию, тегам и товарным группам отгрузок (все слова) и по номерам: ID заказчика (контакт/компания), сделка, задача; имена из Битрикса ещё докачиваются — попробуйте через пару минут.`
+    ? `По запросу «${opts.search}» никого не нашли. Ищется по имени или названию, тегам и товарным группам отгрузок (все слова) и по номерам: ID заказчика (контакт/компания), сделка, задача; имена из Битрикса ещё докачиваются — попробуйте через пару минут.${opts.horizonMonths ? ' Ищем среди заказчиков выбранного периода доски — давних найдёт период «Все заказчики».' : ''}`
     : null;
-  return { ...base, columns, typeCounts, poolGroupCounts, everGroupCounts: shipped ? everGroupCounts : undefined, tagDefs: tagData?.defs, tagCounts: tagData ? tagCounts : undefined, aiCounts: opts.withAi ? aiCounts : undefined, offerCounts: opts.skipNames ? undefined : offerCounts, taskCounts, kpi, notice, dataAt,
+  return { ...base, horizon, columns, typeCounts, poolGroupCounts, everGroupCounts: shipped ? everGroupCounts : undefined, tagDefs: tagData?.defs, tagCounts: tagData ? tagCounts : undefined, aiCounts: opts.withAi ? aiCounts : undefined, offerCounts: opts.skipNames ? undefined : offerCounts, taskCounts, kpi, notice, dataAt,
     taskLimit: settings.managerTaskLimit, reassignEnabled: settings.reassignEnabled, managerLoad, outcomeCounts, shipCountCounts, today, preview: previewOut,
     brak: (() => { for (const k of Object.keys(brakOut)) if (k.startsWith('preview:')) brakOut[k].candidates = brakPreviewCards.map(toCand); return Object.keys(brakOut).length ? brakOut : undefined; })(),
     brakAll: brakAllOut };

@@ -8,6 +8,8 @@ import { systemDb } from '@/lib/db/clients';
 const KEYS: Record<string, (v: unknown) => boolean> = {
   // Отделы канбана повторных: id подразделений (как в ?dept=), до 50.
   repeatKanbanDepts: v => Array.isArray(v) && v.length <= 50 && v.every(x => typeof x === 'string' && x.length > 0 && x.length < 80),
+  // Период доски повторных (собрание 10.12): ключ HORIZONS (config.ts); по умолчанию (год) не храним.
+  repeatKanbanHorizon: v => v === '2y' || v === '3y' || v === 'all',
   // Чужие общие «свои колонки» «Сегодня», скрытые у себя (миграция 262): id колонок.
   hiddenTodayColumns: v => Array.isArray(v) && v.length <= 100 && v.every(x => Number.isInteger(x) && (x as number) > 0),
   // Избранное пунктов «Ещё» в основном меню (27.11): href разделов по порядку, без дублей.
