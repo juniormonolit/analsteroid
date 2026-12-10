@@ -18,14 +18,17 @@ export interface LiveTask {
   endPlan: string | null;
   /** Исполнитель в Битриксе (RESPONSIBLE_ID; 07.12). В старом кэше снимка поля нет — undefined. */
   responsibleId?: string | null;
+  /** Когда в Битриксе последний раз менялся статус (STATUS_CHANGED_DATE; 10.12): у задачи «ждёт контроля» (4) — момент
+   *  сдачи на проверку, откуда бы ни сдали. В старом кэше снимка поля нет — undefined. */
+  statusChangedAt?: string | null;
 }
 
 const FRESH_SEC = 180;
 const KEEP_SEC = 24 * 3600;
 const CLOSED_DAYS = 120;
-const SELECT = ['ID', 'STATUS', 'CLOSED_DATE', 'DEADLINE', 'START_DATE_PLAN', 'END_DATE_PLAN', 'RESPONSIBLE_ID'];
+const SELECT = ['ID', 'STATUS', 'STATUS_CHANGED_DATE', 'CLOSED_DATE', 'DEADLINE', 'START_DATE_PLAN', 'END_DATE_PLAN', 'RESPONSIBLE_ID'];
 
-interface RawTask { id: string; status: string; closedDate?: string | null; deadline?: string | null; startDatePlan?: string | null; endDatePlan?: string | null; responsibleId?: string | number | null }
+interface RawTask { id: string; status: string; statusChangedDate?: string | null; closedDate?: string | null; deadline?: string | null; startDatePlan?: string | null; endDatePlan?: string | null; responsibleId?: string | number | null }
 
 const iso = (s: string | null | undefined) => (s ? new Date(s).toISOString() : null);
 
@@ -57,7 +60,7 @@ async function fetchLive(groupId: number): Promise<LiveSnap> {
   const byId = new Map<number, LiveTask>();
   for (const t of all) {
     byId.set(Number(t.id), {
-      id: Number(t.id), status: Number(t.status) || 0, closedDate: iso(t.closedDate), deadline: iso(t.deadline),
+      id: Number(t.id), status: Number(t.status) || 0, statusChangedAt: iso(t.statusChangedDate), closedDate: iso(t.closedDate), deadline: iso(t.deadline),
       startPlan: iso(t.startDatePlan), endPlan: iso(t.endDatePlan),
       responsibleId: t.responsibleId != null && String(t.responsibleId) !== '0' ? String(t.responsibleId) : null,
     });
@@ -138,7 +141,7 @@ export async function loadLiveTasks(groupId: number | null, opts: { force?: bool
     let data: LiveSnap;
     if (!opts.force && m && Date.now() - m.at < FRESH_SEC * 1000) data = m.data;
     else {
-      data = opts.force ? await fetchLive(groupId) : await cachedSwr(`tasker:live:v1:${groupId}`, FRESH_SEC, KEEP_SEC, () => fetchLive(groupId));
+      data = opts.force ? await fetchLive(groupId) : await cachedSwr(`tasker:live:v2:${groupId}`, FRESH_SEC, KEEP_SEC, () => fetchLive(groupId));
       mem.set(groupId, { at: Date.now(), data });
     }
     return { at: data.at, byId: new Map(data.tasks.map(t => [t.id, t])) };

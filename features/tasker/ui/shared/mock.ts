@@ -134,6 +134,8 @@ export function mockTasks(): TaskerTasksResponse {
       t.dealLive = { amount: 318_000, stage: 'Озвучил предложение', closed: null, nextActivity: null, contactId: null, companyId: 2 };
     }
     if (t.id === 7018 || t.status === 'new') t.mine = t.id % 2 === 0;
+    // «ждёт контроля · N» (собрание 10.12, п.2).
+    if (t.status === 'review') t.reviewSince = t.id === 7016 ? new Date(Date.now() - 5 * 3_600_000).toISOString() : at(addDays(today, -2), '12:00');
     if (t.status === 'new' && t.id % 3 === 0) t.fresh = { kinds: ['task'], since: t.createdAt };
   }
   // ?mock=1&dense=1 — как на проде 24.11: 17 задач в «Новая», длинные ФИО, исполнители с ролями, задачи по сделке.

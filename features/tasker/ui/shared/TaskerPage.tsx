@@ -27,7 +27,7 @@ import { MAX_CUSTOM_COLUMNS } from '@/components/kanban/CustomColumns';
 import type { TaskerTask, TaskerTasksResponse, TaskerView } from '../../types';
 import { TASKS_KEY, patchTask, useMockFlag, useTaskerFilters, useTaskerMetrics, useTaskerTaskById, useTaskerTasks } from './api';
 import { addDays, executorOf, fmtD, isOverdue, mondayOf, todayMsk, type MoveTarget } from './format';
-import { TaskerFilterFields, taskerFilterCount } from './TaskerFilters';
+import { TaskerFilterFields, TaskerRopSelect, taskerFilterCount } from './TaskerFilters';
 import { TabStrip } from './TabStrip';
 import { TaskDrawer } from './TaskDrawer';
 import { CreateTaskDrawer } from '../create/CreateTaskDrawer';
@@ -287,10 +287,12 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
         lead,
         search: { value: search.input, onChange: search.setInput, onClear: search.clear, placeholder: 'Менеджер, сделка, клиент, тема, №' },
         quick,
-        filters: { content: <TaskerFilterFields f={f} data={data} metrics={metricList} />, activeCount: filterCount, onReset: f.reset },
+        filters: { content: <TaskerFilterFields f={f} data={data} metrics={metricList} />, activeCount: filterCount, onReset: () => { f.setManager(''); f.setMetric(''); f.setMine(''); } },
+        extra: <TaskerRopSelect f={f} data={data} />,
+        extraCount: f.rop ? 1 : 0,
         select: canAssign && view === 'board' ? { active: selectMode, onToggle: () => (selectMode ? exitSelect() : setSelectMode(true)), title: 'Выбрать задачи для массовых действий' } : null,
         guideHref: '/tasker/guide',
-        reset: { visible: filterCount > 0 || anyQuick || !!q, onReset: resetAll },
+        reset: { visible: filterCount > 0 || !!f.rop || anyQuick || !!q, onReset: resetAll },
       }}
       notices={analytics ? orphanGone : <>
         {orphanGone}
