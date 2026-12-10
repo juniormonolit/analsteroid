@@ -348,8 +348,10 @@ async function fetchLatestRepeatDeals(keys: string[]): Promise<Map<string, Repea
   // группы, потом DISTINCT ON. Смысл тот же: сделка принадлежит и компании, и контакту; «сироты» — клиент из Битрикса.
   const res = await analyticsDb().query<RepeatDealRow>(
     `WITH refs AS (SELECT DISTINCT unnest($1::text[]) AS ref),
-          comp AS (SELECT substr(ref, 2)::bigint AS id FROM refs WHERE ref LIKE 'k%'),
-          cont AS (SELECT substr(ref, 2)::bigint AS id FROM refs WHERE ref LIKE 'p%'),
+          -- id 0 — «клиента нет» (ключ c0/p0 бывает у сделок без контакта): как прежний coalesce(…, 0) <> 0 — такие не
+          -- склеиваем со всеми сделками без клиента (сверка на проде 10.12: единственная лишняя пара была именно такой).
+          comp AS (SELECT substr(ref, 2)::bigint AS id FROM refs WHERE ref ~ '^k[1-9][0-9]*$'),
+          cont AS (SELECT substr(ref, 2)::bigint AS id FROM refs WHERE ref ~ '^p[1-9][0-9]*$'),
           fix AS (SELECT * FROM unnest($3::bigint[], $4::bigint[], $5::bigint[]) AS f(deal_id, contact_id, company_id)),
           cand AS (
             SELECT 'k'||d.company_id AS ref, d.deal_id FROM comp JOIN sa.deals d ON d.company_id = comp.id
