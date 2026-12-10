@@ -1,7 +1,7 @@
 'use client';
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { X, ArrowLeft, Copy, Check, MessageCircle, ChevronDown, ChevronRight, ListPlus, ListChecks, ExternalLink } from 'lucide-react';
+import { X, ArrowLeft, Copy, Check, MessageCircle, ChevronDown, ChevronRight, ListPlus, ListChecks, ExternalLink, History } from 'lucide-react';
 import { format } from 'date-fns';
 import { ru } from 'date-fns/locale';
 import type { DateRange } from '@/lib/period';
@@ -31,7 +31,7 @@ import { DealCard } from './DealCard';
 import { DealChatPanel } from './DealChatPanel';
 import { useCanAssignTasks } from '@/features/tasker/ui/create/useCanAssignTasks';
 import { fetchAssignableManagers, fetchDealTaskStatus } from '@/features/tasker/ui/create/api';
-import type { TaskerDealTaskStatusResponse } from '@/features/tasker/types';
+import { TASKER_VERDICT_LABELS, type TaskerDealTaskStatusResponse } from '@/features/tasker/types';
 import { Popover } from '@/components/ui/Popover';
 // Форма «Задача по сделке» (Задачник, миграция 289) — лениво: нужна только тем, у кого есть право.
 const DealTaskDrawer = dynamic(() => import('@/features/tasker/ui/create/DealTaskDrawer').then(m => m.DealTaskDrawer), { ssr: false });
@@ -335,7 +335,10 @@ function DealNameCell({ deal, chat, onTask, task }: {
           <MessageCircle size={13} fill={st ? 'currentColor' : 'none'} />
         </button>
       )}
-      {onTask && task && (task.status.mark || task.status.boards) ? (
+      {/* «Ставилась раньше» (10.12) — тихая отметка, только когда открытой задачи Задачника нет: при открытой главная —
+          она, а прошлые — строкой в её подсказке/меню. «Поставить задачу» при этом остаётся рядом, как была. */}
+      {task && !task.status.mark && hasPast(task.status) && <PastTaskChip status={task.status} onOpen={task.onOpen} />}
+      {onTask && task && (task.status.mark || boardsOpen(task.status.boards)) ? (
         <DealTaskButton status={task.status} onOpen={task.onOpen} onNew={() => onTask(deal)} />
       ) : onTask && (
         <button
@@ -358,6 +361,7 @@ function DealNameCell({ deal, chat, onTask, task }: {
 // отчёта), поставить ещё одну. Данные — /api/tasker/deal-tasks/status (как статусы чатов: пакетом на таблицу).
 type DealTaskStatus = {
   mark: TaskerDealTaskStatusResponse['tasks'][number] | null;
+  past: TaskerDealTaskStatusResponse['past'][number] | null;
   boards: TaskerDealTaskStatusResponse['boards'][number] | null;
 };
 
@@ -378,6 +382,66 @@ function boardsLine(b: DealTaskStatus['boards']): string | null {
   const parts = [b.repeat ? `ПП — ${b.repeat}` : null, b.big ? `БЧ — ${b.big}` : null].filter(Boolean);
   return parts.length ? `На досках открыто: ${parts.join(', ')}` : null;
 }
+const boardsOpen = (b: DealTaskStatus['boards']) => !!b && (b.repeat > 0 || b.big > 0);
+
+// ── «Ставилась раньше» (просьба РОПа 10.12: «показывать, что задача менеджеру по сделке уже ставилась») ──
+// Закрытые/отклонённые/отменённые задачи Задачника по сделке + завершённые задачи досок. Тише «стоит сейчас»:
+// серая History с числом. Клик — последняя неотменённая прошлая задача в том же окне поверх отчёта (отменённые
+// окно Задачника не открывает); только отменённые / только доски — нажатие показывает те же строки поповером.
+const PAST_OUTCOME_TEXT = { done: 'принята', rejected: 'отклонена', cancelled: 'отменена' } as const;
+const fmtDm = (iso: string) => new Date(iso).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', timeZone: MSK_TZ });
+
+function boardsClosedLine(b: DealTaskStatus['boards']): string | null {
+  if (!b) return null;
+  const parts = [b.repeatClosed ? `ПП — ${b.repeatClosed}` : null, b.bigClosed ? `БЧ — ${b.bigClosed}` : null].filter(Boolean);
+  return parts.length ? `На досках раньше: ${parts.join(', ')}` : null;
+}
+const hasPast = (st: DealTaskStatus) => !!st.past || !!(st.boards && (st.boards.repeatClosed || st.boards.bigClosed));
+
+/** Строки «ставилась раньше»: [кратко, кто → кому и итог, доски]. Пусто — прошлых нет. */
+function pastLines(st: DealTaskStatus): string[] {
+  const p = st.past;
+  const out: string[] = [];
+  if (p) {
+    const l = p.last;
+    out.push(`Ставилась: ${p.count} · последняя ${fmtDm(l.createdAt)}, ${PAST_OUTCOME_TEXT[l.outcome]}${l.endedAt ? ` ${fmtDm(l.endedAt)}` : ''}`);
+    const who = [l.creatorName ? `ставил(а) ${l.creatorName}` : null, l.executorName ? `исполнитель ${l.executorName}` : null].filter(Boolean).join(', ');
+    const verdict = l.verdict ? `итог: ${TASKER_VERDICT_LABELS[l.verdict].toLowerCase()}` : null;
+    const tail = [who, verdict].filter(Boolean).join(' · ');
+    if (tail) out.push(tail);
+  }
+  const b = boardsClosedLine(st.boards);
+  if (b) out.push(b);
+  return out;
+}
+
+function PastTaskChip({ status, onOpen }: { status: DealTaskStatus; onOpen: (taskId: number) => void }) {
+  const lines = pastLines(status);
+  const openId = status.past?.openTaskId ?? null;
+  const n = (status.past?.count ?? 0) + (status.boards ? status.boards.repeatClosed + status.boards.bigClosed : 0);
+  const title = [...lines, openId ? 'Открыть последнюю задачу' : null].filter(Boolean).join('\n');
+  const body = (
+    <>
+      <History size={12} />
+      <span className="text-[10px] tabular-nums leading-none">{n}</span>
+    </>
+  );
+  const cls = 'tap-target shrink-0 inline-flex items-center gap-0.5 px-0.5 text-[var(--color-text-muted)] opacity-80';
+  return openId ? (
+    <button type="button" onClick={e => { e.stopPropagation(); onOpen(openId); }}
+      className={`${cls} hover:text-[var(--color-text)] hover:opacity-100 transition-colors`} title={title} aria-label={lines.join('. ')}>
+      {body}
+    </button>
+  ) : (
+    // Открыть нечего (только отменённые / только доски) — по нажатию те же строки поповером: на таче title не виден.
+    <Popover align="start" className="w-72 p-2.5"
+      trigger={<button type="button" onClick={e => e.stopPropagation()} className={cls} title={title} aria-label={lines.join('. ')}>{body}</button>}>
+      <div onClick={e => e.stopPropagation()} className="flex flex-col gap-0.5 text-xs leading-snug text-[var(--color-text-muted)]">
+        {lines.map((l, i) => <div key={i}>{l}</div>)}
+      </div>
+    </Popover>
+  );
+}
 
 function DealTaskButton({ status, onOpen, onNew }: { status: DealTaskStatus; onOpen: (taskId: number) => void; onNew: () => void }) {
   const [open, setOpen] = useState(false);
@@ -390,8 +454,10 @@ function DealTaskButton({ status, onOpen, onNew }: { status: DealTaskStatus; onO
   const head = mark
     ? `Задача уже стоит: до ${fmtTaskDeadline(mark.deadline)}${mark.executorName ? `, исполнитель ${mark.executorName}` : ''}`
     : 'В Задачнике задачи по сделке нет';
-  const title = [mark ? `${head} — открыть` : head, mark && mark.state !== 'in_progress' ? TASK_STATE_TEXT[mark.state] : null, boards]
-    .filter(Boolean).join(' · ');
+  const past = pastLines(status);
+  const pastOpenId = status.past?.openTaskId ?? null;
+  const title = [[mark ? `${head} — открыть` : head, mark && mark.state !== 'in_progress' ? TASK_STATE_TEXT[mark.state] : null, boards]
+    .filter(Boolean).join(' · '), ...past].join('\n');
   const item = 'flex min-h-11 w-full items-center gap-2 rounded-md px-2.5 text-left text-sm text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]';
   return (
     <Popover open={open} onOpenChange={setOpen} align="start" className="w-72 p-1.5"
@@ -408,10 +474,20 @@ function DealTaskButton({ status, onOpen, onNew }: { status: DealTaskStatus; onO
           <span className={mark ? `font-medium ${color}` : ''}>{head}</span>
           {mark && <span> · {TASK_STATE_TEXT[mark.state]}{mark.count > 1 ? ` · открыто задач: ${mark.count}` : ''}</span>}
           {boards && <div className="mt-0.5">{boards}</div>}
+          {past.length > 0 && (
+            <div className="mt-1.5 border-t border-[var(--color-border)] pt-1.5">
+              {past.map((l, i) => <div key={i}>{l}</div>)}
+            </div>
+          )}
         </div>
         {mark && (
           <button type="button" className={item} onClick={() => { setOpen(false); onOpen(mark.taskId); }}>
             <ExternalLink size={14} className="shrink-0 text-[var(--color-text-muted)]" /> Открыть задачу
+          </button>
+        )}
+        {pastOpenId && (
+          <button type="button" className={item} onClick={() => { setOpen(false); onOpen(pastOpenId); }}>
+            <History size={14} className="shrink-0 text-[var(--color-text-muted)]" /> Открыть прошлую задачу
           </button>
         )}
         <button type="button" className={item} onClick={() => { setOpen(false); onNew(); }}>
@@ -561,8 +637,9 @@ export function DealsTable({ deals, fields, sortKey, sortDir, onSort, stickyHead
   const taskOf = (id: number) => {
     if (!taskStatus) return undefined;
     const mark = taskStatus.tasks[id] ?? null;
+    const past = taskStatus.past?.[id] ?? null;
     const boards = taskStatus.boards[id] ?? null;
-    return mark || boards ? { status: { mark, boards }, onOpen: setOpenTaskId } : undefined;
+    return mark || past || boards ? { status: { mark, past, boards }, onOpen: setOpenTaskId } : undefined;
   };
   // «Масштаб таблиц» ЛК (бриф 09.07, п.3): базовые 7px/12px (text-xs) масштабируются
   // ОБА на tableScale — тот же приём, что basePy/fontSize в ReportTable.tsx (line-height

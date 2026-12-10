@@ -507,11 +507,34 @@ export interface TaskerDealTaskMark {
   count: number;
 }
 
+/** «Ставилась раньше» (просьба РОПа 10.12): закрытые и отменённые задачи Задачника по сделке. */
+export interface TaskerDealTaskPast {
+  /** Сколько всего прошлых задач Задачника по сделке. */
+  count: number;
+  /** Последняя по постановке (в т.ч. отменённая). */
+  last: {
+    taskId: number;
+    createdAt: string;
+    /** Когда закрыта / отменена; null — дата неизвестна. */
+    endedAt: string | null;
+    /** done — закрыта в Битриксе (5, принята / завершена), rejected — отклонена (7), cancelled — отменена в Монолитике. */
+    outcome: 'done' | 'rejected' | 'cancelled';
+    /** Итог автопроверки к сроку (TASKER_VERDICT_LABELS), если был. */
+    verdict: TaskerVerdict | null;
+    creatorName: string | null;
+    executorName: string | null;
+  };
+  /** Какую задачу открыть кликом: последняя НЕотменённая (отменённые окно Задачника не открывает — listTasks). */
+  openTaskId: number | null;
+}
+
 /** GET /api/tasker/deal-tasks/status?dealIds=1,2 — только сделки, чей менеджер в зоне смотрящего.
- *  boards — открытые задачи досок по сделке (ПП — проект повторных, БЧ — проекты больших сделок; из копии Битрикса). */
+ *  boards — задачи досок по сделке (ПП — проект повторных, БЧ — проекты больших сделок; из копии Битрикса):
+ *  repeat/big — открытые, repeatClosed/bigClosed — завершённые/отклонённые («ставилась раньше»). */
 export interface TaskerDealTaskStatusResponse {
   tasks: Record<number, TaskerDealTaskMark>;
-  boards: Record<number, { repeat: number; big: number }>;
+  past: Record<number, TaskerDealTaskPast>;
+  boards: Record<number, { repeat: number; big: number; repeatClosed: number; bigClosed: number }>;
 }
 
 /** PATCH /api/tasker/tasks/:id */
