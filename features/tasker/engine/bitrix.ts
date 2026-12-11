@@ -18,7 +18,9 @@ export type BxOp =
   | { op: 'checklist'; items: string[] }
   // noApprove — без tasks.task.approve: задачу по сделке (контроль постановщика) завершает менеджер → 4 «ждёт контроля»,
   // принимать её от имени вебхука нельзя (иначе контроль обходится).
-  | { op: 'status'; target: TaskerPatchableStatus; asBitrixId: string | null; noApprove?: boolean }
+  // reason 'no_report' — автопереоткрытие задачи, закрытой в Битриксе без отчёта (noReportReopen.ts): по таким строкам
+  // outbox считается защита от петли.
+  | { op: 'status'; target: TaskerPatchableStatus; asBitrixId: string | null; noApprove?: boolean; reason?: 'no_report' }
   // Приёмка задачи по сделке (02.12): accept — approve из 4 (закрыта не через 4 — complete+approve);
   // return — из 4 disapprove, из закрытой renew; новый срок — следом через tasks.task.update.
   | { op: 'review'; action: 'accept' | 'return'; asBitrixId: string | null; deadline?: string | null }

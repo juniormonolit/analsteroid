@@ -5,7 +5,8 @@
 //  - при старте и раз в 15 минут — прогрев снимков («Сейчас» карточек и снимок формы), warm.ts;
 //  - каждую минуту — календарь регулярных собраний: повтор несинхронизированных и перенос «скользящих»;
 //  - каждую минуту — сообщения менеджерам о работе с ними: назначено / перенос / отмена / напоминание (managerNotify.ts, 302);
-//  - раз в 10 минут (будни, 09–20 МСК) — напоминания исполнителю: «когда в работу?», «сегодня с кем», «сегодня срок» (305).
+//  - раз в 10 минут (будни, 09–20 МСК) — напоминания исполнителю: «когда в работу?», «сегодня с кем», «сегодня срок» (305);
+//  - раз в 5 минут — «Практика»/«Теория», закрытые в Битриксе без отчёта, возвращаются в работу (noReportReopen.ts, 11.12).
 // Один исполнитель на кластер — advisory lock на отдельном соединении.
 import { systemDb } from '@/lib/db/clients';
 import { drainAll } from './bitrix';
@@ -16,6 +17,8 @@ import { syncStaleMeetings } from '../meetings/engine/calendar';
 
 const MEASURE_EVERY_MS = 15 * 60_000;
 let lastMeasure = 0;
+const REOPEN_EVERY_MS = 5 * 60_000;
+let lastReopen = 0;
 
 export async function taskerTick(): Promise<{ drained: number; measured: number; failed: number } | null> {
   const client = await systemDb().connect();
@@ -48,6 +51,12 @@ export async function taskerTick(): Promise<{ drained: number; measured: number;
         const code = (e as { code?: string }).code;
         if (code !== '42P01' && code !== '42703') console.warn('[tasker] уведомления менеджерам:', e instanceof Error ? e.message : e);
       });
+      // Закрытые в Битриксе без отчёта (11.12) — обратно в работу; сбой не ломает тик.
+      if (Date.now() - lastReopen >= REOPEN_EVERY_MS) {
+        lastReopen = Date.now();
+        const { reopenNoReportTasks } = await import('./noReportReopen');
+        await reopenNoReportTasks().catch(e => console.warn('[tasker] переоткрытие без отчёта:', e instanceof Error ? e.message : e));
+      }
       // Напоминания исполнителю (305): свой интервал внутри; сбой не ломает тик.
       const { remindExecutors } = await import('./executorNotify');
       await remindExecutors().catch(e => console.warn('[tasker] напоминания исполнителю:', e instanceof Error ? e.message : e));
