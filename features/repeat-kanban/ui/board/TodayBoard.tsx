@@ -4,7 +4,7 @@
 // «+ Своя колонка» (одна реализация с БЧ и Задачником). Телефон — «одна колонка + чипы».
 import { useState } from 'react';
 import { X } from 'lucide-react';
-import { KanbanBoard, type KanbanColumn } from '@/components/kanban/KanbanBoard';
+import { KanbanBoard, type DragAttempt, type KanbanColumn } from '@/components/kanban/KanbanBoard';
 import { KanbanNotice } from '@/components/kanban/KanbanPage';
 import type { KanbanCard, TodaySection } from '../../engine/board';
 import { AutoBrakButton } from '../AutoBrak';
@@ -20,8 +20,10 @@ const TONE: Record<string, string> = { control: '#e69138', overdue: 'var(--color
 /** Своих колонок — не больше 5 (как на сервере). */
 const MAX_OWN = 5;
 
-export function TodayBoard({ sections, h, custom }: {
+export function TodayBoard({ sections, h, custom, onDragAttempt }: {
   sections: TodaySection[];
+  /** Попытка перетащить карточку — подсказка (dragAttemptText в RepeatBoardView). */
+  onDragAttempt?: (a: DragAttempt) => void;
   h: CardHandlers;
   custom: {
     hidden: number[]; onAdd: () => void; onEdit: (s: TodaySection) => void; onChanged: () => void;
@@ -80,6 +82,7 @@ export function TodayBoard({ sections, h, custom }: {
       itemKey={c => c.clientKey}
       width="wide"
       ariaLabel="Что решить сегодня"
+      onDragAttempt={onDragAttempt}
       renderCard={(c, ctx) => {
         // Тревога своей колонки (Fable): флаг — у секции, не у карточки (карточка бывает в нескольких секциях).
         const why = alertsOf.get(ctx.column)?.[c.clientKey];

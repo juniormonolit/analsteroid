@@ -31,6 +31,12 @@
 //     KanbanColumn.footer   — строка под списком, не прокручивается («Итого …»);
 //     KanbanColumn.selectable — false: в режиме «Выбрать» без «Выбрать показанные» (колонку выбирать нельзя);
 //     KanbanColumn.group    — ключ группы из groups.
+//   Добавлено 11.12 (жалоба «не могу карточку из Отказ в Проверено перетащить, всё сдвигается»):
+//     onDragAttempt?  — доска без dnd: человек тащит карточку мышью за её пределы (или держит палец на карточке
+//                       ~0,5 с) → ({ from, to, toCustom }) — объяснить, как тут делается; сам жест гасится: без этого
+//                       мышь выделяла текст всей доски, а браузер автопрокруткой выделения уводил ленту вбок.
+//   Во время перетаскивания (dnd) пустые колонки, куда можно бросить, остаются узкими (подсвечиваются), а не
+//   раскрываются: раскрытие сдвигало все колонки правее прямо под курсором.
 //   />
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AddColumnTile } from './CustomColumns';
@@ -58,6 +64,80 @@ export interface KanbanColumn<T> {
 }
 
 export interface KanbanGroup { key: string; title: string; hint?: string | null }
+
+/** Попытка перетащить карточку на доске без dnd: откуда, куда отпустили (null — не над колонкой), своя ли колонка. */
+export interface DragAttempt { from: string; to: string | null; toCustom: boolean }
+
+const DRAG_PX = 24;
+const HOLD_MS = 500;
+
+/** Жест «тащу карточку» на доске без перетаскивания. Мышь: нажали на карточке (не на кнопке/ссылке/поле) и вывели курсор
+ *  за её пределы (дальше DRAG_PX от точки нажатия) — снимаем выделение, на время жеста `select-none` у доски (выделение не растёт и не
+ *  прокручивает ленту), на отпускании — onAttempt. Внутри карточки выделять текст по-прежнему можно. Палец: держат на
+ *  карточке HOLD_MS не сдвигаясь — onAttempt (листание ленты пальцем не трогаем — это прокрутка). */
+function useDragAttempt(rootRef: React.RefObject<HTMLDivElement | null>, onAttempt: ((a: DragAttempt) => void) | undefined) {
+  const [active, setActive] = useState(false);
+  const cb = useRef(onAttempt);
+  useEffect(() => { cb.current = onAttempt; }, [onAttempt]);
+  const enabled = !!onAttempt;
+  const onPointerDown = useCallback((e: React.PointerEvent) => {
+    if (!enabled || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    const target = e.target as HTMLElement;
+    if (target.closest('button, a, input, textarea, select, label, [role="button"], [contenteditable="true"]')) return;
+    const card = target.closest<HTMLElement>('[data-task-id]');
+    const col = card?.closest<HTMLElement>('[data-column]');
+    if (!card || !col || !rootRef.current?.contains(card)) return;
+    const from = col.dataset.column ?? '';
+    const x0 = e.clientX, y0 = e.clientY;
+    const colAt = (x: number, y: number) => {
+      const el = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-column]');
+      return el && rootRef.current?.contains(el) ? el : null;
+    };
+    const fire = (x: number, y: number) => {
+      const to = colAt(x, y);
+      cb.current?.({ from, to: to?.dataset.column ?? null, toCustom: to?.dataset.custom === '1' });
+    };
+    if (e.pointerType === 'mouse') {
+      let dragging = false;
+      const move = (ev: PointerEvent) => {
+        if (dragging) { window.getSelection()?.removeAllRanges(); return; }
+        // Курсор ушёл с карточки (и дальше порога от точки нажатия) — это перетаскивание, а не выделение текста в ней.
+        const out = !card.contains(document.elementFromPoint(ev.clientX, ev.clientY));
+        if (out && Math.hypot(ev.clientX - x0, ev.clientY - y0) > DRAG_PX) {
+          dragging = true;
+          window.getSelection()?.removeAllRanges();
+          setActive(true);
+        }
+      };
+      const up = (ev: PointerEvent) => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        window.removeEventListener('pointercancel', up);
+        if (!dragging) return;
+        window.getSelection()?.removeAllRanges();
+        setActive(false);
+        if (ev.type === 'pointerup') fire(ev.clientX, ev.clientY);
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
+      return;
+    }
+    // Тач/перо: удержание на месте.
+    const timer = setTimeout(() => { stop(); fire(x0, y0); }, HOLD_MS);
+    const move = (ev: PointerEvent) => { if (Math.hypot(ev.clientX - x0, ev.clientY - y0) > 10) stop(); };
+    function stop() {
+      clearTimeout(timer);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
+    }
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
+  }, [enabled, rootRef]);
+  return { active, onPointerDown: enabled ? onPointerDown : undefined };
+}
 
 export interface CardCtx {
   column: string;
@@ -96,7 +176,7 @@ function useEdges(dep: unknown) {
   return { ref, edges, measure };
 }
 
-export function KanbanBoard<T, K = number>({ columns, custom, itemKey, selectKey, renderCard, renderItems, dnd, select = null, phoneDefault, width = 'fluid', ariaLabel = 'Колонка', groups, jumpTo }: {
+export function KanbanBoard<T, K = number>({ columns, custom, itemKey, selectKey, renderCard, renderItems, dnd, select = null, phoneDefault, width = 'fluid', ariaLabel = 'Колонка', groups, jumpTo, onDragAttempt }: {
   columns: KanbanColumn<T>[];
   custom?: { columns: KanbanColumn<T>[]; onAdd?: () => void; addDisabled?: boolean; addHint?: string } | null;
   itemKey: (t: T) => string | number;
@@ -110,6 +190,7 @@ export function KanbanBoard<T, K = number>({ columns, custom, itemKey, selectKey
   ariaLabel?: string;
   groups?: KanbanGroup[] | null;
   jumpTo?: { key: string; seq: number } | null;
+  onDragAttempt?: (a: DragAttempt) => void;
 }) {
   const mine = useMemo(() => (custom?.columns ?? []).map(c => ({ ...c, custom: true })), [custom?.columns]);
   const all = useMemo(() => [...columns, ...mine], [columns, mine]);
@@ -126,6 +207,7 @@ export function KanbanBoard<T, K = number>({ columns, custom, itemKey, selectKey
     ?? all.find(c => c.items.length > 0)?.key ?? all[0]?.key ?? '';
 
   const board = useEdges(all);
+  const attempt = useDragAttempt(board.ref, dnd?.enabled ? undefined : onDragAttempt);
   const chips = useEdges(all);
   const firstChipScroll = useRef(true);
   useEffect(() => {
@@ -161,7 +243,7 @@ export function KanbanBoard<T, K = number>({ columns, custom, itemKey, selectKey
     const ok = dropOk(col);
     const dim = !!drag && !ok && col.key !== drag.from;
     const count = col.count ?? col.items.length;
-    const slim = col.items.length === 0 && !col.custom && !(drag && ok);
+    const slim = col.items.length === 0 && !col.custom;
     const fluid = width === 'fluid';
     const renderOne = (t: T) => {
       const k = selKey(t);
@@ -181,11 +263,11 @@ export function KanbanBoard<T, K = number>({ columns, custom, itemKey, selectKey
       );
     };
     return (
-      <section key={col.key} data-column={col.key} aria-label={col.title}
+      <section key={col.key} data-column={col.key} data-custom={col.custom ? '1' : undefined} aria-label={col.title}
         onDragOver={e => { if (ok) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (over !== col.key) setOver(col.key); } }}
         onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(o => (o === col.key ? null : o)); }}
         onDrop={e => { e.preventDefault(); const d = drag; endDrag(); if (d && ok) dnd!.onDrop(d.item, col.key); }}
-        className={`${col.key === shownPhone ? 'flex' : 'hidden'} w-full min-w-0 shrink-0 flex-col overflow-hidden rounded-xl bg-[var(--color-bg-surface)] transition-opacity sm:flex sm:h-full ${slim ? 'sm:w-12' : fluid ? 'sm:min-w-[300px] sm:max-w-[460px] sm:flex-1' : width === 'wide' ? 'sm:w-80 sm:max-w-[85vw]' : 'sm:w-72 sm:max-w-[85vw]'} ${dim ? 'opacity-40' : ''} ${over === col.key ? 'ring-2 ring-[var(--color-accent)]' : ''}`}>
+        className={`${col.key === shownPhone ? 'flex' : 'hidden'} w-full min-w-0 shrink-0 flex-col overflow-hidden rounded-xl bg-[var(--color-bg-surface)] transition-opacity sm:flex sm:h-full ${slim ? 'sm:w-12' : fluid ? 'sm:min-w-[300px] sm:max-w-[460px] sm:flex-1' : width === 'wide' ? 'sm:w-80 sm:max-w-[85vw]' : 'sm:w-72 sm:max-w-[85vw]'} ${dim ? 'opacity-40' : ''} ${over === col.key ? 'ring-2 ring-[var(--color-accent)]' : slim && ok ? 'ring-2 ring-[var(--color-accent)]/40' : ''}`}>
         {slim && (
           <div className="hidden h-full flex-col items-center gap-2 py-3 sm:flex" title={`${col.title}: пусто${col.hint ? ` · ${col.hint}` : ''}`}>
             <span aria-hidden className="h-[3px] w-4 shrink-0 rounded-full" style={{ background: col.color }} />
@@ -245,7 +327,7 @@ export function KanbanBoard<T, K = number>({ columns, custom, itemKey, selectKey
       </div>
 
       <div className="relative min-w-0 flex-1 sm:min-h-0">
-        <div ref={board.ref} onScroll={board.measure} className="scroll-x h-full">
+        <div ref={board.ref} onScroll={board.measure} onPointerDown={attempt.onPointerDown} className={`scroll-x h-full ${attempt.active ? 'select-none' : ''}`}>
           <div className="flex h-full min-w-0 items-stretch gap-2.5">
             {groups?.length ? (() => {
               // Группы колонок (повторка: Пул · Дозвон · Повторная воронка · Разбор · Скрытые) — подпись над группой на sm+.

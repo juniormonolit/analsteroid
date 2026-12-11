@@ -42,7 +42,8 @@ import { AutoBrakModal } from './AutoBrak';
 import { ApiError, PAGE, canSelectCol, cardName, fmtDT, post, rub } from './board/format';
 import { BoardExtrasProvider, type BoardExtras } from './board/context';
 import { CardFor, cardMenuItems, type CardAction, type CardHandlers } from './board/RepeatCard';
-import { RepeatBoardView } from './board/RepeatBoardView';
+import type { DragAttempt } from '@/components/kanban/KanbanBoard';
+import { dragAttemptText, RepeatBoardView } from './board/RepeatBoardView';
 import { TodayBoard } from './board/TodayBoard';
 import { RepeatFilterFields, useRepeatFilters } from './board/Filters';
 import { KpiStrip } from './board/KpiStrip';
@@ -132,6 +133,7 @@ export function RepeatKanbanPage() {
   const [askBusy, setAskBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   useEffect(() => { if (!notice) return; const t = setTimeout(() => setNotice(null), 6000); return () => clearTimeout(t); }, [notice]);
+  const onDragAttempt = useCallback((a: DragAttempt) => setNotice(dragAttemptText(a)), []);
   // «Скрыть показатели» (владелец 22.10: на ноутбуке плитки занимают слишком много места) — помним в браузере.
   const [kpiHidden, setKpiHiddenState] = useState(false);
   useEffect(() => { try { setKpiHiddenState(localStorage.getItem('repeatKanban.kpiHidden') === '1'); } catch { /* приватный режим */ } }, []);
@@ -489,14 +491,14 @@ export function RepeatKanbanPage() {
       {activeView === 'queue' ? <QueueView onChanged={() => refetch()} />
         : activeView === 'analytics' ? (data ? <RepeatKanbanAnalyticsPage embedded /> : null)
           : activeView === 'today' ? (
-            <TodayBoard sections={data?.today ?? []} h={handlers}
+            <TodayBoard sections={data?.today ?? []} h={handlers} onDragAttempt={onDragAttempt}
               custom={canManage ? {
                 hidden: hiddenCols, onAdd: () => setColEdit('new'),
                 onEdit: s => setColEdit({ id: s.custom!.id, name: s.title, shared: s.custom!.shared, filters: s.custom!.filters, alert: s.custom!.alert }),
                 onChanged: () => { void loadHidden(); refresh(); }, ask: askFn, fail: setNotice,
               } : null} />
           ) : data ? (
-            <RepeatBoardView data={data} h={handlers} select={select} jumpTo={jump}
+            <RepeatBoardView data={data} h={handlers} select={select} jumpTo={jump} onDragAttempt={onDragAttempt}
               onMore={k => setLimits(l => ({ ...l, [k]: (l[k] ?? PAGE) + PAGE }))} />
           ) : null}
     </KanbanPage>
