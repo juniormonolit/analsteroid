@@ -61,6 +61,10 @@ export const suggestSlots = (req: TrainingSuggestRequest) =>
 export const assembleTraining = (req: TrainingAssembleRequest) =>
   call<TrainingAssembleResponse>('/api/tasker/trainings/queue/assemble', { method: 'POST', body: JSON.stringify(req) });
 
+/** Менеджер уже был на занятии по теме — закрыть задачу «Теория» как выполненную (тренер). */
+export const closeQueueAsTrained = (taskId: number) =>
+  call<{ ok: true; warning: string | null }>('/api/tasker/trainings/queue/close-trained', { method: 'POST', body: JSON.stringify({ taskId }) });
+
 export const removeFromQueue = (taskId: number, reason: string) =>
   call<{ ok: true; warning: string | null }>('/api/tasker/trainings/queue/remove', { method: 'POST', body: JSON.stringify({ taskId, reason }) });
 
