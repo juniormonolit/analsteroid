@@ -117,11 +117,15 @@ export async function managerHistory(actor: TrainingActor, managerId: string): P
     db.query<{
       event_id: string; enrolled_by_name: string | null; goal_metric_ids: string[]; goal_note: string | null;
       tasker_task_id: string | null; attended: boolean | null; task_metric_id: string | null; task_snapshot: Snapshot | null;
-      trainer_feedback: string | null;
+      trainer_feedback: string | null; task_cancelled_at: Date | null; task_cancel_note: string | null;
     }>(
+      // Снятая задача (тренер «Убрать из очереди», задача 278, 14.12) — окно её не открывает: в карточке занятия
+      // «задача снята: причина» вместо «Открыть задачу».
       `SELECT x.event_id, u.display_name AS enrolled_by_name, x.goal_metric_ids, x.goal_note, x.tasker_task_id, x.attended,
-              x.task_metric_id, x.task_snapshot, x.trainer_feedback
+              x.task_metric_id, x.task_snapshot, x.trainer_feedback,
+              tt.cancelled_at AS task_cancelled_at, CASE WHEN tt.cancelled_at IS NOT NULL THEN tt.done_note END AS task_cancel_note
          FROM tasker_training_enrollments x LEFT JOIN users u ON u.id = x.enrolled_by
+         LEFT JOIN tasker_tasks tt ON tt.id = x.tasker_task_id
         WHERE x.manager_bitrix_user_id = $1`, [managerId]),
     db.query<{ event_id: string; action: TrainingLogEntry['action']; created_at: Date; actor_name: string | null; details: Record<string, unknown> }>(
       `SELECT l.event_id, l.action, l.created_at, u.display_name AS actor_name, l.details
@@ -156,6 +160,9 @@ export async function managerHistory(actor: TrainingActor, managerId: string): P
       goalMetricIds: x?.goal_metric_ids ?? ((lastEnroll?.details?.goalMetricIds as string[] | undefined) ?? []),
       goalNote: x?.goal_note ?? ((lastEnroll?.details?.goalNote as string | undefined) ?? null),
       taskerTaskId: x?.tasker_task_id ? Number(x.tasker_task_id) : null,
+      taskCancelled: x?.task_cancelled_at
+        ? { at: x.task_cancelled_at.toISOString(), reason: (x.task_cancel_note ?? '').replace(/^Снята тренером из очереди:\s*/, '').trim() || null }
+        : null,
       attended: x?.attended ?? null,
       // Обратная связь тренера — для руководителей; сам менеджер её здесь не видит.
       feedback: String(actor.session.bitrixUserId ?? '') === String(managerId) ? null : x?.trainer_feedback ?? null,

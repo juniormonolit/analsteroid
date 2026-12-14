@@ -131,7 +131,12 @@ function HistoryItem({ it, metrics, compact, focus = false, hideFeedback = false
       {it.feedback && !hideFeedback && <TrainerFeedbackBlock text={it.feedback} trainer={it.event.trainer?.name ?? null} />}
       <ResultLines results={it.results} metrics={metrics} />
       {/* Прошлая задача по занятию открывается (собрание 14.12): в её окне — весь чат, все комментарии. */}
-      {it.taskerTaskId && !focus && (onOpenTask ? (
+      {it.taskCancelled && (
+        <span className="break-words rounded-md bg-[var(--color-bg-hover)] px-2 py-1 text-[12px] text-[var(--color-text-secondary)]">
+          Задача снята {fmtAt(it.taskCancelled.at)}{it.taskCancelled.reason ? `: ${it.taskCancelled.reason}` : ''}
+        </span>
+      )}
+      {it.taskerTaskId && !focus && !it.taskCancelled && (onOpenTask ? (
         <button type="button" onClick={() => onOpenTask(it.taskerTaskId!)}
           className="inline-flex min-h-11 items-center gap-1 self-start text-[13px] font-medium text-[var(--color-accent)] underline-offset-2 hover:underline">
           Открыть задачу — все комментарии <ArrowRight size={14} aria-hidden />
