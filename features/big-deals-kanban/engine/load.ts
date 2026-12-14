@@ -77,6 +77,13 @@ export async function fetchArchivedRawTasks(createdSinceIso: string, groupIds: r
   return listTasks(filters);
 }
 
+/** Задачи проектов, созданные не раньше `createdSinceIso` (любой статус) — «Большой чек по газобетону» (gasbeton/job.ts). */
+export async function fetchCreatedSince(createdSinceIso: string, groupIds: readonly number[] = BIG_DEALS_GROUP_IDS): Promise<RawTask[]> {
+  const filters: Record<string, Record<string, unknown>> = {};
+  for (const g of groupIds) filters[`n${g}`] = { GROUP_ID: g, '>=CREATED_DATE': createdSinceIso };
+  return listTasks(filters);
+}
+
 /** Сырые задачи → карточки (сделки, звонки, связанные, время в колонке). */
 /** Кто ставит задачи другим (по последней полной пересборке) — для признака «Нераспределённые». */
 let setters = new Set<string>();

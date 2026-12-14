@@ -87,6 +87,7 @@ export async function register() {
     if (allow.has('repeatAutoBrak')) scheduleRepeatAutoBrak();
     if (allow.has('metricMapNightly')) scheduleMetricMapNightly();
     if (allow.has('tasker')) scheduleTasker();
+    if (allow.has('bigGasbeton')) scheduleBigGasbeton();
     if (allow.has('meetingPolls')) scheduleMeetingPolls();
     if (allow.has('idleWatch')) scheduleIdleWatch();
     if (allow.has('activityDaily')) scheduleActivityDaily();
@@ -128,6 +129,7 @@ export async function register() {
   scheduleLogistRequests();
   scheduleSupplierDb();
   scheduleTasker();
+  scheduleBigGasbeton();
   scheduleMeetingPolls();
   scheduleIdleWatch();
   scheduleActivityDaily();
@@ -1079,6 +1081,29 @@ function scheduleSupplierDb() {
 // «Задачник» (TASKER_SPEC.md): досылка в Битрикс (outbox) каждую минуту + автозамер задач с
 // наступившей контрольной датой раз в 15 мин (features/tasker/engine/job.ts). На проде — имя
 // «tasker» в BACKGROUND_JOBS_ALLOW. 42P01 — миграция 274 ещё не накачена: молчим.
+// «Большой чек по газобетону» (14.12, features/big-deals-kanban/gasbeton/job.ts): раз в 5 мин — новые задачи БЧ с суммой
+// ≥ порога и основной группой «Газобетон» → задача Задачника по сделке + сообщение бота исполнителю. Пишет в Битрикс
+// (через outbox Задачника) и в личку — на проде только ключом bigGasbeton в BACKGROUND_JOBS_ALLOW. 42P01 — миграция 327
+// не накачена: молчим. Advisory lock внутри.
+function scheduleBigGasbeton() {
+  let running = false;
+  const tick = async () => {
+    if (running) return;
+    running = true;
+    try {
+      const { bigGasbetonTick } = await import('./features/big-deals-kanban/gasbeton/job');
+      const r = await bigGasbetonTick();
+      if (r && (r.created || r.notified || r.errors.length)) {
+        console.log(`[bigGasbeton] задач: ${r.created}, сообщений: ${r.notified}, ждут сделку: ${r.waiting}${r.errors.length ? `, ошибки: ${r.errors.join(' | ')}` : ''}`);
+      }
+    } catch (err) {
+      if ((err as { code?: string }).code !== '42P01') console.error('[bigGasbeton] не удалось:', err instanceof Error ? err.message : err);
+    } finally { running = false; }
+  };
+  setTimeout(() => { void tick(); }, 2 * 60 * 1000);
+  setInterval(() => { void tick(); }, 5 * 60 * 1000);
+}
+
 function scheduleTasker() {
   let running = false;
   const tick = async () => {
