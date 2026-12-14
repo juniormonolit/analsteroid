@@ -1,6 +1,7 @@
 // Общие справочники аналитики канбана повторных (sa): оргструктура, менеджеры по Битрикс-id,
 // сделки по id и привязка сделки к заказчику. Делят «Аналитика» (analytics.ts), «Результат»
 // (results.ts) и события Битрикса в журнале (bitrixEvents.ts).
+import { prevWorkingDate } from '@/features/rop-kanban/engine/staleRules';
 import { analyticsDb } from '@/lib/db/clients';
 
 export interface OrgNode { id: string; name: string; parentId: string | null }
@@ -60,16 +61,19 @@ export function clientKeyOfDeal(d: Pick<DealRef, 'funnelId' | 'companyId' | 'con
   return d.contactId ? `x${d.contactId}` : null;
 }
 
-export type Period = 'day' | 'week' | 'month' | 'all';
+// prev — прошлый рабочий день (собрание 14.12, понедельник: «какие вчера стали? вчера же воскресенье было… предыдущий
+// рабочий день»): выходные и праздники — по производственному календарю.
+export type Period = 'day' | 'prev' | 'week' | 'month' | 'all';
 /** «За всё время» (владелец 26.10 — по умолчанию): с первой задачи проекта «Повторные продажи» (сентябрь 2026);
  *  журнал кликов канбана — с 20.10, снимки — с 20.10 (раньше их просто нет). */
 export const ANALYTICS_EPOCH = '2026-09-01';
-export const PERIOD_LEN: Record<Exclude<Period, 'all'>, number> = { day: 1, week: 7, month: 30 };
-export const parsePeriod = (p: string | null): Period => (p === 'day' || p === 'week' || p === 'month' ? p : 'all');
+export const PERIOD_LEN: Record<Exclude<Period, 'all' | 'prev'>, number> = { day: 1, week: 7, month: 30 };
+export const parsePeriod = (p: string | null): Period => (p === 'day' || p === 'prev' || p === 'week' || p === 'month' ? p : 'all');
 
 /** Границы периода по Москве: [начало первого дня, конец дня date]. */
 export function periodBounds(date: string, period: Period): { fromDate: string; from: string; to: string } {
   if (period === 'all') return { fromDate: ANALYTICS_EPOCH, from: `${ANALYTICS_EPOCH}T00:00:00+03:00`, to: `${date}T23:59:59.999+03:00` };
+  if (period === 'prev') { const d = prevWorkingDate(date); return { fromDate: d, from: `${d}T00:00:00+03:00`, to: `${d}T23:59:59.999+03:00` }; }
   const days = PERIOD_LEN[period];
   const fromDate = new Date(new Date(`${date}T12:00:00+03:00`).getTime() - (days - 1) * 86_400_000).toISOString().slice(0, 10);
   return { fromDate, from: `${fromDate}T00:00:00+03:00`, to: `${date}T23:59:59.999+03:00` };

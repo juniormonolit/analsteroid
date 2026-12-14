@@ -16,6 +16,8 @@ export interface MAgg {
   /** Потенциал разных заказчиков: взятых в работу, купивших, получивших отгрузку (30.10). */
   potTaken: number; potSold: number; potShipped: number; soldN: number; soldSum: number; shippedN: number; shippedSum: number;
   mature: number; matureSold: number; matureShipped: number; inProgress: number; shipDays: number[];
+  /** Из них — по задачам, созданным автоматически (автопостановка, робот Битрикса; собрание 14.12). «Вручную» = всё − авто. */
+  tasksAuto: number; baseAuto: number; soldNAuto: number; soldSumAuto: number; shippedNAuto: number; shippedSumAuto: number;
   // Скорость (остатки — сейчас, потоки — период).
   control: number; controlWaitH: number[]; overdue: number; overdue7: number; openTasks: number; closed: number; reviewH: number[]; queued: number;
   // ИИ-разборы (период): по основному менеджеру разбора.
@@ -28,6 +30,7 @@ export const ZERO = (): MAgg => ({
   managers: 0, total: 0, pool: 0, poolHot: 0, poolPotential: 0, workedByTask: 0, inWork: 0, funnel: 0, funnelSum: 0, review: 0, hidden: 0, brak: 0, noTask: 0,
   actions: 0, leak: 0, reviews: 0, returned: 0, acceptedKanban: 0,
   tasks: 0, clientsTaken: 0, potTaken: 0, potSold: 0, potShipped: 0, base: 0, reached: 0, soldN: 0, soldSum: 0, shippedN: 0, shippedSum: 0, mature: 0, matureSold: 0, matureShipped: 0, inProgress: 0, shipDays: [],
+  tasksAuto: 0, baseAuto: 0, soldNAuto: 0, soldSumAuto: 0, shippedNAuto: 0, shippedSumAuto: 0,
   control: 0, controlWaitH: [], overdue: 0, overdue7: 0, openTasks: 0, closed: 0, reviewH: [], queued: 0,
   aiAnalyses: 0, aiScoreSum: 0, aiScoreN: 0, aiViolations: 0, aiRequests: 0,
   notStarted: 0, inProgressT: 0, deferred: 0,

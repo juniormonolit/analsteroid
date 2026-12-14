@@ -7,13 +7,16 @@
 // Данные: /analytics (снимки + журнал кликов и событий Битрикса), /analytics/results (задача → продажа → отгрузка,
 // engine/results.ts), /analytics/speed (ждут приёмки, зависло, разбор, очередь — engine/speed.ts). Дерево — analyticsTree.ts.
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { createContext, Fragment, useCallback, useContext, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, ChevronDown, ChevronRight, ExternalLink, Info } from 'lucide-react';
 import { stringParam, useUrlState } from '@/lib/hooks/useUrlState';
+import { dayLabel, prevWorkingDate } from '@/features/rop-kanban/engine/staleRules';
 import { taskUrl } from '../engine/config';
 import type { KanbanAnalytics, MgrDay, JournalRow } from '../engine/analytics';
 import type { KanbanResults, ResultTask } from '../engine/results';
+import { isAutoOrigin, ORIGIN_LABEL } from '../engine/taskOrigin';
 import { Modal } from '@/components/ui/Modal';
 import { DealCard } from '@/features/reports/ui/DealCard';
 import type { KanbanSpeed } from '../engine/speed';
@@ -32,8 +35,10 @@ const pctRu = (v: number | null) => (v === null ? '—' : `${String(v).replace('
 const hours = (h: number | null) => (h === null ? '—' : h < 48 ? `${h} ч` : `${Math.round(h / 24)} дн.`);
 const DAY_MS = 86_400_000;
 
-type Period = 'all' | 'day' | 'week' | 'month';
-const PERIODS: [Period, string][] = [['all', 'Всё время'], ['day', 'Сегодня'], ['week', 'Неделя'], ['month', 'Месяц']];
+type Period = 'all' | 'day' | 'prev' | 'week' | 'month';
+/** Прошлый рабочий день подписью «пт, 11.12» (собрание 14.12: в понедельник «вчера» — это пятница, а не воскресенье). */
+const prevDayLabel = (today: string) => dayLabel(prevWorkingDate(today));
+const PERIODS: [Period, string][] = [['all', 'Всё время'], ['day', 'Сегодня'], ['prev', 'Прошлый рабочий день'], ['week', 'Неделя'], ['month', 'Месяц']];
 type Tab = 'overview' | 'activity' | 'tasks' | 'results' | 'pool' | 'ai' | 'journal';
 const TABS: [Tab, string][] = [['overview', 'Обзор'], ['activity', 'Активность'], ['tasks', 'Задачи'], ['results', 'Результат'], ['pool', 'Пул и скорость'], ['ai', 'ИИ-разборы'], ['journal', 'Журнал']];
 
@@ -100,7 +105,7 @@ function Kpi({ label, value, sub, hint }: { label: string; value: string; sub?: 
     </div>
   );
 }
-const KpiRow = ({ children }: { children: React.ReactNode }) => <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">{children}</div>;
+const KpiRow = ({ children, four }: { children: React.ReactNode; four?: boolean }) => <div className={`grid grid-cols-2 gap-2 sm:grid-cols-3 ${four ? 'lg:grid-cols-4' : 'xl:grid-cols-6'}`}>{children}</div>;
 const Note = ({ children }: { children: React.ReactNode }) => <p className="text-[11.5px] leading-relaxed text-[var(--color-text-muted)]">{children}</p>;
 const Btn = ({ on, onClick, children }: { on?: boolean; onClick: () => void; children: React.ReactNode }) => (
   <button type="button" onClick={onClick} aria-pressed={on}
@@ -109,9 +114,10 @@ const Btn = ({ on, onClick, children }: { on?: boolean; onClick: () => void; chi
 
 // ── Иерархическая таблица (общая для табов) ──────────────────────────────────
 /** Дриллдаун по задачам (владелец 16.11: «цифры нажимабельными с дриллдауном на сделки, как в основных отчётах»). */
-type DrillKind = 'tasks' | 'taken' | 'base' | 'reached' | 'sold' | 'shipped' | 'progress';
+type DrillKind = 'tasks' | 'taken' | 'base' | 'reached' | 'sold' | 'soldManual' | 'soldAuto' | 'shipped' | 'progress' | 'pool';
 const DRILL_TITLE: Record<DrillKind, string> = {
-  tasks: 'Задачи', taken: 'Взяты из пула', base: 'Взято (без перепоставленных)', reached: 'Дозвонились', sold: 'Продажи после задачи', shipped: 'Отгрузки после задачи', progress: 'Ещё в работе',
+  tasks: 'Задачи', taken: 'Взяты из пула', base: 'Взято (без перепоставленных)', reached: 'Дозвонились', sold: 'Продажи после задачи',
+  soldManual: 'Продажи по задачам, поставленным вручную', soldAuto: 'Продажи по задачам, созданным автоматически', pool: 'Пул', shipped: 'Отгрузки после задачи', progress: 'Ещё в работе',
 };
 const DrillCtx = createContext<((node: TreeNode, kind: DrillKind) => void) | null>(null);
 interface Col { key: string; label: string; hint?: string; sort: (a: MAgg) => number | null; render: (a: MAgg) => React.ReactNode; drill?: DrillKind }
@@ -121,7 +127,7 @@ function DCell({ c, n }: { c: Col; n: TreeNode }) {
   if (!c.drill || !drill) return <td className={cell}>{c.render(n.agg)}</td>;
   return (
     <td className={cell}>
-      <button type="button" onClick={() => drill(n, c.drill!)} title="Показать задачи и сделки"
+      <button type="button" onClick={() => drill(n, c.drill!)} title={c.drill === 'pool' ? 'Открыть доску с этими менеджерами' : 'Показать задачи и сделки'}
         className="min-h-9 rounded px-1 text-right decoration-dotted underline-offset-4 hover:bg-[var(--color-bg-hover)] hover:underline">{c.render(n.agg)}</button>
     </td>
   );
@@ -192,9 +198,11 @@ function TreeTable({ roots, total, cols, defaultSort, minW }: { roots: TreeNode[
         <input value={q} onChange={e => setQ(e.target.value)} placeholder="Поиск: менеджер или отдел" aria-label="Поиск менеджера или отдела"
           className="min-h-11 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-3 text-base sm:w-64 sm:text-sm" />
       </div>
-      <div className="scroll-x rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-surface)]">
+      {/* Шапка закреплена (собрание 14.12): таблица прокручивается в своей рамке (≤ 75 % экрана), заголовки и «Итого» —
+          sticky top. Окно — потому что sticky в обёртке со scroll-x не цепляется за прокрутку страницы. */}
+      <div className="scroll-x max-h-[75dvh] overflow-y-auto overscroll-contain rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-surface)]">
         <table className="w-full text-sm" style={{ minWidth: minW }}>
-          <thead>
+          <thead className="sticky top-0 z-20 bg-[var(--color-bg-surface)] shadow-[0_1px_0_var(--color-border)]">
             <tr className="border-b border-[var(--color-border)]">
               <th className={`${head} sticky left-0 z-10 cursor-pointer bg-[var(--color-bg-surface)] text-left hover:text-[var(--color-text)]`} onClick={() => clickSort('name')}>
                 Подразделение{sort.key === 'name' ? (sort.dir === -1 ? ' ▼' : ' ▲') : ''}
@@ -333,7 +341,9 @@ export function RepeatKanbanAnalyticsPage({ embedded = false }: { embedded?: boo
     for (const t of res.data?.tasks ?? []) {
       if (!t.managerId) continue;
       const a = A(t.managerId);
+      const auto = isAutoOrigin(t.origin);
       a.tasks++;
+      if (auto) a.tasksAuto++;
       if (t.clientRef) {
         const set = taken.get(t.managerId) ?? new Set<string>(); set.add(t.clientRef); taken.set(t.managerId, set);
         const v = t.potential ?? 0, x = P(t.managerId);
@@ -343,9 +353,11 @@ export function RepeatKanbanAnalyticsPage({ embedded = false }: { embedded?: boo
       }
       if (t.superseded) continue;
       a.base++;
+      if (auto) a.baseAuto++;
       const at = new Date(t.createdAt).getTime();
       if (t.reachedAt) a.reached++;
-      if (t.soldAt) { a.soldN++; a.soldSum += t.soldAmount ?? 0; }
+      if (t.soldAt) { a.soldN++; a.soldSum += t.soldAmount ?? 0; if (auto) { a.soldNAuto++; a.soldSumAuto += t.soldAmount ?? 0; } }
+      if (t.shippedAt && auto) { a.shippedNAuto++; a.shippedSumAuto += t.shippedAmount ?? 0; }
       if (t.shippedAt) { a.shippedN++; a.shippedSum += t.shippedAmount ?? 0; a.shipDays.push(Math.round((new Date(t.shippedAt).getTime() - at) / DAY_MS)); }
       if (t.mature) { a.mature++; if (t.soldAt && new Date(t.soldAt).getTime() - at <= lim) a.matureSold++; if (t.shippedAt && new Date(t.shippedAt).getTime() - at <= lim) a.matureShipped++; }
       else if (!t.shippedAt) a.inProgress++;
@@ -364,11 +376,21 @@ export function RepeatKanbanAnalyticsPage({ embedded = false }: { embedded?: boo
   }, [an.data, res.data, sp.data, ais.data]);
 
   const [drill, setDrill] = useState<{ node: TreeNode; kind: DrillKind } | null>(null);
-  const openDrill = useCallback((node: TreeNode, kind: DrillKind) => setDrill({ node, kind }), []);
+  const router = useRouter();
+  // «В пуле» (собрание 14.12: «числа кликабельны везде»): пул — заказчики, а не задачи, поэтому не окно, а доска с
+  // менеджерами строки (фильтр отделов адреса сохраняется; «Итого» — вся зона).
+  const openDrill = useCallback((node: TreeNode, kind: DrillKind) => {
+    if (kind !== 'pool') { setDrill({ node, kind }); return; }
+    const qs = new URLSearchParams(window.location.search);
+    for (const k of ['view', 'period', 'tab', 'managers', 'orphans']) qs.delete(k);
+    const ids = mgrIdsOf(node);
+    if (ids?.size) qs.set('managers', [...ids].join(','));
+    router.push(`/repeat-kanban${qs.size ? `?${qs}` : ''}`);
+  }, [router]);
   const loading = an.isLoading || res.isLoading || sp.isLoading;
   const err = an.error ?? res.error ?? sp.error;
   const T = model?.total.agg;
-  const periodText = p === 'all' ? `за всё время (задачи — с ${fmtD(res.data?.fromDate ?? '2026-09-01')}, журнал канбана — с 20.10)` : p === 'day' ? 'сегодня' : p === 'week' ? 'за 7 дней' : 'за 30 дней';
+  const periodText = p === 'all' ? `за всё время (задачи — с ${fmtD(res.data?.fromDate ?? '2026-09-01')}, журнал канбана — с 20.10)` : p === 'day' ? 'сегодня' : p === 'prev' ? `за прошлый рабочий день (${prevDayLabel(date)})` : p === 'week' ? 'за 7 дней' : 'за 30 дней';
 
   return (
     <div className={embedded ? 'min-w-0' : 'h-full min-w-0 overflow-y-auto overflow-x-hidden'}>
@@ -379,10 +401,10 @@ export function RepeatKanbanAnalyticsPage({ embedded = false }: { embedded?: boo
             {!embedded && <h1 className="text-xl font-semibold">Аналитика канбана повторных</h1>}
             <p className="mt-1 text-sm text-[var(--color-text-muted)]">Действия и результат {periodText}. Пул и «ждут приёмки» — текущее состояние.</p>
           </div>
-          <div className="grid w-full grid-cols-4 gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-1 sm:flex sm:w-auto" role="tablist" aria-label="Период">
+          <div className="grid w-full grid-cols-3 gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-1 sm:flex sm:w-auto" role="tablist" aria-label="Период">
             {PERIODS.map(([k, l]) => (
-              <button key={k} type="button" role="tab" aria-selected={p === k} onClick={() => setPeriod(k)}
-                className={`min-h-9 whitespace-nowrap rounded-md px-2 text-sm sm:px-3 ${p === k ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>{l}</button>
+              <button key={k} type="button" role="tab" aria-selected={p === k} onClick={() => setPeriod(k)} title={k === 'prev' ? l : undefined}
+                className={`min-h-9 whitespace-nowrap rounded-md px-2 text-sm sm:px-3 ${p === k ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>{k === 'prev' ? prevDayLabel(date) : l}</button>
             ))}
           </div>
         </header>
@@ -400,10 +422,10 @@ export function RepeatKanbanAnalyticsPage({ embedded = false }: { embedded?: boo
         {model && T && tab === 'activity' && <Activity model={model} data={an.data} ai={ai.data} aiOk={ai.isSuccess} />}
         {model && T && tab === 'tasks' && <TasksTab model={model} />}
         {model && T && tab === 'results' && <Results model={model} matureDays={res.data?.matureDays ?? 30} />}
-        </DrillCtx.Provider>
-        {drill && res.data && <DrillModal node={drill.node} kind={drill.kind} data={res.data} onClose={() => setDrill(null)} />}
         {model && T && tab === 'pool' && <PoolSpeed model={model} data={an.data} />}
         {model && tab === 'ai' && ais.data && <AiTab model={model} s={ais.data} />}
+        </DrillCtx.Provider>
+        {drill && res.data && <DrillModal node={drill.node} kind={drill.kind} data={res.data} onClose={() => setDrill(null)} />}
         {tab === 'ai' && ais.isLoading && <Note>Считаю ИИ-разборы…</Note>}
         {tab === 'journal' && an.data && <Journal data={an.data} />}
       </div>
@@ -430,9 +452,11 @@ function drillTasks(all: ResultTask[], mgrs: Set<string> | null, kind: DrillKind
     : kind === 'base' ? live
     : kind === 'reached' ? live.filter(t => t.reachedAt)
     : kind === 'sold' ? live.filter(t => t.soldAt)
+    : kind === 'soldManual' ? live.filter(t => t.soldAt && !isAutoOrigin(t.origin))
+    : kind === 'soldAuto' ? live.filter(t => t.soldAt && isAutoOrigin(t.origin))
     : kind === 'shipped' ? live.filter(t => t.shippedAt)
     : live.filter(t => !t.mature && !t.shippedAt);
-  const key = (t: ResultTask) => (kind === 'sold' ? t.soldAt : kind === 'shipped' ? t.shippedAt : t.createdAt) ?? '';
+  const key = (t: ResultTask) => (kind === 'sold' || kind === 'soldManual' || kind === 'soldAuto' ? t.soldAt : kind === 'shipped' ? t.shippedAt : t.createdAt) ?? '';
   return [...list].sort((a, b) => key(b).localeCompare(key(a)));
 }
 const DRILL_SHOW = 500;
@@ -464,15 +488,15 @@ function DrillModal({ node, kind, data, onClose }: { node: TreeNode; kind: Drill
       <div className="flex min-w-0 flex-col gap-3 text-sm">
         <p className="text-[var(--color-text-secondary)]">
           {rub.format(list.length)} {kind === 'taken' ? 'заказчиков' : 'задач'}{kind !== 'taken' ? ` · ${rub.format(clients)} заказчиков` : ''}
-          {soldSum && (kind === 'sold' || kind === 'tasks' || kind === 'base') ? ` · продано на ${moneyShort(soldSum)}` : ''}
+          {soldSum && (kind === 'sold' || kind === 'soldManual' || kind === 'soldAuto' || kind === 'tasks' || kind === 'base') ? ` · продано на ${moneyShort(soldSum)}` : ''}
           {shipSum && (kind === 'shipped' || kind === 'tasks' || kind === 'base') ? ` · отгружено на ${moneyShort(shipSum)}` : ''}
           {list.length > DRILL_SHOW ? ` · показаны первые ${DRILL_SHOW}` : ''}
         </p>
         <div className="scroll-x max-h-[65dvh] overflow-y-auto rounded-lg border border-[var(--color-border)]">
-          <table className="w-full min-w-[900px] text-[12.5px]">
+          <table className="w-full min-w-[1040px] text-[12.5px]">
             <thead className="sticky top-0 z-10 bg-[var(--color-bg-surface)]">
               <tr className="border-b border-[var(--color-border)] text-left text-[11.5px] text-[var(--color-text-muted)]">
-                <th className="px-2 py-1.5">Заказчик</th><th className="px-2 py-1.5">Менеджер</th><th className="px-2 py-1.5">Задача</th>
+                <th className="px-2 py-1.5">Заказчик</th><th className="px-2 py-1.5">Менеджер</th><th className="px-2 py-1.5">Задача</th><th className="px-2 py-1.5">Кто создал</th>
                 <th className="px-2 py-1.5">Сделка задачи</th><th className="px-2 py-1.5">Продажа</th><th className="px-2 py-1.5">Отгрузка</th><th className="px-2 py-1.5 text-right">Потенциал</th>
               </tr>
             </thead>
@@ -483,14 +507,20 @@ function DrillModal({ node, kind, data, onClose }: { node: TreeNode; kind: Drill
                     {t.superseded && <span className="text-[11px] text-[var(--color-text-muted)]">перепоставлена</span>}</td>
                   <td className="max-w-[160px] truncate px-2 py-1">{(t.managerId && data.managers[t.managerId]?.name) || '—'}</td>
                   <td className="px-2 py-1"><a href={taskUrl(t.taskId)} target="_blank" rel="noreferrer" className="inline-flex min-h-9 items-center gap-1 text-[var(--color-accent)] hover:underline">#{t.taskId}<ExternalLink size={10} /></a>
-                    <span className="block text-[11px] text-[var(--color-text-muted)]">{fmtDay(t.createdAt)}{t.reachedAt ? ' · дозвон' : ''}</span></td>
+                    <span className="block text-[11px] text-[var(--color-text-muted)]">{fmtDay(t.createdAt)}{t.reachedAt ? ' · дозвон' : ''}</span>
+                  </td>
+                  {/* Кто создал (собрание 14.12: «разнеси ручками и не ручками»). */}
+                  <td className="max-w-[170px] px-2 py-1">
+                    <span className={`block text-[11.5px] font-medium ${isAutoOrigin(t.origin) ? 'text-[#b45f06]' : 'text-[var(--color-text)]'}`}>{isAutoOrigin(t.origin) ? 'Автоматически' : 'Вручную'}</span>
+                    <span className="block truncate text-[11px] text-[var(--color-text-muted)]" title={`${ORIGIN_LABEL[t.origin]}${t.originBy ? ` · ${t.originBy}` : ''}`}>
+                      {ORIGIN_LABEL[t.origin]}{t.originBy ? ` · ${t.originBy}` : ''}</span></td>
                   <td className="px-2 py-1"><DealLink id={t.dealId} /></td>
                   <td className="px-2 py-1">{t.soldAt ? <><DealLink id={t.soldDealId} sub={`${fmtDay(t.soldAt)} · ${t.soldAmount ? moneyShort(t.soldAmount) : '—'}`} /></> : <span className="text-[var(--color-text-muted)]">—</span>}</td>
                   <td className="px-2 py-1">{t.shippedAt ? <><DealLink id={t.shippedDealId} sub={`${fmtDay(t.shippedAt)} · ${t.shippedAmount ? moneyShort(t.shippedAmount) : '—'} · ${Math.round((new Date(t.shippedAt).getTime() - new Date(t.createdAt).getTime()) / DAY)} дн.${t.preSold ? ' · продано до задачи' : ''}`} /></> : <span className="text-[var(--color-text-muted)]">—</span>}</td>
                   <td className="px-2 py-1 text-right tabular-nums">{t.potential ? moneyShort(t.potential) : '—'}</td>
                 </tr>
               ))}
-              {!shown.length && <tr><td colSpan={7} className="px-3 py-4 text-[var(--color-text-muted)]">Пусто.</td></tr>}
+              {!shown.length && <tr><td colSpan={8} className="px-3 py-4 text-[var(--color-text-muted)]">Пусто.</td></tr>}
             </tbody>
           </table>
         </div>
@@ -522,12 +552,17 @@ function Overview({ model }: { model: { roots: TreeNode[]; total: TreeNode } }) 
   const potLine = (v: number) => (v ? `пот. ${moneyShort(v)}` : null);
   const forecast = (sum: number, a: MAgg) => (a.tasks && sum ? Math.round((a.pool * sum) / a.tasks) : 0);
   const reportCols: Col[] = [
-    { key: 'pool', label: 'В пуле', hint: 'Сейчас: заказчики без открытой повторной сделки; ниже — их потенциал (выручка за год, если вернутся)', sort: a => a.pool, render: a => two(rub.format(a.pool), potLine(a.poolPotential)) },
+    { key: 'pool', label: 'В пуле', hint: 'Сейчас: заказчики без открытой повторной сделки; ниже — их потенциал (выручка за год, если вернутся). Нажмите — доска с этими менеджерами', sort: a => a.pool, drill: 'pool', render: a => two(rub.format(a.pool), potLine(a.poolPotential)) },
     { key: 'taken', label: 'Взято из пула', hint: 'Разных заказчиков, по которым за период ставили задачи; ниже — их потенциал', sort: a => a.clientsTaken, drill: 'taken', render: a => two(rub.format(a.clientsTaken), potLine(a.potTaken)) },
     { key: 'tasks', label: 'Задач', hint: 'Задачи проекта «Повторные продажи» за период; ниже — доля потенциала пула, взятая в работу', sort: a => a.tasks, drill: 'tasks', render: a => two(rub.format(a.tasks), a.poolPotential && a.potTaken ? `${pctRu(pct(a.potTaken, a.poolPotential + a.potTaken))} пот.` : null) },
     { key: 'sold', label: 'Продаж', hint: 'Продажа заказчику после задачи (до следующей отгрузки); ниже — потенциал купивших', sort: a => a.soldN, drill: 'sold', render: a => two(rub.format(a.soldN), potLine(a.potSold)) },
     { key: 'crSold', label: 'CR Задача → Продажа', hint: 'Продаж / задач; ниже — прогноз: весь пул при таком CR и среднем чеке продажи', sort: a => crT(a.soldN, a), drill: 'sold', render: a => two(<Light v={crT(a.soldN, a)} lo={5} hi={15} />, forecast(a.soldSum, a) ? `пул ≈ ${moneyShort(forecast(a.soldSum, a))}` : null) },
     { key: 'soldSum', label: 'Сумма продаж', hint: 'Ниже — какая доля потенциала купивших реализована', sort: a => a.soldSum, drill: 'sold', render: a => two(a.soldSum ? moneyShort(a.soldSum) : '—', a.potSold && a.soldSum ? `${pctRu(pct(a.soldSum, a.potSold))} пот.` : null) },
+    // Собрание 14.12: «разнеси ручками и не ручками» — итог остаётся в «Сумме продаж», рядом две части.
+    { key: 'soldManual', label: 'Продано: вручную', hint: 'Продажи по задачам, поставленным людьми: из канбана, из очереди РОПа, руками в Битриксе. Ниже — продаж из задач', sort: a => a.soldSum - a.soldSumAuto, drill: 'soldManual',
+      render: a => two(a.soldSum - a.soldSumAuto ? moneyShort(a.soldSum - a.soldSumAuto) : '—', a.tasks - a.tasksAuto ? `${rub.format(a.soldN - a.soldNAuto)} из ${rub.format(a.tasks - a.tasksAuto)} задач` : null) },
+    { key: 'soldAuto', label: 'Продано: автоматически', hint: 'Продажи по задачам, созданным без человека: автопостановка Монолитики и робот Битрикса (пачка задач за секунды). Ниже — продаж из задач', sort: a => a.soldSumAuto, drill: 'soldAuto',
+      render: a => two(a.soldSumAuto ? moneyShort(a.soldSumAuto) : '—', a.tasksAuto ? `${rub.format(a.soldNAuto)} из ${rub.format(a.tasksAuto)} задач` : null) },
     { key: 'shipped', label: 'Отгрузок', hint: 'Следующая отгрузка заказчика после задачи; ниже — потенциал получивших отгрузку', sort: a => a.shippedN, drill: 'shipped', render: a => two(rub.format(a.shippedN), potLine(a.potShipped)) },
     { key: 'crShip', label: 'CR Задача → Отгрузка', hint: 'Отгрузок / задач; ниже — прогноз: весь пул при таком CR и среднем чеке отгрузки', sort: a => crT(a.shippedN, a), drill: 'shipped', render: a => two(pctRu(crT(a.shippedN, a)), forecast(a.shippedSum, a) ? `пул ≈ ${moneyShort(forecast(a.shippedSum, a))}` : null) },
     { key: 'shipSum', label: 'Сумма отгрузок', hint: 'Ниже — какая доля потенциала получивших отгрузку реализована', sort: a => a.shippedSum, drill: 'shipped', render: a => two(a.shippedSum ? moneyShort(a.shippedSum) : '—', a.potShipped && a.shippedSum ? `${pctRu(pct(a.shippedSum, a.potShipped))} пот.` : null) },
@@ -536,16 +571,21 @@ function Overview({ model }: { model: { roots: TreeNode[]; total: TreeNode } }) 
     <div className="flex min-w-0 flex-col gap-4">
       <section className="flex min-w-0 flex-col gap-2">
         <h2 className="text-base font-semibold">Пул → задачи → продажи → отгрузки</h2>
-        <TreeTable roots={model.roots} total={model.total} cols={reportCols} defaultSort="pool" minW={1180} />
+        <TreeTable roots={model.roots} total={model.total} cols={reportCols} defaultSort="pool" minW={1420} />
         <Note>Под числами — потенциал этих заказчиков («пот.»: выручка за год, если вернутся; как на карточке доски, на момент задачи). Под конверсиями — «пул ≈»: сколько принёс бы весь пул при таком CR и среднем чеке. В пуле — сейчас; остальное — за выбранный период. Продажа и отгрузка засчитываются задаче, если случились после неё (до следующей отгрузки заказчика); свежие задачи ещё в работе, поэтому CR растёт со временем. «Взято из пула» по подразделению — сумма по менеджерам.</Note>
       </section>
-      <KpiRow>
+      <KpiRow four>
         <Kpi label="Действий" value={rub.format(T.actions)} sub={`${per100(T) === null ? '—' : String(per100(T)).replace('.', ',')} на 100 в пуле`} hint="Клики РОПов в канбане (без комментариев и тегов) + задачи проекта, поставленные прямо в Битриксе" />
-        <Kpi label="Задач поставлено" value={rub.format(T.tasks)} sub={`перепоставлено ${T.tasks - T.base}`} hint="Задачи проекта «Повторные продажи» за период — и из канбана, и из Битрикса" />
+        <Kpi label="Задач поставлено" value={rub.format(T.tasks)} sub={`вручную ${rub.format(T.tasks - T.tasksAuto)} · авто ${rub.format(T.tasksAuto)} · перепоставлено ${T.tasks - T.base}`} hint="Задачи проекта «Повторные продажи» за период — и из канбана, и из Битрикса. Авто — автопостановка Монолитики и робот Битрикса" />
         <Kpi label="Проработано" value={pctRu(worked(T))} sub={`с задачей ${T.workedByTask} из ${T.workedByTask + T.poolHot}`} hint="Сейчас: заказчики с задачей РОПа среди тех, у кого окно повторной продажи открыто" />
         <Kpi label="CR Взят → Продажа" value={pctRu(crSold(T))} sub={`${T.soldN} из ${T.base} · ${moneyShort(T.soldSum)}`} hint="Продано после постановки задачи (до следующей отгрузки), среди поставленных. Часть задач ещё в работе — будет расти" />
         <Kpi label="CR Взят → Отгрузка" value={pctRu(crShipped(T))} sub={`${T.shippedN} отгрузок`} hint="Следующая отгрузка заказчика после задачи" />
         <Kpi label="Отгружено по задачам" value={moneyShort(T.shippedSum)} sub={`в работе ещё ${T.inProgress}`} />
+        {/* Собрание 14.12: продажи «ручками и не ручками» — две плитки, итог — в «CR Взят → Продажа». */}
+        <Kpi label="Продано: вручную" value={moneyShort(T.soldSum - T.soldSumAuto)} sub={`${rub.format(T.soldN - T.soldNAuto)} продаж из ${rub.format(T.tasks - T.tasksAuto)} задач`}
+          hint="По задачам, поставленным людьми: из канбана, из очереди РОПа, руками в Битриксе" />
+        <Kpi label="Продано: автоматически" value={moneyShort(T.soldSumAuto)} sub={`${rub.format(T.soldNAuto)} продаж из ${rub.format(T.tasksAuto)} задач`}
+          hint="По задачам, созданным без человека: автопостановка Монолитики и робот Битрикса (пачка задач за секунды)" />
       </KpiRow>
       <section className="flex min-w-0 flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -581,10 +621,10 @@ function Activity({ model, data, ai, aiOk }: { model: { roots: TreeNode[]; total
   const [view, setView] = useState<'org' | 'actors' | 'mgr'>('org');
   const T = model.total.agg;
   const cols: Col[] = [
-    { key: 'pool', label: 'В пуле', hint: 'Сейчас: заказчики без открытой повторной сделки', sort: a => a.pool, render: a => rub.format(a.pool) },
+    { key: 'pool', label: 'В пуле', hint: 'Сейчас: заказчики без открытой повторной сделки', sort: a => a.pool, drill: 'pool', render: a => rub.format(a.pool) },
     { key: 'actions', label: 'Действий', hint: 'Клики РОПов по заказчикам менеджера + задачи из Битрикса', sort: a => a.actions, render: a => <b>{rub.format(a.actions)}</b> },
     { key: 'per100', label: 'На 100 в пуле', hint: 'Действий на 100 заказчиков пула — интенсивность без эффекта размера', sort: per100, render: a => (per100(a) === null ? '—' : String(per100(a)).replace('.', ',')) },
-    { key: 'tasks', label: 'Задач поставлено', hint: 'Задачи проекта за период (канбан и Битрикс)', sort: a => a.tasks, render: a => rub.format(a.tasks) },
+    { key: 'tasks', label: 'Задач поставлено', hint: 'Задачи проекта за период (канбан и Битрикс)', sort: a => a.tasks, drill: 'tasks', render: a => rub.format(a.tasks) },
     { key: 'closed', label: 'Принято', hint: 'Задачи завершены за период (в канбане и в Битриксе)', sort: a => a.closed, render: a => rub.format(a.closed) },
     { key: 'returned', label: 'Вернули', hint: 'На доработку из канбана (с 23.10; возвраты в Битриксе не видны)', sort: a => a.returned, render: a => a.returned || '—' },
     { key: 'reviews', label: 'Разобрано отказов', sort: a => a.reviews, render: a => a.reviews || '—' },
@@ -727,7 +767,7 @@ function TasksTab({ model }: { model: { roots: TreeNode[]; total: TreeNode } }) 
       render: a => (a.overdue ? <><span className="font-bold text-[#990000]">{a.overdue}</span>{a.overdue7 > 0 && <span className="ml-1 rounded bg-[#f4cccc] px-1 text-[11px] font-bold text-[#990000]">{a.overdue7} &gt;7 дн.</span>}</> : '—') },
     { key: 'overduePct', label: '% просрочки', hint: 'Просрочено среди открытых', sort: a => pct(a.overdue, a.openTasks), render: a => { const v = pct(a.overdue, a.openTasks); return v === null ? '—' : <Light v={100 - v} lo={50} hi={80} />; } },
     { key: 'control', label: 'Ждут приёмки', sort: a => a.control, render: a => (a.control ? <>{a.control}<span className="ml-1 text-[11px] text-[var(--color-text-muted)]">≈{hours(median(a.controlWaitH))}</span></> : '—') },
-    { key: 'tasks', label: 'Поставлено', hint: 'Задачи проекта за период', sort: a => a.tasks, render: a => a.tasks || '—' },
+    { key: 'tasks', label: 'Поставлено', hint: 'Задачи проекта за период', sort: a => a.tasks, drill: 'tasks', render: a => a.tasks || '—' },
     { key: 'closed', label: 'Принято', hint: 'Завершены за период', sort: a => a.closed, render: a => a.closed || '—' },
     { key: 'returned', label: 'Вернули', hint: 'На доработку из канбана за период', sort: a => a.returned, render: a => a.returned || '—' },
     { key: 'noTask', label: 'В работе без задачи', hint: 'Сделка открыта, задачи РОПа нет (снимок)', sort: a => a.noTask, render: a => a.noTask || '—' },
@@ -766,8 +806,8 @@ function Results({ model, matureDays }: { model: { roots: TreeNode[]; total: Tre
     { key: 'crShip', label: 'CR Взят → Отгрузка', sort: crShipped, drill: 'shipped', render: a => pctRu(crShipped(a)) },
     { key: 'mature', label: `CR за ${matureDays} дн.`, hint: `Только задачи старше ${matureDays} дней: продажа в первые ${matureDays} дней — честная когорта`, sort: a => pct(a.matureSold, a.mature), render: a => (a.mature ? `${pctRu(pct(a.matureSold, a.mature))} из ${a.mature}` : '—') },
     { key: 'progress', label: 'Ещё в работе', hint: `Задачи моложе ${matureDays} дней без отгрузки`, sort: a => a.inProgress, drill: 'progress', render: a => a.inProgress || '—' },
-    { key: 'days', label: 'Дней до отгрузки', hint: 'Медиана от постановки задачи до отгрузки', sort: a => median(a.shipDays), render: a => median(a.shipDays) ?? '—' },
-    { key: 'check', label: 'Средний чек', sort: a => (a.shippedN ? a.shippedSum / a.shippedN : null), render: a => (a.shippedN ? moneyShort(Math.round(a.shippedSum / a.shippedN)) : '—') },
+    { key: 'days', label: 'Дней до отгрузки', hint: 'Медиана от постановки задачи до отгрузки', drill: 'shipped', sort: a => median(a.shipDays), render: a => median(a.shipDays) ?? '—' },
+    { key: 'check', label: 'Средний чек', drill: 'shipped', sort: a => (a.shippedN ? a.shippedSum / a.shippedN : null), render: a => (a.shippedN ? moneyShort(Math.round(a.shippedSum / a.shippedN)) : '—') },
   ];
   return (
     <div className="flex min-w-0 flex-col gap-4">
@@ -802,7 +842,7 @@ function Results({ model, matureDays }: { model: { roots: TreeNode[]; total: Tre
 function PoolSpeed({ model, data }: { model: { roots: TreeNode[]; total: TreeNode }; data: KanbanAnalytics | undefined }) {
   const T = model.total.agg;
   const cols: Col[] = [
-    { key: 'pool', label: 'В пуле', sort: a => a.pool, render: a => <>{rub.format(a.pool)}{a.poolHot > 0 && <span className="ml-1 text-[11px] text-[var(--color-text-muted)]">срочно {a.poolHot}</span>}</> },
+    { key: 'pool', label: 'В пуле', sort: a => a.pool, drill: 'pool', render: a => <>{rub.format(a.pool)}{a.poolHot > 0 && <span className="ml-1 text-[11px] text-[var(--color-text-muted)]">срочно {a.poolHot}</span>}</> },
     { key: 'potential', label: 'Потенциал', hint: 'Годовая выручка заказчиков пула, если их вернуть', sort: a => a.poolPotential, render: a => moneyShort(a.poolPotential) },
     { key: 'worked', label: 'Проработано', sort: worked, render: a => <Light v={worked(a)} /> },
     { key: 'control', label: 'Ждут приёмки', hint: 'Сдано менеджером, РОП ещё не принял (сейчас); рядом — медиана ожидания', sort: a => a.control, render: a => (a.control ? <>{a.control}<span className="ml-1 text-[11px] text-[var(--color-text-muted)]">≈{hours(median(a.controlWaitH))}</span></> : '—') },
@@ -867,7 +907,7 @@ function AiTab({ model, s }: { model: { roots: TreeNode[]; total: TreeNode }; s:
     { key: 'aiScore', label: 'Балл проработки', hint: 'Средний балл по 8 критериям разбора', sort: score, render: a => <Light v={score(a)} lo={40} hi={70} /> },
     { key: 'aiViol', label: 'Нарушений', sort: a => a.aiViolations, render: a => (a.aiViolations ? <span className="font-bold text-[#990000]">{a.aiViolations}</span> : '—') },
     { key: 'aiReq', label: 'Запросов', hint: 'Менеджер нажал «Запросить разбор»', sort: a => a.aiRequests, render: a => a.aiRequests || '—' },
-    { key: 'pool', label: 'В пуле', sort: a => a.pool, render: a => rub.format(a.pool) },
+    { key: 'pool', label: 'В пуле', sort: a => a.pool, drill: 'pool', render: a => rub.format(a.pool) },
     { key: 'cover', label: 'Разобрано на 100 в пуле', hint: 'Сколько разборов на 100 заказчиков пула — охват', sort: a => (a.pool ? a.aiAnalyses / a.pool : null), render: a => (a.pool ? String(Math.round((a.aiAnalyses / a.pool) * 1000) / 10).replace('.', ',') : '—') },
   ];
   const maxDay = Math.max(1, ...s.days.map(d => d.analyses + d.checks));

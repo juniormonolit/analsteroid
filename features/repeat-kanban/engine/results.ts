@@ -29,7 +29,8 @@
 // Свежие задачи: отгрузка ещё не могла наступить, поэтому конверсии «продано» и «отгружено»
 // считаются по ЗРЕЛЫМ задачам (старше MATURE_DAYS) с исходом в пределах тех же MATURE_DAYS —
 // честная когорта; остальное — «в процессе». Счётчики «отгружено шт/₽» — по всем задачам.
-import { analyticsDb } from '@/lib/db/clients';
+import { analyticsDb, systemDb } from '@/lib/db/clients';
+import { classifyOrigins, CREATE_EVENTS, journalOrigin, type TaskOrigin } from './taskOrigin';
 import { fetchTailTable, tailPotential, type TailTable } from './potential';
 import { REPEAT_PROJECT_GROUP_ID } from './config';
 import {
@@ -67,6 +68,10 @@ export interface ResultTask {
   potential: number | null;
   /** Возраст задачи ≥ MATURE_DAYS — исход «продано/отгружено за 30 дн.» уже известен. */
   mature: boolean;
+  /** Откуда задача (собрание 14.12: «разнеси ручками и не ручками», taskOrigin.ts). */
+  origin: TaskOrigin;
+  /** Кто поставил: нажавший в канбане / РОП очереди / постановщик в Битриксе (имя); для автопостановки и робота — чей. */
+  originBy: string | null;
 }
 
 export interface KanbanResults {
@@ -101,8 +106,8 @@ export async function fetchKanbanResults(opts: { date: string; period: Period; m
   // задача периода перепоставлена. Индекс (group_id, created_at).
   const seq = !!opts.sequential;
   const [taskRows, directory, org] = await runAll(seq, [
-    () => db.query<{ task_id: string; deal_id: string | null; responsible_id: string | null; created_at: Date }>(
-      `SELECT task_id, deal_id, responsible_id::text AS responsible_id, created_at
+    () => db.query<{ task_id: string; deal_id: string | null; responsible_id: string | null; created_by: string | null; created_at: Date }>(
+      `SELECT task_id, deal_id, responsible_id::text AS responsible_id, created_by::text AS created_by, created_at
          FROM sa.bitrix_task_current
         WHERE group_id = $1 AND NOT is_deleted AND created_at >= $2::timestamptz`,
       [REPEAT_PROJECT_GROUP_ID, from],
@@ -110,6 +115,23 @@ export async function fetchKanbanResults(opts: { date: string; period: Period; m
     () => fetchManagerDirectory(),
     () => fetchOrg(),
   ]);
+  // Откуда задачи (14.12): журнал канбана по их id — кто нажал и через что; остальные — пачки робота / вручную в Битриксе.
+  const allIds = taskRows.map(t => Number(t.task_id));
+  const jRows = allIds.length ? await systemDb().query<{ task_id: string; via: string | null; actor_type: string; actor: string | null; ts: Date }>(
+    `SELECT task_id::text, payload->>'via' AS via, actor_type, coalesce(actor_name, actor_login) AS actor, ts
+       FROM repeat_kanban_events WHERE task_id = ANY($1::bigint[]) AND event_type = ANY($2::text[]) ORDER BY ts`,
+    [allIds, [...CREATE_EVENTS]],
+  ).then(r => r.rows).catch(e => { console.warn('[repeat-kanban results] журнал постановок:', e instanceof Error ? e.message : e); return []; }) : [];
+  const jOrigin = new Map<number, 'kanban' | 'queue' | 'auto'>();
+  const jActor = new Map<number, string | null>();
+  for (const r of jRows) {
+    const id = Number(r.task_id);
+    if (jOrigin.has(id)) continue; // первое событие постановки
+    jOrigin.set(id, journalOrigin(r.via, r.actor_type));
+    jActor.set(id, r.actor);
+  }
+  const origins = classifyOrigins(taskRows.map(t => ({ id: Number(t.task_id), createdBy: t.created_by, createdAt: new Date(t.created_at).getTime() })), jOrigin);
+  const createdByOf = new Map(taskRows.map(t => [Number(t.task_id), t.created_by]));
   const taskDealIds = [...new Set(taskRows.map(t => (t.deal_id !== null ? Number(t.deal_id) : 0)).filter(Boolean))];
   const dealRefs = await fetchDealsById(taskDealIds);
 
@@ -205,6 +227,8 @@ export async function fetchKanbanResults(opts: { date: string; period: Period; m
       shippedAt: iso(ship?.at), shippedAmount: ship?.amount ?? null, shippedDealId: ship?.dealId ?? null,
       preSold: !!ship && ship.soldAt !== null && ship.soldAt <= at,
       superseded, mature: now - at >= MATURE_DAYS * DAY_MS,
+      origin: origins.get(id) ?? 'bitrix',
+      originBy: jActor.get(id) ?? (createdByOf.get(id) ? directory.get(createdByOf.get(id)!)?.name ?? `#${createdByOf.get(id)}` : null),
       potential: ref ? tailPotential(tailTable, (deliveredOf.get(ref) ?? []).filter(x => x < at).length, ref.startsWith('k'))?.value ?? null : null,
     });
   }

@@ -74,6 +74,12 @@ export function prevWorkingDate(date: string): string {
   return d;
 }
 
+/** Подпись дня «пт, 11.12» (собрание 14.12: в понедельник «вчера» — пятница, подписывать день явно). */
+export function dayLabel(date: string): string {
+  const wd = new Date(`${date}T12:00:00Z`).toLocaleDateString('ru-RU', { weekday: 'short', timeZone: 'UTC' });
+  return `${wd}, ${date.slice(8, 10)}.${date.slice(5, 7)}`;
+}
+
 /** Минуты рабочего времени (09–18 МСК рабочих дней) в [from, to). */
 export function workingMinutes(fromMs: number, toMs: number): number {
   if (!(toMs > fromMs)) return 0;

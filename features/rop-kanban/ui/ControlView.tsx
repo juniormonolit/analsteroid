@@ -17,6 +17,7 @@ import { OUTCOME_LABEL, R_PERIODS, R_PERIOD_LABEL, type RItem, type RPeriod, typ
 import { SettingsCard } from './StaleSettingsCard';
 import { Seg } from '@/features/reports/ui/FiltersMenu';
 import { DealsPanel, HierTable, type Cell, type Col, type DrillTarget } from './HierTable';
+import { dayLabel } from '../engine/staleRules';
 
 class ApiError extends Error { constructor(public status: number, message: string) { super(message); } }
 const rub = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
@@ -44,17 +45,19 @@ const UNPROC_COLS: Col[] = [
 ];
 // ТЗ 03.12 + правка Осипова 04.12: «брони на сегодня и прозвоненные сегодня, брони поставленные вчера и прозвоненные
 // со вчера, и чтоб было понятно, какие со вчера не прозвонены». «Броней всего» и «Без звонка сегодня» — под «ещё».
-const RESERVE_COLS: Col[] = [
+// «Вчера» — прошлый рабочий день (control.ts: prevWorkingDate); в понедельник это пятница, поэтому день подписан явно:
+// «Поставлено пт, 11.12» (собрание 14.12: «вчера же воскресенье было… предыдущий рабочий день»).
+const reserveCols = (day: string): Col[] => [
   { id: 'due', name: 'Брони на сегодня' }, { id: 'dueCalled', name: 'Прозвонено сегодня' },
   { id: 'dueShare', name: 'Доля прозвона (сегодня)', type: 'percent', pct: ['dueCalled', 'due'] },
-  { id: 'moved', name: 'Поставлено вчера' }, { id: 'movedCalled', name: 'Прозвонено со вчера' },
-  { id: 'movedMissed', name: 'Не прозвонено со вчера' },
-  { id: 'movedShare', name: 'Доля прозвона (вчера)', type: 'percent', pct: ['movedCalled', 'moved'] },
+  { id: 'moved', name: `Поставлено ${day}` }, { id: 'movedCalled', name: `Прозвонено с ${day}` },
+  { id: 'movedMissed', name: `Не прозвонено с ${day}` },
+  { id: 'movedShare', name: `Доля прозвона (${day})`, type: 'percent', pct: ['movedCalled', 'moved'] },
 ];
 const NOT_CALLED_SINCE = 'Не прозвонены с перевода в бронь';
 const NOT_CALLED_TODAY = 'Не прозвонены сегодня';
-const RESERVE_MORE_COLS: Col[] = [
-  ...RESERVE_COLS, { id: 'all', name: 'Броней всего' }, { id: 'noCall', name: 'Без звонка сегодня' },
+const reserveMoreCols = (day: string): Col[] => [
+  ...reserveCols(day), { id: 'all', name: 'Броней всего' }, { id: 'noCall', name: 'Без звонка сегодня' },
 ];
 const RES_FILTERS = ['all', 'r', 'c'] as const satisfies readonly ResFilter[];
 const RES_FILTER_LABEL: Record<ResFilter, string> = { all: 'Все', r: 'Бронь', c: 'Подтверждённая' };
@@ -207,7 +210,7 @@ export function ControlView({ headerExtra, canSettings }: { headerExtra?: React.
             <Section title="Необработанные" sub={`«Срочно обработать» ЧЛ и ЮЛ. > 1 ч — рабочих; недозвон — исходящие без разговора > ${TALK_SEC} с; не трогали — ни одного исходящего`}>
               <HierTable people={people} managerIds={scopeIds} cols={UNPROC_COLS} cells={unCells} onDrill={onDrill} />
             </Section>
-            <Section title="Прозвон броней" sub={`Звонок — по сделке или контакту. «Брони на сегодня» — текущие брони с делом на сегодня или просроченным, прозвон — сегодня. «Поставлено вчера» — переведённые в бронь (не в подтверждённую) за ${ddmm(data.reserveDay)}, кроме уже проданных; прозвон — любой звонок с момента перевода. В списке сделок непрозвоненные — красным`}>
+            <Section title="Прозвон броней" sub={`Звонок — по сделке или контакту. «Брони на сегодня» — текущие брони с делом на сегодня или просроченным, прозвон — сегодня. «Поставлено ${dayLabel(data.reserveDay)}» — переведённые в бронь (не в подтверждённую) в прошлый рабочий день, кроме уже проданных; прозвон — любой звонок с момента перевода. В списке сделок непрозвоненные — красным`}>
               <div className="mb-2 flex min-w-0 flex-wrap items-center gap-2">
                 <Seg tall options={[...RES_FILTERS]} labels={RES_FILTER_LABEL} value={resF} onChange={setResF} />
                 <button type="button" onClick={() => setResMore(!resMore)} aria-pressed={resMore}
@@ -215,7 +218,7 @@ export function ControlView({ headerExtra, canSettings }: { headerExtra?: React.
                   {resMore ? 'Скрыть «всего» и «без звонка»' : 'Ещё: броней всего, без звонка'}
                 </button>
               </div>
-              <HierTable people={people} managerIds={scopeIds} cols={resMore ? RESERVE_MORE_COLS : RESERVE_COLS} cells={resCells} onDrill={onDrill} />
+              <HierTable people={people} managerIds={scopeIds} cols={resMore ? reserveMoreCols(dayLabel(data.reserveDay)) : reserveCols(dayLabel(data.reserveDay))} cells={resCells} onDrill={onDrill} />
             </Section>
             <Section title="Зависшие в «Созвонился и озвучил»" sub="ЧЛ «Созвонился и озвучил цены» + ЮЛ/B2B «Отправил КП и позвонил»; дни — с попадания в стадию">
               <HierTable people={people} managerIds={scopeIds} cols={PRICED_COLS} cells={pricedCells} onDrill={onDrill} />

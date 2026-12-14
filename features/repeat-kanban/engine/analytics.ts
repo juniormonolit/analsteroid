@@ -44,7 +44,7 @@ export interface KanbanAnalytics {
   bitrixTruncated: boolean;
 }
 
-export type AnalyticsPeriod = 'day' | 'week' | 'month' | 'all';
+export type AnalyticsPeriod = 'day' | 'prev' | 'week' | 'month' | 'all';
 export const PERIOD_DAYS = PERIOD_LEN;
 
 export async function fetchKanbanAnalytics(opts: { date: string; period?: AnalyticsPeriod; managerIds: string[] | null }): Promise<KanbanAnalytics> {
