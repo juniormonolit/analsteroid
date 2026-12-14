@@ -5,10 +5,12 @@
 // последняя с пометкой), чей ответственный не работает (orphansShared.ts: orphanReason):
 //   • bitrix_off  — отключён в Битриксе (живой user.get — снимок Увольнятора, кэш 10 мин);
 //   • dismissed   — у Увольнятора есть прогон «done»;
-//   • emp_off     — sa.employees неактивен; no_employee — его в sa.employees нет вовсе (учётка-заглушка);
+//   • emp_off     — sa.employees есть и неактивен (отсутствие в sa.employees — не признак: новых МСК там нет);
 //   • leaving     — не уволен, но прогон Увольнятора черновик/отменён/идёт или объявлено об увольнении: в списке с
 //                   пометкой «уходит / объявлен», решает РОП.
 // Оргструктуру как признак НЕ берём (прод 14.12: она уволенных не снимает — по ней ничьих 0 из 711); из неё — только отдел.
+// Статус и ответственный сверяются с живым Битриксом (liveTasks): копия sa.bitrix_task_current отстаёт (14.12: задачи
+// 1866, закрытые во время прогона Увольнятора, в копии висели «ждёт выполнения»).
 //
 // Видимость: РОП — задачи ответственных, чей последний отдел по оргструктуре в его зоне (ropScope, с потомками);
 // ответственного без отдела видит только полный доступ. Получатели — действующие менеджеры зоны (полный доступ —
@@ -86,19 +88,43 @@ async function loadSignals(ids: string[]): Promise<(id: string) => PersonSignals
     bitrixActiveMap(),
   ]);
   return (id: string) => ({
-    // Сотрудники не прочитались — «нет в сотрудниках» не выдумываем: считаем активным.
-    emp: emp ? (emp.has(id) ? emp.get(id)! : null) : true,
+    // Нет в сотрудниках или сотрудники не прочитались — null (не признак).
+    emp: emp?.has(id) ? emp.get(id)! : null,
     runDone: !!runs.get(id)?.done,
     leaving: !!runs.get(id)?.open,
     bitrixActive: bx ? (bx.get(id) ?? false) : undefined,
   });
 }
 
-/** Проверка «этот человек ушёл» для постановщиков. «Учётка без сотрудника» здесь не в счёт: постановщиком бывают
- *  админ и офис, которых нет в sa.employees, — их не подменяем. */
+/** Проверка «этот человек ушёл» (не «уходит») — для постановщиков. */
 export async function notWorkingCheck(ids: string[]): Promise<(id: string) => boolean> {
   const sig = await loadSignals(ids);
-  return (id: string) => { const r = orphanReason(sig(id)); return isGone(r) && r !== 'no_employee'; };
+  return (id: string) => isGone(orphanReason(sig(id)));
+}
+
+type Live = Map<number, { status: number; resp: string }>;
+const liveCache = new Map<string, { at: number; map: Live }>();
+/** Статус и ответственный задач из живого Битрикса (только чтение, по 50 ID). null — Битрикс не ответил. */
+async function liveTasks(ids: number[]): Promise<Live | null> {
+  if (!ids.length) return new Map();
+  const key = [...ids].sort((a, b) => a - b).join(',');
+  const hit = liveCache.get(key);
+  if (hit && Date.now() - hit.at < 120_000) return hit.map;
+  const out: Live = new Map();
+  try {
+    for (let i = 0; i < ids.length; i += 50) {
+      const r = await read<{ tasks?: { id?: string; status?: string; responsibleId?: string }[] }>('tasks.task.list', {
+        filter: { ID: ids.slice(i, i + 50) }, select: ['ID', 'STATUS', 'RESPONSIBLE_ID'], start: -1,
+      });
+      for (const t of r?.tasks ?? []) out.set(Number(t.id), { status: Number(t.status) || 0, resp: String(Number(t.responsibleId) || 0) });
+    }
+  } catch (e) {
+    console.warn('[repeat-kanban] ничьи: живые задачи из Битрикса:', e instanceof Error ? e.message : e);
+    return null;
+  }
+  if (liveCache.size > 50) liveCache.clear();
+  liveCache.set(key, { at: Date.now(), map: out });
+  return out;
 }
 
 function inScope(scope: RopScope, deptId: string | null, ownerId: string): boolean {
@@ -109,8 +135,15 @@ function inScope(scope: RopScope, deptId: string | null, ownerId: string): boole
 
 /** Ничьи задачи в зоне и кому их можно отдать. recipients — действующие менеджеры зоны (вызывающий передаёт). */
 export async function listOrphans(scope: RopScope, recipients: { id: string; name: string }[]): Promise<OrphanList> {
-  const rows = await loadRows();
-  const sig = await loadSignals([...rows.map(x => x.responsible_id), ...recipients.map(m => m.id)]);
+  const all = await loadRows();
+  const sig = await loadSignals([...all.map(x => x.responsible_id), ...recipients.map(m => m.id)]);
+  // Кандидаты по копии → сверка с Битриксом: закрытые, удалённые и уже переданные отбрасываем, статус — живой.
+  const cand = all.filter(x => orphanReason(sig(x.responsible_id)) !== null);
+  const live = await liveTasks(cand.map(x => Number(x.task_id)));
+  const rows = !live ? cand : cand.flatMap(x => {
+    const l = live.get(Number(x.task_id));
+    return l && OPEN.includes(l.status) && l.resp === x.responsible_id ? [{ ...x, status: l.status }] : [];
+  });
   const owners = new Map<string, OrphanOwner>();
   const tasks: OrphanTask[] = [];
   for (const x of rows) {
@@ -138,6 +171,7 @@ export async function listOrphans(scope: RopScope, recipients: { id: string; nam
   // Получатели — только те, кто работает и не уходит.
   const working = recipients.filter(m => orphanReason(sig(m.id)) === null);
   return {
+    verified: !!live,
     owners: [...owners.values()].sort((a, b) => b.tasks - a.tasks || a.name.localeCompare(b.name, 'ru')),
     tasks,
     recipients: working,

@@ -107,9 +107,14 @@ export function OrphansView({ mock = null, onChanged }: { mock?: Data | null; on
     <div className="flex min-w-0 flex-none flex-col gap-3 px-4 pb-6 pt-3 sm:min-h-0 sm:flex-1 sm:overflow-y-auto sm:overflow-x-hidden sm:px-6">
       <p className="text-sm text-[var(--color-text-secondary)]">
         Открытые задачи «Повторных продаж» на тех, кто не работает: отключён в Битриксе, уволен в Увольняторе, неактивен
-        в сотрудниках или учётка без сотрудника. С пометкой «уходит / объявлен» — ещё не уволены (черновик или отменённый прогон
+        в сотрудниках. С пометкой «уходит / объявлен» — ещё не уволены (черновик или отменённый прогон
         Увольнятора, объявление): передавать ли их задачи — решаете вы. Передайте задачи действующим менеджерам — по одной или разом, поровну на нескольких.
       </p>
+      {d.verified === false && (
+        <p className="rounded-lg bg-[var(--color-warning)]/15 px-3 py-2 text-sm text-[var(--color-text)]">
+          Битрикс сейчас не ответил — список по копии задач: часть уже могли закрыть или передать. Передача всё равно проверит каждую задачу.
+        </p>
+      )}
 
       {d.tasks.length === 0 ? (
         <div className="rounded-lg bg-[var(--color-bg-surface)] p-4 text-sm text-[var(--color-text-muted)]">Ничьих задач в вашей зоне нет.</div>

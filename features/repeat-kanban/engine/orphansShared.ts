@@ -2,12 +2,12 @@
 
 // Правило — по данным прода 14.12 (repeat-orphan-tasks.sql): оргструктура уволенных не снимает (по ней из 711 открытых
 // задач ничьих 0), поэтому «не работает» — по сотрудникам, Увольнятору и живому Битриксу; оргструктура — только отдел.
-export type OrphanReason = 'bitrix_off' | 'dismissed' | 'emp_off' | 'no_employee' | 'leaving';
+// Отсутствие в sa.employees — НЕ признак (v2 14.12: 11 живых менеджеров МСК, 93 задачи — новых сотрудников там просто нет).
+export type OrphanReason = 'bitrix_off' | 'dismissed' | 'emp_off' | 'leaving';
 export const ORPHAN_REASON_LABEL: Record<OrphanReason, string> = {
   bitrix_off: 'отключён в Битриксе',
   dismissed: 'уволен в Увольняторе',
   emp_off: 'неактивен в сотрудниках',
-  no_employee: 'учётка без сотрудника',
   leaving: 'уходит / объявлен',
 };
 /** «Уходит» — не уволен: решает РОП (в списке отдельной пометкой, получателем не предлагается). */
@@ -27,7 +27,6 @@ export function orphanReason(x: PersonSignals): OrphanReason | null {
   if (x.bitrixActive === false) return 'bitrix_off';
   if (x.runDone) return 'dismissed';
   if (x.emp === false) return 'emp_off';
-  if (x.emp === null) return 'no_employee';
   if (x.leaving) return 'leaving';
   return null;
 }
@@ -58,6 +57,8 @@ export interface OrphanOwner {
 }
 
 export interface OrphanList {
+  /** false — Битрикс не ответил, список по копии задач (может показать уже закрытые/переданные). */
+  verified: boolean;
   owners: OrphanOwner[];
   tasks: OrphanTask[];
   recipients: { id: string; name: string }[];

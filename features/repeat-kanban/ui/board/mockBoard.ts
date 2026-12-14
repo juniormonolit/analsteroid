@@ -135,9 +135,10 @@ export function mockRepeatBoard(o: { q: string; mine: boolean; tasks: string[]; 
 
 /** «Ничьи задачи» для ?mock=1 (OrphansView). */
 export const mockOrphans = {
+  verified: true,
   owners: [
     { id: '901', name: 'Петров Илья', department: 'ОП Москва 2', reason: 'bitrix_off' as const, tasks: 3 },
-    { id: '902', name: 'Менеджер 60', department: null, reason: 'no_employee' as const, tasks: 1 },
+    { id: '902', name: 'Менеджер 60', department: null, reason: 'emp_off' as const, tasks: 1 },
     { id: '903', name: 'Соколова Анна', department: 'ОП Москва 1', reason: 'leaving' as const, tasks: 1 },
   ],
   tasks: [
