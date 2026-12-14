@@ -12,6 +12,7 @@ import type { SessionUser } from '@/lib/auth/session';
 import { TASKER_VERDICT_LABELS, type TaskerTask, type TaskerTasksResponse } from '../../types';
 import { ManagerTrainingHistory } from '../../trainings/ui/ManagerTrainingHistory';
 import { ManagerTestsList } from '../../tests/ui/ManagerTestsList';
+import { ManagerSummaryCard } from './ManagerSummaryCard';
 import { CreateTaskDrawer, type CreateTaskDrawerProps } from '../create/CreateTaskDrawer';
 import {
   BOARD_COLUMN_LABELS, TASK_KIND_LABELS, VERDICT_CLS, addDays, boardColumn, fmtD, fmtValue, isOverdue, shortName, taskExtras, todayMsk,
@@ -125,6 +126,11 @@ export function ManagerTaskerBlock({ managerId, managerName, department, period 
             </button>
           )}
         </div>
+      </div>
+
+      {/* Резюме по менеджеру (14.12, п.6 (b)) — сверху блока; сам менеджер его не видит (403 → не рендерится). */}
+      <div className="mb-4 min-w-0">
+        <ManagerSummaryCard managerId={managerId} managerName={managerName} deptName={department ?? null} canAssign={canAssign} />
       </div>
 
       <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">

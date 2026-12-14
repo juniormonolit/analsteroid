@@ -9,6 +9,7 @@
 // Правильные ответы и пояснения уходят только тем, кто ведёт тесты; менеджер после отправки видит балл и номера
 // вопросов с ошибкой (не сами ответы — чтобы не утекали коллегам).
 import 'server-only';
+import type { TaskerSummaryTestMistakes } from '../../types';
 import { MAX_ATTEMPTS, bestOf, isUntilPassed, limitOf, mayStartAnother } from './attempts';
 export { MAX_ATTEMPTS, bestOf, mayStartAnother };
 import { randomUUID } from 'node:crypto';
@@ -903,6 +904,27 @@ export async function managerTests(actor: TestActor, managerId: string): Promise
   const a = self ? { ...actor, canManage: true } : actor; // свои — видно без среза
   return (await assignmentRows(a, 'a.manager_bitrix_user_id = $1 AND a.cancelled_at IS NULL', [managerId])).rows
     .map(r => ({ ...r, canRetake: actor.canManage && r.canRetake }));
+}
+
+/** Ошибки в последних пройденных тестах менеджера (резюме по менеджеру, 14.12): лучшая попытка, вопросы с ошибкой /
+ *  без ответа. Без чтения задач Битрикса — только БД. Права — как у managerTests (руководитель своей зоны / тренер). */
+export async function managerTestMistakes(actor: TestActor, managerId: string, limit = 3): Promise<TaskerSummaryTestMistakes[]> {
+  if (!canTouch(actor, managerId)) throw new TestError('Нет доступа к менеджеру', 403);
+  const { rows, attempts } = await assignmentRows(actor, 'a.manager_bitrix_user_id = $1 AND a.cancelled_at IS NULL', [managerId]);
+  const done = rows.filter(r => r.best?.submittedAt)
+    .sort((a, b) => (b.best!.submittedAt ?? '').localeCompare(a.best!.submittedAt ?? ''))
+    .slice(0, limit);
+  const out: TaskerSummaryTestMistakes[] = [];
+  for (const r of done) {
+    const best = (attempts.get(String(r.id)) ?? []).find(x => Number(x.id) === r.best!.id);
+    const items = best ? reviewItems(best, await versionQuestions(best.version_id), false) : [];
+    out.push({
+      assignmentId: r.id, testTitle: r.testTitle, submittedAt: r.best!.submittedAt,
+      correct: r.best!.correct, total: r.best!.total, scorePercent: r.best!.scorePercent, passed: r.best!.passed,
+      wrong: items.filter(i => i.verdict !== 'correct').map(i => ({ n: i.n, text: i.text, empty: i.verdict === 'empty' })),
+    });
+  }
+  return out;
 }
 
 // ── Обучения ───────────────────────────────────────────────────────────────

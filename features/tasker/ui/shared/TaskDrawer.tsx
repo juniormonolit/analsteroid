@@ -23,6 +23,7 @@ import { BOARD_COLUMN_LABELS, VERDICT_CLS, cleanName, executorOf, fmtD, fmtDT, f
 import { ManagerTrainingHistory, TrainerFeedbackBlock, useTrainerFeedback } from '@/features/tasker/trainings/ui/ManagerTrainingHistory';
 import { copiedTrainerFeedback } from '@/features/tasker/reportCopy';
 import { TaskTestAnswers } from '@/features/tasker/tests/ui/TaskTestAnswers';
+import { ManagerSummaryCard } from '../manager/ManagerSummaryCard';
 import { measureWindow } from '@/features/tasker/measureWindow';
 import { usePathname, useRouter } from 'next/navigation';
 import { stringParam, useUrlState } from '@/lib/hooks/useUrlState';
@@ -360,6 +361,11 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy, lastSeenAt =
           <p className="whitespace-pre-line break-words rounded-lg bg-[var(--color-bg-surface)] p-3 text-[var(--color-text)]">{t.body}</p>
         </section>
       )}
+
+      {/* Резюме по менеджеру (14.12, п.6 (b)): рядом с «Рекомендациями» — что проседает, тренер, тесты, задачи.
+          Менеджеру сервер его не отдаёт (403) — карточка молчит. */}
+      <ManagerSummaryCard managerId={t.manager.id} managerName={t.manager.name} deptName={t.snapshot.deptName}
+        canAssign={canAssign} collapsible enabled={!mock} />
 
       {feedback.focus && (
         <section aria-label="Комментарий тренера" className="min-w-0">

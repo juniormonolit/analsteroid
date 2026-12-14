@@ -948,3 +948,67 @@ export interface TaskerAvailabilityResponse {
   /** false — календарь Битрикса не ответил: показаны только события Монолитики. */
   bitrixChecked: boolean;
 }
+
+// ── Резюме по менеджеру (собрание 14.12, п.6, вариант (b) владельца) ─────────────────────────────
+
+/** Показатель менеджера против отдела за последний полный месяц. gap — отклонение: п.п. у процентов, % у сумм и
+ *  счётчиков; со знаком «лучше(+)/хуже(−)» с учётом направления показателя. */
+export interface TaskerSummaryMetric {
+  metricId: string;
+  label: string;
+  format: TaskerMetric['format'];
+  higherIsBetter: boolean;
+  value: number | null;
+  deptAvg: number | null;
+  /** Отклонение в единицах gapUnit: + лучше отдела, − хуже. null — сравнить не с чем. */
+  gap: number | null;
+  gapUnit: 'pp' | 'pct';
+  enoughData: boolean;
+}
+
+export interface TaskerSummaryFeedback { eventId: number; title: string; at: string; trainer: string | null; text: string; taskerTaskId: number | null }
+
+export interface TaskerSummaryTestMistakes {
+  assignmentId: number;
+  testTitle: string;
+  submittedAt: string | null;
+  correct: number | null;
+  total: number | null;
+  scorePercent: number | null;
+  passed: boolean | null;
+  /** Вопросы с ошибкой / без ответа (лучшая попытка), по порядку. */
+  wrong: { n: number; text: string; empty: boolean }[];
+}
+
+export interface TaskerSummaryTask {
+  id: number;
+  kind: TaskerTaskKind;
+  metricLabel: string;
+  format: TaskerMetric['format'];
+  createdAt: string;
+  controlDate: string;
+  creatorName: string | null;
+  before: number | null;
+  target: number | null;
+  measured: number | null;
+  verdict: TaskerVerdict | null;
+  /** Открыта: не закрыта в Битриксе и без итога замера. */
+  open: boolean;
+}
+
+/** GET /api/tasker/managers/:id/summary — карточка «Резюме по менеджеру». Только руководителям (не сам менеджер). */
+export interface TaskerManagerSummary {
+  manager: { id: number; name: string; deptName: string | null };
+  /** Период сравнения — последний полный календарный месяц. */
+  period: TaskerPeriod;
+  /** Проседающие против отдела, худшие первыми (не больше 5). */
+  weak: TaskerSummaryMetric[];
+  /** Сколько показателей шаблонов сравнили (с данными) и сколько не хуже отдела. */
+  compared: number;
+  okCount: number;
+  /** Показатели, которые не удалось посчитать (сбой отчёта) — честно, не молча. */
+  failed: string[];
+  feedback: TaskerSummaryFeedback[];
+  tests: TaskerSummaryTestMistakes[];
+  tasks: TaskerSummaryTask[];
+}
