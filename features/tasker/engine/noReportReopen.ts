@@ -10,12 +10,15 @@
 // комментарий в задачу. Outbox сам ретраит; строки outbox не удаляются — по ним и считается защита от петли:
 // не чаще раза в 30 минут и не больше 3 раз на задачу, дальше — предупреждение в логе, задача остаётся закрытой
 // с красной меткой «закрыта без отчёта» (как сейчас).
+// Замеренные (есть verdict) — НЕ переоткрываем: после итога замера «Завершить» запрещено, задача застряла бы открытой
+// (задача 278, 14.12: автозамер ставит итог с 00:00 контрольной даты, закрыли в 09:28 — она уже была замерена).
+// Им один раз пишем в задачу «допишите отчёт кнопкой «Написать отчёт»» (outbox comment, reason 'no_report_measured').
 // Выключатель без деплоя: tasker_settings key 'no_report_reopen' = {"off": true}.
 import { systemDb } from '@/lib/db/clients';
 import { appBaseUrl, loadSettings } from './config';
 import { drainTask, enqueue } from './bitrix';
 import { loadLiveTasks } from './live';
-import { planReopen, reopenComment, REOPEN_SINCE_ISO, type ReopenHistory } from './noReportReopenCore';
+import { measuredNoReportComment, planReopen, reopenComment, REOPEN_SINCE_ISO, type ReopenHistory } from './noReportReopenCore';
 
 /**
  * Кандидаты: закрыта в Битриксе (5), не по сделке, не отменена, без отчёта/закрытия из Монолитики, без итога замера
@@ -30,17 +33,37 @@ export const NO_REPORT_REOPEN_SQL = `
      AND NOT EXISTS (SELECT 1 FROM tasker_bx_outbox o
                       WHERE o.task_id = t.id AND o.op IN ('status', 'review') AND o.status IN ('pending', 'running', 'error'))`;
 
-export async function reopenNoReportTasks(): Promise<{ reopened: number; skipped: number }> {
+/** Замеренные задачи, закрытые без отчёта, которым ещё не писали напоминание. */
+export const NO_REPORT_MEASURED_SQL = `
+  SELECT t.id FROM tasker_tasks t
+   WHERE COALESCE(t.kind, 'practice') IN ('practice', 'theory')
+     AND t.cancelled_at IS NULL AND t.bitrix_task_id IS NOT NULL
+     AND t.bitrix_status = 5 AND t.closed_at >= $1::timestamptz
+     AND t.done_at IS NULL AND t.done_note IS NULL AND t.verdict IS NOT NULL
+     AND NOT EXISTS (SELECT 1 FROM tasker_bx_outbox o
+                      WHERE o.task_id = t.id AND o.op = 'comment' AND o.payload->>'reason' = 'no_report_measured')`;
+
+export async function reopenNoReportTasks(): Promise<{ reopened: number; skipped: number; reminded: number }> {
   const off = await systemDb().query<{ value: { off?: boolean } | null }>(`SELECT value FROM tasker_settings WHERE key = 'no_report_reopen'`)
     .catch(() => ({ rows: [] as { value: { off?: boolean } | null }[] }));
-  if (off.rows[0]?.value?.off) return { reopened: 0, skipped: 0 };
+  if (off.rows[0]?.value?.off) return { reopened: 0, skipped: 0, reminded: 0 };
   const settings = await loadSettings();
-  if (!settings.groupId) return { reopened: 0, skipped: 0 };
+  if (!settings.groupId) return { reopened: 0, skipped: 0, reminded: 0 };
   // Свежие статусы из Битрикса в tasker_tasks (кэш снимка ≤ 3 мин).
   await loadLiveTasks(settings.groupId);
 
+  let reminded = 0;
+  const measured = (await systemDb().query<{ id: string }>(NO_REPORT_MEASURED_SQL, [REOPEN_SINCE_ISO])).rows;
+  for (const m of measured) {
+    const id = Number(m.id);
+    await enqueue(id, [{ op: 'comment', text: measuredNoReportComment(`${appBaseUrl()}/tasker?task=${id}`), reason: 'no_report_measured' }]);
+    console.info(`[tasker] задача ${id} замерена и закрыта в Битриксе без отчёта — просим дописать отчёт (не переоткрываем)`);
+    await drainTask(id, { force: true }).catch(e => console.warn('[tasker] напоминание об отчёте:', e instanceof Error ? e.message : e));
+    reminded++;
+  }
+
   const cands = (await systemDb().query<{ id: string; closed_at: Date }>(NO_REPORT_REOPEN_SQL, [REOPEN_SINCE_ISO])).rows;
-  if (!cands.length) return { reopened: 0, skipped: 0 };
+  if (!cands.length) return { reopened: 0, skipped: 0, reminded };
   const ids = cands.map(c => Number(c.id));
   const hist = await systemDb().query<{ task_id: string; n: string; last_at: Date }>(
     `SELECT task_id, count(*) AS n, max(created_at) AS last_at FROM tasker_bx_outbox
@@ -52,6 +75,7 @@ export async function reopenNoReportTasks(): Promise<{ reopened: number; skipped
     if (d.action === 'skip') {
       skipped++;
       if (d.reason === 'limit') console.warn(`[tasker] задача ${d.id} снова закрыта в Битриксе без отчёта — лимит автопереоткрытий исчерпан, оставляем закрытой`);
+      else if (d.reason === 'too_soon') console.info(`[tasker] задача ${d.id} закрыта без отчёта — переоткроем позже (не чаще раза в 30 мин)`);
       continue;
     }
     // Условие кандидата — ещё раз в UPDATE: между выборкой и записью задачу могли закрыть из Монолитики.
@@ -67,5 +91,5 @@ export async function reopenNoReportTasks(): Promise<{ reopened: number; skipped
     await drainTask(d.id, { force: true }).catch(e => console.warn('[tasker] переоткрытие без отчёта:', e instanceof Error ? e.message : e));
     reopened++;
   }
-  return { reopened, skipped };
+  return { reopened, skipped, reminded };
 }

@@ -29,7 +29,9 @@ export type BxOp =
   // (Попов 03.12: «Возвращено в работу» уходило от владельца вебхука — карандаша у постановщика не было).
   // dedupeTag — «Что сделать» первым сообщением в чат (собрание 03.12 п.2): повтор (ретрай, двойной прогон) не дублирует,
   // если в чате/комментариях задачи уже есть сообщение с этой меткой.
-  | { op: 'comment'; text: string; authorBitrixId?: string | null; dedupeTag?: string }
+  // reason 'no_report_measured' — напоминание дописать отчёт к замеренной задаче, закрытой без него (noReportReopen.ts):
+  // по таким строкам outbox — «не чаще одного раза на задачу».
+  | { op: 'comment'; text: string; authorBitrixId?: string | null; dedupeTag?: string; reason?: 'no_report_measured' }
   | { op: 'calendar'; sessionId: number }
   // Событие календаря исполнителя для задачи со слотом без сессии (менеджер — участник), taskCalendar.ts.
   | { op: 'task_calendar' };

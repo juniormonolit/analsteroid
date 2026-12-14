@@ -7,7 +7,7 @@
 import { systemDb } from '@/lib/db/clients';
 import type { Snapshot, TaskerVerdict } from '../types';
 import { TASKER_VERDICT_LABELS } from '../types';
-import { addDaysYmd, fmtValue, loadMetricDefs, mskToday, type TaskerMetricDef } from './config';
+import { fmtValue, loadMetricDefs, mskToday, type TaskerMetricDef } from './config';
 import { computeSnapshots, stripMeta } from './snapshot';
 import { withLoopbackRunner, type ReportRunner } from './reportRunner';
 import { drainTask, enqueue } from './bitrix';
@@ -17,12 +17,8 @@ const MAX_MEASURE_ATTEMPTS = 6;
 /** Изменение меньше 2% от исходного — «без изменений». */
 const NOISE_REL = 0.02;
 
-export function measureWindow(createdAtIso: string, controlDate: string): { from: string; to: string } {
-  const created = new Date(new Date(createdAtIso).getTime() + 3 * 3600_000).toISOString().slice(0, 10);
-  const to = addDaysYmd(controlDate, -1);
-  const minFrom = addDaysYmd(to, -6);
-  return { from: created < minFrom ? created : minFrom, to };
-}
+import { measureWindow } from '../measureWindow';
+export { measureWindow };
 
 export function verdictOf(metric: Pick<TaskerMetricDef, 'higherIsBetter'>, before: number | null, after: Snapshot, target: number | null): TaskerVerdict {
   if (!after.enoughData || after.value === null) return 'not_enough_data';

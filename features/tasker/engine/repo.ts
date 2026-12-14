@@ -1,4 +1,5 @@
 // Чтение задач и сессий Задачника из system БД + сведение со живыми статусами Битрикса.
+import { measureWindow } from '../measureWindow';
 import { systemDb } from '@/lib/db/clients';
 import type { SessionUser } from '@/lib/auth/session';
 import type { SessionScope } from '@/lib/org/sessionScope';
@@ -33,7 +34,7 @@ export interface TaskRow {
   creator_user_id: string | null; creator_name: string | null; dept_name: string | null;
   metric_id: string; period_from: string; period_to: string; snapshot: Snapshot; target: string | null;
   template_id: number | null; title: string; body: string; deadline: Date; duration_min: number;
-  slot_start: Date | null; slot_end: Date | null; control_date: string; bitrix_status: number | null; closed_at: Date | null;
+  slot_start: Date | null; slot_end: Date | null; control_date: string; bitrix_status: number | null; closed_at: Date | null; cancelled_at?: Date | null;
   verdict: TaskerVerdict | null; measured_value: string | null; measured_at: Date | null;
   session_id: string | null; training_event_id: string | null; checklist: TaskerChecklistItem[];
   training_missed_at?: Date | null; // 317
@@ -127,7 +128,8 @@ export function mapTask(
   const initialIso = r.deadline_initial ? new Date(r.deadline_initial).toISOString() : null;
   const closed = status === 'done' || status === 'measuring' || status === 'result';
   const closedMs = closedAt ? Date.parse(closedAt) : Date.parse(new Date(r.updated_at).toISOString());
-  const noReport = closed && !r.done_note && (r.kind ?? 'practice') !== 'deal' && closedMs >= NO_REPORT_SINCE;
+  // Снятая задача («Убрать из очереди», задача 278) — не «без отчёта»: её закрыли мы, причина — в done_note.
+  const noReport = closed && !r.cancelled_at && !r.done_note && (r.kind ?? 'practice') !== 'deal' && closedMs >= NO_REPORT_SINCE;
   return {
     id: Number(r.id),
     bitrixTaskId: bxId,
@@ -150,6 +152,7 @@ export function mapTask(
     higherIsBetter: m?.higherIsBetter ?? true,
     format: m?.format ?? 'number',
     period: { from: r.period_from, to: r.period_to },
+    measurePeriod: measureWindow(new Date(r.created_at).toISOString(), r.control_date),
     snapshot: r.snapshot,
     target: num(r.target),
     templateId: r.template_id,

@@ -231,6 +231,8 @@ export interface TrainingHistoryItem {
   goalMetricIds: string[];
   goalNote: string | null;
   taskerTaskId: number | null;
+  /** Задача по занятию снята (тренер «Убрать из очереди» с причиной; 14.12) — окно её не открывает. */
+  taskCancelled?: { at: string; reason: string | null } | null;
   attended: boolean | null;
   /** Комментарий тренера (null — нет или смотрит сам менеджер). */
   feedback: string | null;
