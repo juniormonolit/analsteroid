@@ -14,6 +14,13 @@ const SORTS: readonly BigSort[] = ['default', 'sum', 'days', 'created', 'idle'];
 export const mskDate = (iso: string | number) => new Date(new Date(iso).getTime() + 3 * 3600_000).toISOString().slice(0, 10);
 const lower = (s: string) => s.toLowerCase().replace(/ё/g, 'е');
 
+/** Карточка для ответа клиенту — без серверной строки поиска (до 3 КБ на карточку). */
+export function publicCard(c: BigTaskCard): BigTaskCard {
+  if (c.search === undefined) return c;
+  const { search: _s, ...rest } = c;
+  return rest;
+}
+
 /** Дней без изменений (changedAt, иначе createdAt). */
 export const idleDays = (c: BigTaskCard, now = Date.now()) =>
   Math.max(0, Math.floor((now - new Date(c.changedAt ?? c.createdAt).getTime()) / DAY));
@@ -50,11 +57,11 @@ export function matchFilters(c: BigTaskCard, f: BigFilters, now = Date.now()): b
     const q = lower(f.q.trim());
     if (q) {
       const digits = /^#?\d+$/.test(q) ? q.replace('#', '') : null;
+      // Поиск «по слову» (14.12): каждое слово запроса — где угодно в названии задачи и сделки, клиенте, комментарии
+      // РОПа и c.search (товары сделки, товарные группы, описание задачи — уже в нижнем регистре). Порядок слов не важен.
+      const hay = `${lower(c.title)}\n${lower(c.deal?.title ?? '')}\n${lower(c.client ?? '')}\n${lower(c.note?.text ?? '')}\n${c.search ?? ''}`;
       const hit = (digits && (String(c.id) === digits || String(c.deal?.id ?? '') === digits))
-        || lower(c.title).includes(q)
-        || lower(c.deal?.title ?? '').includes(q)
-        || lower(c.client ?? '').includes(q)
-        || lower(c.note?.text ?? '').includes(q);
+        || q.split(/\s+/).every(w => hay.includes(w));
       if (!hit) return false;
     }
   }

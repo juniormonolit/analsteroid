@@ -33,11 +33,11 @@ assert.deepEqual(splitDeadline('мусор'), { deadline: null });
 // allowPast: «Срок — сейчас» — текущие МСК часы:минуты (на UTC-браузере тоже), время без дня — всегда сегодня
 assert.equal(nowDeadline(at('17:16')), '2026-12-08T17:16');
 assert.equal(nowDeadline(Date.parse('2026-12-08T22:05:30Z')), '2026-12-09T01:05');
-assert.equal(dayForTime('10:00', at('17:16'), true), '2026-12-08');   // прошедшее время — сегодня, сразу просрочка
-assert.equal(dayForTime('10:00', at('17:16')), '2026-12-09');         // без allowPast — завтра
-assert.equal(dayForTime('10:00', at('17:16', '2026-12-11')), '2026-12-14'); // пятница → понедельник
-// Быстрые кнопки в ПП — те же правила, что в БЧ (allowPast их не ослабляет)
-assert.equal(quickDeadline('today', at('17:16')), null);
+// С 14.12 прошедшее время — сегодня везде (владелец: «хоть в прошлое»), allowPast только добавляет кнопку «сейчас»
+assert.equal(dayForTime('10:00', at('17:16')), '2026-12-08');
+assert.equal(dayForTime('10:00', at('17:16', '2026-12-11')), '2026-12-11');
+// Быстрые кнопки в ПП — те же правила, что в БЧ: «Сегодня» есть и после 16:00
+assert.equal(quickDeadline('today', at('17:16')), '2026-12-08T17:50');
 assert.equal(quickDeadline('tomorrow', at('17:16')), '2026-12-09T17:50');
 
 console.log('assert-repeat-deadline: OK');

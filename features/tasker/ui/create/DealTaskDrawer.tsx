@@ -137,7 +137,6 @@ function DealTaskForm({ onClose, dealIds, onCreated }: DealTaskDrawerProps) {
   // Срок — день и время по Москве, как «Назначить» в канбане больших (собрание 26.11: «сегодня через 10 минут» —
   // «и здесь нет времени»). По умолчанию «Сегодня» 17:50 (если до него ≥ 2 ч, иначе «Завтра» 17:50).
   const deadlineIso = mskInputToIso(deadline);
-  const deadlinePast = !!deadlineIso && Date.parse(deadlineIso) < Date.now();
 
   const [result, setResult] = useState<TaskerCreateResponse | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -159,7 +158,7 @@ function DealTaskForm({ onClose, dealIds, onCreated }: DealTaskDrawerProps) {
   if (!ok.length) problems.push('нет сделок, по которым можно поставить задачу');
   if (!body.trim()) problems.push('напишите, что сделать');
   if (!deadline) problems.push('укажите срок');
-  else if (deadlinePast) problems.push('срок уже прошёл');
+  // Срок в прошлом — не помеха (владелец 14.12: «Да пусть ставят на любое время. Хоть в прошлое»): пикер сам предупреждает «задача сразу станет просроченной».
   const canSubmit = problems.length === 0 && !mutation.isPending && !previewQ.isFetching;
 
   return (

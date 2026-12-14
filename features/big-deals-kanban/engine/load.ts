@@ -9,6 +9,7 @@ import { columnOfStage, stagesOfGroup, type BigStage } from './stages';
 import {
   callStats, clientOf, dealIdOf, fetchCalls, fetchDealGroups, fetchNextActivities, fetchPlainManagers, fetchDeals, fetchRelated, relatedIndex, loadNames, personOf, productGroupOf, rememberName, taskAmountOf, taskState,
 } from './enrich';
+import { searchTextOf } from './search';
 import { resolveSince } from './stageSince';
 
 export const TASK_SELECT = [
@@ -162,6 +163,10 @@ export async function buildCards(raw: RawTask[]): Promise<BigTaskCard[]> {
       })(),
       taskAmount: taskAmountOf(t.description, t.ufAuto593587150308),
       client: clientOf(t.description),
+      search: searchTextOf({ description: t.description, products: dealId ? dealGroups?.get(dealId)?.products : undefined, groups: (() => {
+        const g = dealId ? dealGroups?.get(dealId) : undefined;
+        return g ? g.all : [productGroupOf(t.title)].filter((x): x is string => !!x);
+      })() }),
       deal: (() => {
         const deal = dealId ? deals.get(dealId) ?? null : null;
         // «Дело на» — из БД отдельно от crm.deal.list; сделки ещё нет в sa.deals / БД недоступна — null (неизвестно, не «нет дела»).

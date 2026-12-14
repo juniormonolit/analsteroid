@@ -10,7 +10,7 @@ import { stagesOfGroup } from './stages';
 import { relatedIndex } from './enrich';
 import { bigActor } from './actor';
 import { canSeeTask, type VisibilityActor } from './visibility';
-import { cardAmount, matchFilters, sortComparator } from './filters';
+import { cardAmount, matchFilters, publicCard, sortComparator } from './filters';
 import { listColumns } from './customColumns';
 
 export { cardAmount, matchFilters, sortComparator, filtersFromQuery, normalizeFilters, parseSort, idleDays } from './filters';
@@ -89,7 +89,7 @@ export async function boardFromCards(all: BigTaskCard[], o: {
       key: def.key, title: def.title, hint: def.hint, color: def.color,
       total: inCol.length,
       sum: inCol.reduce((s, c) => s + cardAmount(c), 0),
-      cards: [...shown].sort(cmp),
+      cards: [...shown].sort(cmp).map(publicCard),
       groupIds: gids.get(def.key) ?? [],
     };
   });
@@ -102,7 +102,7 @@ export async function boardFromCards(all: BigTaskCard[], o: {
   // Своя сортировка секции — пока пользователь не выбрал явную (sort !== 'default').
   const sec = (key: BigTodayKey, title: string, hint: string, list: BigTaskCard[], own = byPriority, custom?: BigCustomColumn): BigTodaySection => ({
     key, title, hint, total: list.length, sum: list.reduce((s, c) => s + cardAmount(c), 0),
-    cards: [...list].sort(sort === 'default' ? own : cmp).slice(0, TODAY_LIMIT),
+    cards: [...list].sort(sort === 'default' ? own : cmp).slice(0, TODAY_LIMIT).map(publicCard),
     ...(custom ? { custom } : {}),
   });
   const today: BigTodaySection[] = [

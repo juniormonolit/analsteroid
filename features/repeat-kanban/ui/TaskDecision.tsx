@@ -158,13 +158,12 @@ export function TaskDecision({ card, note, renderReassign, onDone, initialMode }
   const [err, setErr] = useState<string | null>(null);
 
   const returning = mode === 'return' || mode === 'rollback' || mode === 'reassign';
-  // Срок в прошлом — только «На доработку» той же задачи; новая задача (откат, смена менеджера) — в будущем.
+  // Срок в прошлом допустим везде (владелец 14.12: «хоть в прошлое»), кнопка «Срок — сейчас» — только «На доработку» той же задачи.
   const allowPast = mode === 'return' && !newManager;
   const deadlineMs = deadline ? fieldMs(deadline) : null;
   const pastDeadline = deadlineMs !== null && deadlineMs < Date.now();
   // Комментарий обязателен только у «Отложить» (собрание 07.12: «Вернуть» — без обязательного текста, как в больших).
-  const ready = (mode === 'close' ? !!reason : mode === 'postpone' ? comment.trim().length >= 3 && !!until : mode === 'reassign' ? !!newManager : true)
-    && !(pastDeadline && !allowPast);
+  const ready = (mode === 'close' ? !!reason : mode === 'postpone' ? comment.trim().length >= 3 && !!until : mode === 'reassign' ? !!newManager : true);
   const addText = (t: string) => patch({ comment: comment.trim() ? `${comment.trimEnd()}\n${t}` : t });
   const submit = async () => {
     setBusy(true); setErr(null);
@@ -225,7 +224,6 @@ export function TaskDecision({ card, note, renderReassign, onDone, initialMode }
           {/* Общий пикер срока (08.12, как в БЧ/Задачнике): «Сегодня» — 17:50 при запасе ≥ 2 ч, «Завтра»/+3/+7 — 17:50,
               выходные → понедельник. Срок в прошлом и «Срок — сейчас» — только «Вернуть» ту же задачу (allowPast). */}
           <DeadlineField label={mode === 'rollback' || mode === 'reassign' ? 'Срок новой задачи (не задан — через 5 дней)' : `Новый срок ${overdue ? '(старый уже прошёл)' : '(необязательно)'}`} value={deadline} onChange={v => patch({ deadline: v, time: undefined })} allowPast={allowPast} />
-          {pastDeadline && !allowPast && <p className="text-xs font-semibold text-[var(--color-negative)]">Срок уже прошёл — новой задаче нужен срок позже.</p>}
         </div>
       )}
       {mode === 'postpone' && <PostponePicker value={until} onChange={v => patch({ until: v })} />}

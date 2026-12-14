@@ -4,13 +4,15 @@
 // Нативный datetime-local не используем («неудобно выставлять, нет кнопки ОК»): день — кнопками
 // «Сегодня / Завтра / +3 дня / +7 дней» или календарём даты, время — кнопками или списком по 15 минут; итог — словами.
 // Правила быстрых кнопок (без «через час») — в ./deadline.ts.
-// allowPast (только ПП, «Вернуть» ту же задачу — ТЗ 03.12 п. 6, Осипов: «люблю сразу просрочку»): кнопка
-// «Срок — сейчас (сразу в просрочку)», срок в прошлом не ошибка, а предупреждение. В БЧ/Задачнике не включать.
+// Срок в прошлом и «мало времени» — везде только предупреждение, не запрет (владелец 14.12: «Да пусть ставят на
+// любое время. Хоть в прошлое»; до 14.12 «Сегодня» гасло при запасе меньше 2 ч).
+// allowPast (только ПП, «Вернуть» ту же задачу — ТЗ 03.12 п. 6, Осипов: «люблю сразу просрочку»): ещё и кнопка
+// «Срок — сейчас (сразу в просрочку)».
 // extraDays — дополнительные кнопки дня своего канбана (ПП: «До конца окна»), время — как у быстрых.
 // Значение — строка «YYYY-MM-DDTHH:mm» = московское время; в ISO для API — mskInputToIso.
 import { SearchSelect } from '@/components/ui/SearchSelect';
 import {
-  END_OF_DAY, MIN_LEAD_MIN, dayForTime, enoughLead, fieldMs, hm, humanDeadline, nowDeadline, quickButtons, quickDeadline, relativeDeadline, todayMsk,
+  END_OF_DAY, dayForTime, enoughLead, fieldMs, hm, humanDeadline, nowDeadline, quickButtons, relativeDeadline,
 } from './deadline';
 
 export { mskInputToIso, quickDeadline, defaultDeadline } from './deadline';
@@ -19,31 +21,27 @@ const QUICK_TIMES = ['10:00', '12:00', '14:00', '16:00', END_OF_DAY];
 const SLOTS = Array.from({ length: (22 - 7) * 4 + 1 }, (_, i) => hm(7 * 60 + i * 15));
 
 const CHIP = 'inline-flex min-h-11 items-center justify-center gap-1 rounded-lg border px-2 text-sm tabular-nums';
-const chip = (on: boolean, disabled = false) => `${CHIP} ${disabled
-  ? 'cursor-not-allowed border-dashed border-[var(--color-border)] text-[var(--color-text-muted)] opacity-60'
-  : on
-    ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)]'
-    : 'border-[var(--color-border)] bg-[var(--color-bg-surface)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`;
+const chip = (on: boolean) => `${CHIP} ${on
+  ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)]'
+  : 'border-[var(--color-border)] bg-[var(--color-bg-surface)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`;
 
 export function DeadlineField({ label, value, onChange, now: nowProp, allowPast = false, extraDays = [] }: {
   label: string; value: string; onChange: (v: string) => void;
   /** «Сейчас» для проверок и превью; по умолчанию — Date.now(). */
   now?: number;
-  /** Срок в прошлом допустим (задача сразу просрочена) + кнопка «Срок — сейчас». Только ПП, возврат той же задачи. */
+  /** Кнопка «Срок — сейчас (сразу в просрочку)». Только ПП, возврат той же задачи. */
   allowPast?: boolean;
   /** Дополнительные кнопки дня (день «YYYY-MM-DD»), например «До конца окна» в ПП. */
   extraDays?: { key: string; label: string; day: string }[];
 }) {
   const now = nowProp ?? Date.now();
-  const today = todayMsk(now);
   const day = value.slice(0, 10);
   const time = value.slice(11, 16);
   const past = !!value && fieldMs(value) < now;
   const short = !!value && !past && !enoughLead(value, now);
   // Быстрые кнопки берут уже выбранное время, иначе — конец рабочего дня.
   const quickTime = time || END_OF_DAY;
-  const todayOff = quickDeadline('today', now, quickTime) === null;
-  const setTime = (t: string) => onChange(`${day || dayForTime(t, now, allowPast)}T${t}`);
+  const setTime = (t: string) => onChange(`${day || dayForTime(t, now)}T${t}`);
   const setDay = (d: string) => onChange(`${d}T${quickTime}`);
   const timeOptions = (time && !SLOTS.includes(time) ? [time, ...SLOTS] : SLOTS).map(t => ({ value: t, label: t }));
   const customTime = !!time && !QUICK_TIMES.includes(time);
@@ -65,17 +63,13 @@ export function DeadlineField({ label, value, onChange, now: nowProp, allowPast 
           const v = q.value;
           const on = !!v && value === v;
           return (
-            <button key={q.key} type="button" disabled={!v} aria-pressed={on} onClick={() => v && onChange(on ? '' : v)}
-              title={v ? q.hint : `До ${quickTime} осталось меньше ${MIN_LEAD_MIN / 60} часов — выберите следующий день`}
-              className={chip(on, !v)}>
-              {q.label} {v && <span className="opacity-75">· {v.slice(8, 10)}.{v.slice(5, 7)}</span>}
+            <button key={q.key} type="button" aria-pressed={on} onClick={() => onChange(on ? '' : v)} title={q.hint}
+              className={chip(on)}>
+              {q.label} <span className="opacity-75">· {v.slice(8, 10)}.{v.slice(5, 7)}</span>
             </button>
           );
         })}
       </div>
-      {todayOff && (
-        <span className="text-[12px]">«Сегодня» недоступно: до {quickTime} меньше {MIN_LEAD_MIN / 60} часов — выберите следующий день (или другое время).</span>
-      )}
       <div className="grid grid-cols-3 gap-2 sm:grid-cols-[repeat(5,minmax(0,1fr))_minmax(6.5rem,auto)]">
         {QUICK_TIMES.map(t => (
           <button key={t} type="button" onClick={() => setTime(t)} aria-pressed={time === t} className={chip(time === t)}>{t}</button>
@@ -87,7 +81,7 @@ export function DeadlineField({ label, value, onChange, now: nowProp, allowPast 
       <label className="flex flex-wrap items-center gap-1.5">
         <span>Другой день:</span>
         {/* Только дата: календарь закрывается по клику на день, кнопка «ОК» не нужна. */}
-        <input type="date" value={day} min={today} onChange={e => e.target.value && setDay(e.target.value)}
+        <input type="date" value={day} onChange={e => e.target.value && setDay(e.target.value)}
           className="min-h-11 min-w-0 rounded-md border border-[var(--color-border)] bg-transparent px-2.5 text-base text-[var(--color-text)] sm:text-sm" />
       </label>
       {allowPast && (
@@ -100,7 +94,7 @@ export function DeadlineField({ label, value, onChange, now: nowProp, allowPast 
         <div className={`flex flex-wrap items-center gap-2 text-[13px] ${past ? 'text-[var(--color-negative)]' : 'text-[var(--color-text)]'}`}>
           <span>
             Срок: <b>{humanDeadline(value)}</b> (МСК) — {relativeDeadline(value, now)}
-            {past ? (allowPast ? ' — задача сразу станет просроченной' : ', выберите позже') : short ? <span className="text-[var(--color-negative)]"> — мало времени на ответ</span> : ''}
+            {past ? ' — задача сразу станет просроченной' : short ? <span className="text-[var(--color-negative)]"> — мало времени на ответ</span> : ''}
           </span>
           <button type="button" onClick={() => onChange('')} className="tap-target text-[12px] text-[var(--color-text-muted)] underline">сбросить</button>
         </div>

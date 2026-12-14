@@ -24,7 +24,8 @@ export class TaskReviewError extends Error {}
  *  прозванивала ещё раз»). Только задачи проекта 118 этой сделки, не закрытые и не ждущие приёмки (там — окно приёмки).
  *  Срок — от имени РОПа (у исполнителя ALLOW_CHANGE_DEADLINE = N), причина — комментарием в чат задачи от него же. */
 export async function rescheduleTask(input: { taskId: number; dealId: number; deadline: string; comment: string; authorId: string | null }): Promise<{ commented: boolean }> {
-  if (new Date(input.deadline).getTime() < Date.now() + 5 * 60_000) throw new TaskReviewError('Новый срок уже прошёл — выберите время позже');
+  // Срок в прошлом допустим — задача сразу просрочена (владелец 14.12: «Да пусть ставят на любое время. Хоть в прошлое»; до 14.12 — отказ, если раньше чем через 5 минут).
+  if (!Number.isFinite(new Date(input.deadline).getTime())) throw new TaskReviewError('Не понял срок — выберите дату и время');
   const r = await read<{ task?: BxTask }>('tasks.task.get', { taskId: input.taskId, select: ['ID', 'STATUS', 'GROUP_ID', 'UF_CRM_TASK'] })
     .catch(e => { throw new TaskReviewError(`Битрикс не отдал задачу ${input.taskId}: ${e instanceof Error ? e.message : e}`); });
   const t = r?.task;

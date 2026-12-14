@@ -371,10 +371,7 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
       if (!creator) throw new DealCreateError('Не удалось определить постановщика: нет привязки к Битриксу');
       const deadlineDate = typeof body.deadline === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.deadline) ? body.deadline : null;
       const deadlineTime = typeof body.deadlineTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(body.deadlineTime) ? body.deadlineTime : '19:00';
-      // Срок в прошлом (выбрали «сегодня», а время уже прошло) — до любых действий со сделкой.
-      if (deadlineDate && new Date(`${deadlineDate}T${deadlineTime}:00+03:00`).getTime() < Date.now()) {
-        throw new DealCreateError(`Срок ${deadlineDate.split('-').reverse().join('.')} ${deadlineTime} уже прошёл — выберите время позже`);
-      }
+      // Срок в прошлом допустим — задача сразу просрочена (владелец 14.12: «Да пусть ставят на любое время. Хоть в прошлое»; до 14.12 — отказ).
       // «И сменить менеджера на …» — РОП, включено в настройках, новый менеджер — из зоны.
       let newResponsibleId: string | null = null;
       if (typeof body.newManagerId === 'string' && /^\d{1,10}$/.test(body.newManagerId) && body.newManagerId !== managerId) {

@@ -16,7 +16,7 @@ import { ParticipantsPicker, initialParticipants, participantsPayload, usePeople
 import { AttachmentsRow, useAttachments } from '../Attachments';
 import { TimePicker } from '../TimePicker';
 import { DeadlineField, defaultDeadline } from '@/components/task-window/DeadlineField';
-import { END_OF_DAY, fieldMs } from '@/components/task-window/deadline';
+import { END_OF_DAY } from '@/components/task-window/deadline';
 import { splitDeadline } from '../deadlineDraft';
 import { BTN_ACTIVE, BTN_IDLE, dealUrl, cardName, fieldCls, fmtDT, fmtYmd, post, shortName, windowEnd } from './format';
 
@@ -53,7 +53,7 @@ export function RescheduleModal({ card, onClose, onSaved }: { card: KanbanCard; 
         {err && <p className="text-[var(--color-negative)]">{err}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="min-h-11 rounded-lg px-4 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">Отмена</button>
-          <button type="button" disabled={busy || !due || fieldMs(due) < Date.now()} onClick={submit} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[var(--color-text-inverse)] disabled:opacity-50">{busy ? 'Сохраняю…' : 'Перенести'}</button>
+          <button type="button" disabled={busy || !due} onClick={submit} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[var(--color-text-inverse)] disabled:opacity-50">{busy ? 'Сохраняю…' : 'Перенести'}</button>
         </div>
       </div>
     </Modal>

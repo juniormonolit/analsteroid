@@ -231,7 +231,8 @@ const fmtDeadline = (d: Date) => d.toLocaleString('ru-RU', { timeZone: 'Europe/M
 function parseDeadline(v: string | undefined): Date | null {
   if (!v) return null;
   const d = new Date(v);
-  if (!Number.isFinite(d.getTime()) || d.getTime() < Date.now()) throw new BigActionError('Новый срок уже прошёл — выберите позже');
+  // Срок в прошлом допустим — задача сразу просрочена (владелец 14.12: «Да пусть ставят на любое время. Хоть в прошлое»; до 14.12 — отказ).
+  if (!Number.isFinite(d.getTime())) throw new BigActionError('Не понял срок — выберите дату и время');
   return d;
 }
 

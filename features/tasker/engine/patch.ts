@@ -85,7 +85,7 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
       let deadline: string | null = null;
       if (b.review.deadline) {
         deadline = toMskIso(b.review.deadline);
-        if (Date.parse(deadline) < Date.now()) throw new TaskerError('Новый срок уже прошёл — выберите позже');
+        // Срок в прошлом допустим — задача сразу просрочена (владелец 14.12: «Да пусть ставят на любое время. Хоть в прошлое»; до 14.12 — отказ).
         params.push(deadline); sets.push(`deadline = $${params.length}`);
         deadlineLog = { to: deadline, source: 'review' };
         // Новый срок — новая автопроверка: прошлый итог снимаем, к новому сроку Задачник проверит сделку заново.

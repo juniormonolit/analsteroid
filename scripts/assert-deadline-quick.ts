@@ -2,7 +2,7 @@
 // «Завтра» и дальше — 17:50 (или выбранное время), выходные → понедельник. Всё по МСК.
 // npm run test:tasker
 import assert from 'node:assert/strict';
-import { dayForTime, defaultDeadline, mskInputToIso, quickButtons, quickDeadline, relativeDeadline } from '../components/task-window/deadline';
+import { dayForTime, defaultDeadline, enoughLead, mskInputToIso, quickButtons, quickDeadline, relativeDeadline } from '../components/task-window/deadline';
 
 // 2026-12-08 — вторник, 2026-12-11 — пятница. «Сейчас» задаём московским временем.
 const at = (hmStr: string, ymd = '2026-12-08') => Date.parse(`${ymd}T${hmStr}:00+03:00`);
@@ -12,24 +12,27 @@ assert.equal(quickDeadline('today', at('09:00')), '2026-12-08T17:50');
 assert.equal(quickDeadline('tomorrow', at('09:00')), '2026-12-09T17:50');
 assert.equal(quickDeadline('plus3', at('09:00')), '2026-12-11T17:50');
 assert.equal(quickDeadline('plus7', at('09:00')), '2026-12-15T17:50');
-// 15:49 — до 17:50 2 ч 1 мин: ещё можно; ровно 15:50 — ровно 2 часа: можно
+// С 14.12 «Сегодня» доступно ВСЕГДА (владелец: «Не могу ставить задачи день в день в БЧ после 16:00» →
+// «Да пусть ставят на любое время. Хоть в прошлое»); запас < 2 ч — только предупреждение в пикере (enoughLead).
 assert.equal(quickDeadline('today', at('15:49')), '2026-12-08T17:50');
 assert.equal(quickDeadline('today', at('15:50')), '2026-12-08T17:50');
-// 16:00 — меньше 2 часов: «Сегодня» неактивно, по умолчанию — завтра 17:50
-assert.equal(quickDeadline('today', at('16:00')), null);
-assert.equal(defaultDeadline(at('16:00')), '2026-12-09T17:50');
-// 17:16 — тот самый случай владельца («34 минуты на ответ»): «Сегодня» нет, «Завтра» — 17:50, не 17:16
-assert.equal(quickDeadline('today', at('17:16')), null);
+// 16:00 — «Сегодня» есть (тот самый случай жалобы 14.12), по умолчанию тоже сегодня 17:50, но с предупреждением
+assert.equal(quickDeadline('today', at('16:00')), '2026-12-08T17:50');
+assert.equal(defaultDeadline(at('16:00')), '2026-12-08T17:50');
+assert.equal(enoughLead('2026-12-08T17:50', at('16:00')), false);
+assert.equal(enoughLead('2026-12-08T17:50', at('15:50')), true);
+// 17:16 — «Сегодня» 17:50 можно (34 минуты — предупреждение), «Завтра» — 17:50, не 17:16
+assert.equal(quickDeadline('today', at('17:16')), '2026-12-08T17:50');
 assert.equal(quickDeadline('tomorrow', at('17:16')), '2026-12-09T17:50');
 // 14:28 — переназначение: не «15:28», а сегодня 17:50
 assert.equal(quickDeadline('today', at('14:28')), '2026-12-08T17:50');
-// 23:30 — «Сегодня» нет, «Завтра» — следующий день 17:50 (не «через час» после полуночи)
-assert.equal(quickDeadline('today', at('23:30')), null);
+// 23:30 — «Сегодня» 17:50 уже прошло (можно — задача сразу просрочена); по умолчанию — «Завтра» 17:50
+assert.equal(quickDeadline('today', at('23:30')), '2026-12-08T17:50');
 assert.equal(quickDeadline('tomorrow', at('23:30')), '2026-12-09T17:50');
 assert.equal(defaultDeadline(at('23:30')), '2026-12-09T17:50');
-// Выбранное время уважается: 12:00 в 09:00 — сегодня (3 ч запаса), в 10:30 — уже нет
+// Выбранное время уважается: 12:00 — сегодня в любое время суток
 assert.equal(quickDeadline('today', at('09:00'), '12:00'), '2026-12-08T12:00');
-assert.equal(quickDeadline('today', at('10:30'), '12:00'), null);
+assert.equal(quickDeadline('today', at('10:30'), '12:00'), '2026-12-08T12:00');
 assert.equal(quickDeadline('tomorrow', at('10:30'), '12:00'), '2026-12-09T12:00');
 
 // Пятница: «Сегодня» как обычно, «Завтра» — понедельник, +3 дня (пн) — пн, +7 дней — следующая пятница
@@ -38,7 +41,8 @@ assert.equal(quickDeadline('today', fri('10:00')), '2026-12-11T17:50');
 assert.equal(quickDeadline('tomorrow', fri('10:00')), '2026-12-14T17:50');
 assert.equal(quickDeadline('plus3', fri('10:00')), '2026-12-14T17:50');
 assert.equal(quickDeadline('plus7', fri('10:00')), '2026-12-18T17:50');
-assert.equal(defaultDeadline(fri('17:00')), '2026-12-14T17:50');
+assert.equal(defaultDeadline(fri('17:00')), '2026-12-11T17:50'); // 17:50 ещё не наступило
+assert.equal(defaultDeadline(fri('18:00')), '2026-12-14T17:50'); // наступило — следующий рабочий день
 // Среда +3 дня = суббота → понедельник
 assert.equal(quickDeadline('plus3', at('10:00', '2026-12-09')), '2026-12-14T17:50');
 
@@ -47,8 +51,8 @@ const btn = (now: number, time?: string, taken?: string[]) => quickButtons(now, 
 // Пятница: «Завтра» — это понедельник, так и подписано; «+3 дня» (тот же пн) не показывается
 assert.deepEqual(btn(fri('10:00')), ['Сегодня 2026-12-11', 'Пн 2026-12-14', '+7 дней 2026-12-18']);
 assert.match(quickButtons(fri('10:00')).find(b => b.key === 'tomorrow')!.hint!, /выпадает на субботу — срок переносится на понедельник/);
-// Пятница вечером: «Сегодня» серое, остальное то же
-assert.deepEqual(btn(fri('17:00')), ['Сегодня', 'Пн 2026-12-14', '+7 дней 2026-12-18']);
+// Пятница вечером: «Сегодня» по-прежнему активно (14.12), остальное то же
+assert.deepEqual(btn(fri('17:00')), ['Сегодня 2026-12-11', 'Пн 2026-12-14', '+7 дней 2026-12-18']);
 // Вторник: всё календарное, подписи как были
 assert.deepEqual(btn(at('09:00')), ['Сегодня 2026-12-08', 'Завтра 2026-12-09', '+3 дня 2026-12-11', '+7 дней 2026-12-15']);
 // Среда: +3 дня = суббота → «Пн · 14.12», не «+3 дня»
@@ -63,10 +67,10 @@ for (let d = 0; d < 14; d++) for (const t of ['08:00', '16:30', '23:30']) {
   assert.equal(new Set(days).size, days.length, `дубль дат: ${days}`);
 }
 
-// Время без дня: сегодня, если запас ≥ 2 ч, иначе ближайший рабочий день
+// Время без дня — всегда сегодня (14.12; раньше — завтра при запасе < 2 ч), даже прошедшее
 assert.equal(dayForTime('16:00', at('13:00')), '2026-12-08');
-assert.equal(dayForTime('16:00', at('14:30')), '2026-12-09');
-assert.equal(dayForTime('16:00', fri('15:00')), '2026-12-14');
+assert.equal(dayForTime('16:00', at('14:30')), '2026-12-08');
+assert.equal(dayForTime('16:00', fri('17:00')), '2026-12-11');
 
 // Защита от часового пояса браузера: строка поля — всегда МСК
 assert.equal(mskInputToIso('2026-12-08T16:00'), '2026-12-08T13:00:00.000Z');

@@ -110,6 +110,10 @@ export interface BigTaskCard {
   fresh?: BigFresh | null;
   /** Комментарий РОПа к карточке (big_task_notes, Осипов 25.11) — виден в карточке и на доске. */
   note?: BigTaskNote | null;
+  /** Поиск «по слову» (владелец 14.12): товары сделки, товарные группы, текст описания задачи — уже в нижнем
+   *  регистре, ё→е, без BB-кодов (searchTextOf, собирается при сборке снимка). Только на сервере: в ответ доски
+   *  не уходит (publicCard). */
+  search?: string;
 }
 
 export type BigFreshKind = 'chat' | 'related' | 'control' | 'stage';

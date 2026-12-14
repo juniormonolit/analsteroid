@@ -6,8 +6,10 @@
 //
 // Быстрые кнопки (владелец 08.12: «Возвращено на доработку… Новый срок 17:50» при возврате в 17:16 — 34 минуты
 // на пять вопросов; переназначение в 14:28 давало 15:28 и вечером задача уже просрочена):
-// - «Сегодня» — сегодня в 17:50 (или выбранное время), и ТОЛЬКО если до срока не меньше 2 часов; иначе кнопка
-//   неактивна с подсказкой «выберите Завтра». Никаких «через час».
+// - «Сегодня» — сегодня в 17:50 (или выбранное время). Никаких «через час».
+//   С 08.12 по 14.12 «Сегодня» гасло, если до срока меньше 2 часов, — ОТМЕНЕНО владельцем 14.12 («Не могу ставить
+//   задачи день в день в БЧ после 16:00» → «Да пусть ставят на любое время. Хоть в прошлое»): «Сегодня» доступно
+//   всегда, время без дня — на сегодня, мало времени (< 2 ч) или срок в прошлом — только видимое предупреждение.
 // - «Завтра» / «+3 дня» / «+7 дней» — 17:50 (или выбранное время), а не «то же время суток, что сейчас».
 //   Если день выпадает на субботу/воскресенье — переносится на понедельник (в пятницу «Завтра» = понедельник).
 //   Выходной можно выбрать вручную календарём.
@@ -18,7 +20,7 @@
 export const MSK_MS = 3 * 3600_000;
 /** Конец рабочего дня — время по умолчанию у быстрых кнопок. */
 export const END_OF_DAY = '17:50';
-/** Минимальный запас до срока у кнопки «Сегодня» (и у времени, выбранного без дня), минут. */
+/** Меньше этого запаса до срока — предупреждение «мало времени на ответ» (не запрет, владелец 14.12), минут. */
 export const MIN_LEAD_MIN = 120;
 
 export type QuickKey = 'today' | 'tomorrow' | 'plus3' | 'plus7';
@@ -51,24 +53,21 @@ export function workday(day: string): string {
 /** Хватает ли запаса до срока v (строка поля) от now: не меньше MIN_LEAD_MIN минут. */
 export const enoughLead = (v: string, now = Date.now()) => fieldMs(v) - now >= MIN_LEAD_MIN * 60_000;
 
-/** Срок для быстрой кнопки — строка поля по Москве; null — кнопка неактивна («Сегодня» без 2 часов запаса). */
-export function quickDeadline(key: QuickKey, now = Date.now(), time = END_OF_DAY): string | null {
+/** Срок для быстрой кнопки — строка поля по Москве. «Сегодня» — всегда сегодня, даже если время уже прошло (14.12). */
+export function quickDeadline(key: QuickKey, now = Date.now(), time = END_OF_DAY): string {
   const q = QUICK.find(x => x.key === key)!;
   const today = todayMsk(now);
-  if (q.days === 0) {
-    const v = `${today}T${time}`;
-    return enoughLead(v, now) ? v : null;
-  }
+  if (q.days === 0) return `${today}T${time}`;
   return `${workday(addDays(today, q.days))}T${time}`;
 }
 
 const WD_SHORT = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
 const WD_ACC = ['воскресенье', 'понедельник', 'вторник', 'среду', 'четверг', 'пятницу', 'субботу'];
 
-export interface QuickButton { key: QuickKey; label: string; value: string | null; hint?: string }
+export interface QuickButton { key: QuickKey; label: string; value: string; hint?: string }
 
 /**
- * Быстрые кнопки дня для пикера: честная подпись и без дублей дат. value null — «Сегодня» без запаса (кнопка серая).
+ * Быстрые кнопки дня для пикера: честная подпись и без дублей дат.
  * takenDays — дни своих кнопок канбана (ПП: «До конца окна»): быстрая кнопка с тем же днём не нужна.
  */
 export function quickButtons(now = Date.now(), time = END_OF_DAY, takenDays: string[] = []): QuickButton[] {
@@ -77,7 +76,6 @@ export function quickButtons(now = Date.now(), time = END_OF_DAY, takenDays: str
   const out: QuickButton[] = [];
   for (const q of QUICK) {
     const value = quickDeadline(q.key, now, time);
-    if (!value) { out.push({ key: q.key, label: q.label, value: null }); continue; }
     const day = value.slice(0, 10);
     if (seen.has(day)) continue;
     seen.add(day);
@@ -90,15 +88,16 @@ export function quickButtons(now = Date.now(), time = END_OF_DAY, takenDays: str
   return out;
 }
 
-/** Срок по умолчанию (новая задача): «Сегодня», если успевает, иначе «Завтра». */
-export const defaultDeadline = (now = Date.now()) => quickDeadline('today', now) ?? quickDeadline('tomorrow', now)!;
-
-/** Время выбрано без дня: сегодня, если до него не меньше 2 часов, иначе ближайший рабочий день.
- *  allowPast (возврат той же задачи в ПП, ТЗ 03.12 п. 6) — всегда сегодня: прошедшее время = задача сразу просрочена. */
-export function dayForTime(time: string, now = Date.now(), allowPast = false): string {
-  const today = todayMsk(now);
-  return allowPast || enoughLead(`${today}T${time}`, now) ? today : workday(addDays(today, 1));
+/** Срок по умолчанию (новая задача): сегодня 17:50, если ещё не наступило, иначе «Завтра» 17:50.
+ *  Это только подстановка — выбрать «Сегодня» можно в любое время (14.12). */
+export function defaultDeadline(now = Date.now()): string {
+  const today = quickDeadline('today', now);
+  return fieldMs(today) > now ? today : quickDeadline('tomorrow', now);
 }
+
+/** Время выбрано без дня — на сегодня, даже если оно уже прошло (владелец 14.12: «хоть в прошлое»;
+ *  до 14.12 — завтра при запасе меньше 2 ч). */
+export const dayForTime = (_time: string, now = Date.now()) => todayMsk(now);
 
 /** Срок «прямо сейчас» (кнопка «Срок — сейчас (сразу в просрочку)» в режиме allowPast): строка поля по Москве. */
 export function nowDeadline(now = Date.now()): string {

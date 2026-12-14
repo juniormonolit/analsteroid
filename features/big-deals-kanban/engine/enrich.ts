@@ -95,19 +95,22 @@ export async function fetchDeals(ids: number[]): Promise<Map<number, BigDealInfo
 }
 
 // ── товарные группы сделок (sa.deals: head-группа + группы товаров, как фильтр повторки shippedGroups.ts) ──
-export interface DealGroups { head: string | null; all: string[] }
-/** deal_id → товарные группы. null — БД недоступна (локально так всегда). */
+export interface DealGroups { head: string | null; all: string[]; /** Названия товаров сделки — для поиска (14.12). */ products: string[] }
+/** deal_id → товарные группы и названия товаров (для поиска). null — БД недоступна (локально так всегда). */
 export async function fetchDealGroups(dealIds: number[]): Promise<Map<number, DealGroups> | null> {
   const out = new Map<number, DealGroups>();
   if (!dealIds.length) return out;
   try {
-    const q = analyticsDb().query<{ deal_id: string; head: string | null; groups: string[] | null }>(
+    const q = analyticsDb().query<{ deal_id: string; head: string | null; groups: string[] | null; products: string[] | null }>(
       `SELECT d.deal_id::text AS deal_id, d.head_group_name AS head,
               (SELECT array_agg(DISTINCT g) FROM (
                  SELECT d.head_group_name AS g
                  UNION SELECT p->>'head_group_name' FROM jsonb_array_elements(coalesce(d.products, '[]'::jsonb)) p
                   WHERE coalesce(p->>'type', '') <> 'услуга') x
-                WHERE g IS NOT NULL AND g !~* '^(доставка|перевозка|услуг|разное)') AS groups
+                WHERE g IS NOT NULL AND g !~* '^(доставка|перевозка|услуг|разное)') AS groups,
+              -- Названия товаров — для поиска на доске (владелец 14.12, «поиск по слову»); тот же проход по products.
+              (SELECT array_agg(DISTINCT p->>'name') FROM jsonb_array_elements(coalesce(d.products, '[]'::jsonb)) p
+                WHERE nullif(btrim(p->>'name'), '') IS NOT NULL) AS products
          FROM sa.deals d WHERE d.deal_id = ANY($1::bigint[])`,
       [dealIds],
     );
@@ -116,7 +119,7 @@ export async function fetchDealGroups(dealIds: number[]): Promise<Map<number, De
     for (const r of res.rows) {
       const head = r.head && !/^(доставка|перевозка|услуг|разное)/i.test(r.head) ? r.head : null;
       const all = (r.groups ?? []).filter(Boolean).sort((a, b) => a.localeCompare(b, 'ru'));
-      out.set(Number(r.deal_id), { head: head ?? all[0] ?? null, all });
+      out.set(Number(r.deal_id), { head: head ?? all[0] ?? null, all, products: (r.products ?? []).filter(Boolean) });
     }
     return out;
   } catch (e) {
