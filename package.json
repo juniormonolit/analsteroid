@@ -41,6 +41,7 @@
     "test:repeat-task-origin": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-repeat-task-origin.ts",
     "test:dismissal-rules": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-dismissal-rules.ts",
     "test:big-search": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-big-search.ts",
+    "test:big-analytics": "node --experimental-strip-types --import ./scripts/test-stubs/register.mjs scripts/assert-big-analytics-drill.ts",
     "test:task-recent": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-task-recent.ts",
     "test:meeting-polls": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-meeting-polls.ts",
     "test:security": "node --import ./scripts/test-stubs/register.mjs scripts/assert-security-8256.ts",
