@@ -20,7 +20,7 @@ const CHUNK = 25;
 const dt = new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: '2-digit', year: '2-digit', timeZone: 'Europe/Moscow' });
 const fmtDate = (iso: string | null) => (iso ? dt.format(new Date(iso)) : '—');
 
-export function OrphansView({ mock = null, onChanged }: { mock?: Data | null; onChanged: () => void }) {
+export function OrphansView({ mock = null, onChanged, onBack }: { mock?: Data | null; onChanged: () => void; onBack?: () => void }) {
   const qc = useQueryClient();
   const { data, isLoading, error } = useQuery<Data, Error>({
     queryKey: ['repeat-kanban-orphans', mock ? 'mock' : ''],
@@ -105,9 +105,13 @@ export function OrphansView({ mock = null, onChanged }: { mock?: Data | null; on
 
   return (
     <div className="flex min-w-0 flex-none flex-col gap-3 px-4 pb-6 pt-3 sm:min-h-0 sm:flex-1 sm:overflow-y-auto sm:overflow-x-hidden sm:px-6">
+      {onBack && (
+        <button type="button" onClick={onBack} className="inline-flex min-h-11 w-fit items-center gap-1 text-sm text-[var(--color-accent)] hover:underline sm:min-h-0">
+          ← Доска ничьих
+        </button>
+      )}
       <p className="text-sm text-[var(--color-text-secondary)]">
-        Открытые задачи «Повторных продаж» на тех, кто не работает: отключён в Битриксе, уволен в Увольняторе, неактивен
-        в сотрудниках. С пометкой «уходит / объявлен» — ещё не уволены (черновик или отменённый прогон
+        Открытые задачи «Повторных продаж» на тех, кто не работает: отключён в Битриксе или уволен в Увольняторе. С пометкой «уходит / объявлен» — ещё не уволены (черновик или отменённый прогон
         Увольнятора, объявление): передавать ли их задачи — решаете вы. Передайте задачи действующим менеджерам — по одной или разом, поровну на нескольких.
       </p>
       {d.verified === false && (

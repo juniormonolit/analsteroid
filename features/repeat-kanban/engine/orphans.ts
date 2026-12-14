@@ -3,12 +3,11 @@
 //
 // Ничья = открытая задача проекта «Повторные продажи» (118: новая, ждёт, выполняется, отложена, сдана и ждёт приёмки —
 // последняя с пометкой), чей ответственный не работает (orphansShared.ts: orphanReason):
-//   • bitrix_off  — отключён в Битриксе (живой user.get — снимок Увольнятора, кэш 10 мин);
-//   • dismissed   — у Увольнятора есть прогон «done»;
-//   • emp_off     — sa.employees есть и неактивен (отсутствие в sa.employees — не признак: новых МСК там нет);
-//   • leaving     — не уволен, но прогон Увольнятора черновик/отменён/идёт или объявлено об увольнении: в списке с
-//                   пометкой «уходит / объявлен», решает РОП.
-// Оргструктуру как признак НЕ берём (прод 14.12: она уволенных не снимает — по ней ничьих 0 из 711); из неё — только отдел.
+//   • bitrix_off — отключён в Битриксе (живой user.get — снимок Увольнятора, кэш 10 мин);
+//   • dismissed  — у Увольнятора есть прогон «done»;
+//   • leaving    — не уволен, но прогон Увольнятора черновик/отменён/идёт или объявлено об увольнении: пометкой, решает РОП.
+// Оргструктуру и sa.employees как признак НЕ берём: оргструктура уволенных не снимает (прод 14.12: ничьих по ней 0 из 711),
+// sa.employees отстаёт в обе стороны (новых МСК нет; Генкал/Бабак работают, а is_active=false). Из оргструктуры — только отдел.
 // Статус и ответственный сверяются с живым Битриксом (liveTasks): копия sa.bitrix_task_current отстаёт (14.12: задачи
 // 1866, закрытые во время прогона Увольнятора, в копии висели «ждёт выполнения»).
 //
@@ -29,7 +28,7 @@ import type { RopScope } from '@/features/tv/engine/access';
 import { REPEAT_PROJECT_GROUP_ID } from './config';
 import { DealCreateError, postToTaskChat, read, startReassign, taskWebhook, writeOnce } from './createDeal';
 
-import { isGone, orphanReason, type OrphanList, type OrphanOwner, type OrphanTask, type PersonSignals } from './orphansShared';
+import { isGone, orphanReason, type OrphanList, type OrphanOwner, type OrphanTask, type PersonSignals, type ZoneAccount } from './orphansShared';
 export { orphanReason, type OrphanList, type OrphanOwner, type OrphanReason, type OrphanTask } from './orphansShared';
 
 /** Открытые статусы: новая, ждёт, выполняется, ждёт приёмки (4 — с пометкой), отложена. */
@@ -65,18 +64,15 @@ async function loadRows(): Promise<Row[]> {
   return r.rows;
 }
 
-async function bitrixActiveMap(): Promise<Map<string, boolean> | null> {
+async function bitrixDir(): Promise<Map<string, { active: boolean; name: string }> | null> {
   const dir = await userDirectory().catch(e => { console.warn('[repeat-kanban] ничьи: пользователи Битрикса:', e instanceof Error ? e.message : e); return null; });
-  return dir ? new Map(dir.map(u => [String(u.bitrixId), u.active])) : null;
+  return dir ? new Map(dir.map(u => [String(u.bitrixId), { active: u.active, name: u.name }])) : null;
 }
 
 /** Признаки людей: sa.employees, прогоны и объявления Увольнятора (системная БД), живой Битрикс. */
 async function loadSignals(ids: string[]): Promise<(id: string) => PersonSignals> {
   const want = [...new Set(ids.filter(x => /^\d{1,10}$/.test(x)))];
-  const [emp, runs, bx] = await Promise.all([
-    analyticsDb().query<{ id: string; active: boolean }>(
-      `SELECT bitrix_id::text AS id, bool_or(is_active) AS active FROM sa.employees WHERE bitrix_id::text = ANY($1::text[]) GROUP BY 1`, [want],
-    ).then(r => new Map(r.rows.map(x => [x.id, x.active]))).catch(e => { console.warn('[repeat-kanban] ничьи: сотрудники:', e instanceof Error ? e.message : e); return null; }),
+  const [runs, bx] = await Promise.all([
     systemDb().query<{ id: string; done: boolean; open: boolean }>(
       `SELECT id, bool_or(done) AS done, bool_or(open) AS open FROM (
          SELECT source_bitrix_id::text AS id, status = 'done' AS done, status <> 'done' AND status <> 'failed' AS open
@@ -85,14 +81,13 @@ async function loadSignals(ids: string[]): Promise<(id: string) => PersonSignals
          SELECT source_bitrix_id::text, false, true FROM dismissal_watch_cases WHERE source_bitrix_id::text = ANY($1::text[])
        ) x GROUP BY 1`, [want],
     ).then(r => new Map(r.rows.map(x => [x.id, x]))).catch(e => { console.warn('[repeat-kanban] ничьи: Увольнятор:', e instanceof Error ? e.message : e); return new Map<string, { done: boolean; open: boolean }>(); }),
-    bitrixActiveMap(),
+    bitrixDir(),
   ]);
   return (id: string) => ({
-    // Нет в сотрудниках или сотрудники не прочитались — null (не признак).
-    emp: emp?.has(id) ? emp.get(id)! : null,
     runDone: !!runs.get(id)?.done,
     leaving: !!runs.get(id)?.open,
-    bitrixActive: bx ? (bx.get(id) ?? false) : undefined,
+    // Нет в справочнике Битрикса вовсе (удалён) — тоже «отключён».
+    bitrixActive: bx ? (bx.get(id)?.active ?? false) : undefined,
   });
 }
 
@@ -239,4 +234,32 @@ export async function assignOrphan(input: {
       `Задача передана вам: прежний ответственный (${input.ownerName}) больше не работает. Передал ${input.actorName}.`).catch(() => false);
   }
   return { taskId: task.taskId, ok: true, detail: notes.join('; '), dealReassigned };
+}
+
+/**
+ * Аккаунты зоны для пикера менеджеров доски и кнопки «Ничьи задачи» (отзыв РОПа 14.12: «по кнопке выбирал сразу все
+ * ничейные аккаунты и выдавал вот так в виде доски»). Берёт список менеджеров доски (оргструктура — уволенных не снимает,
+ * поэтому они там есть) и добавляет ответственных открытых задач повторки из зоны, которых в списке нет. Каждому — off
+ * (почему не работает); пустое имя (живой случай: «менеджер без имени» в фильтре) — из справочника Битрикса.
+ */
+export async function zoneAccounts(scope: RopScope, managers: { id: string; name: string }[]): Promise<ZoneAccount[]> {
+  const rows = await loadRows().catch(e => { console.warn('[repeat-kanban] ничьи: задачи:', e instanceof Error ? e.message : e); return [] as Row[]; });
+  const listed = new Set(managers.map(m => m.id));
+  const extra = new Map<string, string>();
+  for (const x of rows) {
+    if (listed.has(x.responsible_id) || extra.has(x.responsible_id) || !inScope(scope, x.org_dept_id, x.responsible_id)) continue;
+    extra.set(x.responsible_id, x.org_name || x.responsible_name || '');
+  }
+  const ids = [...listed, ...extra.keys()];
+  const [sig, dir] = await Promise.all([loadSignals(ids), bitrixDir()]);
+  const nameOf = (id: string, n: string) => n.trim() || dir?.get(id)?.name || `Сотрудник #${id}`;
+  const out: ZoneAccount[] = managers.map(m => {
+    const off = orphanReason(sig(m.id));
+    return { id: m.id, name: nameOf(m.id, m.name), ...(off ? { off } : {}) };
+  });
+  for (const [id, n] of extra) {
+    const off = orphanReason(sig(id));
+    if (off) out.push({ id, name: nameOf(id, n), off }); // работающий вне списка — не наш (другой отдел/офис)
+  }
+  return out;
 }

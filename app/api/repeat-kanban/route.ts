@@ -5,6 +5,7 @@ import { canManageRepeatKanbanSettings, canSeeRepeatKanbanAnalytics } from '@/li
 import { ropScope, type RopScope } from '@/features/tv/engine/access';
 import { scopeManagers } from '@/features/rop-kanban/engine/kanban';
 import { fetchManagerCustomers } from '@/features/customers/engine/customers';
+import { zoneAccounts } from '@/features/repeat-kanban/engine/orphans';
 import { buildRepeatBoard, type BoardSort, type TaskBucket } from '@/features/repeat-kanban/engine/board';
 
 const TASK_BUCKETS = ['none', 'unread', 'work', 'overdue', 'control', 'done'] as const;
@@ -114,13 +115,25 @@ export async function GET(req: NextRequest) {
     if (inDepts && !ctx.scope.full && ctx.scope.allowedDeptIds?.size) {
       for (const m of await managersOfDepartments([...ctx.scope.allowedDeptIds])) zone.add(m.id);
     }
-    const managers = !inDepts ? ctx.managers : ctx.scope.full ? inDepts : inDepts.filter(m => zone.has(m.id));
+    let managers: { id: string; name: string }[] = !inDepts ? ctx.managers : ctx.scope.full ? inDepts : inDepts.filter(m => zone.has(m.id));
     const canManage = ctx.canManage;
+    // «Ничьи задачи» (отзыв РОПа 14.12): РОПу пикер помечает неработающие аккаунты (off) и добавляет ответственных
+    // открытых задач повторки из зоны, которых в списке нет; пустое имя — из Битрикса. ?orphans=1 — доска по ним.
+    // С фильтром отделов не добавляем (отдел ушедшего — по оргструктуре, а она отстаёт): только пометки.
+    const wantAccounts = canManage && (sp.get('meta') === '1' || sp.get('orphans') === '1');
+    const accounts = wantAccounts ? await zoneAccounts(ctx.scope, managers).catch(e => {
+      console.warn('[repeat-kanban] аккаунты зоны:', e instanceof Error ? e.message : e); return null;
+    }) : null;
+    if (accounts) {
+      const listed = new Set(managers.map(m => m.id));
+      managers = accounts.filter(a => listed.has(a.id) || !inDepts).map(a => ({ id: a.id, name: a.name }));
+    }
     // ?meta=1 — только список менеджеров (для пикера: виден сразу, не ждёт сборки доски).
     // Загрузка менеджеров (норма задач) — рядом с именами в пикере.
     if (sp.get('meta') === '1') {
       const load = await fetchManagerLoad(managers.map(m => m.id));
-      return NextResponse.json({ managers: managers.map(m => ({ ...m, load: load[m.id] ?? 0 })) }, { headers: { 'Cache-Control': 'no-store' } });
+      const offOf = new Map((accounts ?? []).map(a => [a.id, a.off]));
+      return NextResponse.json({ managers: managers.map(m => ({ ...m, load: load[m.id] ?? 0, ...(offOf.get(m.id) ? { off: offOf.get(m.id) } : {}) })) }, { headers: { 'Cache-Control': 'no-store' } });
     }
     let preview: { filters: CustomFilters } | null = null;
     if (sp.get('colPreview')) {

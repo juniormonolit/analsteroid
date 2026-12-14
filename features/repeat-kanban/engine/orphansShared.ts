@@ -3,19 +3,19 @@
 // Правило — по данным прода 14.12 (repeat-orphan-tasks.sql): оргструктура уволенных не снимает (по ней из 711 открытых
 // задач ничьих 0), поэтому «не работает» — по сотрудникам, Увольнятору и живому Битриксу; оргструктура — только отдел.
 // Отсутствие в sa.employees — НЕ признак (v2 14.12: 11 живых менеджеров МСК, 93 задачи — новых сотрудников там просто нет).
-export type OrphanReason = 'bitrix_off' | 'dismissed' | 'emp_off' | 'leaving';
+// Отзыв РОПа 14.12 (Генкал 1910, Бабак 1850): sa.employees.is_active=false у работающих — устаревший флаг, а в Битриксе
+// они активны. Поэтому sa.employees — НЕ признак вовсе (ни «нет», ни «неактивен»). Решают только живой Битрикс и Увольнятор.
+export type OrphanReason = 'bitrix_off' | 'dismissed' | 'leaving';
 export const ORPHAN_REASON_LABEL: Record<OrphanReason, string> = {
   bitrix_off: 'отключён в Битриксе',
   dismissed: 'уволен в Увольняторе',
-  emp_off: 'неактивен в сотрудниках',
   leaving: 'уходит / объявлен',
 };
-/** «Уходит» — не уволен: решает РОП (в списке отдельной пометкой, получателем не предлагается). */
-export const isGone = (r: OrphanReason | null) => r !== null && r !== 'leaving';
+/** «Уходит» — не уволен: решает РОП (в списке отдельной пометкой, на доску «Ничьих» сам не попадает, получателем не предлагается). */
+export const isGone = (r: OrphanReason | null | undefined): r is 'bitrix_off' | 'dismissed' => r === 'bitrix_off' || r === 'dismissed';
 
-/** Признаки человека. emp: sa.employees.is_active (null — его там нет); bitrixActive: undefined — Битрикс недоступен. */
+/** Признаки человека. bitrixActive: undefined — Битрикс недоступен. */
 export interface PersonSignals {
-  emp: boolean | null;
   runDone: boolean;
   /** Прогон Увольнятора черновик/отменён/идёт или объявлено об увольнении — но не уволен. */
   leaving: boolean;
@@ -26,10 +26,12 @@ export interface PersonSignals {
 export function orphanReason(x: PersonSignals): OrphanReason | null {
   if (x.bitrixActive === false) return 'bitrix_off';
   if (x.runDone) return 'dismissed';
-  if (x.emp === false) return 'emp_off';
   if (x.leaving) return 'leaving';
   return null;
 }
+
+/** Аккаунт для пикера менеджеров доски: off — почему не работает (нет — работает). */
+export interface ZoneAccount { id: string; name: string; off?: OrphanReason }
 
 export interface OrphanTask {
   taskId: number;

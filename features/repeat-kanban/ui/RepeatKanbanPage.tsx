@@ -52,6 +52,7 @@ import { ReassignPicker, RescheduleModal, TaskModal, type ReassignOpts } from '.
 import { BrakNowModal, HideModal, MergeModal, ReviewModal } from './board/DecisionModals';
 import { BulkBrakModal, BulkReviewModal, BulkTaskModal } from './board/MassModals';
 import { mockOrphans, mockRepeatBoard, MOCK_MANAGERS } from './board/mockBoard';
+import { isGone, ORPHAN_REASON_LABEL, type OrphanReason } from '../engine/orphansShared';
 import { OrphansView } from './OrphansView';
 
 const CARD_TABS = ['overview', 'deals', 'purchases', 'objects', 'calls', 'questionnaire', 'ai'] as const;
@@ -67,6 +68,8 @@ export function RepeatKanbanPage() {
   const [mockParam] = useUrlState('mock', stringParam(''));
   const mock = process.env.NODE_ENV !== 'production' && mockParam === '1';
   const [mgrs, setMgrs] = useUrlState('managers', listParam([]));
+  // «Ничьи задачи» (отзыв РОПа 14.12): доска по всем неработающим аккаунтам зоны — ?orphans=1 + их id в managers.
+  const [orph, setOrph] = useUrlState('orphans', stringParam(''));
   const [depts, setDepts] = useUrlState('dept', listParam([]));
   // Период доски (собрание 10.12): по умолчанию — заказчики с отгрузкой за последний год, выбор помним на аккаунте.
   const [hz, setHz] = useUrlState('hz', stringParam(''));
@@ -146,12 +149,14 @@ export function RepeatKanbanPage() {
   const [jump, setJump] = useState<{ key: string; seq: number } | null>(null);
 
   const { data, isLoading, error, refetch, isFetching } = useQuery<RepeatBoard, ApiError>({
-    queryKey: ['repeat-kanban', mock ? 'mock' : '', mgrs, depts, horizon.key, ...f.key, q, limits],
-    enabled: prefsReady,
+    queryKey: ['repeat-kanban', mock ? 'mock' : '', mgrs, depts, horizon.key, ...f.key, q, limits, orph],
+    // «Ничьи» без выбранных аккаунтов — не грузим всю зону: ждём, пока пикер заполнит фильтр.
+    enabled: prefsReady && !(orph === '1' && !mgrs.length),
     queryFn: async () => {
       if (mock) return mockRepeatBoard({ q, mine: f.mine === '1', tasks: f.taskF, limits });
       const qs = new URLSearchParams();
       if (mgrs.length) qs.set('managers', mgrs.join(','));
+      if (orph === '1') qs.set('orphans', '1');
       if (depts.length) qs.set('dept', depts.join(','));
       qs.set('hz', horizon.key);
       f.params(qs);
@@ -178,7 +183,7 @@ export function RepeatKanbanPage() {
   const refresh = () => qc.invalidateQueries({ queryKey: ['repeat-kanban'] });
   useEffect(() => { setGone(new Set()); }, [data?.generatedAt]);
   // Менеджеры для пикера — отдельным лёгким запросом: кнопка видна сразу, а не после сборки доски.
-  const { data: meta } = useQuery<{ managers: { id: string; name: string; load?: number }[] }>({
+  const { data: meta } = useQuery<{ managers: { id: string; name: string; load?: number; off?: OrphanReason }[] }>({
     queryKey: ['repeat-kanban-managers', mock ? 'mock' : '', depts],
     queryFn: async () => {
       if (mock) return { managers: MOCK_MANAGERS };
@@ -189,7 +194,13 @@ export function RepeatKanbanPage() {
     },
     staleTime: 5 * 60_000,
   });
-  const managerOptions = meta?.managers ?? data?.managers ?? [];
+  const managerOptions: { id: string; name: string; load?: number; off?: OrphanReason }[] = meta?.managers ?? data?.managers ?? [];
+  const goneIds = (meta?.managers ?? []).filter(m => isGone(m.off)).map(m => m.id);
+  // Открыли «Ничьи» по ссылке/кнопке до загрузки пикера — заполняем фильтр, как только он пришёл.
+  useEffect(() => {
+    if (orph === '1' && meta && !mgrs.length && goneIds.length) setMgrs(goneIds);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orph, meta]);
   const taskLimit = data?.taskLimit ?? 10;
   const loadOf = (id: string) => data?.managerLoad?.[id] ?? meta?.managers.find(m => m.id === id)?.load ?? 0;
   // «И сменить менеджера на …» (владелец 21.10): только РОП и только если включено в настройках.
@@ -307,12 +318,16 @@ export function RepeatKanbanPage() {
   if (error?.status === 403) return <AccessDenied reason="Канбан повторных продаж открыт ролям продаж." />;
 
   const goView = (v: View) => { sel.exit(); setView(v); };
+  const openOrphans = () => { setOrph('1'); setMgrs(goneIds); touch(); goView('board'); };
+  const leaveOrphans = () => { setOrph(''); setMgrs([]); touch(); };
+  const orphanMode = orph === '1' && canManage && activeView === 'board';
+  const tabActive = activeView === 'orphans' || orphanMode ? 'orphans' : activeView;
   const tabs: PageTab[] = [
-    { key: 'board', label: 'Доска', onSelect: () => goView('board') },
+    { key: 'board', label: 'Доска', onSelect: () => { if (orph) { setOrph(''); setMgrs([]); touch(); } goView('board'); } },
     ...(canManage ? [
       { key: 'today', label: 'Сегодня', count: data ? todayTotal : null, title: 'Что решить сегодня: приёмка задач, просрочки, разбор, окно закрывается', onSelect: () => goView('today') },
       { key: 'queue', label: 'Очередь', title: 'Очередь задач: выдаются менеджерам по срочности, когда освобождается место', onSelect: () => goView('queue') },
-      { key: 'orphans', label: 'Ничьи задачи', title: 'Задачи на тех, кто не работает (уволен, отключён, учётка без сотрудника), — раскидать на действующих', onSelect: () => goView('orphans') },
+      { key: 'orphans', label: 'Ничьи задачи', title: 'Доска по всем, кто не работает (отключён в Битриксе, уволен Увольнятором), — оттуда раздать их задачи действующим', onSelect: openOrphans },
     ] : []),
     ...(data?.canSeeAnalytics ? [{ key: 'analytics', label: 'Аналитика', title: 'Кто что делал, проработанность по отделам, результат задач', onSelect: () => goView('analytics') }] : []),
   ];
@@ -341,6 +356,7 @@ export function RepeatKanbanPage() {
           unitLabel="менеджеров" searchPlaceholder="Поиск менеджера"
           options={managerOptions.map(m => {
             const n = loadOf(m.id);
+            if (m.off) return { value: m.id, label: m.name, hint: `${isGone(m.off) ? 'не работает' : 'ещё работает'}: ${ORPHAN_REASON_LABEL[m.off]} · задач в работе: ${n}` };
             return { value: m.id, label: m.name, hint: `${n} из ${taskLimit} активных задач${n >= taskLimit ? ' — перегружен' : ''}` };
           })}
           value={mgrs} onChange={v => { setMgrs(v); touch(); }}
@@ -348,7 +364,7 @@ export function RepeatKanbanPage() {
       )}
       {/* Выбранный менеджер — заливка и «×» (ТЗ 03.12, п. 10, как в больших). */}
       {mgrs.length > 0 && (
-        <button type="button" onClick={() => { setMgrs([]); touch(); }} aria-label="Сбросить выбор менеджеров" title="Все менеджеры"
+        <button type="button" onClick={() => { setMgrs([]); setOrph(''); touch(); }} aria-label="Сбросить выбор менеджеров" title="Все менеджеры"
           className="tap-target -ml-1 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]"><X size={16} /></button>
       )}
     </>
@@ -392,7 +408,7 @@ export function RepeatKanbanPage() {
           <RefreshCw size={16} className={isFetching ? 'animate-spin' : ''} />
         </button>
       </>}
-      tabs={tabs.length > 1 ? <PageTabs items={tabs} active={activeView} /> : null}
+      tabs={tabs.length > 1 ? <PageTabs items={tabs} active={tabActive} /> : null}
       toolbar={onBoard ? {
         search: { value: search.input, onChange: search.setInput, onClear: () => { search.clear(); touch(); }, placeholder: 'Заказчик, ID, группа, тег' },
         quick: [{
@@ -417,6 +433,20 @@ export function RepeatKanbanPage() {
           <KpiStrip k={data.kpi} scopeNote={scopeNote} activeTask={f.taskF.length === 1 ? f.taskF[0] : null}
             onTask={tb => { const on = f.taskF.length === 1 && f.taskF[0] === tb; f.setTaskF(on ? [] : [tb]); f.setSort(on ? 'default' : 'task'); touch(); }}
             onJump={(g: ColumnGroup) => { if (activeView !== 'board') goView('board'); setJump(j => ({ key: g, seq: (j?.seq ?? 0) + 1 })); }} />
+        )}
+        {orphanMode && (
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-[var(--color-warning)]/15 px-3 py-2 text-sm text-[var(--color-text)]">
+            <span className="min-w-0 flex-1 basis-60">
+              {!meta ? 'Ищу неработающие аккаунты зоны…'
+                : !goneIds.length ? 'В вашей зоне нет аккаунтов, отключённых в Битриксе или уволенных Увольнятором.'
+                  : <>Доска ничьих: <b>{goneIds.length}</b> {goneIds.length === 1 ? 'аккаунт — отключён в Битриксе или уволен Увольнятором.' : 'аккаунтов — отключены в Битриксе или уволены Увольнятором.'}
+                    {' '}«Уходит / объявлен» — в фильтре менеджеров, добавьте сами.</>}
+            </span>
+            <span className="flex shrink-0 flex-wrap gap-2">
+              <button type="button" onClick={() => goView('orphans')} className="min-h-11 rounded-lg bg-[var(--color-accent)] px-3 text-sm font-medium text-white sm:min-h-9">Раздать задачи списком</button>
+              <button type="button" onClick={leaveOrphans} className="min-h-11 rounded-lg px-3 text-sm text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] sm:min-h-9">Вся зона</button>
+            </span>
+          </div>
         )}
         {error && error.status !== 403 && <KanbanNotice tone="error">{error.message}</KanbanNotice>}
         {data?.notice && <KanbanNotice>{data.notice}</KanbanNotice>}
@@ -491,7 +521,7 @@ export function RepeatKanbanPage() {
       </>}
     >
       {activeView === 'queue' ? <QueueView onChanged={() => refetch()} />
-        : activeView === 'orphans' ? <OrphansView mock={mock ? mockOrphans : null} onChanged={() => refetch()} />
+        : activeView === 'orphans' ? <OrphansView mock={mock ? mockOrphans : null} onChanged={() => refetch()} onBack={() => { if (orph !== '1') { setOrph('1'); setMgrs(goneIds); } goView('board'); }} />
         : activeView === 'analytics' ? (data ? <RepeatKanbanAnalyticsPage embedded /> : null)
           : activeView === 'today' ? (
             <TodayBoard sections={data?.today ?? []} h={handlers} onDragAttempt={onDragAttempt}
@@ -500,7 +530,7 @@ export function RepeatKanbanPage() {
                 onEdit: s => setColEdit({ id: s.custom!.id, name: s.title, shared: s.custom!.shared, filters: s.custom!.filters, alert: s.custom!.alert }),
                 onChanged: () => { void loadHidden(); refresh(); }, ask: askFn, fail: setNotice,
               } : null} />
-          ) : data ? (
+          ) : data && !(orphanMode && !mgrs.length) ? (
             <RepeatBoardView data={data} h={handlers} select={select} jumpTo={jump} onDragAttempt={onDragAttempt}
               onMore={k => setLimits(l => ({ ...l, [k]: (l[k] ?? PAGE) + PAGE }))} />
           ) : null}

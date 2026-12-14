@@ -8,7 +8,8 @@ import type { TagDef } from '../../engine/tagColors';
 
 export const MOCK_MANAGERS = [
   { id: '201', name: 'Алексей Смирнов', load: 4 }, { id: '202', name: 'Мария Кузнецова', load: 11 },
-  { id: '203', name: 'Дмитрий Попов', load: 7 }, { id: '204', name: 'Екатерина Васильева-Константинопольская', load: 2 },
+  { id: '203', name: 'Дмитрий Попов', load: 7 }, { id: '204', name: 'Екатерина Васильева-Константинопольская', load: 2, off: 'bitrix_off' as const },
+  { id: '205', name: 'Сотрудник #4407', load: 3, off: 'leaving' as const },
 ];
 const ME = '201';
 const NAMES = ['ООО «СтройИнвест»', 'Иванов Пётр Сергеевич', 'ИП Сидоренко А. В.', 'ООО «Загородные дома Подмосковья и Северо-Запада»', 'Петрова Анна', 'СК «Фундамент»', 'Ковалёв Игорь'];
@@ -138,7 +139,7 @@ export const mockOrphans = {
   verified: true,
   owners: [
     { id: '901', name: 'Петров Илья', department: 'ОП Москва 2', reason: 'bitrix_off' as const, tasks: 3 },
-    { id: '902', name: 'Менеджер 60', department: null, reason: 'emp_off' as const, tasks: 1 },
+    { id: '902', name: 'Менеджер 60', department: null, reason: 'dismissed' as const, tasks: 1 },
     { id: '903', name: 'Соколова Анна', department: 'ОП Москва 1', reason: 'leaving' as const, tasks: 1 },
   ],
   tasks: [
