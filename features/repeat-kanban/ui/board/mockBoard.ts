@@ -132,3 +132,20 @@ export function mockRepeatBoard(o: { q: string; mine: boolean; tasks: string[]; 
     brak: {}, today,
   };
 }
+
+/** «Ничьи задачи» для ?mock=1 (OrphansView). */
+export const mockOrphans = {
+  owners: [
+    { id: '901', name: 'Петров Илья', department: 'ОП Москва 2', reason: 'bitrix_off' as const, tasks: 3 },
+    { id: '902', name: 'Менеджер 60', department: null, reason: 'not_in_org' as const, tasks: 1 },
+  ],
+  tasks: [
+    { taskId: 500101, title: 'Позвонить: уточнить кровлю на второй этаж', status: 2, deadlineAt: '2026-12-01T16:00:00Z', createdAt: '2026-11-20T09:00:00Z', dealId: 300101, dealTitle: 'Повторная', dealOnOwner: true, clientKey: 'c1', clientName: 'Иванов Пётр Сергеевич', ownerId: '901' },
+    { taskId: 500102, title: 'Предложить утеплитель к газобетону', status: 3, deadlineAt: '2026-12-20T16:00:00Z', createdAt: '2026-12-02T09:00:00Z', dealId: 300102, dealTitle: 'Повторная', dealOnOwner: false, clientKey: 'k2', clientName: 'ООО «СтройИнвест» — очень длинное название компании для проверки переноса', ownerId: '901' },
+    { taskId: 500103, title: 'Перезвонить весной', status: 6, deadlineAt: null, createdAt: '2026-10-11T09:00:00Z', dealId: 300103, dealTitle: null, dealOnOwner: true, clientKey: 'c3', clientName: null, ownerId: '901' },
+    { taskId: 500104, title: 'Уточнить потребность', status: 1, deadlineAt: '2026-12-15T16:00:00Z', createdAt: '2026-12-10T09:00:00Z', dealId: null, dealTitle: null, dealOnOwner: false, clientKey: null, clientName: null, ownerId: '902' },
+  ],
+  recipients: [
+    { id: '1', name: 'Мария Кузнецова', load: 4 }, { id: '2', name: 'Алексей Смирнов', load: 9 }, { id: '3', name: 'Дмитрий Попов', load: 2 },
+  ],
+};

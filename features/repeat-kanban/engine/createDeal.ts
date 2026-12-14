@@ -230,7 +230,7 @@ export async function companyContacts(companyId: number): Promise<number[]> {
   return r.rows.map(x => Number(x.contact_id)).filter(n => n > 0);
 }
 
-async function startReassign(dealId: number, newResponsibleId: string): Promise<string> {
+export async function startReassign(dealId: number, newResponsibleId: string): Promise<string> {
   const res = await writeOnce<string>(taskWebhook(), 'bizproc.workflow.start', {
     TEMPLATE_ID: REASSIGN_TEMPLATE_ID,
     DOCUMENT_ID: ['crm', 'CCrmDocumentDeal', `DEAL_${dealId}`],

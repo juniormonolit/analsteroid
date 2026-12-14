@@ -51,10 +51,11 @@ import { KanbanPrimary, KanbanSideActions } from './board/SidePanel';
 import { ReassignPicker, RescheduleModal, TaskModal, type ReassignOpts } from './board/TaskModals';
 import { BrakNowModal, HideModal, MergeModal, ReviewModal } from './board/DecisionModals';
 import { BulkBrakModal, BulkReviewModal, BulkTaskModal } from './board/MassModals';
-import { mockRepeatBoard, MOCK_MANAGERS } from './board/mockBoard';
+import { mockOrphans, mockRepeatBoard, MOCK_MANAGERS } from './board/mockBoard';
+import { OrphansView } from './OrphansView';
 
 const CARD_TABS = ['overview', 'deals', 'purchases', 'objects', 'calls', 'questionnaire', 'ai'] as const;
-const VIEWS = ['board', 'today', 'queue', 'analytics'] as const;
+const VIEWS = ['board', 'today', 'queue', 'orphans', 'analytics'] as const;
 type View = (typeof VIEWS)[number];
 const keyOfCard = (c: KanbanCard) => c.clientKey;
 /** Иконка-кнопка шапки (обновить, свернуть показатели). */
@@ -250,7 +251,7 @@ export function RepeatKanbanPage() {
   // Какой вид показать: «Сегодня» и «Очередь» — РОПу, «Аналитика» — по праву canSeeRepeatKanbanAnalytics (data.canSeeAnalytics).
   const wanted: View = (VIEWS as readonly string[]).includes(view) ? view as View : 'board';
   const activeView: View = !data ? (wanted === 'analytics' ? 'analytics' : 'board')
-    : (wanted === 'today' || wanted === 'queue') && !canManage ? 'board'
+    : (wanted === 'today' || wanted === 'queue' || wanted === 'orphans') && !canManage ? 'board'
       : wanted === 'analytics' && !data.canSeeAnalytics ? 'board' : wanted;
 
   // «Выбрать» (аудит 21.10: «в работе без задачи» — разом): ключ — заказчик; выбрать можно карточки под задачу и «На разборе».
@@ -311,6 +312,7 @@ export function RepeatKanbanPage() {
     ...(canManage ? [
       { key: 'today', label: 'Сегодня', count: data ? todayTotal : null, title: 'Что решить сегодня: приёмка задач, просрочки, разбор, окно закрывается', onSelect: () => goView('today') },
       { key: 'queue', label: 'Очередь', title: 'Очередь задач: выдаются менеджерам по срочности, когда освобождается место', onSelect: () => goView('queue') },
+      { key: 'orphans', label: 'Ничьи задачи', title: 'Задачи на тех, кто не работает (уволен, отключён, учётка без сотрудника), — раскидать на действующих', onSelect: () => goView('orphans') },
     ] : []),
     ...(data?.canSeeAnalytics ? [{ key: 'analytics', label: 'Аналитика', title: 'Кто что делал, проработанность по отделам, результат задач', onSelect: () => goView('analytics') }] : []),
   ];
@@ -489,6 +491,7 @@ export function RepeatKanbanPage() {
       </>}
     >
       {activeView === 'queue' ? <QueueView onChanged={() => refetch()} />
+        : activeView === 'orphans' ? <OrphansView mock={mock ? mockOrphans : null} onChanged={() => refetch()} />
         : activeView === 'analytics' ? (data ? <RepeatKanbanAnalyticsPage embedded /> : null)
           : activeView === 'today' ? (
             <TodayBoard sections={data?.today ?? []} h={handlers} onDragAttempt={onDragAttempt}

@@ -6,13 +6,13 @@ import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import {
   AlertTriangle, ArrowLeft, BarChart3, BookOpen, ClipboardCheck, Columns3, EyeOff, HelpCircle, IdCard, KeyRound,
-  Lightbulb, ListPlus, Merge, PhoneOff, Search, Sparkles, Sun, User, Zap, type LucideIcon,
+  Lightbulb, ListPlus, Merge, PhoneOff, Search, Sparkles, Sun, User, UserX, Zap, type LucideIcon,
 } from 'lucide-react';
 import type { Guide, GuideBlock, GuideSection } from './types';
 
 // Имена иконок lucide-react, которые использует content.ts. Новая иконка в контенте — добавить сюда.
 const ICONS: Record<string, LucideIcon> = {
-  BarChart3, ClipboardCheck, Columns3, EyeOff, HelpCircle, IdCard, KeyRound, ListPlus, Merge, PhoneOff, Search, Sun, User, Zap,
+  BarChart3, ClipboardCheck, Columns3, EyeOff, HelpCircle, IdCard, KeyRound, ListPlus, Merge, PhoneOff, Search, Sun, User, UserX, Zap,
 };
 const iconOf = (name: string) => ICONS[name] ?? BookOpen;
 

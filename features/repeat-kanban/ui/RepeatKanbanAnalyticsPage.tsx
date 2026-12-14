@@ -44,7 +44,7 @@ const EVENT_LABEL: Record<string, string> = {
   hidden: 'Скрыт из пула', unhidden: 'Возвращён в пул', reject_cleared: 'Снят брак',
   task_accepted: 'Задача принята', task_accepted_deal_closed: 'Задача принята, сделка в брак', task_returned: 'Задача на доработку',
   task_accepted_postponed: 'Задача принята, отложен', task_replaced: 'Откат и новая задача', hide_requested: 'Предложил скрыть',
-  hide_request_accepted: 'Скрыт по просьбе', hide_request_declined: 'Отклонил «скрыть»', manager_reassigned: 'Сменил менеджера',
+  hide_request_accepted: 'Скрыт по просьбе', hide_request_declined: 'Отклонил «скрыть»', manager_reassigned: 'Сменил менеджера', orphan_task_assigned: 'Передал ничью задачу',
   tags_set: 'Теги', customers_merged: 'Склеил заказчиков',
   bx_task_created: 'Задача в Битриксе', bx_task_submitted: 'Сдал на проверку', bx_task_closed: 'Задача завершена',
   bx_stage: 'Стадия сделки', bx_call_reached: 'Дозвон', bx_call_attempt: 'Попытка звонка',
@@ -53,7 +53,7 @@ const KIND_OF: Record<string, 'work' | 'leak' | 'undo' | 'aux' | 'bitrix'> = {
   deal_task_created: 'work', deal_returned_from_reject: 'work', task_created: 'work', reject_reviewed: 'work', task_replaced: 'work',
   rejected_direct: 'leak', hidden: 'leak', unhidden: 'undo', reject_cleared: 'undo', task_comment_posted: 'aux',
   task_accepted: 'work', task_returned: 'work', task_accepted_postponed: 'work', task_accepted_deal_closed: 'leak', tags_set: 'aux',
-  hide_request_accepted: 'leak', hide_request_declined: 'work', hide_requested: 'aux', manager_reassigned: 'work', customers_merged: 'aux',
+  hide_request_accepted: 'leak', hide_request_declined: 'work', hide_requested: 'aux', manager_reassigned: 'work', orphan_task_assigned: 'work', customers_merged: 'aux',
   bx_task_created: 'work', bx_task_submitted: 'bitrix', bx_task_closed: 'bitrix', bx_stage: 'bitrix', bx_call_reached: 'bitrix', bx_call_attempt: 'bitrix',
 };
 const KIND_LABEL = { work: 'Работа', leak: 'Утечка (скрыто, брак)', undo: 'Откаты', bitrix: 'Битрикс: стадии, звонки, сдача задач' } as const;
