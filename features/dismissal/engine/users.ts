@@ -79,7 +79,7 @@ export async function listDismissalUsers(): Promise<DismissalUser[]> {
  * тот же, что DismissalUser.departmentId. Отдел без активных менеджеров не показываем.
  */
 async function activeManagersByDept(): Promise<{ byDept: Map<string, number[]>; deptOf: Map<number, string>; names: Map<string, string> }> {
-  const [s, rows, { byId }] = await Promise.all([
+  const [s, rows, { byId, byBitrixId }] = await Promise.all([
     snapshot(),
     analyticsDb().query<{ id: string; dept: string | null }>(
       `SELECT manager_bitrix_user_id::text AS id, department_id::text AS dept FROM sa.org_resolved_hierarchy WHERE is_active = true`,
@@ -101,7 +101,21 @@ async function activeManagersByDept(): Promise<{ byDept: Map<string, number[]>; 
     if (!list.includes(id)) list.push(id);
     byDept.set(d.bitrixId, list);
   }
-  return { byDept, deptOf, names };
+  // Отдел = он сам И все его дочерние (отзыв 14.12: «департамент» — родитель без своих менеджеров, в списке был лишь один отдел).
+  const parentOf = (id: string) => byBitrixId.get(id)?.parentBitrixId ?? null;
+  const agg = new Map<string, number[]>();
+  for (const [dept, ids] of byDept) {
+    const seenUp = new Set<string>();
+    let cur: string | null = dept;
+    for (let guard = 0; cur && !seenUp.has(cur) && guard < 15; guard++, cur = parentOf(cur)) {
+      seenUp.add(cur);
+      const list = agg.get(cur) ?? [];
+      for (const id of ids) if (!list.includes(id)) list.push(id);
+      agg.set(cur, list);
+      if (!names.has(cur)) { const n = byBitrixId.get(cur)?.name; if (n) names.set(cur, n); }
+    }
+  }
+  return { byDept: agg, deptOf, names };
 }
 
 /** Отделы, где есть активные менеджеры. По имени; менеджеры — по имени. */
