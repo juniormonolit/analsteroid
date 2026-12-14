@@ -144,6 +144,9 @@ export const BOT_FUNCTION_KEYS = [
   // «Висяки» канбана РОПа (контроль циклов, 01.12): директору — отчёт по РОПам 12:15/16:15/17:45. Миграция 310, ВЫКЛЮЧЕНО;
   // config { recipients, mode: preview|live, previewTo } — preview уходит только владельцу.
   'rop_cycles',
+  // «Большой чек по газобетону» (14.12): исполнителю — «новый большой чек по газобетону» со ссылкой на задачу Задачника.
+  // Миграция 327, включено (формат согласован владельцем) — пишет только исполнителю из tasker_settings.big_gasbeton.
+  'big_gasbeton',
 ] as const;
 export type BotChannel = (typeof BOT_FUNCTION_KEYS)[number];
 
