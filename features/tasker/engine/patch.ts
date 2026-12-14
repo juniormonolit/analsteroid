@@ -15,6 +15,7 @@ import { userAccessToken } from '@/lib/bitrix/userTokens';
 import { logDeadlineChange } from './deadlines';
 import { invalidateLive } from './live';
 import { hardConflictMessage } from './availability';
+import { copiedTrainerFeedback, REPORT_COPY_MESSAGE } from '../reportCopy';
 
 const PATCHABLE: TaskerPatchableStatus[] = ['new', 'in_progress', 'done'];
 // Порог отчёта (tasker_settings 'done_note', «Шаблоны») с 01.12 — МЯГКИЙ: короче порога интерфейс переспрашивает
@@ -30,6 +31,20 @@ export function canTouchTask(session: SessionUser, scope: SessionScope, row: Tas
 }
 
 const isClosed = (row: TaskRow) => row.done_at !== null || [4, 5, 7].includes(Number(row.bitrix_status ?? 0));
+
+/**
+ * Отчёт «Что сделано» — не копия комментария тренера (собрание 14.12). Сравниваем с комментариями тренера по занятию
+ * этой задачи и по занятиям менеджера за 60 дней. До миграции 304 (нет колонки) — без проверки.
+ */
+async function assertOwnWords(row: TaskRow, note: string): Promise<void> {
+  const r = await systemDb().query<{ f: string }>(
+    `SELECT x.trainer_feedback AS f FROM tasker_training_enrollments x JOIN tasker_training_events e ON e.id = x.event_id
+      WHERE x.trainer_feedback IS NOT NULL
+        AND (x.tasker_task_id = $1 OR (x.manager_bitrix_user_id = $2 AND e.start_at > now() - interval '60 days'))`,
+    [row.id, String(row.manager_bitrix_id)],
+  ).catch(e => { if (['42703', '42P01'].includes((e as { code?: string })?.code ?? '')) return { rows: [] as { f: string }[] }; throw e; });
+  if (copiedTrainerFeedback(note, r.rows.map(x => x.f))) throw new TaskerError(REPORT_COPY_MESSAGE, 'bad_request', 422);
+}
 
 export async function patchTask(session: SessionUser, scope: SessionScope, id: number, body: unknown): Promise<{ task: TaskerTask; warning: string | null }> {
   const b = (body ?? {}) as TaskerPatchRequest;
@@ -126,6 +141,7 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
     if (b.status === 'done') {
       const note = typeof b.doneNote === 'string' ? b.doneNote.trim().slice(0, 4000) : '';
       if (!note) throw new TaskerError(EMPTY_NOTE);
+      await assertOwnWords(row, note);
       params.push(note); sets.push(`done_note = $${params.length}`);
       sets.push('done_at = now()');
       params.push(who); sets.push(`done_by = $${params.length}`);
@@ -168,6 +184,7 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
     if (row.done_note) throw new TaskerError('Отчёт по задаче уже есть', 'bad_request', 409);
     const note = b.doneNote.trim().slice(0, 4000);
     if (!note) throw new TaskerError(EMPTY_NOTE);
+    await assertOwnWords(row, note);
     params.push(note); sets.push(`done_note = $${params.length}`);
     sets.push('done_at = now()');
     params.push(who); sets.push(`done_by = $${params.length}`);

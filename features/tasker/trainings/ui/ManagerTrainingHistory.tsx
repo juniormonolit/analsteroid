@@ -1,8 +1,8 @@
 'use client';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
-import { GraduationCap } from 'lucide-react';
+import { ArrowRight, GraduationCap, MessageSquareQuote } from 'lucide-react';
 import type { TaskerMetric } from '../../types';
 import type { TrainingHistoryItem, TrainingHistoryResponse, TrainingLogEntry } from '../types';
 import { getJson } from './api';
@@ -22,16 +22,54 @@ const fmtAt = (iso: string) => new Date(iso).toLocaleString('ru-RU', { timeZone:
  * focusEventId/focusTaskId (карточка задачи «Теория», собрание 30.11 п.4): занятие по этой задаче — первым и с явной
  * отметкой тренера «был / не был / не отмечено» и его комментарием.
  */
-export function ManagerTrainingHistory({ managerId, compact = false, focusEventId = null, focusTaskId = null }: {
+const historyQuery = (managerId: number | null) => ({
+  queryKey: ['tasker-trainings', 'history', managerId ?? 'me'],
+  queryFn: () => getJson<TrainingHistoryResponse>(`/api/tasker/trainings/history${managerId ? `?managerId=${managerId}` : ''}`),
+  staleTime: 60_000,
+  retry: false,
+});
+
+/**
+ * Комментарии тренера для окна задачи (собрание 14.12): по занятию ЭТОЙ задачи — отдельным заметным блоком,
+ * и все комментарии менеджера — для пометки «отчёт = копия комментария тренера». Тот же запрос, что у истории (кэш общий).
+ * Менеджер свои комментарии тренера не видит (сервер отдаёт feedback: null) — тогда и блока нет.
+ */
+export function useTrainerFeedback(managerId: number | null, focusEventId: number | null, focusTaskId: number | null, enabled = true) {
+  const q = useQuery({ ...historyQuery(managerId), enabled });
+  return useMemo(() => {
+    const items = q.data?.items ?? [];
+    const focus = items.find(it => it.feedback && ((focusEventId != null && it.event.id === focusEventId) || (focusTaskId != null && it.taskerTaskId === focusTaskId))) ?? null;
+    return {
+      focus: focus ? { text: focus.feedback!, trainer: focus.event.trainer?.name ?? null, at: focus.event.startsAt, title: focus.event.title } : null,
+      all: items.map(it => it.feedback).filter((f): f is string => !!f),
+    };
+  }, [q.data, focusEventId, focusTaskId]);
+}
+
+/** «Комментарий тренера» — заметным блоком (раньше строка «Тренер: …» внизу рамки, её не находили — собрание 14.12). */
+export function TrainerFeedbackBlock({ text, trainer, at, title }: { text: string; trainer: string | null; at?: string | null; title?: string | null }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1 rounded-lg border-l-4 border-[var(--color-accent)] bg-[var(--color-accent-soft)] px-3 py-2">
+      <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-[12px] font-semibold text-[var(--color-accent)]">
+        <MessageSquareQuote size={14} className="shrink-0" aria-hidden />
+        Комментарий тренера{trainer ? ` · ${trainer}` : ''}
+        {(at || title) && <span className="font-normal text-[var(--color-text-muted)]">{at ? `${mskDayLabel(at)}` : ''}{title ? `${at ? ', ' : ''}${title}` : ''}</span>}
+      </span>
+      <p className="whitespace-pre-wrap break-words text-[14px] leading-snug text-[var(--color-text)]">{text}</p>
+    </div>
+  );
+}
+
+export function ManagerTrainingHistory({ managerId, compact = false, focusEventId = null, focusTaskId = null, onOpenTask, hideFocusFeedback = false }: {
   managerId: number | null; compact?: boolean; focusEventId?: number | null; focusTaskId?: number | null;
+  /** Открыть задачу Задачника из карточки занятия (окно задачи, собрание 14.12). Нет — ссылка на /tasker?task=. */
+  onOpenTask?: (taskId: number) => void;
+  /** Комментарий тренера по занятию этой задачи уже показан отдельным блоком выше — в рамке не повторять. */
+  hideFocusFeedback?: boolean;
 }) {
   // managerId null — свои обучения (сервер берёт bitrix id сессии).
-  const q = useQuery({
-    queryKey: ['tasker-trainings', 'history', managerId ?? 'me'],
-    queryFn: () => getJson<TrainingHistoryResponse>(`/api/tasker/trainings/history${managerId ? `?managerId=${managerId}` : ''}`),
-    staleTime: 60_000,
-    retry: false,
-  });
+  const q = useQuery(historyQuery(managerId));
+  const [expanded, setExpanded] = useState(false);
   const metrics = useMemo(() => new Map((q.data?.metrics ?? []).map(m => [m.id, m])), [q.data]);
   if (q.isLoading) return <p className="text-[13px] text-[var(--color-text-muted)]">Загружаю обучения…</p>;
   if (q.isError) return compact ? null : <p className="text-[13px] text-[var(--color-negative)]">{(q.error as Error).message}</p>;
@@ -39,22 +77,34 @@ export function ManagerTrainingHistory({ managerId, compact = false, focusEventI
   if (!all.length) return <p className="text-[13px] text-[var(--color-text-muted)]">Обучений ещё не было.</p>;
   const isFocus = (it: TrainingHistoryItem) => (focusEventId != null && it.event.id === focusEventId) || (focusTaskId != null && it.taskerTaskId === focusTaskId);
   const items = [...all.filter(isFocus), ...all.filter(it => !isFocus(it))];
-  const shown = compact ? items.slice(0, 3) : items;
+  const shown = compact && !expanded ? items.slice(0, 3) : items;
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <ul className="flex min-w-0 flex-col gap-2">
-        {shown.map(it => <HistoryItem key={it.event.id} it={it} metrics={metrics} compact={compact} focus={isFocus(it)} />)}
+        {shown.map(it => (
+          <HistoryItem key={it.event.id} it={it} metrics={metrics} compact={compact} focus={isFocus(it)}
+            hideFeedback={hideFocusFeedback && isFocus(it)} onOpenTask={onOpenTask} />
+        ))}
       </ul>
-      {compact && items.length > shown.length && (
-        <Link href={`/tasker/trainings?tab=effect${managerId ? `&manager=${managerId}` : ''}`} className="inline-flex min-h-11 items-center text-[13px] text-[var(--color-accent)] underline">
-          Все обучения ({items.length})
-        </Link>
+      {compact && items.length > 3 && (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-4">
+          {/* Раскрыть здесь же (собрание 14.12: прошлые занятия и их комментарии — не уходя из окна задачи). */}
+          <button type="button" onClick={() => setExpanded(v => !v)} className="inline-flex min-h-11 items-center text-[13px] text-[var(--color-accent)] underline">
+            {expanded ? 'Свернуть' : `Показать все (${items.length})`}
+          </button>
+          <Link href={`/tasker/trainings?tab=effect${managerId ? `&manager=${managerId}` : ''}`} className="inline-flex min-h-11 items-center text-[13px] text-[var(--color-text-muted)] underline">
+            Эффективность обучений
+          </Link>
+        </div>
       )}
     </div>
   );
 }
 
-function HistoryItem({ it, metrics, compact, focus = false }: { it: TrainingHistoryItem; metrics: Map<string, TaskerMetric>; compact: boolean; focus?: boolean }) {
+function HistoryItem({ it, metrics, compact, focus = false, hideFeedback = false, onOpenTask }: {
+  it: TrainingHistoryItem; metrics: Map<string, TaskerMetric>; compact: boolean; focus?: boolean; hideFeedback?: boolean;
+  onOpenTask?: (taskId: number) => void;
+}) {
   const started = new Date(it.event.startsAt).getTime() <= Date.now();
   return (
     <li className={`flex min-w-0 flex-col gap-1 rounded-lg border px-3 py-2 text-[13px] ${focus ? 'border-[var(--color-accent)]' : 'border-[var(--color-border)]'} ${!it.enrolled || it.event.cancelledAt ? 'opacity-70' : ''}`}>
@@ -78,8 +128,20 @@ function HistoryItem({ it, metrics, compact, focus = false }: { it: TrainingHist
       </span>
       {it.goalMetricIds.length > 0 && <span className="flex min-w-0 flex-wrap items-center gap-1 text-[12px]">Цель: <MetricChips ids={it.goalMetricIds} metrics={metrics} /></span>}
       {it.goalNote && <span className="break-words text-[12px] text-[var(--color-text-secondary)]">«{it.goalNote}»</span>}
-      {it.feedback && <span className="whitespace-pre-wrap break-words rounded-md bg-[var(--color-bg-hover)] px-2 py-1 text-[12px] text-[var(--color-text-secondary)]">Тренер: {it.feedback}</span>}
+      {it.feedback && !hideFeedback && <TrainerFeedbackBlock text={it.feedback} trainer={it.event.trainer?.name ?? null} />}
       <ResultLines results={it.results} metrics={metrics} />
+      {/* Прошлая задача по занятию открывается (собрание 14.12): в её окне — весь чат, все комментарии. */}
+      {it.taskerTaskId && !focus && (onOpenTask ? (
+        <button type="button" onClick={() => onOpenTask(it.taskerTaskId!)}
+          className="inline-flex min-h-11 items-center gap-1 self-start text-[13px] font-medium text-[var(--color-accent)] underline-offset-2 hover:underline">
+          Открыть задачу — все комментарии <ArrowRight size={14} aria-hidden />
+        </button>
+      ) : (
+        <Link href={`/tasker?task=${it.taskerTaskId}`}
+          className="inline-flex min-h-11 items-center gap-1 self-start text-[13px] font-medium text-[var(--color-accent)] underline-offset-2 hover:underline">
+          Открыть задачу <ArrowRight size={14} aria-hidden />
+        </Link>
+      ))}
       {!compact && it.log.length > 0 && (
         <details className="text-[12px] text-[var(--color-text-muted)]">
           <summary className="flex min-h-11 cursor-pointer items-center">Журнал ({it.log.length})</summary>

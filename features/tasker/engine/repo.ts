@@ -1,4 +1,5 @@
 // Чтение задач и сессий Задачника из system БД + сведение со живыми статусами Битрикса.
+import { measureWindow } from '../measureWindow';
 import { systemDb } from '@/lib/db/clients';
 import type { SessionUser } from '@/lib/auth/session';
 import type { SessionScope } from '@/lib/org/sessionScope';
@@ -150,6 +151,7 @@ export function mapTask(
     higherIsBetter: m?.higherIsBetter ?? true,
     format: m?.format ?? 'number',
     period: { from: r.period_from, to: r.period_to },
+    measurePeriod: measureWindow(new Date(r.created_at).toISOString(), r.control_date),
     snapshot: r.snapshot,
     target: num(r.target),
     templateId: r.template_id,

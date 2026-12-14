@@ -27,6 +27,14 @@ export async function taskerTick(): Promise<{ drained: number; measured: number;
     if (!lock.rows[0]?.ok) return null;
     try {
       const d = await drainAll();
+      // Закрытые в Битриксе без отчёта (11.12) — обратно в работу; сразу после досылки (14.12): сбой замера, обучений
+      // или собраний ниже по тику больше не отменяет этот проход. Свой catch — сбой здесь не ломает тик.
+      if (Date.now() - lastReopen >= REOPEN_EVERY_MS) {
+        lastReopen = Date.now();
+        const { reopenNoReportTasks } = await import('./noReportReopen');
+        const rr = await reopenNoReportTasks().catch(e => { console.warn('[tasker] переоткрытие без отчёта:', e instanceof Error ? e.message : e); return null; });
+        if (rr && (rr.reopened || rr.reminded)) console.log(`[tasker] без отчёта: переоткрыто ${rr.reopened}, напоминаний ${rr.reminded}, отложено ${rr.skipped}`);
+      }
       // Прогрев снимков (при старте и раз в 15 мин; свой лок, не ждём — досылка не стоит за ним).
       maybeWarm();
       // Таблицы собраний (миграция 278) может ещё не быть — это не повод ронять остальное.
@@ -51,12 +59,6 @@ export async function taskerTick(): Promise<{ drained: number; measured: number;
         const code = (e as { code?: string }).code;
         if (code !== '42P01' && code !== '42703') console.warn('[tasker] уведомления менеджерам:', e instanceof Error ? e.message : e);
       });
-      // Закрытые в Битриксе без отчёта (11.12) — обратно в работу; сбой не ломает тик.
-      if (Date.now() - lastReopen >= REOPEN_EVERY_MS) {
-        lastReopen = Date.now();
-        const { reopenNoReportTasks } = await import('./noReportReopen');
-        await reopenNoReportTasks().catch(e => console.warn('[tasker] переоткрытие без отчёта:', e instanceof Error ? e.message : e));
-      }
       // Напоминания исполнителю (305): свой интервал внутри; сбой не ломает тик.
       const { remindExecutors } = await import('./executorNotify');
       await remindExecutors().catch(e => console.warn('[tasker] напоминания исполнителю:', e instanceof Error ? e.message : e));

@@ -20,7 +20,12 @@ import {
 } from '../../types';
 import { DealTaskPanel } from '../deal/DealTaskPanel';
 import { BOARD_COLUMN_LABELS, VERDICT_CLS, cleanName, executorOf, fmtD, fmtDT, fmtValue, isOverdue, moveTargets, mskDay, statusLockReason, TASK_KIND_LABELS, todayMsk, type MoveTarget } from './format';
-import { ManagerTrainingHistory } from '@/features/tasker/trainings/ui/ManagerTrainingHistory';
+import { ManagerTrainingHistory, TrainerFeedbackBlock, useTrainerFeedback } from '@/features/tasker/trainings/ui/ManagerTrainingHistory';
+import { copiedTrainerFeedback } from '@/features/tasker/reportCopy';
+import { TaskTestAnswers } from '@/features/tasker/tests/ui/TaskTestAnswers';
+import { measureWindow } from '@/features/tasker/measureWindow';
+import { usePathname, useRouter } from 'next/navigation';
+import { stringParam, useUrlState } from '@/lib/hooks/useUrlState';
 import { TASKS_KEY, patchTask, useTaskerMetrics } from './api';
 import { DeadlineHistory, PracticeOnManagerNote, ReturnedNote, ReviewActions, reviewHint } from './TaskControl';
 import { TaskCard } from './TaskCard';
@@ -246,6 +251,17 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy, lastSeenAt =
   // «Перевести в…» из «⋯» — ошибка под рядом действий окна.
   const [statusErr, setStatusErr] = useState<string | null>(null);
 
+  // Собрание 14.12: комментарий тренера — заметным блоком; отчёт, скопированный у тренера, — пометкой;
+  // прошлые задачи из «Обучений менеджера» открываются в этом же окне (?task=, «Назад» вернёт сюда).
+  const feedback = useTrainerFeedback(t.manager.id, t.trainingEventId ?? null, t.id, !mock);
+  const copiedFrom = doneNote ? copiedTrainerFeedback(doneNote, feedback.all) : null;
+  const [, setTaskParam] = useUrlState('task', { ...stringParam(''), mode: 'push' });
+  const pathname = usePathname();
+  const router = useRouter();
+  const openOtherTask = (id: number) => { if (pathname === '/tasker') setTaskParam(String(id)); else router.push(`/tasker?task=${id}`); };
+  // Окно замера — «с … по …» под цифрами замера и цели (собрание 14.12: «замер 14.12 — за какой период?»).
+  const mp = t.measurePeriod ?? measureWindow(t.createdAt, t.controlDate);
+
   // Ряд действий (ТЗ 07.12): приёмка — первой, затем сдача/завершение и отчёт; «Перевести в…» — в «⋯».
   const doneLabel = t.submitsForReview ? 'Сдать на проверку' : 'Завершить';
   const canDone = targets.includes('done');
@@ -290,14 +306,15 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy, lastSeenAt =
           <div className="min-w-0 rounded-lg bg-[var(--color-bg-surface)] p-2 sm:p-3">
             <div className="text-xs text-[var(--color-text-muted)]">При постановке</div>
             <div className="break-words text-base font-semibold tabular-nums sm:text-lg">{fmtValue(t.snapshot.value, t.format)}</div>
-            <div className="text-xs text-[var(--color-text-muted)]">{fmtD(t.period.from)}–{fmtD(t.period.to)}</div>
+            <div className="text-xs text-[var(--color-text-muted)]">с {fmtD(t.period.from)} по {fmtD(t.period.to)}</div>
           </div>
           <div className="min-w-0 rounded-lg bg-[var(--color-bg-surface)] p-2 sm:p-3">
             <div className="text-xs text-[var(--color-text-muted)]">{t.status === 'result' ? 'На замере' : 'Сейчас'}</div>
             {t.status === 'result' ? (
               <>
                 <div className="break-words text-base font-semibold tabular-nums sm:text-lg">{fmtValue(t.measuredValue, t.format)}</div>
-                <div className="text-xs text-[var(--color-text-muted)]">{t.measuredAt ? fmtD(t.measuredAt) : ''}</div>
+                <div className="text-xs text-[var(--color-text-muted)]">с {fmtD(mp.from)} по {fmtD(mp.to)}</div>
+                {t.measuredAt && <div className="text-[11px] text-[var(--color-text-muted)]">замер {fmtD(t.measuredAt)}</div>}
               </>
             ) : live.isLoading ? (
               <>
@@ -326,7 +343,8 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy, lastSeenAt =
           <div className="min-w-0 rounded-lg bg-[var(--color-bg-surface)] p-2 sm:p-3">
             <div className="text-xs text-[var(--color-text-muted)]">Цель</div>
             <div className="break-words text-base font-semibold tabular-nums sm:text-lg">{fmtValue(t.target, t.format)}</div>
-            <div className="text-xs text-[var(--color-text-muted)]">замер {fmtD(t.controlDate)}</div>
+            <div className="text-xs text-[var(--color-text-muted)]">с {fmtD(mp.from)} по {fmtD(mp.to)}</div>
+            <div className="text-[11px] text-[var(--color-text-muted)]">замер {fmtD(t.controlDate)}</div>
           </div>
         </div>
         <div className="mt-2 min-w-0 divide-y divide-[var(--color-border)] text-xs">
@@ -343,9 +361,23 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy, lastSeenAt =
         </section>
       )}
 
+      {feedback.focus && (
+        <section aria-label="Комментарий тренера" className="min-w-0">
+          <TrainerFeedbackBlock text={feedback.focus.text} trainer={feedback.focus.trainer} at={feedback.focus.at} />
+        </section>
+      )}
+
       {doneNote && (
         <section aria-label="Что сделано" className="min-w-0">
-          <h3 className={`${h3Cls} mb-2`}>Что сделано{doneAt ? ` · ${fmtDT(doneAt)}` : ''}</h3>
+          <h3 className={`${h3Cls} mb-2 flex min-w-0 flex-wrap items-center gap-1.5`}>
+            Что сделано{doneAt ? ` · ${fmtDT(doneAt)}` : ''}
+            {copiedFrom && (
+              <span className="rounded px-1.5 py-0.5 text-[11px] font-semibold normal-case tracking-normal bg-[var(--color-negative-soft)] text-[var(--color-negative)]"
+                title={`Отчёт почти слово в слово совпадает с комментарием тренера: «${copiedFrom.slice(0, 200)}»`}>
+                отчёт = копия комментария тренера
+              </span>
+            )}
+          </h3>
           <p className="whitespace-pre-line break-words rounded-lg bg-[var(--color-bg-surface)] p-3 text-[var(--color-text)]">{doneNote}</p>
         </section>
       )}
@@ -373,11 +405,17 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy, lastSeenAt =
         <PlanBlock key={`${t.id}|${t.slotStart ?? ''}`} t={t} mock={mock} />
       )}
 
+      {/* «Теория»: ответы по тесту занятия этой задачи (собрание 14.12) — сколько верно и где ошибки. Нет теста — блока нет. */}
+      {!mock && kind === 'theory' && t.trainingEventId != null && (
+        <TaskTestAnswers managerId={t.manager.id} trainingEventId={t.trainingEventId} headClass={`${h3Cls} mb-2`} />
+      )}
+
       {/* Обучения менеджера (сессия D): на что, зачем, кто отправил, был ли, что изменилось. */}
       {!mock && (
         <section aria-label="Обучения менеджера" className="min-w-0">
           <h3 className={`${h3Cls} mb-2`}>Обучения менеджера</h3>
-          <ManagerTrainingHistory managerId={t.manager.id} compact focusEventId={t.trainingEventId} focusTaskId={t.id} />
+          <ManagerTrainingHistory managerId={t.manager.id} compact focusEventId={t.trainingEventId} focusTaskId={t.id}
+            onOpenTask={openOtherTask} hideFocusFeedback={!!feedback.focus} />
         </section>
       )}
 

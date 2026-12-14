@@ -282,6 +282,8 @@ export interface TaskerTask {
   verdict: TaskerVerdict | null;
   /** Значение на замере (тот же формат, что snapshot.value). */
   measuredValue: number | null;
+  /** Окно автозамера (с дня постановки по день перед контрольной датой, ≥ 7 дней) — подпись «с … по …» в окне задачи (14.12). */
+  measurePeriod?: TaskerPeriod | null;
   measuredAt: string | null;
 
   sessionId: number | null;
