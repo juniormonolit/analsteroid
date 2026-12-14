@@ -11,6 +11,9 @@
 // - «Завтра» / «+3 дня» / «+7 дней» — 17:50 (или выбранное время), а не «то же время суток, что сейчас».
 //   Если день выпадает на субботу/воскресенье — переносится на понедельник (в пятницу «Завтра» = понедельник).
 //   Выходной можно выбрать вручную календарём.
+//   Подпись кнопки не врёт (смех владельца 11.12: «у него "завтра" наступает только через 3 дня»): перенесённый на
+//   понедельник день подписан днём недели («Пн · 14.12»), а кнопка с той же датой, что у кнопки левее (или у своей
+//   кнопки канбана, «До конца окна»), не показывается — в пятницу «Сегодня · 11.12 / Пн · 14.12 / +7 дней · 18.12».
 
 export const MSK_MS = 3 * 3600_000;
 /** Конец рабочего дня — время по умолчанию у быстрых кнопок. */
@@ -57,6 +60,34 @@ export function quickDeadline(key: QuickKey, now = Date.now(), time = END_OF_DAY
     return enoughLead(v, now) ? v : null;
   }
   return `${workday(addDays(today, q.days))}T${time}`;
+}
+
+const WD_SHORT = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
+const WD_ACC = ['воскресенье', 'понедельник', 'вторник', 'среду', 'четверг', 'пятницу', 'субботу'];
+
+export interface QuickButton { key: QuickKey; label: string; value: string | null; hint?: string }
+
+/**
+ * Быстрые кнопки дня для пикера: честная подпись и без дублей дат. value null — «Сегодня» без запаса (кнопка серая).
+ * takenDays — дни своих кнопок канбана (ПП: «До конца окна»): быстрая кнопка с тем же днём не нужна.
+ */
+export function quickButtons(now = Date.now(), time = END_OF_DAY, takenDays: string[] = []): QuickButton[] {
+  const today = todayMsk(now);
+  const seen = new Set(takenDays);
+  const out: QuickButton[] = [];
+  for (const q of QUICK) {
+    const value = quickDeadline(q.key, now, time);
+    if (!value) { out.push({ key: q.key, label: q.label, value: null }); continue; }
+    const day = value.slice(0, 10);
+    if (seen.has(day)) continue;
+    seen.add(day);
+    const cal = addDays(today, q.days);
+    out.push(day === cal
+      ? { key: q.key, label: q.label, value }
+      : { key: q.key, label: WD_SHORT[weekday(day)], value,
+          hint: `«${q.label}» выпадает на ${WD_ACC[weekday(cal)]} — срок переносится на ${WD_ACC[weekday(day)]}` });
+  }
+  return out;
 }
 
 /** Срок по умолчанию (новая задача): «Сегодня», если успевает, иначе «Завтра». */

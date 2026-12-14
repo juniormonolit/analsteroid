@@ -10,7 +10,7 @@
 // Значение — строка «YYYY-MM-DDTHH:mm» = московское время; в ISO для API — mskInputToIso.
 import { SearchSelect } from '@/components/ui/SearchSelect';
 import {
-  END_OF_DAY, MIN_LEAD_MIN, QUICK, dayForTime, enoughLead, fieldMs, hm, humanDeadline, nowDeadline, quickDeadline, relativeDeadline, todayMsk,
+  END_OF_DAY, MIN_LEAD_MIN, dayForTime, enoughLead, fieldMs, hm, humanDeadline, nowDeadline, quickButtons, quickDeadline, relativeDeadline, todayMsk,
 } from './deadline';
 
 export { mskInputToIso, quickDeadline, defaultDeadline } from './deadline';
@@ -61,12 +61,12 @@ export function DeadlineField({ label, value, onChange, now: nowProp, allowPast 
             </button>
           );
         })}
-        {QUICK.map(q => {
-          const v = quickDeadline(q.key, now, quickTime);
+        {quickButtons(now, quickTime, extraDays.map(x => x.day)).map(q => {
+          const v = q.value;
           const on = !!v && value === v;
           return (
             <button key={q.key} type="button" disabled={!v} aria-pressed={on} onClick={() => v && onChange(on ? '' : v)}
-              title={v ? undefined : `До ${quickTime} осталось меньше ${MIN_LEAD_MIN / 60} часов — выберите «Завтра»`}
+              title={v ? q.hint : `До ${quickTime} осталось меньше ${MIN_LEAD_MIN / 60} часов — выберите следующий день`}
               className={chip(on, !v)}>
               {q.label} {v && <span className="opacity-75">· {v.slice(8, 10)}.{v.slice(5, 7)}</span>}
             </button>
@@ -74,7 +74,7 @@ export function DeadlineField({ label, value, onChange, now: nowProp, allowPast 
         })}
       </div>
       {todayOff && (
-        <span className="text-[12px]">«Сегодня» недоступно: до {quickTime} меньше {MIN_LEAD_MIN / 60} часов — выберите «Завтра» (или другое время).</span>
+        <span className="text-[12px]">«Сегодня» недоступно: до {quickTime} меньше {MIN_LEAD_MIN / 60} часов — выберите следующий день (или другое время).</span>
       )}
       <div className="grid grid-cols-3 gap-2 sm:grid-cols-[repeat(5,minmax(0,1fr))_minmax(6.5rem,auto)]">
         {QUICK_TIMES.map(t => (

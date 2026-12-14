@@ -2,7 +2,7 @@
 // «Завтра» и дальше — 17:50 (или выбранное время), выходные → понедельник. Всё по МСК.
 // npm run test:tasker
 import assert from 'node:assert/strict';
-import { dayForTime, defaultDeadline, mskInputToIso, quickDeadline, relativeDeadline } from '../components/task-window/deadline';
+import { dayForTime, defaultDeadline, mskInputToIso, quickButtons, quickDeadline, relativeDeadline } from '../components/task-window/deadline';
 
 // 2026-12-08 — вторник, 2026-12-11 — пятница. «Сейчас» задаём московским временем.
 const at = (hmStr: string, ymd = '2026-12-08') => Date.parse(`${ymd}T${hmStr}:00+03:00`);
@@ -41,6 +41,27 @@ assert.equal(quickDeadline('plus7', fri('10:00')), '2026-12-18T17:50');
 assert.equal(defaultDeadline(fri('17:00')), '2026-12-14T17:50');
 // Среда +3 дня = суббота → понедельник
 assert.equal(quickDeadline('plus3', at('10:00', '2026-12-09')), '2026-12-14T17:50');
+
+// Кнопки не врут и не дублируются (скриншот владельца 11.12: «Завтра · 14.12» и «+3 дня · 14.12» в пятницу).
+const btn = (now: number, time?: string, taken?: string[]) => quickButtons(now, time, taken).map(b => `${b.label}${b.value ? ` ${b.value.slice(0, 10)}` : ''}`);
+// Пятница: «Завтра» — это понедельник, так и подписано; «+3 дня» (тот же пн) не показывается
+assert.deepEqual(btn(fri('10:00')), ['Сегодня 2026-12-11', 'Пн 2026-12-14', '+7 дней 2026-12-18']);
+assert.match(quickButtons(fri('10:00')).find(b => b.key === 'tomorrow')!.hint!, /выпадает на субботу — срок переносится на понедельник/);
+// Пятница вечером: «Сегодня» серое, остальное то же
+assert.deepEqual(btn(fri('17:00')), ['Сегодня', 'Пн 2026-12-14', '+7 дней 2026-12-18']);
+// Вторник: всё календарное, подписи как были
+assert.deepEqual(btn(at('09:00')), ['Сегодня 2026-12-08', 'Завтра 2026-12-09', '+3 дня 2026-12-11', '+7 дней 2026-12-15']);
+// Среда: +3 дня = суббота → «Пн · 14.12», не «+3 дня»
+assert.deepEqual(btn(at('10:00', '2026-12-09')), ['Сегодня 2026-12-09', 'Завтра 2026-12-10', 'Пн 2026-12-14', '+7 дней 2026-12-16']);
+// Суббота: «Завтра» (вс) → «Пн · 14.12»; +7 дней (сб) → «Пн · 21.12»
+assert.deepEqual(btn(at('10:00', '2026-12-12')), ['Сегодня 2026-12-12', 'Пн 2026-12-14', '+3 дня 2026-12-15', 'Пн 2026-12-21']);
+// Своя кнопка канбана («До конца окна» на ту же дату) — быстрая с этой датой не дублируется
+assert.deepEqual(btn(at('09:00'), undefined, ['2026-12-15']), ['Сегодня 2026-12-08', 'Завтра 2026-12-09', '+3 дня 2026-12-11']);
+// Ни одной пары кнопок с одной датой — на любой день двух недель и любое время
+for (let d = 0; d < 14; d++) for (const t of ['08:00', '16:30', '23:30']) {
+  const days = quickButtons(at(t, '2026-12-07') + d * 86400_000).flatMap(b => (b.value ? [b.value.slice(0, 10)] : []));
+  assert.equal(new Set(days).size, days.length, `дубль дат: ${days}`);
+}
 
 // Время без дня: сегодня, если запас ≥ 2 ч, иначе ближайший рабочий день
 assert.equal(dayForTime('16:00', at('13:00')), '2026-12-08');
