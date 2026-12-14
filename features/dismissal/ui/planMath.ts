@@ -2,6 +2,7 @@ import {
   DEFAULT_TOP_COUNT, DISMISSAL_ALLOWED_ACTIONS,
   type DismissalAction, type DismissalItem, type DismissalKind, type DismissalPlan, type DismissalRule,
 } from '../types';
+import { autoAction, isStaleTask } from '../rules';
 
 // Расчёт «что будет» по черновику плана (v3: повторку можно закрыть — brak) — для подписей строк, итогов и сводки «Готово».
 // Сервер валидирует и разворачивает план сам (в start); здесь — то же правило, чтобы человек видел
@@ -55,6 +56,8 @@ export interface ResolvedItem {
   overridden: boolean;
   /** Задача по УПД (info.upd): всегда РОПу, действие не меняется */
   upd?: boolean;
+  /** Пометка автоправила 14.12: «запись звонка без срока — закрыта», «свежий звонок — перезвонить», «старая задача …» */
+  note?: string;
 }
 
 /** Задача по УПД (проект «Клиенты УПД»): всегда РОПу — как resolvePlan на сервере (владелец 27.11). */
@@ -91,7 +94,7 @@ export function snake(i: number, k: number): number {
   return lap % 2 === 0 ? pos : k - 1 - pos;
 }
 
-export function resolveItems(plan: DismissalPlan, items: DismissalItem[], deptManagers: DeptManagers): ResolvedItem[] {
+export function resolveItems(plan: DismissalPlan, items: DismissalItem[], deptManagers: DeptManagers, now: number = Date.now()): ResolvedItem[] {
   const rop = plan.ropBitrixId ?? null;
   const out = new Map<string, ResolvedItem>();
   const rrIdx: Partial<Record<DismissalKind, number>> = {};
@@ -121,23 +124,29 @@ export function resolveItems(plan: DismissalPlan, items: DismissalItem[], deptMa
   for (const it of items) {
     if (it.kind === 'deal_repeat' || out.has(it.key)) continue;
     const raw = plan.overrides[it.key];
-    // 27.11: у task_other «Закрыть» нет; старое close читаем как «РОПу» — как сервер
-    const ov = it.kind === 'task_other' && raw?.action === 'close' ? { action: 'transfer' as const, target: null } : raw;
+    const stale = it.kind === 'task_other' && isStaleTask(it.info ?? {}, plan, now);
+    // 27.11: у task_other «Закрыть» нет, кроме старых (14.12); иначе читаем как «РОПу» — как сервер
+    const ov = it.kind === 'task_other' && raw?.action === 'close' && !stale ? { action: 'transfer' as const, target: null } : raw;
     const rule = ruleOf(plan, it.kind);
-    const base = it.kind === 'deal_primary' ? defaultAction(it) : rule.action;
-    const action = ov && actionAllowed(it, ov.action) ? ov.action : base;
+    const base = it.kind === 'deal_primary' ? defaultAction(it) : rule.action === 'close' && it.kind === 'task_other' ? 'transfer' : rule.action;
+    let action = ov && actionAllowed(it, ov.action) ? ov.action : base;
+    let note: string | undefined;
+    if (!ov && action === 'transfer' && (it.kind === 'activity_other' || it.kind === 'task_other')) {
+      const auto = autoAction(it.kind, it.info ?? {}, plan, now);
+      if (auto) { action = auto.action; note = auto.note; }
+    }
     if (action === 'follow') continue;
-    if (action !== 'transfer') { out.set(it.key, { item: it, action, viaFollow: false, target: null, toRop: false, overridden: !!ov }); continue; }
-    if (ov?.target) { out.set(it.key, { item: it, action, viaFollow: false, target: ov.target, toRop: false, overridden: true }); continue; }
+    if (action !== 'transfer') { out.set(it.key, { item: it, action, viaFollow: false, target: null, toRop: false, overridden: !!ov, note }); continue; }
+    if (ov?.target) { out.set(it.key, { item: it, action, viaFollow: false, target: ov.target, toRop: false, overridden: true, note }); continue; }
     const ts = targetsOf(it.kind);
     if (ts.length) {
       const i = rrIdx[it.kind] ?? 0;
       rrIdx[it.kind] = i + 1;
-      out.set(it.key, { item: it, action, viaFollow: false, target: ts[i % ts.length], toRop: false, overridden: !!ov });
+      out.set(it.key, { item: it, action, viaFollow: false, target: ts[i % ts.length], toRop: false, overridden: !!ov, note });
     } else if (ROP_FALLBACK_KINDS.includes(it.kind)) {
-      out.set(it.key, { item: it, action, viaFollow: false, target: rop, toRop: true, overridden: !!ov });
+      out.set(it.key, { item: it, action, viaFollow: false, target: rop, toRop: true, overridden: !!ov, note });
     } else {
-      out.set(it.key, { item: it, action, viaFollow: false, target: null, toRop: false, overridden: !!ov });
+      out.set(it.key, { item: it, action, viaFollow: false, target: null, toRop: false, overridden: !!ov, note });
     }
   }
 

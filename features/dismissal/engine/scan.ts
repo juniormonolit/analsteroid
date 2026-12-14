@@ -95,11 +95,11 @@ const OWNER_LABEL: Record<number, string> = { 1: 'лид', 2: 'сделка', 3:
 
 interface BxTask {
   id: string; title?: string; status?: string; deadline?: string | null; responsibleId?: string; createdBy?: string;
-  accomplices?: string[]; auditors?: string[]; groupId?: string; ufCrmTask?: string[] | string | null;
+  accomplices?: string[]; auditors?: string[]; groupId?: string; createdDate?: string | null; ufCrmTask?: string[] | string | null;
 }
 const taskList = (filter: Record<string, unknown>, onPage?: () => Promise<void> | void) => readAll<BxTask>('tasks.task.list', {
   filter: { ...filter, '!STATUS': 5 },
-  select: ['ID', 'TITLE', 'STATUS', 'DEADLINE', 'RESPONSIBLE_ID', 'CREATED_BY', 'ACCOMPLICES', 'AUDITORS', 'GROUP_ID', 'UF_CRM_TASK'],
+  select: ['ID', 'TITLE', 'STATUS', 'DEADLINE', 'RESPONSIBLE_ID', 'CREATED_BY', 'ACCOMPLICES', 'AUDITORS', 'GROUP_ID', 'UF_CRM_TASK', 'CREATED_DATE'],
   order: { ID: 'asc' },
 }, { pick: r => ((r as { tasks?: BxTask[] })?.tasks ?? []), onPage });
 
@@ -211,7 +211,7 @@ export async function scanAccount(sourceId: number, onProgress?: (stage: string)
     push({
       kind: dealId ? 'task_deal' : 'task_other', entityId: id, title: t.title?.trim() || `Задача #${id}`, url: taskUrl(id, sourceId),
       subtitle: taskSub(t, role, dealId ? `сделка #${dealId}` : null),
-      info: { deadline: t.deadline ?? null, role, ...(dealId ? { dealKey: dealKeyOf.get(dealId)! } : {}), ...(num(t.groupId) === UPD_TASK_GROUP_ID ? { upd: true } : {}) },
+      info: { deadline: t.deadline ?? null, created: t.createdDate ?? null, role, ...(dealId ? { dealKey: dealKeyOf.get(dealId)! } : {}), ...(num(t.groupId) === UPD_TASK_GROUP_ID ? { upd: true } : {}) },
       meta: { status: num(t.status), createdBy: num(t.createdBy), creatorIsSource, groupId: num(t.groupId) || null, dealId: dealId ?? null },
     });
   }
@@ -256,7 +256,7 @@ export async function scanAccount(sourceId: number, onProgress?: (stage: string)
   const NOT_TODO = new Set(['CRM_TASKS_TASK', 'TASKS_TASK', 'TASKS', 'CRM_BIZPROC_WORKFLOW']);
   const acts = await readAll<Record<string, string | null>>('crm.activity.list', {
     filter: { RESPONSIBLE_ID: sourceId, COMPLETED: 'N' },
-    select: ['ID', 'SUBJECT', 'TYPE_ID', 'PROVIDER_ID', 'PROVIDER_TYPE_ID', 'OWNER_TYPE_ID', 'OWNER_ID', 'DEADLINE', 'START_TIME', 'DIRECTION'],
+    select: ['ID', 'SUBJECT', 'TYPE_ID', 'PROVIDER_ID', 'PROVIDER_TYPE_ID', 'OWNER_TYPE_ID', 'OWNER_ID', 'DEADLINE', 'START_TIME', 'DIRECTION', 'CREATED'],
     order: { ID: 'ASC' },
   }, { onPage: tick('activities') });
   for (const a of acts) {
@@ -272,7 +272,7 @@ export async function scanAccount(sourceId: number, onProgress?: (stage: string)
       kind: dealKey ? 'activity_deal' : 'activity_other', entityId: id,
       title: a.SUBJECT?.trim() || `${ACTIVITY_TYPE[typeId] ?? 'Дело'} #${id}`, url: ownerUrl(ownerType, ownerId),
       subtitle: join(a.PROVIDER_ID === 'CRM_TODO' ? 'Дело' : (ACTIVITY_TYPE[typeId] ?? 'Дело'), OWNER_LABEL[ownerType] && `${OWNER_LABEL[ownerType]} #${ownerId}`, deadline ? `срок ${deadline}` : 'без срока'),
-      info: { deadline: deadlineRaw, ...(dealKey ? { dealKey } : {}) },
+      info: { deadline: deadlineRaw, created: a.CREATED ?? null, ...(a.PROVIDER_ID === 'VOXIMPLANT_CALL' ? { callRecord: true } : {}), ...(dealKey ? { dealKey } : {}) },
       meta: { typeId, providerId: a.PROVIDER_ID, ownerTypeId: ownerType, ownerId },
     });
   }

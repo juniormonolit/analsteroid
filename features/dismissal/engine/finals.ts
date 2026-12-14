@@ -3,8 +3,8 @@
 // сделанный шаг не повторяется (retry переводит в pending только шаги с ошибкой). Задача «сменить пароль»
 // создаётся writeOnce: перед созданием ищем уже созданную этим прогоном (таймаут после записи не задвоит её).
 import { sendBitrixBotMessage } from '@/lib/bitrix/notify';
-import { PASSWORD_RESET_BITRIX_ID, type DismissalFinals } from '../types';
-import { PORTAL, readAll, taskUrl, writeTask } from './bx';
+import { CALL_FRESH_DAYS, PASSWORD_RESET_BITRIX_ID, type DismissalFinals } from '../types';
+import { PORTAL, ownerUrl, readAll, taskUrl, writeTask } from './bx';
 import type { Pace } from './execute';
 import { getFinals, itemsOfKind, saveFinals, type ClaimedRun } from './store';
 
@@ -26,24 +26,42 @@ async function ropMessage(run: ClaimedRun, pace: Pace): Promise<DismissalFinals[
   const rows = await itemsOfKind(run.id, ['task_other', 'activity_other']);
   const mine = rows.filter(x => x.status === 'done' && x.action === 'transfer' && x.target === rop);
   const tasks = mine.filter(x => x.kind === 'task_other');
-  const acts = mine.filter(x => x.kind === 'activity_other').length;
-  if (!tasks.length && !acts) return { status: 'skipped', detail: 'На РОПа ничего не перевели — сообщать нечего' };
+  // Свежие записи звонков — отдельный список «перезвонить» (по контакту/компании, без телефонов: заголовок дела = «Входящий от +7…»).
+  const isCall = (x: { info: { callRecord?: boolean } }) => !!x.info.callRecord;
+  const callbacks = mine.filter(x => x.kind === 'activity_other' && isCall(x));
+  const acts = mine.filter(x => x.kind === 'activity_other' && !isCall(x)).length;
+  // Закрытое как устаревшее — одной строкой (записи звонков / старые задачи).
+  const closed = rows.filter(x => x.status === 'done' && x.action === 'close');
+  const closedCalls = closed.filter(x => x.kind === 'activity_other' && isCall(x)).length;
+  const closedTasks = closed.filter(x => x.kind === 'task_other').length;
+  if (!tasks.length && !acts && !callbacks.length) return { status: 'skipped', detail: 'На РОПа ничего не перевели — сообщать нечего' };
   const name = bbSafe(run.source.name);
   const lines = tasks.slice(0, MAX_LINKS).map((t, i) => `${i + 1}. [URL=${taskUrl(t.entityId, rop)}]${bbSafe(t.title) || `Задача #${t.entityId}`}[/URL]`);
+  const OWNER_WORD: Record<number, string> = { 1: 'Лид', 2: 'Сделка', 3: 'Контакт', 4: 'Компания' };
+  const cbLines = callbacks.slice(0, MAX_LINKS).map((c, i) => {
+    const ot = Number(c.meta.ownerTypeId), oid = Number(c.meta.ownerId), url = ownerUrl(ot, oid);
+    const label = `${OWNER_WORD[ot] ?? 'Запись'} #${oid || c.entityId}`;
+    return `${i + 1}. ${url ? `[URL=${url}]${label}[/URL]` : label}`;
+  });
+  const closedParts = [closedCalls && `записей звонков: ${closedCalls}`, closedTasks && `старых задач: ${closedTasks}`].filter(Boolean);
   const msg = [
     '[B]Увольнятор[/B]',
     `У тебя уволился менеджер ${name}.`,
     tasks.length ? `Его задачи, не связанные со сделками, уже переведены на тебя (${tasks.length}):` : '',
     ...lines,
     tasks.length > MAX_LINKS ? `…и ещё ${tasks.length - MAX_LINKS}.` : '',
+    callbacks.length ? `Перезвонить (свежие звонки за ${CALL_FRESH_DAYS} дней, ${callbacks.length}):` : '',
+    ...cbLines,
+    callbacks.length > MAX_LINKS ? `…и ещё ${callbacks.length - MAX_LINKS}.` : '',
     acts ? `Ещё на тебя переведены его дела без сделок: ${acts}.` : '',
+    closedParts.length ? `Закрыто как устаревшее: ${closedParts.join(', ')}.` : '',
     'Делегируй вручную или сделай сам.',
     `[URL=${appBase()}/dismissal/${run.id}]Прогон в Увольняторе[/URL]`,
   ].filter(Boolean).join('\n');
   await pace('call');
   const id = await sendBitrixBotMessage(String(rop), msg, undefined, 'dismissal');
   if (!id) return { status: 'error', detail: 'Бот не отправил сообщение (функция «Увольнятор» выключена в настройках бота?)' };
-  return { status: 'done', detail: `Отправлено РОПу: задач ${tasks.length}${acts ? `, дел ${acts}` : ''}` };
+  return { status: 'done', detail: `Отправлено РОПу: задач ${tasks.length}${acts ? `, дел ${acts}` : ''}${callbacks.length ? `, перезвонить ${callbacks.length}` : ''}${closedCalls ? `. Закрыто записей звонков: ${closedCalls}` : ''}` };
 }
 
 async function passwordReset(run: ClaimedRun, prev: DismissalFinals['passwordReset'], startedAt: Date | null, pace: Pace): Promise<DismissalFinals['passwordReset']> {

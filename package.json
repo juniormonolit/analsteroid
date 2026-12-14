@@ -37,6 +37,7 @@
     "test:logist-bx": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-logist-bx.ts",
     "test:tasker": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-tasker-time.ts && node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-tasker-control.ts && node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-tasker-analytics.ts && node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-deadline-quick.ts && node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-tasker-reopen.ts",
     "test:repeat-deadline": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-repeat-deadline.ts",
+    "test:dismissal-rules": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-dismissal-rules.ts",
     "test:big-search": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-big-search.ts",
     "test:task-recent": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-task-recent.ts",
     "test:meeting-polls": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-meeting-polls.ts",

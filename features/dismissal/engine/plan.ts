@@ -8,6 +8,7 @@ import {
   DEFAULT_TOP_COUNT, DISMISSAL_ACTION_LABELS, REPEAT_BRAK_REASONS, type RepeatBrakReason, DISMISSAL_ALLOWED_ACTIONS, DISMISSAL_KIND_LABELS, DISMISSAL_KINDS,
   type DismissalAction, type DismissalItemInfo, type DismissalKind, type DismissalPlan,
 } from '../types';
+import { autoAction, isStaleTask } from '../rules';
 
 export interface PlanItemRef { key: string; kind: DismissalKind; ord: number; info: DismissalItemInfo }
 /** note — пометка для журнала строки («вслед за сделкой …», «на РОПа»). */
@@ -52,7 +53,7 @@ export function sanitizePlan(raw: unknown, itemKinds: Map<string, DismissalKind>
     const kind = itemKinds.get(key);
     if (!kind) continue; // строка исчезла после пересборки — исключение молча отбрасываем
     const o = v as { action?: unknown; target?: unknown } | null;
-    const action = upgrade(kind, o?.action as DismissalAction);
+    const action = o?.action as DismissalAction; // close у task_other — только для старых, решает resolvePlan
     if (!ACTIONS.includes(action) || !DISMISSAL_ALLOWED_ACTIONS[kind].includes(action)) return { error: `Строка ${key}: действие ${String(o?.action)} недопустимо` };
     plan.overrides[key] = { action, target: posInt(o?.target) };
   }
@@ -66,6 +67,10 @@ export function sanitizePlan(raw: unknown, itemKinds: Map<string, DismissalKind>
     if (!REPEAT_BRAK_REASONS.some(r => r.value === reason)) return { error: `Неизвестная причина закрытия повторки: ${String(reason)}` };
     plan.repeatBrakReason = reason as RepeatBrakReason;
   }
+  const sd = 'staleTaskDays' in p ? Number(p.staleTaskDays) : base.staleTaskDays;
+  if (sd != null && Number.isFinite(sd)) plan.staleTaskDays = Math.min(Math.max(Math.floor(sd), 0), 3650);
+  const sa = 'staleTaskAction' in p ? p.staleTaskAction : base.staleTaskAction;
+  if (sa === 'transfer' || sa === 'close') plan.staleTaskAction = sa;
   const note = 'note' in p ? p.note : base.note;
   if (typeof note === 'string' && note.trim()) plan.note = note.trim().slice(0, 2000);
   return { plan };
@@ -105,7 +110,7 @@ function ruleAction(kind: DismissalKind, rule: DismissalPlan['rules'][DismissalK
  * Разворот: действие и получатель каждой строки + список проблем (пусто — можно запускать).
  * В resolved follow уже развёрнут (transfer / close / skip), note — откуда.
  */
-export function resolvePlan(plan: DismissalPlan, items: PlanItemRef[], sourceId: number): { resolved: ResolvedItem[]; problems: string[] } {
+export function resolvePlan(plan: DismissalPlan, items: PlanItemRef[], sourceId: number, now: number = Date.now()): { resolved: ResolvedItem[]; problems: string[] } {
   const problems: string[] = [];
   const out = new Map<string, ResolvedItem>();
   const sorted = [...items].sort((a, b) => DISMISSAL_KINDS.indexOf(a.kind) - DISMISSAL_KINDS.indexOf(b.kind) || a.ord - b.ord);
@@ -120,9 +125,17 @@ export function resolvePlan(plan: DismissalPlan, items: PlanItemRef[], sourceId:
 
   // Первый проход: действие каждой строки (follow пока как есть).
   const actionOf = new Map<string, DismissalAction>();
+  const autoNote = new Map<string, string>();
   for (const it of sorted) {
     const ov = plan.overrides[it.key];
-    const action = upgrade(it.kind, ov?.action ?? ruleAction(it.kind, plan.rules[it.kind], it.info));
+    let action = ov?.action ?? upgrade(it.kind, ruleAction(it.kind, plan.rules[it.kind], it.info));
+    // «Закрыть» у задачи без сделки — только для старой (исключение строки / staleTaskAction); иначе — РОПу, как с 27.11.
+    if (it.kind === 'task_other' && action === 'close' && !isStaleTask(it.info, plan, now)) action = 'transfer';
+    // Правила отбора 14.12 (rules.ts): записи звонков и старые задачи — только при умолчании «Передать» и без исключения.
+    if (!ov && action === 'transfer' && (it.kind === 'activity_other' || it.kind === 'task_other')) {
+      const auto = autoAction(it.kind, it.info, plan, now);
+      if (auto) { action = auto.action; autoNote.set(it.key, auto.note); }
+    }
     if (!DISMISSAL_ALLOWED_ACTIONS[it.kind].includes(action)) { problems.push(`Строка ${it.key}: действие «${DISMISSAL_ACTION_LABELS[action]}» недопустимо`); continue; }
     // Повторка (v3): «закрыть» есть в обеих повторных воронках (REPEAT_BRAK_STAGE), проверка стадии — у исполнителя.
     if (action === 'brak' && it.kind === 'deal_primary' && !it.info.brakAvailable) { problems.push(`Строка ${it.key}: в этой воронке нет стадии автобрака`); continue; }
@@ -161,12 +174,12 @@ export function resolvePlan(plan: DismissalPlan, items: PlanItemRef[], sourceId:
       } else if (ROP_KINDS.includes(it.kind) && !rule?.departmentId) {
         if (!rop) { problems.push(`«${DISMISSAL_KIND_LABELS[it.kind]}»: РОП не определён — выберите РОПа или получателя`); continue; }
         target = rop;
-        note = 'на РОПа';
+        note = autoNote.get(it.key) ?? 'на РОПа';
       }
       if (!target) { missing.set(it.kind, (missing.get(it.kind) ?? 0) + 1); continue; }
       if (target === sourceId) { problems.push(`Строка ${it.key}: получатель — сам увольняемый`); continue; }
     }
-    out.set(it.key, { key: it.key, action, target, note });
+    out.set(it.key, { key: it.key, action, target, note: note ?? autoNote.get(it.key) ?? null });
   }
 
   // follow: за итогом своей сделки.

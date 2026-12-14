@@ -72,6 +72,7 @@ export function RunProgress({ run }: { run: DismissalRunDetail }) {
     return Math.max(1, Math.round((step * c.pending) / 60000));
   }, [active, c.pending, run.items]);
 
+  const closedCalls = useMemo(() => run.items.filter(i => i.kind === 'activity_other' && i.info?.callRecord && i.action === 'close' && i.status === 'done').length, [run.items]);
   const pendingKinds = DISMISSAL_KINDS.filter(k => (byKind.get(k)?.pending ?? 0) > 0);
   const nowKind = active ? pendingKinds[0] : undefined;
   const onlyFollowLeft = active && pendingKinds.length > 0 && pendingKinds.every(k => FOLLOW_KINDS.includes(k));
@@ -153,6 +154,11 @@ export function RunProgress({ run }: { run: DismissalRunDetail }) {
             </div>
           );
         })}
+        {closedCalls > 0 && (
+          <div className="px-3 py-2.5 text-sm text-[var(--color-text-muted)] sm:px-4">
+            Закрыто записей звонков: <b className="tabular-nums text-[var(--color-text)]">{fmtNum(closedCalls)}</b> — устаревшие открытые звонки РОПу не передавались
+          </div>
+        )}
       </div>
 
       <FinalsBlock run={run} />

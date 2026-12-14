@@ -49,6 +49,9 @@ export const REPEAT_BRAK_STAGE: Record<2 | 3, Record<RepeatBrakReason, string>> 
 /** Проект Битрикса «Клиенты УПД (СРОЧНО ПОДПИСАТЬ)». Задачи оттуда НЕ закрываются никогда — только РОПу
  *  (владелец 27.11 после жалобы: РОП выбрал «Завершить» для задач без сделок, и закрылась неподписанная УПД). */
 export const UPD_TASK_GROUP_ID = 63;
+/** Запись звонка без срока старше стольких дней при увольнении закрывается, моложе — «перезвонить» РОПу (14.12). */
+export const CALL_FRESH_DAYS = 7;
+export const DEFAULT_STALE_TASK_DAYS = 60;
 export const PRIMARY_FUNNELS = [0, 1, 4, 7] as const;
 export const REPEAT_FUNNELS = [2, 3] as const;
 
@@ -110,7 +113,8 @@ export const DISMISSAL_ALLOWED_ACTIONS: Record<DismissalKind, DismissalAction[]>
   activity_deal: ['follow', 'close', 'skip'],
   // Без «Закрыть» (владелец 27.11: «задачи без связанных сделок не должны иметь опцию „Закрыть“ в принципе») —
   // закрытие так унесло неподписанную УПД. Старое «close» в сохранённых планах читается как transfer (РОПу).
-  task_other: ['transfer', 'skip'],
+  // close — только для «старых» (staleTaskDays) строкой-исключением; правилом на весь вид по-прежнему нельзя (rules.ts)
+  task_other: ['transfer', 'close', 'skip'],
   activity_other: ['transfer', 'close', 'skip'],
   task_creator: ['transfer', 'skip'],
   task_participant: ['remove', 'transfer', 'skip'],
@@ -148,6 +152,10 @@ export interface DismissalPlan {
   passwordReset?: boolean;
   /** v3: причина закрытия оставшейся повторки (action brak у deal_repeat), по умолчанию 'nothing_needed'. */
   repeatBrakReason?: RepeatBrakReason;
+  /** v6 (14.12): «старые» задачи без сделок — старше N дней (по умолчанию 60; 0 = не выделять). */
+  staleTaskDays?: number;
+  /** v6: что делать со старыми задачами без сделок по умолчанию (transfer — РОПу, close — завершить). Молча не закрываем: по умолчанию transfer. */
+  staleTaskAction?: 'transfer' | 'close';
   note?: string;
 }
 
@@ -157,6 +165,10 @@ export interface DismissalItemInfo {
   stageName?: string;
   /** deal_primary: event_type стадии из sa.stages (sold = продано, ещё не отгружено). Нет в старых черновиках. */
   stageEvent?: string;
+  /** Дата создания дела/задачи (ISO) — для «давности». Нет в старых черновиках: без неё ничего не считается устаревшим. */
+  created?: string | null;
+  /** activity_other: запись звонка Voximplant (в Битриксе висит открытой) */
+  callRecord?: boolean;
   amount?: number | null;
   /** deal_primary: проходит ли критерий «бронь+ или чек ≥ PRIMARY_MIN_AMOUNT» и почему */
   qualified?: boolean;

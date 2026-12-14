@@ -5,7 +5,8 @@ import { Check, Lock, MoreHorizontal, RotateCcw } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { Popover } from '@/components/ui/Popover';
 import { SearchSelect } from '@/components/ui/SearchSelect';
-import { DISMISSAL_ALLOWED_ACTIONS, DISMISSAL_KIND_LABELS, type DismissalAction, type DismissalItem, type DismissalKind } from '../../types';
+import { CALL_FRESH_DAYS, DISMISSAL_ALLOWED_ACTIONS, DISMISSAL_KIND_LABELS, DEFAULT_STALE_TASK_DAYS, type DismissalAction, type DismissalItem, type DismissalKind } from '../../types';
+import { callClass, isStaleTask, staleDays } from '../../rules';
 import { fmtNum, isUpdTask, plural, ruleOf } from '../planMath';
 import { TitleText } from '../ItemRow';
 import { PanelCard, Segment } from '../RecipientPanel';
@@ -18,8 +19,8 @@ import type { WizardCtx } from '../wizardCtx';
 
 const PANEL = 'w-[400px] max-w-[calc(100vw-16px)]';
 const KINDS: { kind: DismissalKind; hint: string; opts: { value: string; label: string }[] }[] = [
-  { kind: 'task_other', hint: 'Задачи, не привязанные к его открытым сделкам (УПД, внутренние). Закрыть их нельзя — только передать РОПу или оставить.', opts: [{ value: 'transfer', label: 'РОПу' }, { value: 'close', label: 'Завершить' }, { value: 'skip', label: 'Не трогать' }] },
-  { kind: 'activity_other', hint: 'Звонки, встречи и дела вне его открытых сделок.', opts: [{ value: 'transfer', label: 'РОПу' }, { value: 'close', label: 'Завершить' }, { value: 'skip', label: 'Не трогать' }] },
+  { kind: 'task_other', hint: 'Задачи, не привязанные к его открытым сделкам (УПД, внутренние). Общим правилом закрыть нельзя — только передать РОПу или оставить; старые можно решить отдельно ниже.', opts: [{ value: 'transfer', label: 'РОПу' }, { value: 'skip', label: 'Не трогать' }] },
+  { kind: 'activity_other', hint: 'Звонки, встречи и дела вне его открытых сделок. Открытые записи звонков без срока старше 7 дней закрываются, а не передаются; свежие уходят РОПу «перезвонить».', opts: [{ value: 'transfer', label: 'РОПу' }, { value: 'close', label: 'Завершить' }, { value: 'skip', label: 'Не трогать' }] },
   { kind: 'task_creator', hint: 'Задачи, которые он поставил другим. Постановщиком станет РОП — чтобы результат было кому принять.', opts: [{ value: 'transfer', label: 'РОПу' }, { value: 'skip', label: 'Не трогать' }] },
   { kind: 'task_participant', hint: 'Где он соисполнитель или наблюдатель. По умолчанию просто убираем его из задачи.', opts: [{ value: 'remove', label: 'Убрать' }, { value: 'transfer', label: 'Заменить' }, { value: 'skip', label: 'Не трогать' }] },
 ];
@@ -118,6 +119,8 @@ function KindBlock({ ctx, kind, hint, opts: allOpts }: { ctx: WizardCtx; kind: D
                 searchable placeholder="На кого заменить?" searchPlaceholder="Имя, должность, отдел…" ariaLabel="На кого заменить"
                 className={`w-full sm:w-[260px] ${!rule.targets.length ? 'border-[var(--color-negative)]' : ''}`} panelClassName={PANEL} />)}
         </div>
+        {kind === 'task_other' && <StaleTasksControl ctx={ctx} items={items} />}
+        {kind === 'activity_other' && <CallsSummary ctx={ctx} items={items} />}
         {updNote && (
           <p className="flex items-start gap-1.5 text-xs text-[var(--color-warning)]">
             <Lock size={12} className="mt-0.5 shrink-0" />
@@ -126,7 +129,7 @@ function KindBlock({ ctx, kind, hint, opts: allOpts }: { ctx: WizardCtx; kind: D
         )}
       </div>
       <ul className="divide-y divide-[var(--color-border)] border-t border-[var(--color-border)]">
-        {items.slice(0, limit).map(it => <TaskRow key={it.key} ctx={ctx} it={it} kind={kind} opts={opts} />)}
+        {items.slice(0, limit).map(it => <TaskRow key={it.key} ctx={ctx} it={it} kind={kind} opts={kind === 'task_other' && isStaleTask(it.info ?? {}, ctx.plan, Date.now()) ? [...opts.filter(o => o.value !== 'skip'), { value: 'close', label: 'Завершить' }, ...opts.filter(o => o.value === 'skip')] : opts} />)}
       </ul>
       {items.length > limit && (
         <button type="button" onClick={() => setLimit(l => l + 50)}
@@ -143,7 +146,7 @@ function TaskRow({ ctx, it, kind, opts }: { ctx: WizardCtx; it: DismissalItem; k
   const ov = ctx.plan.overrides[it.key];
   const r = ctx.resolved.get(it.key);
   const dl = deadlineOf(it);
-  const outcome = r?.action === 'transfer' ? `→ ${r.target != null ? ctx.nameOf(r.target) : 'не выбрано'}` : opts.find(o => o.value === r?.action)?.label ?? '';
+  const outcome = r?.action === 'transfer' ? `→ ${r.target != null ? ctx.nameOf(r.target) : 'не выбрано'}` : r?.action === 'close' ? 'Завершить' : opts.find(o => o.value === r?.action)?.label ?? '';
   if (r?.upd) return <UpdRow ctx={ctx} it={it} />;
   return (
     <li className={`flex items-start gap-3 px-3 py-2 sm:px-4 ${ov ? 'bg-[var(--color-accent-soft)]/40' : ''}`}>
@@ -153,6 +156,7 @@ function TaskRow({ ctx, it, kind, opts }: { ctx: WizardCtx; it: DismissalItem; k
           {dl && <span className={dl.overdue ? 'text-[var(--color-negative)]' : ''}>срок {dl.text}{dl.overdue && ' · просрочена'}</span>}
           {it.info?.role && <span>{it.info.role}</span>}
           <span className={r?.action === 'transfer' && r.target == null ? 'text-[var(--color-negative)]' : ''}>{outcome}{ov && ' · вручную'}</span>
+          {r?.note && !ov && <span className={r.action === 'close' ? 'text-[var(--color-warning)]' : ''}>{r.note}</span>}
         </div>
       </div>
       {ov && (
@@ -235,5 +239,52 @@ export function Checkbox({ checked, onChange, label }: { checked: boolean; onCha
       </span>
       <span className="min-w-0 break-words">{label}</span>
     </label>
+  );
+}
+
+const STALE_OPTS = [{ value: '0', label: 'Не выделять' }, { value: '30', label: '30 дн.' }, { value: '60', label: '60 дн.' }, { value: '90', label: '90 дн.' }, { value: '180', label: '180 дн.' }];
+
+/** «Старые» задачи без сделок: порог давности и действие по умолчанию. Молча не закрываем — умолчание «РОПу». */
+function StaleTasksControl({ ctx, items }: { ctx: WizardCtx; items: DismissalItem[] }) {
+  const days = staleDays(ctx.plan);
+  const now = Date.now();
+  const stale = items.filter(i => isStaleTask(i.info ?? {}, ctx.plan, now));
+  const unknown = items.filter(i => !i.info?.created && !i.info?.upd).length;
+  const action = ctx.plan.staleTaskAction === 'close' ? 'close' : 'transfer';
+  const closing = stale.filter(i => ctx.resolved.get(i.key)?.action === 'close').length;
+  const opts = STALE_OPTS.some(o => o.value === String(days)) ? STALE_OPTS : [...STALE_OPTS, { value: String(days), label: `${days} дн.` }];
+  return (
+    <div className="flex flex-col gap-2 rounded-lg bg-[var(--color-bg-hover)] p-3">
+      <div className="text-xs font-medium text-[var(--color-text)]">Старые задачи — на ваше решение</div>
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+        <div className="sm:w-[400px]"><Segment label="Старше скольки дней задача считается старой" value={String(days)} options={opts}
+          onChange={v => ctx.update(p => ({ ...p, staleTaskDays: Number(v) }))} /></div>
+        {days > 0 && <div className="sm:w-[240px]"><Segment label="Что делать со старыми задачами" value={action} options={[{ value: 'transfer', label: 'РОПу' }, { value: 'close', label: 'Завершить' }]}
+          onChange={v => ctx.update(p => ({ ...p, staleTaskAction: v as 'transfer' | 'close' }))} /></div>}
+      </div>
+      <p className="text-xs text-[var(--color-text-muted)]">
+        {days === 0 ? 'Старые задачи не выделяются — все уйдут РОПу.'
+          : <>Старше {days} дн.: <b>{fmtNum(stale.length)}</b>{stale.length > 0 && <> — {closing > 0 ? <>завершатся <b>{fmtNum(closing)}</b></> : 'уйдут РОПу'} (по умолчанию {DEFAULT_STALE_TASK_DAYS} дн.). Для отдельной задачи — «⋯» в строке.</>}</>}
+        {unknown > 0 && days > 0 && <> У {fmtNum(unknown)} нет даты создания (собрано до обновления) — они не считаются старыми; «Пересобрать» подтянет даты.</>}
+        {' '}Задачи по УПД не закрываются никогда.
+      </p>
+    </div>
+  );
+}
+
+/** Итог по записям звонков в «делах без сделок»: сколько закроется, сколько — «перезвонить». */
+function CallsSummary({ ctx, items }: { ctx: WizardCtx; items: DismissalItem[] }) {
+  const now = Date.now();
+  const calls = items.filter(i => i.info?.callRecord);
+  if (!calls.length) return null;
+  const closing = calls.filter(i => ctx.resolved.get(i.key)?.action === 'close' && callClass(i.info ?? {}, now) === 'stale').length;
+  const fresh = calls.filter(i => callClass(i.info ?? {}, now) === 'fresh').length;
+  const rest = calls.length - closing - fresh;
+  return (
+    <p className="rounded-lg bg-[var(--color-bg-hover)] p-3 text-xs text-[var(--color-text)]">
+      Записей звонков: <b>{fmtNum(calls.length)}</b>. Закроются (без срока, старше {CALL_FRESH_DAYS} дн.): <b>{fmtNum(closing)}</b>
+      {' · '}свежих — РОПу «перезвонить»: <b>{fmtNum(fresh)}</b>
+      {rest > 0 && <>{' · '}остальные — по общему правилу: <b>{fmtNum(rest)}</b></>}.
+    </p>
   );
 }

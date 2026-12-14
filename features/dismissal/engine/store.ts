@@ -411,11 +411,12 @@ export async function itemDoneAt(id: string, key: string): Promise<Date | null> 
 }
 
 /** Исполненные строки вида (для завершающих шагов: сообщение РОПу). */
-export async function itemsOfKind(id: string, kinds: DismissalKind[]): Promise<{ kind: DismissalKind; entityId: number; title: string; action: DismissalItem['action']; target: number | null; status: DismissalItem['status'] }[]> {
-  const r = await systemDb().query<{ kind: DismissalKind; entity_id: string; title: string; action: DismissalItem['action']; target: string | null; status: DismissalItem['status'] }>(
-    `SELECT kind, entity_id::text, title, action, target::text, status FROM dismissal_items WHERE run_id = $1 AND kind = ANY($2::text[]) ORDER BY kind, ord`, [id, kinds],
+export interface KindItem { kind: DismissalKind; entityId: number; title: string; action: DismissalItem['action']; target: number | null; status: DismissalItem['status']; info: DismissalItemInfo; meta: Record<string, unknown> }
+export async function itemsOfKind(id: string, kinds: DismissalKind[]): Promise<KindItem[]> {
+  const r = await systemDb().query<{ kind: DismissalKind; entity_id: string; title: string; action: DismissalItem['action']; target: string | null; status: DismissalItem['status']; info: DismissalItemInfo | null; meta: Record<string, unknown> | null }>(
+    `SELECT kind, entity_id::text, title, action, target::text, status, info, meta FROM dismissal_items WHERE run_id = $1 AND kind = ANY($2::text[]) ORDER BY kind, ord`, [id, kinds],
   );
-  return r.rows.map(x => ({ kind: x.kind, entityId: Number(x.entity_id), title: x.title, action: x.action, target: x.target ? Number(x.target) : null, status: x.status }));
+  return r.rows.map(x => ({ kind: x.kind, entityId: Number(x.entity_id), title: x.title, action: x.action, target: x.target ? Number(x.target) : null, status: x.status, info: x.info ?? {}, meta: x.meta ?? {} }));
 }
 
 export async function getFinals(id: string): Promise<{ finals: DismissalFinals; startedAt: Date | null } | null> {
