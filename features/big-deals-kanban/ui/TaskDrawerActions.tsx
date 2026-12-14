@@ -9,7 +9,7 @@ import { Modal } from '@/components/ui/Modal';
 import { ActionBar, primaryBtn, secondaryBtn, type ActionItem, type MoreItem } from '@/components/task-window/ActionBar';
 import { DealTaskButton } from '@/features/tasker/ui/create/DealTaskButton';
 import { SearchSelect } from '@/components/ui/SearchSelect';
-import { AUTO_COMPLETE_COLUMNS, BIG_COLUMNS, type BigColumnKey } from '../engine/config';
+import { BIG_COLUMNS, type BigColumnKey } from '../engine/config';
 import type { BigPerson, BigTaskCard } from '../engine/types';
 import { TemplatePicker } from './TaskThread';
 import { fmtDT } from './format';
@@ -17,7 +17,7 @@ import { postBigAction } from './TaskDrawerShared';
 import { ConfirmCloseModal } from './MassCloseModal';
 import { DeadlineField, mskInputToIso } from '@/components/task-window/DeadlineField';
 
-type Mode = null | 'reassign' | 'return' | 'accept' | 'approve' | 'renew' | 'deadline' | 'move';
+type Mode = null | 'reassign' | 'return' | 'accept' | 'approve' | 'renew' | 'deadline';
 /** Ждёт подтверждения закрытия: перенос в закрывающую колонку или «Не продано → завершить». */
 type PendingClose = null | { type: 'move'; column: BigColumnKey } | { type: 'complete' };
 
@@ -84,13 +84,12 @@ export function TaskActions({ card, managers, onChanged, questions, mock = false
     patch({ mode: mode === m ? null : m, ...preset }); setSure(false); setErr(null);
   };
   const deadlineIso = mskInputToIso(deadline);
-  const columnOptions = BIG_COLUMNS.filter(c => c.key !== card.column).map(c => ({ value: c.key, label: c.title, hint: c.hint ?? null }));
   const addTz = (t: string) => setTz(prev => (prev.trim() ? `${prev.trimEnd()}\n${t}` : t));
   const addComment = (t: string) => setDraft(d => ({ ...d, comment: d.comment.trim() ? `${d.comment.trimEnd()}\n${t}` : t }));
 
   const TITLES: Record<Exclude<Mode, null>, string> = {
     reassign: 'Назначить менеджера', return: 'На доработку', approve: 'Принять работу', accept: 'Принял, работаем дальше',
-    deadline: 'Срок задачи', renew: 'Возобновить задачу', move: 'Перенести в колонку',
+    deadline: 'Срок задачи', renew: 'Возобновить задачу',
   };
   const control = card.state === 'control';
   // Ряд — данными (ТЗ 08.12, этап 1): «Вернуть» → «На доработку», как в повторке и Задачнике; «Перенести в…» — в «⋯».
@@ -104,8 +103,7 @@ export function TaskActions({ card, managers, onChanged, questions, mock = false
   const more: MoreItem[] = [
     { label: 'Принял, работаем дальше', hidden: closed || !control, onClick: () => toggle('accept') },
     { label: 'Назначить другого менеджера', hidden: closed || !control, onClick: () => toggle('reassign') },
-    // Для тача, где карточку не перетащить (и для закрытой задачи — тоже, как было в ряду).
-    { label: 'Перенести в колонку…', onClick: () => toggle('move') },
+    // «Перенести в колонку…» — с 14.12 чипом колонки в шапке окна (ColumnChip), не здесь.
     { label: 'Не продано → завершить', danger: true, hidden: closed, onClick: () => setPending({ type: 'complete' }) },
   ];
 
@@ -165,19 +163,6 @@ export function TaskActions({ card, managers, onChanged, questions, mock = false
               onClick={() => run({ type: 'accept', comment: comment.trim() || undefined, deadline: deadlineIso })}>
               {busy ? 'Отправляю…' : 'Принял, работаем дальше'}
             </button>
-          </div>
-        )}
-
-        {mode === 'move' && (
-          <div className="flex flex-col gap-2">
-            <p className="text-[12px] text-[var(--color-text-muted)]">Сейчас — «{BIG_COLUMNS.find(c => c.key === card.column)?.title ?? card.stageTitle}». Перенос в закрывающую колонку закроет задачу — спросим подтверждение.</p>
-            <SearchSelect options={columnOptions} value="" placeholder="Перенести в…" ariaLabel="Перенести в колонку" disabled={busy}
-              className="min-h-11 w-full" onChange={v => {
-                if (!v) return;
-                const column = v as BigColumnKey;
-                if (AUTO_COMPLETE_COLUMNS.has(column) && !closed) { setMode(null); setPending({ type: 'move', column }); }
-                else void run({ type: 'move', column });
-              }} />
           </div>
         )}
 

@@ -27,6 +27,7 @@ import type { BigPerson, BigTaskCard } from '../engine/types';
 import type { BigTaskDetails } from '../engine/taskDetails';
 import { CallsTab } from './CallsTab';
 import { StageBadge } from './StageHistory';
+import { ColumnChip } from './ColumnChip';
 import { BigTaskCardView } from './BigTaskCardView';
 import { STATE_META, cardAmount, fmtDT, money } from './format';
 import { CallsAndAi, RelatedChat, RelatedSide, TaskStrip, type RelData } from '@/components/task-window/TaskWindow';
@@ -108,6 +109,8 @@ export function TaskDrawer(props: { card: BigTaskCard; canManage: boolean; manag
       amount={amount != null ? money(amount) : null}
       heading={card.productGroup && <span className="min-w-0 truncate font-semibold">{card.productGroup}</span>}
       badges={<>
+        {/* Колонка канбана чипом со списком (собрание 14.12) — вместо «⋯ → Перенести в колонку…». */}
+        <ColumnChip card={card} canMove={canManage} mock={mock} onChanged={changed} />
         {deal && <StageBadge deal={deal} taskId={card.id} mock={mock} onChanged={changed} />}
         {deal && <BxLink href={deal.url} title="Сделка в Битриксе">Сделка № {deal.id}</BxLink>}
         <span className={`rounded px-1.5 py-0.5 text-[12px] font-medium ${st.cls}`} title={`Статус задачи · проект ${card.groupShort} · колонка «${card.stageTitle}»`}>{st.label}</span>

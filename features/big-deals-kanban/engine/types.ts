@@ -222,8 +222,18 @@ export interface BigManagerStat {
 /** Разрез аналитики (владелец 18.11): по исполнителю — кто хорошо выполняет, по постановщику — кто хорошо ставит задачи,
  *  по назначившему — кто сменил исполнителя на текущего (история задачи; без смены — постановщик). */
 export type BigAnalyticsBy = 'responsible' | 'creator' | 'assigner';
+/** Клик по числу в таблице аналитики (собрание 14.12): какие задачи стоят за «Задач / В работе / Продано / Не продано». */
+export type BigDrillCat = 'tasks' | 'open' | 'sold' | 'lost';
+export interface BigDrillRow {
+  id: number; url: string; title: string; productGroup: string | null; client: string | null;
+  responsible: string; groupShort: string; stageTitle: string; createdAt: string;
+  amount: number; outcome: 'sold' | 'lost' | 'open';
+  deal: { id: number; url: string; stageName: string; closed: 'won' | 'lost' | null } | null;
+}
 export interface BigAnalyticsResponse {
   from: string; to: string; by: BigAnalyticsBy; total: BigManagerStat; managers: BigManagerStat[]; avgConversion: number | null;
+  /** ?drill=<id менеджера | all>&cat=… — задачи этой ячейки (сначала крупные). */
+  drill?: BigDrillRow[];
   /** by=assigner: у скольких задач история ещё догружается в фоне (они пока не в таблице). */
   pending?: number;
   /** by=assigner: задач, где исполнителя назначили сменой (а не сразу при создании). */

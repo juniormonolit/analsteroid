@@ -3,7 +3,7 @@
 // Снимок доски держит закрытые только за 30 дней, поэтому закрытые раньше догружаются отдельно и лениво (load.ts,
 // loadArchivedCards, кэш 30 мин) — только для аналитики, холодная загрузка доски не растёт.
 import type { SessionUser } from '@/lib/auth/session';
-import type { BigAnalyticsBy, BigAnalyticsResponse, BigFilters, BigManagerStat, BigPerson, BigTaskCard } from './types';
+import type { BigAnalyticsBy, BigAnalyticsResponse, BigDrillCat, BigDrillRow, BigFilters, BigManagerStat, BigPerson, BigTaskCard } from './types';
 import { loadArchivedCards, loadSnapshot, withAge } from './load';
 import { bigActor } from './actor';
 import { canSeeTask, type VisibilityActor } from './visibility';
@@ -39,6 +39,8 @@ export function analyticsFromCards(all: BigTaskCard[], o: {
   actor: VisibilityActor; filters: BigFilters; from: string; to: string; now?: number; by?: BigAnalyticsBy;
   /** by=assigner: кто назначил исполнителя; null — ещё неизвестно (карточка пропускается). */
   whoOf?: (c: BigTaskCard) => BigPerson | null;
+  /** Список задач одной ячейки таблицы: who — id менеджера строки или 'all' (Итого). */
+  drill?: { who: string; cat: BigDrillCat } | null;
 }): BigAnalyticsResponse {
   const by: BigAnalyticsBy = o.by === 'creator' || o.by === 'assigner' ? o.by : 'responsible';
   const now = o.now ?? Date.now();
@@ -48,10 +50,15 @@ export function analyticsFromCards(all: BigTaskCard[], o: {
   const cards = [...byId.values()].filter(c => canSeeTask(c, o.actor)).map(c => withAge(c, now)).filter(c => matchFilters(c, f, now));
 
   const per = new Map<string, BigManagerStat & { callsN: number; callsSum: number }>();
+  const drill: BigDrillRow[] = [];
   const total = { ...empty({ id: 'all', name: 'Все' }), callsN: 0, callsSum: 0 };
   for (const c of cards) {
     const who = by === 'assigner' ? o.whoOf?.(c) ?? null : by === 'creator' ? c.creator : c.responsible;
     if (!who) continue;
+    if (o.drill && (o.drill.who === 'all' || o.drill.who === who.id)) {
+      const out = outcomeOf(c);
+      if (o.drill.cat === 'tasks' || o.drill.cat === out) drill.push(drillRow(c, out));
+    }
     const m = per.get(who.id) ?? { ...empty(who), callsN: 0, callsSum: 0 };
     per.set(who.id, m);
     for (const s of [m, total]) {
@@ -70,20 +77,30 @@ export function analyticsFromCards(all: BigTaskCard[], o: {
   const t = fin(total);
   // Средняя конверсия — общая по всем задачам периода (sold / (sold + lost)), а не среднее процентов: у менеджера
   // с двумя задачами не тот вес, что у менеджера с двумястами.
-  return { from: o.from, to: o.to, by, total: t, managers, avgConversion: t.conversion };
+  drill.sort((a, b) => b.amount - a.amount || b.createdAt.localeCompare(a.createdAt));
+  return { from: o.from, to: o.to, by, total: t, managers, avgConversion: t.conversion, ...(o.drill ? { drill } : {}) };
 }
 
-export async function buildBigAnalytics(session: SessionUser, filters: BigFilters, period: { from: string; to: string }, by: BigAnalyticsBy = 'responsible'): Promise<BigAnalyticsResponse> {
+const outcomeOf = (c: BigTaskCard): BigDrillRow['outcome'] => (isSold(c) ? 'sold' : isLost(c) ? 'lost' : 'open');
+const drillRow = (c: BigTaskCard, outcome: BigDrillRow['outcome']): BigDrillRow => ({
+  id: c.id, url: c.url, title: c.title, productGroup: c.productGroup, client: c.client ?? null,
+  responsible: c.responsible.name, groupShort: c.groupShort, stageTitle: c.stageTitle, createdAt: c.createdAt,
+  amount: cardAmount(c), outcome,
+  deal: c.deal ? { id: c.deal.id, url: c.deal.url, stageName: c.deal.stageName, closed: c.deal.closed ?? null } : null,
+});
+
+export async function buildBigAnalytics(session: SessionUser, filters: BigFilters, period: { from: string; to: string }, by: BigAnalyticsBy = 'responsible',
+  drill: { who: string; cat: BigDrillCat } | null = null): Promise<BigAnalyticsResponse> {
   const needArchive = period.from < mskDate(Date.now() - SNAPSHOT_CLOSED_DAYS * DAY);
   const [actor, snap, archived] = await Promise.all([
     bigActor(session), loadSnapshot(), needArchive ? loadArchivedCards(period.from) : Promise.resolve([] as BigTaskCard[]),
   ]);
   // Снимок первым: при дублях (задача закрылась между загрузками) берётся свежая карточка.
   const all = [...snap.cards, ...archived];
-  if (by !== 'assigner') return analyticsFromCards(all, { actor, filters, ...period, by });
+  if (by !== 'assigner') return analyticsFromCards(all, { actor, filters, ...period, by, drill });
   // Кто назначил: история задач — только для карточек периода, видимых пользователю (догрузка в фоне).
   const inPeriod = all.filter(c => canSeeTask(c, actor) && mskDate(Date.parse(c.createdAt)) >= period.from && mskDate(Date.parse(c.createdAt)) <= period.to);
   const { map, missing } = await assignersFor(inPeriod);
-  const res = analyticsFromCards(all, { actor, filters, ...period, by, whoOf: c => map.get(c.id)?.person ?? null });
+  const res = analyticsFromCards(all, { actor, filters, ...period, by, drill, whoOf: c => map.get(c.id)?.person ?? null });
   return { ...res, pending: missing, reassigned: [...map.values()].filter(a => a.kind === 'reassign').length };
 }
