@@ -8,7 +8,7 @@ import type { TaskerMetric } from '../../types';
 import type {
   TrainingGroupSettings, TrainingQueueGroup, TrainingQueueItem, TrainingQueueResponse, TrainingSuggestion,
 } from '../types';
-import { QUEUE_KEY, SLOTS_KEY, TRAININGS_KEY, assembleTraining, getJson, removeFromQueue, suggestSlots } from './api';
+import { QUEUE_KEY, SLOTS_KEY, TRAININGS_KEY, assembleTraining, closeQueueAsTrained, getJson, removeFromQueue, suggestSlots } from './api';
 import { ddmm, fmtMetric, isoWeekday, mskDateKey, mskTime, mskToIso, WEEKDAYS_SHORT } from './format';
 import { SlotTimePicker, useTrainerSlots } from './SlotTimePicker';
 
@@ -132,8 +132,10 @@ function QueueGroup({ g, metric, settings, canManage, onAssemble, onOpenEvent, o
 }) {
   // Дольше ждущие — первыми.
   // Своё время от РОПа (ownSlot) — занятие один на один: не ждёт группу, не отмечается в «Собрать занятие».
-  const waiting = useMemo(() => g.items.filter(i => !i.event && !i.ownSlot).sort((a, b) => a.createdAt.localeCompare(b.createdAt)), [g.items]);
-  const solo = g.items.filter(i => !i.event && i.ownSlot).sort((a, b) => a.ownSlot!.localeCompare(b.ownSlot!));
+  // «Уже был на занятии» по теме — пройдено (жалоба 14.12): не ждёт группу, не «один на один», без «отменить/подтвердить».
+  const waiting = useMemo(() => g.items.filter(i => !i.event && !i.ownSlot && !i.trainedIn).sort((a, b) => a.createdAt.localeCompare(b.createdAt)), [g.items]);
+  const solo = g.items.filter(i => !i.event && i.ownSlot && !i.trainedIn).sort((a, b) => a.ownSlot!.localeCompare(b.ownSlot!));
+  const passed = g.items.filter(i => !i.event && i.trainedIn);
   const planned = g.items.filter(i => i.event);
   const [picked, setPicked] = useState<Set<number>>(new Set());
   // Ничего не отмечено — предложение считается для первых по давности (до target).
@@ -195,7 +197,6 @@ function QueueGroup({ g, metric, settings, canManage, onAssemble, onOpenEvent, o
                 <span className={waitDays(i.createdAt) >= 7 ? 'font-medium text-[var(--color-warning)]' : ''}>ждёт {waitDays(i.createdAt)} дн.</span>
                 <span>поставил {i.creatorName ?? i.ropName ?? '—'} {ddmm(mskDateKey(i.createdAt))}</span>
               </span>
-              <TrainedHint item={i} canManage={canManage} onOpenEvent={onOpenEvent} onRemove={onRemove} />
             </div>
             {canManage && (
               <button type="button" onClick={() => onRemove(i)} aria-label={`Убрать из очереди: ${i.manager.name}`} title="Убрать из очереди"
@@ -219,8 +220,7 @@ function QueueGroup({ g, metric, settings, canManage, onAssemble, onOpenEvent, o
                   {gone && <span className="font-medium text-[var(--color-warning)]">время прошло — занятие не отмечено</span>}
                   <span>время выбрал {i.creatorName ?? i.ropName ?? 'РОП'}</span>
                 </span>
-                <TrainedHint item={i} canManage={canManage} onOpenEvent={onOpenEvent} onRemove={onRemove} />
-                {canManage && gone && !i.trainedIn && (
+                {canManage && gone && (
                   <span className="flex flex-wrap gap-1.5">
                     <button type="button" onClick={() => onRetro(i)}
                       className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[var(--color-accent)]/50 px-3 text-[13px] font-medium text-[var(--color-accent)] hover:bg-[var(--color-bg-hover)]">
@@ -242,6 +242,7 @@ function QueueGroup({ g, metric, settings, canManage, onAssemble, onOpenEvent, o
             </li>
           );
         })}
+        {passed.map(i => <PassedRow key={i.taskId} item={i} canManage={canManage} onOpenEvent={onOpenEvent} />)}
         {planned.map(i => (
           <li key={i.taskId} className="flex min-w-0 items-start gap-2 border-t border-[var(--color-border)] py-2 opacity-70">
             <CalendarCheck size={15} className="mt-0.5 shrink-0 text-[var(--color-positive)]" />
@@ -279,27 +280,37 @@ function TaskName({ item }: { item: TrainingQueueItem }) {
   );
 }
 
-/** «Уже был на занятии по теме» — тренер закрывает задачу одной кнопкой (причина подставлена). */
-function TrainedHint({ item, canManage, onOpenEvent, onRemove }: {
-  item: TrainingQueueItem; canManage: boolean; onOpenEvent: (id: number) => void; onRemove: (item: TrainingQueueItem, reason?: string) => void;
-}) {
-  const t = item.trainedIn;
-  if (!t) return null;
+/** Пройдено: менеджер уже был на занятии по теме, а задача ещё открыта (перенесли с другого занятия и т.п.).
+ *  Одна кнопка — закрыть задачу как выполненную (тем же путём, что «Проведено»), без «отменить/подтвердить». */
+function PassedRow({ item, canManage, onOpenEvent }: { item: TrainingQueueItem; canManage: boolean; onOpenEvent: (id: number) => void }) {
+  const qc = useQueryClient();
+  const t = item.trainedIn!;
+  const [msg, setMsg] = useState<string | null>(null);
+  const mut = useMutation({
+    mutationFn: () => closeQueueAsTrained(item.taskId),
+    onSuccess: r => { setMsg(r.warning); qc.invalidateQueries({ queryKey: QUEUE_KEY }); qc.invalidateQueries({ queryKey: ['tasker'] }); },
+    onError: (e: Error) => setMsg(e.message),
+  });
   return (
-    <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12px]">
-      <span className="inline-flex min-w-0 items-center gap-1 text-[var(--color-positive)]">
-        <CheckCheck size={13} className="shrink-0" /> уже был на занятии
-      </span>
-      <button type="button" onClick={() => onOpenEvent(t.id)} className="min-h-9 min-w-0 truncate text-left text-[var(--color-accent)] hover:underline">
-        {ddmm(mskDateKey(t.startsAt))} · {t.title}
-      </button>
-      {canManage && (
-        <button type="button" onClick={() => onRemove(item, `Уже обучен: был на занятии ${ddmm(mskDateKey(t.startsAt))} «${t.title}»`)}
-          className="min-h-9 rounded-lg border border-[var(--color-border)] px-2.5 text-[12.5px] hover:bg-[var(--color-bg-hover)]">
-          Закрыть задачу
-        </button>
-      )}
-    </span>
+    <li className="flex min-w-0 items-start gap-2 border-t border-[var(--color-border)] py-2">
+      <CheckCheck size={15} className="mt-0.5 shrink-0 text-[var(--color-positive)]" />
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <TaskName item={item} />
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px]">
+          <span className="font-medium text-[var(--color-positive)]">пройдено — был на занятии</span>
+          <button type="button" onClick={() => onOpenEvent(t.id)} className="min-h-9 min-w-0 truncate text-left text-[var(--color-accent)] hover:underline">
+            {slotText({ startsAt: t.startsAt, durationMin: 0 })} · {t.title}
+          </button>
+        </span>
+        {canManage && (
+          <button type="button" onClick={() => mut.mutate()} disabled={mut.isPending}
+            className="inline-flex min-h-11 items-center gap-1.5 self-start rounded-lg border border-[var(--color-positive)]/50 px-3 text-[13px] font-medium text-[var(--color-positive)] hover:bg-[var(--color-bg-hover)] disabled:opacity-60">
+            <CheckCheck size={14} /> {mut.isPending ? 'Закрываю…' : 'Закрыть задачу — пройдено'}
+          </button>
+        )}
+        {msg && <span className="text-[12px] text-[var(--color-text-muted)]">{msg}</span>}
+      </div>
+    </li>
   );
 }
 

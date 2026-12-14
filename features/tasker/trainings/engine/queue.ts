@@ -20,6 +20,7 @@ import { theoryTaskWhere } from './theory';
 import { drainTask, enqueue } from '../../engine/bitrix';
 import { loadSettings } from '../../engine/config';
 import { invalidateLive } from '../../engine/live';
+import { completeFromTraining } from '../../engine/patch';
 
 const seesAll = (a: TrainingActor) => a.canManage || a.scope.kind === 'all';
 
@@ -88,7 +89,8 @@ export async function queue(actor: TrainingActor): Promise<TrainingQueueResponse
     let g = by.get(it.metricId);
     if (!g) { g = { metricId: it.metricId, label: label.get(it.metricId) ?? it.metricId, items: [], waiting: 0, max: maxOf(it.metricId) }; by.set(it.metricId, g); }
     g.items.push(it);
-    if (!it.event && !it.ownSlot) g.waiting++; // своё время у РОПа — не ждёт группу
+    // своё время у РОПа — не ждёт группу; «уже был на занятии» — пройдено, тоже не ждёт (жалоба 14.12)
+    if (!it.event && !it.ownSlot && !it.trainedIn) g.waiting++;
   }
   const groups = [...by.values()].sort((a, b) => b.waiting - a.waiting || (order.get(a.metricId) ?? 999) - (order.get(b.metricId) ?? 999));
   return {
@@ -114,7 +116,7 @@ export async function suggest(actor: TrainingActor, metricId: string, rawTaskIds
   const limit = Math.min(6, Math.max(1, Number(rawLimit) || 3));
   const [items, group, trainer, slots] = await Promise.all([loadQueue(actor, { metricId }), groupSettings(), defaultTrainerId(), loadSlots()]);
   // Время, выбранное РОПом (один на один), в группу не тянем — правка Будковского 25.11.
-  const waiting = (items ?? []).filter(i => !i.event && !i.ownSlot);
+  const waiting = (items ?? []).filter(i => !i.event && !i.ownSlot && !i.trainedIn);
   const wanted = Array.isArray(rawTaskIds) ? new Set(rawTaskIds.map(Number)) : null;
   const max = await groupMaxFor([metricId], group);
   // По материалам (большие группы) по умолчанию берём всех ждущих до максимума, иначе — «обычно берём».
@@ -262,4 +264,33 @@ export async function removeFromQueue(actor: TrainingActor, raw: unknown): Promi
   const res = await drainTask(taskId, { force: true }).catch(e => ({ done: 0, error: e instanceof Error ? e.message : String(e) }));
   invalidateLive((await loadSettings()).groupId);
   return { ok: true, warning: res.error ? `В Монолитике снята, Битрикс пока не принял (${res.error}) — повторим автоматически` : null };
+}
+
+// ── «Пройдено» (жалоба владельца 14.12: «пишет, что был на занятии, а всё равно предлагает отменить или подтвердить») ──
+/** Задача в очереди, а менеджер уже был на занятии по теме (trainedIn): привязать задачу к этому занятию и закрыть
+ *  как выполненную — тем же путём, что «Проведено» (комментарий «Что сделано» + «Завершена»), а не снять с причиной. */
+export async function closeAsTrained(actor: TrainingActor, raw: unknown): Promise<{ ok: true; warning: string | null }> {
+  if (!actor.canManage) throw new TrainingError('Закрывает задачу по обучению тренер', 403);
+  const taskId = Number((raw as { taskId?: unknown } | null)?.taskId);
+  if (!Number.isInteger(taskId) || taskId <= 0) throw new TrainingError('Не указана задача');
+  const it = (await loadQueue(actor, { taskIds: [taskId] }))?.[0];
+  if (!it) throw new TrainingError('Задачи уже нет в очереди — обновите список', 409);
+  const t = it.trainedIn;
+  if (!t) throw new TrainingError('Менеджер не отмечен «был» на занятии по этой теме — закрыть как пройденную нельзя', 409);
+  const db = systemDb();
+  await db.query(
+    `UPDATE tasker_tasks t SET training_event_id = e.id, slot_start = e.start_at,
+            slot_end = e.start_at + make_interval(mins => e.duration_min), updated_at = now()
+       FROM tasker_training_events e WHERE e.id = $2 AND t.id = $1`, [taskId, t.id]);
+  await db.query(
+    `UPDATE tasker_training_enrollments SET tasker_task_id = $3
+      WHERE event_id = $1 AND manager_bitrix_user_id = $2 AND tasker_task_id IS NULL`, [t.id, String(it.manager.id), taskId]);
+  const who = actor.session.displayName || actor.session.login;
+  const when = new Date(t.startsAt).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  const res = await completeFromTraining(taskId, {
+    note: `Был на обучении «${t.title}» ${when} — по отметке тренера (${who}).`, who,
+    asBitrixId: actor.session.bitrixUserId ? String(actor.session.bitrixUserId) : null,
+  });
+  invalidateLive((await loadSettings()).groupId);
+  return { ok: true, warning: res === 'skipped' ? 'Задача уже закрыта или не синхронизирована с Битриксом — в очереди её больше нет' : null };
 }

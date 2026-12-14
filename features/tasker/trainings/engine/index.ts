@@ -22,6 +22,7 @@ import { loadMetricDefs, publicMetric } from '../../engine/config';
 import { ensureTopicIds } from '../../engine/topics';
 import type { Snapshot, TaskerMetric } from '../../types';
 import { retryStaleCalendarSyncs, syncTrainingCalendar } from './calendar';
+import { adoptOrphanTheoryTasks, releaseTasksFromEvent } from './adopt';
 import { closureMessage, findClosure } from './closures';
 import { DEFAULT_MEASURE_DAYS, personMetricIds, personOutcome, summarize, trainingWindows } from './effect';
 import { loadResults, resultKey, writeLog } from './results';
@@ -527,6 +528,9 @@ export async function cancelEvent(actor: TrainingActor, id: number): Promise<Tra
     [id, actor.session.id],
   );
   if (!r.rowCount) throw new TrainingError('Обучение не найдено', 404);
+  // Задачи отменённого занятия — в очередь тренера без времени этого занятия (запишут на другое — подхватятся).
+  await releaseTasksFromEvent(id, null)
+    .catch(e => console.warn('[tasker/trainings] отвязка задач отменённого занятия:', e instanceof Error ? e.message : e));
   await syncTrainingCalendar(id);
   return getEvent(actor, id);
 }
@@ -629,6 +633,12 @@ export async function enroll(
   }
   if (logged) await writeLog(systemDb(), { eventId, managerId, action: logged.action, actorUserId: actor.session.id, taskId, details: logged.details });
   if (logged?.details.retro) await writeLog(systemDb(), { eventId, managerId, action: 'attended', actorUserId: actor.session.id });
+  // Запись без задачи (перенос человека с другого занятия, ручная запись РОПом/тренером) — подхватываем его открытую
+  // «Теорию» по теме занятия, не привязанную к живому занятию: время задачи = время занятия, «Проведено» её закроет.
+  if (logged?.action === 'enroll' && !taskId) {
+    await adoptOrphanTheoryTasks(eventId, { managerIds: [managerId] })
+      .catch(e => console.warn('[tasker/trainings] привязка задачи к записи:', e instanceof Error ? e.message : e));
+  }
   if (changed) await syncTrainingCalendar(eventId); // менеджер → участник события в календаре тренера
   return getEvent(actor, eventId);
 }
@@ -643,11 +653,11 @@ export async function unenroll(actor: TrainingActor, eventId: number, rawManager
   if (del.rowCount) {
     await writeLog(systemDb(), { eventId, managerId, action: 'unenroll', actorUserId: actor.session.id });
     await systemDb().query('DELETE FROM tasker_training_results WHERE event_id = $1 AND manager_bitrix_user_id = $2', [eventId, managerId]);
-    // Задача «Теория» этого менеджера отвязывается от занятия: снова в очереди тренера — со своим временем РОПа
-    // (один на один) или ждёт группу. Иначе висела «назначена на занятие», с которого человека сняли.
-    await systemDb().query(
-      'UPDATE tasker_tasks SET training_event_id = NULL, updated_at = now() WHERE training_event_id = $1 AND manager_bitrix_id = $2',
-      [eventId, managerId]).catch(e => console.warn('[tasker/trainings] отвязка задачи:', e instanceof Error ? e.message : e));
+    // Задача «Теория» этого менеджера отвязывается от занятия и снова в очереди тренера. Время, которое было
+    // временем ЭТОГО занятия, снимается (иначе — «один на один» на прошедшее время рядом с новой записью, жалоба
+    // 14.12); своё время РОПа, отличное от занятия, остаётся. Запишут на другое занятие — задача подхватится (enroll).
+    await releaseTasksFromEvent(eventId, managerId)
+      .catch(e => console.warn('[tasker/trainings] отвязка задачи:', e instanceof Error ? e.message : e));
     await systemDb().query(`UPDATE tasker_training_events SET calendar_sync_state = 'pending' WHERE id = $1`, [eventId]);
     await syncTrainingCalendar(eventId);
   }

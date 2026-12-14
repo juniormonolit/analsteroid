@@ -13,6 +13,7 @@ import { systemDb } from '@/lib/db/clients';
 import type { TrainingEvent } from '../types';
 import { getEvent, TrainingError, type TrainingActor } from './index';
 import { writeLog } from './results';
+import { adoptOrphanTheoryTasks } from './adopt';
 import { syncTrainingCalendar } from './calendar';
 import { completeFromTraining, markMissedTraining } from '../../engine/patch';
 import { invalidateLive } from '../../engine/live';
@@ -41,6 +42,10 @@ export async function applyHeldFor(actor: TrainingActor, eventId: number, manage
   const e = await loadHeldEvent(eventId);
   const out: HeldResult = { closed: 0, missed: 0, skipped: 0, failed: [] };
   if (!e.held_at) return out;
+  // «Был» на занятии, а задача «Теория» осталась непривязанной (человека перенесли сюда с другого занятия, жалоба
+  // 14.12) — сначала привязываем, иначе «Проведено» её не закрывает и она висит в очереди тренера.
+  await adoptOrphanTheoryTasks(eventId, { managerIds: managerIds ?? null, onlyAttended: true })
+    .catch(err => console.warn('[tasker/trainings] привязка задач при «Проведено»:', err instanceof Error ? err.message : err));
   const r = await systemDb().query<{ manager: string; attended: boolean | null; task_id: string }>(
     `SELECT x.manager_bitrix_user_id AS manager, x.attended, t.id AS task_id
        FROM tasker_training_enrollments x
