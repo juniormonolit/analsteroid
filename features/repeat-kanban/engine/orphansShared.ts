@@ -1,11 +1,36 @@
 // Типы и чистые функции «Ничьих задач» — общие для сервера (orphans.ts) и окна (ui/OrphansView.tsx).
 
-export type OrphanReason = 'bitrix_off' | 'org_off' | 'not_in_org';
+// Правило — по данным прода 14.12 (repeat-orphan-tasks.sql): оргструктура уволенных не снимает (по ней из 711 открытых
+// задач ничьих 0), поэтому «не работает» — по сотрудникам, Увольнятору и живому Битриксу; оргструктура — только отдел.
+export type OrphanReason = 'bitrix_off' | 'dismissed' | 'emp_off' | 'no_employee' | 'leaving';
 export const ORPHAN_REASON_LABEL: Record<OrphanReason, string> = {
-  bitrix_off: 'уволен в Битриксе',
-  org_off: 'неактивен в оргструктуре',
-  not_in_org: 'учётка без сотрудника',
+  bitrix_off: 'отключён в Битриксе',
+  dismissed: 'уволен в Увольняторе',
+  emp_off: 'неактивен в сотрудниках',
+  no_employee: 'учётка без сотрудника',
+  leaving: 'уходит / объявлен',
 };
+/** «Уходит» — не уволен: решает РОП (в списке отдельной пометкой, получателем не предлагается). */
+export const isGone = (r: OrphanReason | null) => r !== null && r !== 'leaving';
+
+/** Признаки человека. emp: sa.employees.is_active (null — его там нет); bitrixActive: undefined — Битрикс недоступен. */
+export interface PersonSignals {
+  emp: boolean | null;
+  runDone: boolean;
+  /** Прогон Увольнятора черновик/отменён/идёт или объявлено об увольнении — но не уволен. */
+  leaving: boolean;
+  bitrixActive: boolean | undefined;
+}
+
+/** Причина или null — работает. Порядок — от самой твёрдой. */
+export function orphanReason(x: PersonSignals): OrphanReason | null {
+  if (x.bitrixActive === false) return 'bitrix_off';
+  if (x.runDone) return 'dismissed';
+  if (x.emp === false) return 'emp_off';
+  if (x.emp === null) return 'no_employee';
+  if (x.leaving) return 'leaving';
+  return null;
+}
 
 export interface OrphanTask {
   taskId: number;
@@ -21,6 +46,8 @@ export interface OrphanTask {
   clientName: string | null;
   ownerId: string;
 }
+/** Статус 4 — сдана, ждёт приёмки постановщиком: в списке с пометкой, передать можно. */
+export const AWAITING_CHECK = 4;
 
 export interface OrphanOwner {
   id: string;
@@ -34,14 +61,6 @@ export interface OrphanList {
   owners: OrphanOwner[];
   tasks: OrphanTask[];
   recipients: { id: string; name: string }[];
-}
-
-/** Причина «не работает» или null — работает. bitrixActive: undefined — Битрикс недоступен (судим по БД). */
-export function orphanReason(x: { orgActive: boolean | null; empActive: boolean | null; bitrixActive: boolean | undefined }): OrphanReason | null {
-  if (x.bitrixActive === false) return 'bitrix_off';
-  if (x.orgActive === false) return 'org_off';
-  if (x.orgActive === null && x.empActive !== true) return 'not_in_org';
-  return null;
 }
 
 /** «Поровну на выбранных»: каждому — равная доля; остаток (и порядок раздачи) — сначала менее загруженным (load —

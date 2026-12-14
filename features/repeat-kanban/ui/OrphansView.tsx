@@ -9,7 +9,7 @@ import { SearchSelect } from '@/components/ui/SearchSelect';
 import { SearchMultiSelect } from '@/components/ui/SearchMultiSelect';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { taskUrl } from '../engine/config';
-import { ORPHAN_REASON_LABEL, spreadEvenly, type OrphanList, type OrphanTask } from '../engine/orphansShared';
+import { AWAITING_CHECK, ORPHAN_REASON_LABEL, spreadEvenly, type OrphanList, type OrphanTask } from '../engine/orphansShared';
 import { dealUrl } from './board/format';
 
 type Recipient = { id: string; name: string; load: number };
@@ -76,12 +76,19 @@ export function OrphansView({ mock = null, onChanged }: { mock?: Data | null; on
     const per = new Map<string, number>();
     for (const p of plan) per.set(p.to, (per.get(p.to) ?? 0) + 1);
     const lines = [...per].sort((a, b) => b[1] - a[1]).map(([id, n]) => `${recName.get(id) ?? `#${id}`} — ${n}`).join('\n');
-    const deals = plan.filter(p => data?.tasks.find(t => t.taskId === p.taskId)?.dealOnOwner).length;
+    const taskOf = (id: number) => data?.tasks.find(t => t.taskId === id);
+    const deals = plan.filter(p => taskOf(p.taskId)?.dealOnOwner).length;
+    const leaving = plan.filter(p => ownerOf.get(taskOf(p.taskId)?.ownerId ?? '')?.reason === 'leaving').length;
+    const checking = plan.filter(p => taskOf(p.taskId)?.status === AWAITING_CHECK).length;
+    const extra = [
+      leaving ? `${plan.length === 1 ? 'Ответственный' : `У ${leaving} из них ответственный`} ещё не уволен (уходит / объявлен).` : '',
+      checking ? `${plan.length === 1 ? 'Задача сдана' : `${checking} сданы`} и ждёт приёмки — останется сданной, сменится только исполнитель.` : '',
+    ].filter(Boolean).join('\n');
     setAsk({
       title: plan.length === 1 ? 'Передать задачу?' : `Передать ${plan.length} задач?`,
       text: `${lines}${!deals ? '' : plan.length === 1
         ? '\n\nСделка задачи тоже на неработающем — её менеджер сменится на нового (бизнес-процесс «Сменить ответственного»), заказчик переедет к нему на доске.'
-        : `\n\nСделки ${deals === plan.length ? 'этих задач' : `${deals} из них`} тоже на неработающем — менеджер сделки сменится на нового (бизнес-процесс «Сменить ответственного»), заказчики переедут к нему на доске.`}\n\n${plan.length === 1 ? 'В чат задачи' : 'В чат каждой задачи'} уйдёт сообщение от вас.`,
+        : `\n\nСделки ${deals === plan.length ? 'этих задач' : `${deals} из них`} тоже на неработающем — менеджер сделки сменится на нового (бизнес-процесс «Сменить ответственного»), заказчики переедут к нему на доске.`}${extra ? `\n\n${extra}` : ''}\n\n${plan.length === 1 ? 'В чат задачи' : 'В чат каждой задачи'} уйдёт сообщение от вас.`,
       plan,
     });
   };
@@ -99,8 +106,9 @@ export function OrphansView({ mock = null, onChanged }: { mock?: Data | null; on
   return (
     <div className="flex min-w-0 flex-none flex-col gap-3 px-4 pb-6 pt-3 sm:min-h-0 sm:flex-1 sm:overflow-y-auto sm:overflow-x-hidden sm:px-6">
       <p className="text-sm text-[var(--color-text-secondary)]">
-        Открытые задачи «Повторных продаж» на тех, кто сейчас не работает: уволен или отключён в Битриксе, неактивен в оргструктуре
-        или учётка без сотрудника. Передайте их действующим менеджерам — по одной или разом, поровну на нескольких.
+        Открытые задачи «Повторных продаж» на тех, кто не работает: отключён в Битриксе, уволен в Увольняторе, неактивен
+        в сотрудниках или учётка без сотрудника. С пометкой «уходит / объявлен» — ещё не уволены (черновик или отменённый прогон
+        Увольнятора, объявление): передавать ли их задачи — решаете вы. Передайте задачи действующим менеджерам — по одной или разом, поровну на нескольких.
       </p>
 
       {d.tasks.length === 0 ? (
@@ -143,7 +151,7 @@ export function OrphansView({ mock = null, onChanged }: { mock?: Data | null; on
 
       <ul className="flex min-w-0 flex-col gap-2">
         {tasks.map(t => <Row key={t.taskId} t={t} now={now} owner={ownerOf.get(t.ownerId)?.name ?? `#${t.ownerId}`}
-          reason={ownerOf.get(t.ownerId) ? ORPHAN_REASON_LABEL[ownerOf.get(t.ownerId)!.reason] : ''}
+          reason={ownerOf.get(t.ownerId) ? ORPHAN_REASON_LABEL[ownerOf.get(t.ownerId)!.reason] : ''} leaving={ownerOf.get(t.ownerId)?.reason === 'leaving'}
           checked={picked.has(t.taskId)} onCheck={() => setPicked(p => { const n = new Set(p); if (n.has(t.taskId)) n.delete(t.taskId); else n.add(t.taskId); return n; })}
           to={rowTo[t.taskId] ?? ''} onTo={v => setRowTo(r => ({ ...r, [t.taskId]: v }))} options={recOptions} busy={!!progress}
           onSend={() => rowTo[t.taskId] && confirmPlan([{ taskId: t.taskId, to: rowTo[t.taskId] }])} />)}
@@ -155,11 +163,12 @@ export function OrphansView({ mock = null, onChanged }: { mock?: Data | null; on
   );
 }
 
-function Row({ t, now, owner, reason, checked, onCheck, to, onTo, options, busy, onSend }: {
-  t: OrphanTask; now: number; owner: string; reason: string; checked: boolean; onCheck: () => void;
+function Row({ t, now, owner, reason, leaving, checked, onCheck, to, onTo, options, busy, onSend }: {
+  t: OrphanTask; now: number; owner: string; reason: string; leaving: boolean; checked: boolean; onCheck: () => void;
   to: string; onTo: (v: string) => void; options: { value: string; label: string; hint?: string }[]; busy: boolean; onSend: () => void;
 }) {
-  const overdue = !!t.deadlineAt && new Date(t.deadlineAt).getTime() < now;
+  // Сданная задача не «просрочена» — она ждёт приёмки.
+  const overdue = t.status !== AWAITING_CHECK && !!t.deadlineAt && new Date(t.deadlineAt).getTime() < now;
   return (
     <li className={`flex min-w-0 flex-col gap-2 rounded-lg border bg-[var(--color-bg)] p-3 sm:flex-row sm:items-start ${checked ? 'border-[var(--color-accent)]' : 'border-[var(--color-border)]'}`}>
       <div className="flex min-w-0 flex-1 items-start gap-2">
@@ -170,10 +179,14 @@ function Row({ t, now, owner, reason, checked, onCheck, to, onTo, options, busy,
             <span className="min-w-0">{t.title || `Задача #${t.taskId}`}</span><ExternalLink size={12} className="mt-1 shrink-0" />
           </a>
           <div className="text-xs text-[var(--color-text-muted)]">
-            На <span className="font-medium text-[var(--color-text)]">{owner}</span>{reason && <> · {reason}</>}
+            На <span className="font-medium text-[var(--color-text)]">{owner}</span>
+            {reason && (leaving
+              ? <> · <span className="rounded bg-[var(--color-warning)]/15 px-1 font-medium text-[var(--color-warning)]">{reason}</span></>
+              : <> · {reason}</>)}
+            {t.status === AWAITING_CHECK && <> · <span className="font-medium text-[var(--color-text)]">сдана, ждёт приёмки</span></>}
             {' · '}{t.deadlineAt ? <>срок <span className={overdue ? 'font-medium text-[var(--color-negative)]' : ''}>{fmtDate(t.deadlineAt)}{overdue ? ' (просрочена)' : ''}</span></> : 'без срока'}
             {' · '}поставлена {fmtDate(t.createdAt)}
-            {t.dealId && <> · <a href={dealUrl(t.dealId)} target="_blank" rel="noreferrer" className="hover:underline">сделка #{t.dealId}</a>{t.dealOnOwner ? ' — тоже на нём, сменится' : ''}</>}
+            {t.dealId && <> · <a href={dealUrl(t.dealId)} target="_blank" rel="noreferrer" className="hover:underline">сделка #{t.dealId}</a>{t.dealOnOwner ? ' — на том же сотруднике, сменится' : ''}</>}
           </div>
         </div>
       </div>

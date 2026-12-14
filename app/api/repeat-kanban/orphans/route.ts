@@ -58,7 +58,8 @@ export async function POST(req: NextRequest) {
     const z = await zoneData(session);
     if (!z.canManage) return NextResponse.json({ error: 'Ничьи задачи раскидывают РОПы и админы' }, { status: 403 });
     // Свежий список зоны — источник правды: задача должна быть ничьей и в зоне, получатель — действующий из зоны.
-    const [list, settings, notWorking] = await Promise.all([listOrphans(z.scope, z.managers), fetchKanbanSettings(), notWorkingCheck()]);
+    const [list, settings] = await Promise.all([listOrphans(z.scope, z.managers), fetchKanbanSettings()]);
+    const creatorGone = async (id: string) => (await notWorkingCheck([id]))(id);
     const byTask = new Map(list.tasks.map(t => [t.taskId, t]));
     const owners = new Map(list.owners.map(o => [o.id, o]));
     const to = new Map(list.recipients.map(m => [m.id, m.name]));
@@ -72,7 +73,7 @@ export async function POST(req: NextRequest) {
       let res: AssignResult;
       try {
         res = await assignOrphan({ task, to: it.to, actorId: session.bitrixUserId, actorName: session.displayName, ownerName: owner?.name ?? `#${task.ownerId}`,
-          reassignDeal: settings.reassignEnabled, creatorOrphan: notWorking });
+          reassignDeal: settings.reassignEnabled, creatorGone });
       } catch (e) {
         res = { taskId: it.taskId, ok: false, detail: e instanceof OrphanError || e instanceof Error ? e.message : String(e) };
       }

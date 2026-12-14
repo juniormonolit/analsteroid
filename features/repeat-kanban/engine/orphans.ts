@@ -1,13 +1,14 @@
 // «Ничьи задачи» (просьба РОПа 14.12: «по отдельной кнопке выводились все задачи по тем аккаунтам, на которых сейчас
 // никто не работает, чтобы оттуда раскидывать задачи на активных работающих»).
 //
-// Ничья = открытая задача проекта «Повторные продажи» (118: новая, ждёт, выполняется, отложена — сданные на проверку
-// уже на постановщике), чей ответственный сейчас не работает:
-//   • bitrix_off — деактивирован в Битриксе (живой user.get — тот же снимок, что у Увольнятора, кэш 10 мин);
-//   • org_off    — в оргструктуре (sa.org_resolved_hierarchy) есть, но ни одной активной строки;
-//   • not_in_org — в оргструктуре его нет вовсе и в sa.employees он не активен (учётка-заглушка без человека).
-// Критерий «работает» — как у Увольнятора и «И сменить менеджера» (features/dismissal/engine/users.ts): активная строка
-// оргструктуры И активен в Битриксе.
+// Ничья = открытая задача проекта «Повторные продажи» (118: новая, ждёт, выполняется, отложена, сдана и ждёт приёмки —
+// последняя с пометкой), чей ответственный не работает (orphansShared.ts: orphanReason):
+//   • bitrix_off  — отключён в Битриксе (живой user.get — снимок Увольнятора, кэш 10 мин);
+//   • dismissed   — у Увольнятора есть прогон «done»;
+//   • emp_off     — sa.employees неактивен; no_employee — его в sa.employees нет вовсе (учётка-заглушка);
+//   • leaving     — не уволен, но прогон Увольнятора черновик/отменён/идёт или объявлено об увольнении: в списке с
+//                   пометкой «уходит / объявлен», решает РОП.
+// Оргструктуру как признак НЕ берём (прод 14.12: она уволенных не снимает — по ней ничьих 0 из 711); из неё — только отдел.
 //
 // Видимость: РОП — задачи ответственных, чей последний отдел по оргструктуре в его зоне (ropScope, с потомками);
 // ответственного без отдела видит только полный доступ. Получатели — действующие менеджеры зоны (полный доступ —
@@ -18,7 +19,7 @@
 // работает — иначе сданную задачу некому принять) → проверка чтением. Сделка задачи всё ещё на том же неработающем —
 // её менеджер меняется БП 171 «Сменить ответственного» (как «И сменить менеджера», при включённой настройке), карточка
 // заказчика переезжает к новому сразу (журнал manager_reassigned, reassigns.ts). В чат задачи — сообщение от нажавшего.
-import { analyticsDb } from '@/lib/db/clients';
+import { analyticsDb, systemDb } from '@/lib/db/clients';
 import { CLIENT_KEY_SQL } from '@/features/customers/engine/clientKey';
 import { getCachedClientNames } from '@/lib/bitrix/clientNames';
 import { userDirectory } from '@/features/dismissal/engine/users';
@@ -26,17 +27,17 @@ import type { RopScope } from '@/features/tv/engine/access';
 import { REPEAT_PROJECT_GROUP_ID } from './config';
 import { DealCreateError, postToTaskChat, read, startReassign, taskWebhook, writeOnce } from './createDeal';
 
-import { orphanReason, type OrphanList, type OrphanOwner, type OrphanTask } from './orphansShared';
+import { isGone, orphanReason, type OrphanList, type OrphanOwner, type OrphanTask, type PersonSignals } from './orphansShared';
 export { orphanReason, type OrphanList, type OrphanOwner, type OrphanReason, type OrphanTask } from './orphansShared';
 
-/** Открытые статусы, где задача на ответственном (4 «ждёт контроля» — уже на постановщике). */
-const OPEN = [1, 2, 3, 6];
+/** Открытые статусы: новая, ждёт, выполняется, ждёт приёмки (4 — с пометкой), отложена. */
+const OPEN = [1, 2, 3, 4, 6];
 
 interface Row {
   task_id: string; title: string | null; status: number; deadline_at: Date | null; created_at: Date | null;
   responsible_id: string; responsible_name: string | null; created_by: string | null;
   deal_id: string | null; deal_title: string | null; deal_mgr: string | null; client_key: string | null;
-  org_name: string | null; org_dept_id: string | null; org_dept: string | null; org_active: boolean | null; emp_active: boolean | null;
+  org_name: string | null; org_dept_id: string | null; org_dept: string | null;
 }
 
 async function loadRows(): Promise<Row[]> {
@@ -47,14 +48,13 @@ async function loadRows(): Promise<Row[]> {
         WHERE t.group_id = $1 AND NOT t.is_deleted AND t.status = ANY($2::int[]) AND coalesce(t.responsible_id, 0) > 0),
      o AS (
        SELECT DISTINCT ON (manager_bitrix_user_id) manager_bitrix_user_id AS id, manager_name, department_id::text AS dept_id,
-              department_name, bool_or(is_active) OVER (PARTITION BY manager_bitrix_user_id) AS active
+              department_name
          FROM sa.org_resolved_hierarchy WHERE manager_bitrix_user_id IS NOT NULL
         ORDER BY manager_bitrix_user_id, is_active DESC)
      SELECT t.task_id::text, t.title, t.status, t.deadline_at, t.created_at, t.responsible_id::text, t.responsible_name,
             t.created_by::text, t.deal_id::text, d.deal_name AS deal_title, d.current_manager_id::text AS deal_mgr,
             CASE WHEN d.deal_id IS NOT NULL THEN (${CLIENT_KEY_SQL}) END AS client_key,
-            o.manager_name AS org_name, o.dept_id AS org_dept_id, o.department_name AS org_dept, o.active AS org_active,
-            (SELECT bool_or(e.is_active) FROM sa.employees e WHERE e.bitrix_id::text = t.responsible_id::text) AS emp_active
+            o.manager_name AS org_name, o.dept_id AS org_dept_id, o.department_name AS org_dept
        FROM t
        LEFT JOIN sa.deals d ON d.deal_id = t.deal_id
        LEFT JOIN o ON o.id = t.responsible_id::text`,
@@ -68,21 +68,37 @@ async function bitrixActiveMap(): Promise<Map<string, boolean> | null> {
   return dir ? new Map(dir.map(u => [String(u.bitrixId), u.active])) : null;
 }
 
-/** Проверка «этот человек не работает» для постановщиков: та же причина, что у ответственных. */
-export async function notWorkingCheck(): Promise<(id: string) => boolean> {
-  const [org, bx] = await Promise.all([
-    analyticsDb().query<{ id: string; active: boolean; emp: boolean | null }>(
-      `SELECT o.manager_bitrix_user_id AS id, bool_or(o.is_active) AS active,
-              (SELECT bool_or(e.is_active) FROM sa.employees e WHERE e.bitrix_id::text = o.manager_bitrix_user_id) AS emp
-         FROM sa.org_resolved_hierarchy o WHERE o.manager_bitrix_user_id IS NOT NULL GROUP BY 1`,
-    ).then(r => new Map(r.rows.map(x => [x.id, x]))).catch(() => null),
+/** Признаки людей: sa.employees, прогоны и объявления Увольнятора (системная БД), живой Битрикс. */
+async function loadSignals(ids: string[]): Promise<(id: string) => PersonSignals> {
+  const want = [...new Set(ids.filter(x => /^\d{1,10}$/.test(x)))];
+  const [emp, runs, bx] = await Promise.all([
+    analyticsDb().query<{ id: string; active: boolean }>(
+      `SELECT bitrix_id::text AS id, bool_or(is_active) AS active FROM sa.employees WHERE bitrix_id::text = ANY($1::text[]) GROUP BY 1`, [want],
+    ).then(r => new Map(r.rows.map(x => [x.id, x.active]))).catch(e => { console.warn('[repeat-kanban] ничьи: сотрудники:', e instanceof Error ? e.message : e); return null; }),
+    systemDb().query<{ id: string; done: boolean; open: boolean }>(
+      `SELECT id, bool_or(done) AS done, bool_or(open) AS open FROM (
+         SELECT source_bitrix_id::text AS id, status = 'done' AS done, status <> 'done' AND status <> 'failed' AS open
+           FROM dismissal_runs WHERE source_bitrix_id::text = ANY($1::text[])
+         UNION ALL
+         SELECT source_bitrix_id::text, false, true FROM dismissal_watch_cases WHERE source_bitrix_id::text = ANY($1::text[])
+       ) x GROUP BY 1`, [want],
+    ).then(r => new Map(r.rows.map(x => [x.id, x]))).catch(e => { console.warn('[repeat-kanban] ничьи: Увольнятор:', e instanceof Error ? e.message : e); return new Map<string, { done: boolean; open: boolean }>(); }),
     bitrixActiveMap(),
   ]);
-  return (id: string) => {
-    if (!org) return bx ? bx.get(id) === false : false;
-    const o = org.get(id);
-    return orphanReason({ orgActive: o ? o.active : null, empActive: o ? o.emp : null, bitrixActive: bx ? (bx.get(id) ?? false) : undefined }) !== null;
-  };
+  return (id: string) => ({
+    // Сотрудники не прочитались — «нет в сотрудниках» не выдумываем: считаем активным.
+    emp: emp ? (emp.has(id) ? emp.get(id)! : null) : true,
+    runDone: !!runs.get(id)?.done,
+    leaving: !!runs.get(id)?.open,
+    bitrixActive: bx ? (bx.get(id) ?? false) : undefined,
+  });
+}
+
+/** Проверка «этот человек ушёл» для постановщиков. «Учётка без сотрудника» здесь не в счёт: постановщиком бывают
+ *  админ и офис, которых нет в sa.employees, — их не подменяем. */
+export async function notWorkingCheck(ids: string[]): Promise<(id: string) => boolean> {
+  const sig = await loadSignals(ids);
+  return (id: string) => { const r = orphanReason(sig(id)); return isGone(r) && r !== 'no_employee'; };
 }
 
 function inScope(scope: RopScope, deptId: string | null, ownerId: string): boolean {
@@ -93,11 +109,12 @@ function inScope(scope: RopScope, deptId: string | null, ownerId: string): boole
 
 /** Ничьи задачи в зоне и кому их можно отдать. recipients — действующие менеджеры зоны (вызывающий передаёт). */
 export async function listOrphans(scope: RopScope, recipients: { id: string; name: string }[]): Promise<OrphanList> {
-  const [rows, bx] = await Promise.all([loadRows(), bitrixActiveMap()]);
+  const rows = await loadRows();
+  const sig = await loadSignals([...rows.map(x => x.responsible_id), ...recipients.map(m => m.id)]);
   const owners = new Map<string, OrphanOwner>();
   const tasks: OrphanTask[] = [];
   for (const x of rows) {
-    const reason = orphanReason({ orgActive: x.org_active, empActive: x.emp_active, bitrixActive: bx ? (bx.get(x.responsible_id) ?? false) : undefined });
+    const reason = orphanReason(sig(x.responsible_id));
     if (!reason || !inScope(scope, x.org_dept_id, x.responsible_id)) continue;
     const o = owners.get(x.responsible_id) ?? {
       id: x.responsible_id, name: x.org_name || x.responsible_name || `#${x.responsible_id}`, department: x.org_dept, reason, tasks: 0,
@@ -118,7 +135,8 @@ export async function listOrphans(scope: RopScope, recipients: { id: string; nam
   for (const t of tasks) t.clientName = (t.clientKey && names.get(t.clientKey)) || null;
   // Просроченные сверху, дальше — старые.
   tasks.sort((a, b) => (a.deadlineAt ?? '9').localeCompare(b.deadlineAt ?? '9') || (a.createdAt ?? '').localeCompare(b.createdAt ?? ''));
-  const working = bx ? recipients.filter(m => bx.get(m.id) !== false) : recipients;
+  // Получатели — только те, кто работает и не уходит.
+  const working = recipients.filter(m => orphanReason(sig(m.id)) === null);
   return {
     owners: [...owners.values()].sort((a, b) => b.tasks - a.tasks || a.name.localeCompare(b.name, 'ru')),
     tasks,
@@ -144,14 +162,14 @@ const num = (v: unknown) => Number(v) || 0;
  * reassignDeal — настройка канбана «И сменить менеджера» включена.
  */
 export async function assignOrphan(input: {
-  task: OrphanTask; to: string; actorId: string | null; actorName: string; ownerName: string; reassignDeal: boolean; creatorOrphan: (id: string) => boolean;
+  task: OrphanTask; to: string; actorId: string | null; actorName: string; ownerName: string; reassignDeal: boolean; creatorGone: (id: string) => Promise<boolean>;
 }): Promise<AssignResult> {
   const { task, to } = input;
   const get = async () => (await read<{ task?: BxTask }>('tasks.task.get', { taskId: task.taskId, select: ['ID', 'STATUS', 'RESPONSIBLE_ID', 'CREATED_BY', 'GROUP_ID'] }))?.task ?? null;
   const t = await get().catch(e => { throw new OrphanError(`Битрикс не отдал задачу: ${e instanceof Error ? e.message : e}`); });
   if (!t) return { taskId: task.taskId, ok: false, detail: 'Задача не найдена (удалена?)' };
   if (num(t.groupId) !== REPEAT_PROJECT_GROUP_ID) return { taskId: task.taskId, ok: false, detail: 'Задача уже не в проекте «Повторные продажи»' };
-  if (!OPEN.includes(num(t.status))) return { taskId: task.taskId, ok: false, detail: num(t.status) === 4 ? 'Задача сдана на проверку — её принимают, а не передают' : 'Задача уже закрыта' };
+  if (!OPEN.includes(num(t.status))) return { taskId: task.taskId, ok: false, detail: 'Задача уже закрыта' };
   const resp = String(num(t.responsibleId));
   if (resp === to) return { taskId: task.taskId, ok: true, detail: 'Уже на этом менеджере' };
   if (resp !== task.ownerId) return { taskId: task.taskId, ok: false, detail: `Задачу уже передали (сейчас на #${resp}) — обновите список` };
@@ -159,7 +177,7 @@ export async function assignOrphan(input: {
   const fields: Record<string, unknown> = { RESPONSIBLE_ID: Number(to) };
   const creator = String(num(t.createdBy));
   // Постановщик тоже не работает — постановщиком ставим нажавшего: иначе сданную задачу некому принять.
-  if (input.actorId && creator !== '0' && creator !== input.actorId && input.creatorOrphan(creator)) fields.CREATED_BY = Number(input.actorId);
+  if (input.actorId && creator !== '0' && creator !== input.actorId && await input.creatorGone(creator).catch(() => false)) fields.CREATED_BY = Number(input.actorId);
   try {
     await writeOnce(taskWebhook(), 'tasks.task.update', { taskId: task.taskId, fields });
   } catch (e) {
