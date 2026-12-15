@@ -16,7 +16,7 @@ import {
   COLUMNS, CLIENT_TYPE_NONE_RANK, CLIENT_TYPE_ORDER, LOST_STAGES, NEW_STAGES, REPEAT_FUNNEL_IDS, REPEAT_PROJECT_GROUP_ID, REVIEW_SINCE, shipBucket,
   STAGE_TO_COLUMN, TOUCHES, WEEK_DAYS, WINDOW_DAYS, WON_STAGES, type ColumnKey,
 } from './config';
-import { fetchTasksForDeals, type RepeatTask } from './tasks';
+import { fetchTasksForDeals, isMineTask, type RepeatTask } from './tasks';
 import { fetchNextActivities } from '@/features/big-deals-kanban/engine/enrich';
 import type { BigNextActivity } from '@/features/big-deals-kanban/engine/types';
 import { fetchClientTypesBulk } from './clientTypes';
@@ -1106,7 +1106,7 @@ export async function buildRepeatBoard(opts: {
   };
   if (opts.mineOf) {
     const me = opts.mineOf;
-    for (const [k, list] of buckets) buckets.set(k, list.filter(c => !!c.task && (c.task.createdById === me || c.task.participants.includes(me))));
+    for (const [k, list] of buckets) buckets.set(k, list.filter(c => isMineTask(c.task, me)));
   }
   const kpiBuckets = new Map([...buckets].map(([k, l]) => [k, [...l]]));
   // Фильтр по задачам — после сборки карточек (нужны статус и срок задачи).

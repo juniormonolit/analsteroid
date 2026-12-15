@@ -25,12 +25,13 @@ export interface RepeatTask {
   /** Последнее изменение (для «ждёт контроля N дней»). */
   changedAt: string | null;
   closedAt: string | null;
-  /** Соисполнители и наблюдатели (Битрикс-id) — фильтр «Мои задачи» (10.11): копия Битрикса + наш журнал постановки. */
+  /** Соисполнители и наблюдатели (Битрикс-id) — фильтр «Мои задачи» (10.11): копия Битрикса + наш журнал постановки
+   *  + (15.12) живой Битрикс для открытых задач (liveParticipants.ts: копия из Roan участников не несёт). */
   participants: string[];
 }
 
-/** Список id из копии (массив, jsonb или строка «1,2,3») и из журнала (числа). */
-const idsOf = (...vals: unknown[]): string[] => {
+/** Список id из копии (массив, jsonb или строка «1,2,3»), из журнала (числа) и из живого Битрикса — объединение без повторов. */
+export const idsOf = (...vals: unknown[]): string[] => {
   const out = new Set<string>();
   for (const v of vals) {
     if (Array.isArray(v)) v.forEach(x => { if (/^\d+$/.test(String(x))) out.add(String(x)); });
@@ -39,6 +40,10 @@ const idsOf = (...vals: unknown[]): string[] => {
   }
   return [...out];
 };
+
+/** «Мои задачи»: я поставил задачу, я её соисполнитель или наблюдатель. */
+export const isMineTask = (t: Pick<RepeatTask, 'createdById' | 'participants'> | null | undefined, me: string): boolean =>
+  !!t && (t.createdById === me || t.participants.includes(me));
 
 function stateOf(status: number | null, view: number | null): RepeatTaskState {
   if (status === 5) return 'done';
@@ -120,6 +125,9 @@ export async function fetchTasksForDeals(dealIds: number[]): Promise<Map<number,
       [dealIds, REPEAT_PROJECT_GROUP_ID, [...links.keys()]],
     );
     const out = new Map<number, RepeatTask>();
+    // Участники открытых задач из живого Битрикса — снимок в памяти, обновляется в фоне; нет снимка — как раньше.
+    const { liveParticipants } = await import('./liveParticipants');
+    const live = liveParticipants();
     // Статус из Битрикса, узнанный при приёмке, — поверх копии (taskReview.ts: копия задач стоит с 08.10).
     const { knownTaskStatuses } = await import('./taskReview');
     const known = await knownTaskStatuses(r.rows.map(x => Number(x.task_id))).catch(() => new Map());
@@ -137,7 +145,7 @@ export async function fetchTasksForDeals(dealIds: number[]): Promise<Map<number,
         createdById: x.created_by !== null ? String(x.created_by) : null, createdByName: x.created_by_name ?? null,
         responsibleId: x.responsible_id !== null ? String(x.responsible_id) : null, responsibleName: x.responsible_name ?? null,
         createdAt: iso(x.created_at)!, deadlineAt: iso(x.deadline_at), changedAt: iso(x.changed_at), closedAt: iso(x.closed_at),
-        participants: idsOf(x.accomplices, x.auditors, links.get(Number(x.task_id))?.participants),
+        participants: idsOf(x.accomplices, x.auditors, links.get(Number(x.task_id))?.participants, live?.get(Number(x.task_id))),
       };
       const cur = out.get(dealId);
       if (!cur || betterTask(task, cur)) out.set(dealId, task);
@@ -158,7 +166,7 @@ export async function fetchTasksForDeals(dealIds: number[]): Promise<Map<number,
           id, dealId: l.dealId, title: bxExtra.get(id)?.title ?? '', state: stateOf(k ? k.status : bxExtra.get(id)?.status ?? null, null),
           createdById: l.creatorId, createdByName: l.creatorName ?? (l.creatorId ? names.get(l.creatorId) ?? null : null), responsibleId: l.responsibleId, responsibleName: l.responsibleId ? names.get(l.responsibleId) ?? null : null,
           createdAt: l.createdAt, deadlineAt: k && k.deadline !== undefined ? k.deadline : l.deadlineAt, changedAt: k?.closedAt ?? k?.at ?? null, closedAt: k?.status === 5 ? k.closedAt ?? null : null,
-          participants: l.participants,
+          participants: idsOf(l.participants, live?.get(id)),
         };
         const cur = out.get(l.dealId);
         if (!cur || betterTask(task, cur)) out.set(l.dealId, task);
