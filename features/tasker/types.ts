@@ -274,6 +274,9 @@ export interface TaskerTask {
   practiceOnManager?: { inBitrix: boolean; canFix: boolean } | null;
   /** Текущий пользователь — исполнитель, который СДАЁТ задачу на проверку («Сдать на проверку»), а не закрывает её. */
   submitsForReview?: boolean;
+  /** Задача «Укажите адрес объекта» (БЧ газобетон, 15.12): закрыть можно только с адресом; prefill — адрес из сделки
+   *  при постановке (не самовывоз), подставить в поле. Нет поля — обычная задача. */
+  objectAddress?: { prefill: string | null } | null;
   /** Срок при постановке (миграция 316); null — неизвестен (старые задачи до 03.12 без истории). */
   deadlineInitial?: string | null;
   /** Суммарный перенос срока от постановки, рабочих дней (пн–пт). Больше TASKER_POSTPONE_PLATE_WORKDAYS — плашка. */
@@ -597,6 +600,8 @@ export interface TaskerPatchRequest {
   /** Обязателен при status='done': «Что сделано» → комментарий в задачу Битрикса + tasker_tasks.done_note.
    *  Без status — дописать отчёт к задаче, закрытой без него (noReport). Минимум — doneNoteMin из /metrics. */
   doneNote?: string;
+  /** «Укажите адрес объекта» (БЧ газобетон, 15.12): обязателен при завершении; «Париж» (самовывоз) — отказ. */
+  objectAddress?: string;
   slot?: { start: string } | null;
   deadline?: string;
   /** Приёмка задачи с контролем (по сделке; «Практика» с 03.12) (status='review' / закрытая): accept — закрыть

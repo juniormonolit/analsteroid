@@ -13,6 +13,8 @@
 // С 09.12 (владелец: менеджер продал, а в окне стадия при постановке «Созвонился и озвучил цены») — чип стадии в шапке
 // = стадия СЕЙЧАС с историей по нажатию (StageBadge, как у больших); в блоке снимков — «Сейчас: было → стало» и лента
 // смен стадии с постановки (StageTrail, последняя сверху); история — GET /api/tasker/tasks/:id/stages (crm.stagehistory.list).
+// С 15.12 — задача «Укажите адрес объекта» (БЧ газобетон, t.objectAddress): «Завершить» только с полем «Адрес объекта»
+// (подставлен адрес из сделки, «Париж» — самовывоз, отказ), комментарий необязателен; сервер проверяет то же (patch.ts).
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { MessageSquareReply } from 'lucide-react';
@@ -39,13 +41,14 @@ import { CustomerCardLoader } from '@/features/customers/ui/CustomerCardLoader';
 import type { TaskerDealWindow } from '@/features/tasker/engine/dealWindow';
 import { TaskCard } from '../shared/TaskCard';
 import { TaskNote } from '../shared/TaskNote';
+import { validateObjectAddress } from '@/features/big-deals-kanban/gasbeton/rules';
 import { Chip, Row, TaskerChatPane, TaskerWindow, h3Cls as h3, plainBtn, primaryBtn as primary, secondaryBtn as secondary, useTaskerChat } from '../shared/TaskerWindow';
 
 const input = 'w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-3 py-2 text-base leading-snug text-[var(--color-text)] outline-none focus:border-[var(--color-accent)] sm:text-sm';
 
 type Mode = null | 'accept' | 'return' | 'done';
 /** Черновики трёх форм — свой текст у каждого действия. */
-type Draft = { accept: string; return: string; done: string; deadline: string };
+type Draft = { accept: string; return: string; done: string; deadline: string; address?: string };
 const EMPTY: Draft = { accept: '', return: '', done: '', deadline: '' };
 
 /** Ответ менеджера: последний «Результат» задачи от него, иначе его последнее сообщение в чате. */
@@ -89,9 +92,12 @@ export function DealTaskPanel({ task: t, mock, onClose, onStatus, busy: boardBus
   const chat = useTaskerChat(t, mock);
   const [mode, setMode] = useState<Mode>(null);
   // Черновик формы — на задачу и действие: закрыли окно / перезагрузилась вкладка — текст не пропал (ТЗ 07.12, шаг 4).
-  const [draft, setDraft] = useStoredDraft<Draft>(`tasker:${t.id}:deal`, EMPTY, d => !d.accept.trim() && !d.return.trim() && !d.done.trim() && !d.deadline);
+  const [draft, setDraft] = useStoredDraft<Draft>(`tasker:${t.id}:deal`, EMPTY, d => !d.accept.trim() && !d.return.trim() && !d.done.trim() && !d.deadline && d.address === undefined);
   const comment = mode ? draft[mode] : '';
   const { deadline } = draft;
+  // Задача «Укажите адрес объекта»: поле адреса (черновик; пусто — адрес из сделки при постановке).
+  const addressTask = !!t.objectAddress;
+  const address = draft.address ?? t.objectAddress?.prefill ?? '';
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -109,6 +115,22 @@ export function DealTaskPanel({ task: t, mock, onClose, onStatus, busy: boardBus
   const submit = async () => {
     if (!mode) return;
     const text = comment.trim();
+    if (mode === 'done' && addressTask) {
+      const v = validateObjectAddress(address);
+      if (!v.ok) { setErr(v.error); return; }
+      setBusy(true); setErr(null);
+      try {
+        if (!mock) await patchTask(t.id, { status: 'done', objectAddress: v.address, ...(text ? { doneNote: text } : {}) });
+        setDraft(d => ({ ...d, done: '', address: undefined })); setMode(null);
+        qc.invalidateQueries({ queryKey: [TASKS_KEY] });
+        void chat.refetch();
+      } catch (e) {
+        setErr(e instanceof Error ? e.message : String(e));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     if (mode === 'done' && !text) return; // «На доработку» — комментарий необязателен (07.12)
     setBusy(true); setErr(null);
     try {
@@ -153,7 +175,8 @@ export function DealTaskPanel({ task: t, mock, onClose, onStatus, busy: boardBus
     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
       {canAccept && <button type="button" className={primary} disabled={busy || boardBusy} onClick={() => open('accept')} title="Работа принята — задача закроется в Битриксе">Принять</button>}
       {canReturn && <button type="button" className={canAccept ? secondary : primary} disabled={busy || boardBusy} onClick={() => open('return')} title="Вернуть менеджеру на доработку">На доработку</button>}
-      {canComplete && (t.submitsForReview
+      {canComplete && addressTask && <button type="button" className={primary} disabled={busy || boardBusy} onClick={() => open('done')} title="Указать адрес объекта — без него задачу не закрыть">Указать адрес и завершить</button>}
+      {canComplete && !addressTask && (t.submitsForReview
         ? <button type="button" className={primary} disabled={busy || boardBusy} onClick={() => open('done')} title="Отметить результат — задача уйдёт РОПу на проверку">Сдать на проверку</button>
         : <button type="button" className={secondary} disabled={busy || boardBusy} onClick={() => open('done')} title="Закрыть задачу самому, не дожидаясь менеджера">Завершить</button>)}
       {review && !t.canReview && <span className="text-[12.5px] text-[var(--color-text-muted)]">Менеджер завершил задачу — ждёт контроля постановщиком или РОПом. Написать — в чате.</span>}
@@ -291,16 +314,25 @@ export function DealTaskPanel({ task: t, mock, onClose, onStatus, busy: boardBus
       )}
 
       <Modal open={mode !== null} onOpenChange={o => { if (!o && !busy) { setMode(null); setErr(null); } }}
-        title={mode === 'accept' ? 'Принять работу' : mode === 'return' ? 'Вернуть на доработку' : t.submitsForReview ? 'Сдать на проверку' : 'Завершить задачу'} desktopWidth="sm:max-w-xl">
+        title={mode === 'accept' ? 'Принять работу' : mode === 'return' ? 'Вернуть на доработку' : addressTask ? 'Адрес объекта' : t.submitsForReview ? 'Сдать на проверку' : 'Завершить задачу'} desktopWidth="sm:max-w-xl">
         <div className="flex min-w-0 flex-col gap-3 text-[13px]">
           <p className="text-[12px] text-[var(--color-text-muted)]">
-            {mode === 'accept' ? 'Работа принята — задача перейдёт в «Завершена» и закроется в Битриксе, комментарий уйдёт в задачу.'
+            {mode === 'done' && addressTask ? 'Адрес нужен для объектной цены на газобетон. После него задача закроется, а отдел «Газобетон» получит задачу сопроводить сделку. «Париж» — это самовывоз, не объект: нужен настоящий адрес.'
+              : mode === 'accept' ? 'Работа принята — задача перейдёт в «Завершена» и закроется в Битриксе, комментарий уйдёт в задачу.'
               : mode === 'return' ? `Задача уйдёт менеджеру (${cleanName(t.manager.name)}) «На доработку», комментарий — в задачу. С новым сроком Задачник заново проверит сделку к нему.`
               : t.submitsForReview ? 'Результат уйдёт комментарием в задачу, она перейдёт в «Ждёт контроля». Закрывает задачу РОП — примет или вернёт на доработку.'
               : 'Закрыть задачу самому, не дожидаясь менеджера: что сделано — уйдёт комментарием в задачу.'}
           </p>
-          <textarea value={comment} onChange={e => { const v = e.target.value; if (mode) setDraft(d => ({ ...d, [mode]: v })); }} rows={4} autoFocus
-            placeholder={mode === 'accept' ? 'Комментарий менеджеру (необязательно)' : mode === 'return' ? 'Что доделать (необязательно)' : t.submitsForReview ? 'Результат: что сделали по сделке (обязательно)' : 'Что сделано (обязательно)'}
+          {mode === 'done' && addressTask && (
+            <label className="flex min-w-0 flex-col gap-1">
+              <span className="text-[12px] font-medium text-[var(--color-text)]">Адрес объекта <span className="text-[var(--color-negative)]">*</span></span>
+              <input value={address} onChange={e => { const v = e.target.value; setDraft(d => ({ ...d, address: v })); setErr(null); }} autoFocus
+                placeholder="Город, улица, дом (или участок) объекта" aria-label="Адрес объекта" aria-required className={`${input} min-h-11`} />
+              {t.objectAddress?.prefill && <span className="text-[11px] text-[var(--color-text-muted)]">Подставлен адрес из сделки — проверьте, тот ли это объект.</span>}
+            </label>
+          )}
+          <textarea value={comment} onChange={e => { const v = e.target.value; if (mode) setDraft(d => ({ ...d, [mode]: v })); }} rows={mode === 'done' && addressTask ? 2 : 4} autoFocus={!(mode === 'done' && addressTask)}
+            placeholder={mode === 'done' && addressTask ? 'Комментарий (необязательно)' : mode === 'accept' ? 'Комментарий менеджеру (необязательно)' : mode === 'return' ? 'Что доделать (необязательно)' : t.submitsForReview ? 'Результат: что сделали по сделке (обязательно)' : 'Что сделано (обязательно)'}
             aria-label="Комментарий" className={`${input} min-h-[96px] resize-y`} />
           {mode === 'return' && (
             <DeadlineField label={`Новый срок (необязательно, сейчас ${fmtDT(t.deadline)})`} value={deadline} onChange={v => setDraft(d => ({ ...d, deadline: v }))} />
@@ -308,8 +340,8 @@ export function DealTaskPanel({ task: t, mock, onClose, onStatus, busy: boardBus
           {err && <p role="alert" className="text-[var(--color-negative)]">{err}</p>}
           <div className="flex min-w-0 flex-wrap justify-end gap-2">
             <button type="button" className={plainBtn} disabled={busy} onClick={() => { setMode(null); setErr(null); }}>Отмена</button>
-            <button type="button" className={primary} disabled={busy || (mode === 'done' && !comment.trim())} onClick={() => void submit()}>
-              {busy ? 'Отправляю…' : mode === 'accept' ? 'Принять и закрыть' : mode === 'return' ? 'На доработку' : t.submitsForReview ? 'Сдать на проверку' : 'Завершить'}
+            <button type="button" className={primary} disabled={busy || (mode === 'done' && (addressTask ? !address.trim() : !comment.trim()))} onClick={() => void submit()}>
+              {busy ? 'Отправляю…' : mode === 'done' && addressTask ? 'Сохранить адрес и завершить' : mode === 'accept' ? 'Принять и закрыть' : mode === 'return' ? 'На доработку' : t.submitsForReview ? 'Сдать на проверку' : 'Завершить'}
             </button>
           </div>
         </div>

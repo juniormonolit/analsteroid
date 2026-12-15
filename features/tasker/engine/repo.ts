@@ -55,6 +55,7 @@ export interface TaskRow {
 
 export { canRestoreRopOf, canReviewOf, isControlled, practiceOnManager, submitsForReview } from './control';
 import { canRestoreRopOf, canReviewOf, isControlled, practiceOnManager, submitsForReview } from './control';
+import { isAddressTaskMarker } from '@/features/big-deals-kanban/gasbeton/rules';
 
 export type { TaskViewer } from './control';
 import type { TaskViewer } from './control';
@@ -163,6 +164,9 @@ export function mapTask(
     returnedBy: r.returned_at ? r.returned_by ?? null : null,
     returnComment: r.returned_at ? r.return_comment ?? null : null,
     submitsForReview: !!viewer && submitsForReview(r, viewer.bitrixId),
+    objectAddress: isAddressTaskMarker(r.marker)
+      ? { prefill: ((r as { deal_snapshot?: { objectAddressPrefill?: string | null } | null }).deal_snapshot?.objectAddressPrefill) ?? null }
+      : null,
     // «Практика» на менеджере (07.12): плашка «Вернуть РОПа» в окне задачи.
     practiceOnManager: practiceOnManager(r)
       ? { inBitrix: (r.bitrix_responsible_id ?? null) === r.manager_bitrix_id, canFix: !!viewer && canRestoreRopOf(r, viewer) }

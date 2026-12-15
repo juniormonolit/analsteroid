@@ -16,11 +16,21 @@ import { logDeadlineChange } from './deadlines';
 import { invalidateLive } from './live';
 import { hardConflictMessage } from './availability';
 import { copiedTrainerFeedback, REPORT_COPY_MESSAGE } from '../reportCopy';
+import { isAddressTaskMarker, validateObjectAddress } from '@/features/big-deals-kanban/gasbeton/rules';
 
 const PATCHABLE: TaskerPatchableStatus[] = ['new', 'in_progress', 'done'];
 // Порог отчёта (tasker_settings 'done_note', «Шаблоны») с 01.12 — МЯГКИЙ: короче порога интерфейс переспрашивает
 // «точно отправить?», но сервер принимает (решение владельца 01.12: «сжалиться над РОПами»). Пустой отчёт — нельзя.
 const EMPTY_NOTE = 'Напишите, что сделали с менеджером: какие сделки разобрали, что нашли, что поручили';
+
+/** «Большой чек по газобетону» (v2, 15.12): задачу «Укажите адрес объекта» закрывают только с адресом — он и есть отчёт
+ *  («Адрес объекта: …» + комментарий, если написали). «Париж» (самовывоз) и пустое — отказ. */
+function addressNote(b: TaskerPatchRequest): { note: string; address: string } {
+  const v = validateObjectAddress(b.objectAddress);
+  if (!v.ok) throw new TaskerError(v.error, 'bad_request', 422);
+  const extra = typeof b.doneNote === 'string' ? b.doneNote.trim().slice(0, 3000) : '';
+  return { note: `Адрес объекта: ${v.address}${extra ? `\n${extra}` : ''}`, address: v.address };
+}
 
 /** Видит задачу (и может к ней обращаться): срез, постановщик, исполнитель, РОП, директор, наблюдатель, сам менеджер. */
 export function canTouchTask(session: SessionUser, scope: SessionScope, row: TaskRow): boolean {
@@ -69,6 +79,9 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
   // «Вернуть РОПа» (320): исполнитель в Битриксе после записи.
   let restoredRop: string | null = null;
   const isDeal = row.kind === 'deal';
+  const addressTask = isAddressTaskMarker(row.marker);
+  // Адрес объекта, принятый этим запросом (задача «Укажите адрес объекта») — после UPDATE уходит в отметку БЧ (шаг 2).
+  let objectAddress: string | null = null;
 
   if (b.review !== undefined) {
     // Приёмка задачи с контролем (жалоба Осипова/Попова 02.12; «Практика» — собрание 03.12): «Принять» — закрыть из
@@ -139,9 +152,10 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
       throw new TaskerError('Задача ждёт контроля — её принимает или возвращает постановщик (кнопки «Принять» / «Вернуть»)', 'bad_request', 409);
     }
     if (b.status === 'done') {
-      const note = typeof b.doneNote === 'string' ? b.doneNote.trim().slice(0, 4000) : '';
+      let note = typeof b.doneNote === 'string' ? b.doneNote.trim().slice(0, 4000) : '';
+      if (addressTask) ({ note, address: objectAddress } = addressNote(b));
       if (!note) throw new TaskerError(EMPTY_NOTE);
-      await assertOwnWords(row, note);
+      if (!addressTask) await assertOwnWords(row, note);
       params.push(note); sets.push(`done_note = $${params.length}`);
       sets.push('done_at = now()');
       params.push(who); sets.push(`done_by = $${params.length}`);
@@ -182,9 +196,10 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
     if (!mayChange) throw new TaskerError('Отчёт пишет исполнитель (РОП или тренер) или постановщик', 'forbidden', 403);
     if (!isClosed(row)) throw new TaskerError('Отчёт пишется при завершении задачи — кнопкой «Завершить»');
     if (row.done_note) throw new TaskerError('Отчёт по задаче уже есть', 'bad_request', 409);
-    const note = b.doneNote.trim().slice(0, 4000);
+    let note = b.doneNote.trim().slice(0, 4000);
+    if (addressTask) ({ note, address: objectAddress } = addressNote(b));
     if (!note) throw new TaskerError(EMPTY_NOTE);
-    await assertOwnWords(row, note);
+    if (!addressTask) await assertOwnWords(row, note);
     params.push(note); sets.push(`done_note = $${params.length}`);
     sets.push('done_at = now()');
     params.push(who); sets.push(`done_by = $${params.length}`);
@@ -227,6 +242,11 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
   if (!ops.length && !sets.length) throw new TaskerError('Нечего менять');
 
   if (sets.length) await systemDb().query(`UPDATE tasker_tasks SET ${sets.join(', ')}, updated_at = now() WHERE id = $1`, params);
+  if (objectAddress) {
+    const { recordObjectAddress } = await import('@/features/big-deals-kanban/gasbeton/address');
+    await recordObjectAddress(row.marker, objectAddress, who)
+      .catch(e => console.warn('[tasker] адрес объекта (БЧ газобетон):', e instanceof Error ? e.message : e));
+  }
   if (returned) {
     await systemDb().query(returned.mode === 'set'
       ? `UPDATE tasker_tasks SET returned_at = now(), returned_by = $2, return_comment = $3 WHERE id = $1`

@@ -14,19 +14,22 @@
 // (задача 278, 14.12: автозамер ставит итог с 00:00 контрольной даты, закрыли в 09:28 — она уже была замерена).
 // Им один раз пишем в задачу «допишите отчёт кнопкой «Написать отчёт»» (outbox comment, reason 'no_report_measured').
 // Выключатель без деплоя: tasker_settings key 'no_report_reopen' = {"off": true}.
+// С 15.12 — и задача «Укажите адрес объекта» (БЧ газобетон, маркер TSK-bga…): закрыта в Битриксе без адреса → в работу,
+// комментарий «укажите адрес в Монолитике». К сроку она не замеряется (checkDealsDue её пропускает) — verdict пуст.
 import { systemDb } from '@/lib/db/clients';
 import { appBaseUrl, loadSettings } from './config';
 import { drainTask, enqueue } from './bitrix';
 import { loadLiveTasks } from './live';
 import { measuredNoReportComment, planReopen, reopenComment, REOPEN_SINCE_ISO, type ReopenHistory } from './noReportReopenCore';
+import { isAddressTaskMarker } from '@/features/big-deals-kanban/gasbeton/rules';
 
 /**
  * Кандидаты: закрыта в Битриксе (5), не по сделке, не отменена, без отчёта/закрытия из Монолитики, без итога замера
  * (у замеренной задачи жизнь окончена — переоткрывать нечего), и по ней не висит неотправленная смена статуса.
  */
 export const NO_REPORT_REOPEN_SQL = `
-  SELECT t.id, t.closed_at FROM tasker_tasks t
-   WHERE COALESCE(t.kind, 'practice') IN ('practice', 'theory')
+  SELECT t.id, t.closed_at, t.marker FROM tasker_tasks t
+   WHERE (COALESCE(t.kind, 'practice') IN ('practice', 'theory') OR t.marker LIKE 'TSK-bga%')
      AND t.cancelled_at IS NULL AND t.bitrix_task_id IS NOT NULL
      AND t.bitrix_status = 5 AND t.closed_at >= $1::timestamptz
      AND t.done_at IS NULL AND t.done_note IS NULL AND t.verdict IS NULL
@@ -62,7 +65,8 @@ export async function reopenNoReportTasks(): Promise<{ reopened: number; skipped
     reminded++;
   }
 
-  const cands = (await systemDb().query<{ id: string; closed_at: Date }>(NO_REPORT_REOPEN_SQL, [REOPEN_SINCE_ISO])).rows;
+  const cands = (await systemDb().query<{ id: string; closed_at: Date; marker: string }>(NO_REPORT_REOPEN_SQL, [REOPEN_SINCE_ISO])).rows;
+  const addressIds = new Set(cands.filter(c => isAddressTaskMarker(c.marker)).map(c => Number(c.id)));
   if (!cands.length) return { reopened: 0, skipped: 0, reminded };
   const ids = cands.map(c => Number(c.id));
   const hist = await systemDb().query<{ task_id: string; n: string; last_at: Date }>(
@@ -85,7 +89,7 @@ export async function reopenNoReportTasks(): Promise<{ reopened: number; skipped
     if (!upd.rowCount) continue;
     await enqueue(d.id, [
       { op: 'status', target: 'new', asBitrixId: null, reason: 'no_report' },
-      { op: 'comment', text: reopenComment(`${appBaseUrl()}/tasker?task=${d.id}`, d.last) },
+      { op: 'comment', text: reopenComment(`${appBaseUrl()}/tasker?task=${d.id}`, d.last, addressIds.has(d.id) ? 'address' : 'report') },
     ]);
     console.info(`[tasker] задача ${d.id} закрыта в Битриксе без отчёта — возвращаем в работу (${d.attempt}-й раз)`);
     await drainTask(d.id, { force: true }).catch(e => console.warn('[tasker] переоткрытие без отчёта:', e instanceof Error ? e.message : e));

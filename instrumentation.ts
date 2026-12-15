@@ -1081,10 +1081,11 @@ function scheduleSupplierDb() {
 // «Задачник» (TASKER_SPEC.md): досылка в Битрикс (outbox) каждую минуту + автозамер задач с
 // наступившей контрольной датой раз в 15 мин (features/tasker/engine/job.ts). На проде — имя
 // «tasker» в BACKGROUND_JOBS_ALLOW. 42P01 — миграция 274 ещё не накачена: молчим.
-// «Большой чек по газобетону» (14.12, features/big-deals-kanban/gasbeton/job.ts): раз в 5 мин — новые задачи БЧ с суммой
-// ≥ порога и основной группой «Газобетон» → задача Задачника по сделке + сообщение бота исполнителю. Пишет в Битрикс
-// (через outbox Задачника) и в личку — на проде только ключом bigGasbeton в BACKGROUND_JOBS_ALLOW. 42P01 — миграция 327
-// не накачена: молчим. Advisory lock внутри.
+// «Большой чек по газобетону» (14.12, v2 15.12, features/big-deals-kanban/gasbeton/job.ts): раз в 5 мин — новые задачи БЧ с
+// суммой ≥ порога и основной группой «Газобетон» → задача менеджеру «Укажите адрес объекта»; адрес получен → задача по сделке
+// отделу «Газобетон». Сообщения бота обоим. Пишет в Битрикс
+// (через outbox Задачника) и в личку — на проде только ключом bigGasbeton в BACKGROUND_JOBS_ALLOW. 42P01/42703 — миграции
+// 327/328 не накачены: молчим. Advisory lock внутри.
 function scheduleBigGasbeton() {
   let running = false;
   const tick = async () => {
@@ -1093,11 +1094,11 @@ function scheduleBigGasbeton() {
     try {
       const { bigGasbetonTick } = await import('./features/big-deals-kanban/gasbeton/job');
       const r = await bigGasbetonTick();
-      if (r && (r.created || r.notified || r.errors.length)) {
-        console.log(`[bigGasbeton] задач: ${r.created}, сообщений: ${r.notified}, ждут сделку: ${r.waiting}${r.errors.length ? `, ошибки: ${r.errors.join(' | ')}` : ''}`);
+      if (r && (r.managerTasks || r.created || r.managerNotified || r.notified || r.errors.length)) {
+        console.log(`[bigGasbeton] менеджерам (адрес): ${r.managerTasks}, отделу: ${r.created}, сообщений: ${r.managerNotified}+${r.notified}, ждут сделку: ${r.waiting}${r.errors.length ? `, ошибки: ${r.errors.join(' | ')}` : ''}`);
       }
     } catch (err) {
-      if ((err as { code?: string }).code !== '42P01') console.error('[bigGasbeton] не удалось:', err instanceof Error ? err.message : err);
+      if (!['42P01', '42703'].includes((err as { code?: string }).code ?? '')) console.error('[bigGasbeton] не удалось:', err instanceof Error ? err.message : err);
     } finally { running = false; }
   };
   setTimeout(() => { void tick(); }, 2 * 60 * 1000);
