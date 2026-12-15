@@ -25,6 +25,7 @@ const BIG_CHECK_LABELS: TaskCheckLabels = {
 };
 import type { BigPerson, BigTaskCard } from '../engine/types';
 import type { BigTaskDetails } from '../engine/taskDetails';
+import { mergeRelated } from '../engine/related';
 import { CallsTab } from './CallsTab';
 import { StageBadge } from './StageHistory';
 import { ColumnChip } from './ColumnChip';
@@ -84,14 +85,16 @@ export function TaskDrawer(props: { card: BigTaskCard; canManage: boolean; manag
   // Какая задача открыта во вкладках справа (владелец 25.11: «справа всегда чат, сверху вкладки как в браузере:
   // задача БЧ / другие связанные»; слева — инфа и действия ЭТОЙ задачи).
   const [active, setActive] = useState<number | 'main'>('main');
-  const rel = active === 'main' ? null : card.related.find(r => r.id === active) ?? null;
+  // Задачи по сделке: с доски (индекс — изменённые за 14 дней) + живой список окна (все задачи сделки, 15.12) — свежие сверху.
+  const related = useMemo(() => mergeRelated(card.related, d?.related), [card.related, d?.related]);
+  const rel = active === 'main' ? null : related.find(r => r.id === active) ?? null;
   const [relInject, setRelInject] = useState<{ text: string; key: number } | null>(null);
   const me = d?.viewer?.id ?? null;
   const portal = (() => { try { return new URL(card.url).origin; } catch { return null; } })();
   const clientUrl = portal && deal ? (deal.companyId ? `${portal}/crm/company/details/${deal.companyId}/` : deal.contactId ? `${portal}/crm/contact/details/${deal.contactId}/` : null) : null;
 
   const strip = (
-    <TaskStrip main={{ label: 'Задача БЧ', person: card.responsible.name, url: card.url }} related={card.related} active={active} onPick={setActive} lastSeenAt={lastSeenAt}
+    <TaskStrip main={{ label: 'Задача БЧ', person: card.responsible.name, url: card.url }} related={related} active={active} onPick={setActive} lastSeenAt={lastSeenAt}
       extra={card.deal ? <LogistRequestButton dealId={card.deal.id} mock={mock} className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-md px-2.5 text-[12px] text-[var(--color-accent)] hover:bg-[var(--color-accent-soft)] sm:min-h-9" /> : null} />
   );
   const relUrl = rel ? `/api/big-deals-kanban/task/${card.id}/related?rel=${rel.id}` : '';

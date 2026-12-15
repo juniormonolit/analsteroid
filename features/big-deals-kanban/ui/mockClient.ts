@@ -66,6 +66,12 @@ export function mockTaskDetails(card: BigTaskCard): BigTaskDetails {
     ],
     auditors: card.auditors,
     accomplices: [],
+    // Живой список задач сделки (15.12): к задачам с доски — старая закрытая задача, которой нет в индексе (14 дней).
+    related: card.deal ? [{
+      id: 900_000 + card.id, title: 'Расчёт доставки (старый запрос логисту)', groupName: 'Логисты', state: 'done',
+      responsible: { id: '1700', name: 'Логист Петров' }, changedAt: new Date(Date.now() - 40 * 86400_000).toISOString(),
+      url: `https://td.monolit-crm.ru/company/personal/user/0/tasks/task/view/${900_000 + card.id}/`,
+    }] : [],
     viewer: { id: '101', canManage: true },
   };
 }

@@ -6,6 +6,8 @@ import { stripBb } from '@/features/repeat-kanban/engine/taskNotes';
 import type { BxBigTask } from './actions';
 import { isPickupAddress, parseAddressCoords } from '@/lib/bitrix/addressUtils';
 import { buildBrief, type BigTaskBrief, type BriefDeal } from './taskBrief';
+import { REL_SELECT_PUBLIC, relatedOfDeal, type BxRelRow } from './enrich';
+import type { BigRelatedTask } from './types';
 
 export interface BigChatMessage { id: number; author: string | null; authorId: string; at: string; text: string; system: boolean;
   /** Исходный BB-текст (даты [TIMESTAMP] уже подставлены) — лента рисует ссылки/жирный/упоминания (ui/BbText). */
@@ -67,6 +69,9 @@ export interface BigTaskDetails {
   /** Участники задачи из Битрикса (свежие, не из снимка доски). */
   auditors: string[];
   accomplices: string[];
+  /** Все задачи сделки вне проектов БЧ — живым запросом, без ограничения по давности (15.12). Окно дополняет ими
+   *  список с доски (индекс — только изменённые за 14 дней). Нет сделки / Битрикс не ответил — []. */
+  related?: BigRelatedTask[];
   /** Кто смотрит: Bitrix id и может ли управлять ЭТОЙ задачей (роут дописывает). */
   viewer?: { id: string | null; canManage: boolean };
 }
@@ -110,12 +115,13 @@ export async function fetchTaskDetails(t: BxTaskFull, dealId: number | null): Pr
   const raw = String(t.description ?? '');
   const { fields, taskProducts, questions } = parseDescription(raw);
   const dealRow = dealId ? await fetchDeal(dealId).catch(() => null) : null;
-  const [dealProducts, client, chat, relatedDescriptions] = await Promise.all([
+  const [dealProducts, client, chat, dealTasks] = await Promise.all([
     dealId ? fetchDealProducts(dealId) : Promise.resolve(null),
     dealRow ? fetchClient(dealRow).catch(() => null) : Promise.resolve(null),
     t.chatId ? fetchChat(Number(t.chatId)).catch(e => { console.warn('[big-deals details] чат', e instanceof Error ? e.message : e); return [] as BigChatMessage[]; }) : Promise.resolve([] as BigChatMessage[]),
-    dealId ? fetchRelatedDescriptions(dealId, Number(t.id)).catch(() => [] as string[]) : Promise.resolve([] as string[]),
+    dealId ? fetchDealTasks(dealId, Number(t.id)).catch(e => { console.warn('[big-deals details] задачи сделки', e instanceof Error ? e.message : e); return EMPTY_DEAL_TASKS; }) : Promise.resolve(EMPTY_DEAL_TASKS),
   ]);
+  const relatedDescriptions = dealTasks.descriptions;
   const brief = buildBrief({
     descFields: fields, taskProductLines: taskProducts, relatedDescriptions,
     deal: dealRow ? {
@@ -142,6 +148,7 @@ export async function fetchTaskDetails(t: BxTaskFull, dealId: number | null): Pr
     brief,
     auditors: (t.auditors ?? []).map(String),
     accomplices: (t.accomplices ?? []).map(String),
+    related: dealTasks.related,
   };
 }
 
@@ -175,12 +182,21 @@ export async function fetchDealCard(dealId: number): Promise<{ card: BigDealCard
   return { card: dealCardOf(row, client), contactId: Number(row.CONTACT_ID) || null, companyId: Number(row.COMPANY_ID) || null };
 }
 
-/** Описания других задач по сделке (запросы логисту/снабжению) — форма оплаты, комментарий менеджера, цена конкурента. */
-async function fetchRelatedDescriptions(dealId: number, selfId: number): Promise<string[]> {
-  const r = await read<{ tasks?: { id: string; description?: string }[] }>('tasks.task.list', {
-    filter: { UF_CRM_TASK: `D_${dealId}` }, select: ['ID', 'DESCRIPTION'], order: { ID: 'desc' },
+const EMPTY_DEAL_TASKS: { descriptions: string[]; related: BigRelatedTask[] } = { descriptions: [], related: [] };
+
+/** Все задачи сделки одним запросом (~1 с; фильтр UF_CRM_TASK = D_<id>, без ограничения по давности — 50 самых новых
+ *  по ID: у сделки столько задач не бывает, а давность и есть то, из-за чего старые задачи пропадали, 15.12):
+ *  описания (запросы логисту/снабжению — форма оплаты, комментарий менеджера, цена конкурента) для сводки и
+ *  список «задачи по сделке» для вкладок окна (вне проектов БЧ, закрытые тоже). */
+async function fetchDealTasks(dealId: number, selfId: number): Promise<{ descriptions: string[]; related: BigRelatedTask[] }> {
+  const r = await read<{ tasks?: (BxRelRow & { description?: string })[] }>('tasks.task.list', {
+    filter: { UF_CRM_TASK: `D_${dealId}` }, select: [...REL_SELECT_PUBLIC, 'DESCRIPTION'], order: { ID: 'desc' },
   });
-  return (r?.tasks ?? []).filter(x => Number(x.id) !== selfId).map(x => String(x.description ?? '')).filter(Boolean).slice(0, 10);
+  const rows = (r?.tasks ?? []).filter(x => Number(x.id) !== selfId);
+  return {
+    descriptions: rows.map(x => String(x.description ?? '')).filter(Boolean).slice(0, 10),
+    related: relatedOfDeal(dealId, rows),
+  };
 }
 
 interface ClientInfo { phone: string | null; contactName: string | null; companyName: string | null }

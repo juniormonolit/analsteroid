@@ -242,6 +242,17 @@ function addRelated(out: Map<string, BigRelatedTask[]>, t: BxRelRow, want: Set<s
   }
 }
 
+/** Задачи одной сделки из сырого ответа tasks.task.list (select REL_SELECT): вне проектов больших сделок, как в индексе.
+ *  Окно задачи БЧ (taskDetails.ts) — все задачи сделки без ограничения по давности. */
+export const REL_SELECT_PUBLIC: readonly string[] = REL_SELECT;
+export function relatedOfDeal(dealId: number, rows: BxRelRow[]): BigRelatedTask[] {
+  const out = new Map<string, BigRelatedTask[]>();
+  const key = `D_${dealId}`;
+  for (const t of rows) addRelated(out, t, new Set([key]));
+  return out.get(key) ?? [];
+}
+export type { BxRelRow };
+
 /** Связанные задачи нескольких сделок — по сделке на команду (фильтр UF_CRM_TASK массивом Битрикс
  *  выполняет ~48 с, одиночный — ~1 с). Для точечного обновления карточки, не для всей доски. */
 export async function fetchRelated(dealKeys: string[]): Promise<Map<string, BigRelatedTask[]>> {
