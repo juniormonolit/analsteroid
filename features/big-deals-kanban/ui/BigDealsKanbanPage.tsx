@@ -29,12 +29,14 @@ import { CustomColumnModal, type CustomSaveFn } from './CustomColumnModal';
 import { TodayColumns, type MenuItem, type SelectApi } from './TodayColumns';
 import { BigAnalyticsView } from './BigAnalyticsView';
 import { filtersToParams, mergeFilters, todayRule } from './filters';
-import { fmtDT, moneyShort } from './format';
+import { cardAmount, fmtDT, moneyShort } from './format';
 import { KanbanNotice, KanbanPage, PageTabs, type QuickFilter } from '@/components/kanban/KanbanPage';
 import { KanbanBoard, type KanbanColumn } from '@/components/kanban/KanbanBoard';
 import { SelectionBar } from '@/components/kanban/SelectionBar';
 import { Modal } from '@/components/ui/Modal';
 import { mockBoard, mockCustomColumns } from './mockBoard';
+import { useKanbanMarks, useRecordOpened } from '@/features/kanban-marks/ui/useKanbanMarks';
+import { FavoriteStar, useKanbanMarksPanel, type MarkRow } from '@/features/kanban-marks/ui/KanbanMarks';
 
 const VIEWS = ['board', 'today', 'analytics'] as const;
 /** Колонки, перенос в которые закрывает задачу (engine/config AUTO_COMPLETE_COLUMNS) — сначала подтверждение. */
@@ -142,7 +144,24 @@ export function BigDealsKanbanPage() {
   // Открытая карточка — в URL (?task=, push), чтобы ссылку можно было переслать. Если после фильтра задачи на доске
   // нет — держим последний открытый снимок, чтобы окно не схлопнулось (components/kanban/useOpenTask).
   const findOpen = useCallback((id: number) => findCard(data, id), [data]);
-  const { openTask: openCard, onOpen, close: closeTask } = useOpenTask(findOpen);
+  const { openTask: openCard, onOpen, close: closeTask, setTaskParam } = useOpenTask(findOpen);
+
+  // «Недавние и избранное» (16.12): строки — из карточек, которые эта доска уже загрузила для пользователя (его зона).
+  const marks = useKanbanMarks('big', mock);
+  useRecordOpened(marks, openCard ? { id: openCard.id, title: openCard.title } : null);
+  const markRow = useCallback((id: number): MarkRow | null => {
+    const c = findCard(data, id);
+    if (!c) return null;
+    const col = BIG_COLUMNS.find(x => x.key === c.column);
+    const amount = cardAmount(c);
+    return {
+      title: c.client ?? c.productGroup ?? c.title,
+      sub: [c.client ? c.productGroup : null, c.responsible.name].filter(Boolean).join(' · ') || null,
+      amount: amount ? moneyShort(amount) : null,
+      chip: col ? { label: col.title, color: `#${col.color}` } : null,
+    };
+  }, [data]);
+  const marksPanel = useKanbanMarksPanel({ board: 'big', marks, resolve: markRow, openId: openCard?.id ?? null, onOpen: id => setTaskParam(String(id)) });
 
   // «Новое» (владелец 25.11): открыли карточку — отметить просмотренной (POST …/seen), точку снять сразу; прошлую
   // отметку держим, пока окно открыто, — по ней в ленте разделитель «новое с прошлого раза».
@@ -331,6 +350,7 @@ export function BigDealsKanbanPage() {
         } : null,
         select: canManage && onBoardViews ? { active: selectMode, onToggle: () => (selectMode ? exitSelect() : setSelectMode(true)), title: 'Отметить задачи галочками и закрыть их разом' } : null,
         guideHref: '/big-deals-kanban/guide',
+        marks: marksPanel.button,
         reset: { visible: f.anyActive, onReset: () => { f.resetAll(); search.setInput(''); } },
         below: (pickers || projectChips) ? <div className="flex min-w-0 flex-wrap items-center gap-1.5">{pickers}{projectChips}</div> : null,
         extraCount: (f.manager ? 1 : 0) + (f.products.length ? 1 : 0) + (f.groupSel.length ? 1 : 0),
@@ -344,7 +364,9 @@ export function BigDealsKanbanPage() {
         )}
         {isLoading && !data && !error && <KanbanNotice>Собираю доску — задачи, сделки и звонки…</KanbanNotice>}
       </>}
+      side={marksPanel.side}
       overlays={<>
+        {marksPanel.overlay}
         {/* Плавающая панель выделения — общая (components/kanban/SelectionBar). */}
         {select && (
           <SelectionBar count={selected.size} onClear={() => setSelected(new Map())} onExit={exitSelect}
@@ -353,6 +375,7 @@ export function BigDealsKanbanPage() {
 
         {openCard && (
           <TaskDrawer card={openCard} canManage={canManage} managers={managers} mock={mock}
+            star={<FavoriteStar marks={marks} taskId={openCard.id} title={openCard.title} />}
             lastSeenAt={lastSeenAt}
             onClose={closeTask}
             onChanged={card => {

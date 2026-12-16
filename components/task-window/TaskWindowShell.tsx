@@ -24,7 +24,7 @@ export function useTaskWindowNav(initialSeg: TaskSeg = 'chat') {
 }
 export type TaskWindowNav = ReturnType<typeof useTaskWindowNav>;
 
-export function TaskWindowShell({ panelTitle, onClose, blockEsc, aside, nav, track, amount, heading, badges, deadline, meta, clientLine, executor, people, links,
+export function TaskWindowShell({ panelTitle, onClose, blockEsc, aside, nav, track, star, amount, heading, badges, deadline, meta, clientLine, executor, people, links,
   banner, actions, hideActions = false, strip, left, chat, callsPane, clientPane }: {
   /** Заголовок шторки (для скринридера и шапки SlidePanel). */
   panelTitle: string;
@@ -37,6 +37,8 @@ export function TaskWindowShell({ panelTitle, onClose, blockEsc, aside, nav, tra
   /** Какая задача открыта — для «← Предыдущая» и «Недавних» (раздел, id, заголовок с экрана; без телефонов).
    *  null/нет — кнопок нет. */
   track?: TaskRef | null;
+  /** Строка 1 после навигации — звёздочка «в избранное» доски (features/kanban-marks, 16.12). */
+  star?: ReactNode;
   /** Строка 1 — сумма жирно (нет / 0 — не показываем). */
   amount?: string | null;
   /** Строка 1 — что за задача: клиент, тема, товарная группа. */
@@ -75,6 +77,7 @@ export function TaskWindowShell({ panelTitle, onClose, blockEsc, aside, nav, tra
         <div className="flex min-w-0 flex-col gap-1.5 border-b border-[var(--color-border)] px-4 py-2.5">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
             {track && <TaskNav current={track} />}
+            {star}
             {amount && <span className="text-[17px] font-bold tabular-nums">{amount}</span>}
             {heading}
             {badges}

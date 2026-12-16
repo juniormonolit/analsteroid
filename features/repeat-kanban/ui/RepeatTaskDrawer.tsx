@@ -65,8 +65,10 @@ const btn = secondaryBtn;
 /** Пункт «⋯» — действие карточки доски повторки (скрыть, теги, объединить, брак, ещё задача…). */
 export interface DrawerMenuItem { label: string; act: string; danger?: boolean }
 
-export function RepeatTaskDrawer({ card, name, note, canManage, checkState, renderReassign, initialMode, onClose, onChanged, onReschedule, aside, menu = [], onAct, onNoteSaved, stale = false }: {
+export function RepeatTaskDrawer({ card, name, note, canManage, star, checkState, renderReassign, initialMode, onClose, onChanged, onReschedule, aside, menu = [], onAct, onNoteSaved, stale = false }: {
   card: KanbanCard; name: string; note: TaskNote | null; canManage: boolean;
+  /** Звёздочка «в избранное» доски (features/kanban-marks, 16.12). */
+  star?: ReactNode;
   /** Карточки задачи больше нет на доске (решение принято, задача передана, фильтры) — окно остаётся открытым для
    *  чтения (собрание 07.12, п. 8: «не хотелось бы, чтобы улетало»), действия по снимку карточки не предлагаем. */
   stale?: boolean;
@@ -221,7 +223,7 @@ export function RepeatTaskDrawer({ card, name, note, canManage, checkState, rend
       {/* Шапка в две строки — общая (TaskWindowShell): сумма, клиент, стадия, сделка, статус, срок | клиент, телефон,
           исполнитель крупно, «Ссылки». */}
       <TaskWindowShell panelTitle={`Задача #${task.id} · ${name}`} onClose={onClose} blockEsc={fullClient !== null || redial !== null || decide !== null} aside={aside}
-        nav={nav} track={{ section: 'repeat', id: task.id, title: name }}
+        nav={nav} track={{ section: 'repeat', id: task.id, title: name }} star={star}
         amount={deal && deal.amount > 0 ? money(deal.amount) : null}
         heading={<button type="button" onClick={() => setPane('client')} className="min-w-0 truncate text-left font-semibold hover:underline" title="Сводка по клиенту">{name}</button>}
         badges={<>
