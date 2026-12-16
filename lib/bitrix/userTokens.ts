@@ -28,6 +28,22 @@ export async function userAccessToken(bitrixUserId: string | null | undefined): 
   if (!r) return null;
   const access = await r.get(ACCESS_KEY(bitrixUserId)).catch(() => null);
   if (access) return access;
+  // Одно продление на сотрудника за раз (16.12). Refresh-токен Битрикса одноразовый: два одновременных продления
+  // (окно задачи шлёт несколько запросов разом) — первое получает новую пару, второе со старым токеном ловит
+  // invalid_grant, и раньше оно СТИРАЛО refresh-ключ — вместе с только что сохранённым новым. Вход «устаревал»
+  // через час после открытия из Битрикса, хотя продлить было чем.
+  const running = refreshing.get(bitrixUserId);
+  if (running) return running;
+  const p = refreshUserToken(bitrixUserId).finally(() => refreshing.delete(bitrixUserId));
+  refreshing.set(bitrixUserId, p);
+  return p;
+}
+
+const refreshing = new Map<string, Promise<string | null>>();
+
+async function refreshUserToken(bitrixUserId: string): Promise<string | null> {
+  const r = await redisReady().catch(() => null);
+  if (!r) return null;
   const refresh = await r.get(REFRESH_KEY(bitrixUserId)).catch(() => null);
   const clientId = process.env.BITRIX_APP_CLIENT_ID, secret = process.env.BITRIX_APP_CLIENT_SECRET;
   if (!refresh || !clientId || !secret) return null;
@@ -38,7 +54,12 @@ export async function userAccessToken(bitrixUserId: string | null | undefined): 
     const j = await res.json().catch(() => ({})) as { access_token?: string; refresh_token?: string; expires_in?: number; user_id?: number | string; error?: string };
     if (!j.access_token || (j.user_id !== undefined && String(j.user_id) !== String(bitrixUserId))) {
       console.warn(`[bitrix/user-token] не продлился токен ${bitrixUserId}: ${j.error ?? res.status}`);
-      if (j.error === 'invalid_grant') await r.del(REFRESH_KEY(bitrixUserId)).catch(() => {});
+      if (j.error === 'invalid_grant') {
+        // Пока мы ходили, пару могли обновить (вход из Битрикса, другой процесс) — тогда берём её, а не стираем.
+        const [accessNow, refreshNow] = await Promise.all([r.get(ACCESS_KEY(bitrixUserId)).catch(() => null), r.get(REFRESH_KEY(bitrixUserId)).catch(() => null)]);
+        if (accessNow) return accessNow;
+        if (refreshNow === refresh) await r.del(REFRESH_KEY(bitrixUserId)).catch(() => {});
+      }
       return null;
     }
     await saveUserTokens(bitrixUserId, j.access_token, j.refresh_token ?? refresh, Number(j.expires_in) || 3600);

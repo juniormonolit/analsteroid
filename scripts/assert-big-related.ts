@@ -35,4 +35,15 @@ const got = relatedOfDeal(276388, rows);
 assert.deepEqual(got.map(r => r.id).sort(), [173692, 174414]);
 assert.equal(got.find(r => r.id === 173692)?.groupName, 'Логисты');
 assert.equal(got.find(r => r.id === 174414)?.state, 'done');
-console.log('assert-big-related: OK');
+
+// Чип колонки (16.12): только колонки проекта задачи. Набор «МСК Большие сделки ОС» (81) — как в Битриксе 16.12.
+import('../features/big-deals-kanban/engine/columns').then(({ columnsForGroup }) => {
+  const g81 = ['new', 'assigned', 'check', 'reserve', 'sold', 'lost_check', 'lost_done'] as const;
+  const { shown, missing } = columnsForGroup(g81, 'new');
+  assert.deepEqual(shown.map(c => c.key), [...g81]);
+  assert.ok(missing.some(c => c.key === 'reserve_confirmed') && missing.some(c => c.key === 'logist') && missing.some(c => c.key === 'invoice'));
+  assert.ok(columnsForGroup(g81, 'hold').shown.some(c => c.key === 'hold'), 'текущая колонка видна, даже если её стадии нет');
+  assert.equal(columnsForGroup(null, 'new').shown.length, 13, 'доска не пришла — все колонки');
+  assert.equal(columnsForGroup(null, 'new').missing.length, 0);
+  console.log('assert-big-related: OK');
+});

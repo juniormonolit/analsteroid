@@ -354,6 +354,7 @@ export function BigDealsKanbanPage() {
         {openCard && (
           <TaskDrawer card={openCard} canManage={canManage} managers={managers} mock={mock}
             lastSeenAt={lastSeenAt}
+            columnsOfGroup={data ? data.columns.filter(c => c.groupIds.includes(openCard.groupId)).map(c => c.key) : null}
             onClose={closeTask}
             onChanged={card => {
               if (card) qc.setQueryData<BigBoardResponse>(queryKey, d => (d ? placeCard(d, card) : d));

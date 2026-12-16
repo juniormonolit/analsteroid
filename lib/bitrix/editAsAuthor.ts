@@ -8,12 +8,14 @@ import { callAsUserDetailed, UserCallUnsure, type UserCallFailure } from './user
 
 export type EditOutcome = { ok: true } | { ok: false; status: number; message: string };
 
-export const OPEN_FROM_BITRIX = 'Откройте Монолитику из Битрикса (левое меню портала) и повторите';
+import { OPEN_FROM_BITRIX } from './openFromBitrix';
+export { OPEN_FROM_BITRIX };
 
 /** Человеческий текст для отказа callAsUserDetailed. action — «исправить сообщение», «отправить» и т.п. */
 export function userCallFailureText(f: UserCallFailure, action = 'исправить сообщение'): { status: number; message: string } {
   if (f.reason === 'no_token') {
-    return { status: 403, message: `Чтобы ${action} от вашего имени, Монолитике нужен ваш вход в Битрикс, а он устарел. ${OPEN_FROM_BITRIX}.` };
+    // «а он устарел» (до 16.12) — неправда для тех, кто входит паролем и ни разу не открывал Монолитику из Битрикса.
+    return { status: 403, message: `Чтобы ${action} от вашего имени, Монолитике нужен ваш вход в Битрикс: его нет или он истёк (Монолитику давно не открывали из Битрикса). ${OPEN_FROM_BITRIX}.` };
   }
   if (f.reason === 'no_portal') return { status: 500, message: 'На сервере не настроен адрес портала Битрикса — сообщите администратору' };
   const code = f.error;

@@ -18,6 +18,8 @@ const STUBS = [
   ['/features/badges/engine/notifications.ts', 'notifications.ts'],
   ['/lib/deal-chats/service.ts', 'empty.ts'],
   ['/lib/bot/feedback.ts', 'empty.ts'],
+  // Redis в памяти — только тестам, которые просят (STUB_REDIS=1: assert-user-tokens.ts), остальным как было.
+  ...(process.env.STUB_REDIS === '1' ? [['/lib/cache/redis.ts', 'redis.ts']] : []),
 ];
 
 export async function resolve(specifier, context, nextResolve) {

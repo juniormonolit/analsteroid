@@ -24,6 +24,7 @@ const BIG_CHECK_LABELS: TaskCheckLabels = {
   run: 'Оценить звонки',
 };
 import type { BigPerson, BigTaskCard } from '../engine/types';
+import type { BigColumnKey } from '../engine/config';
 import type { BigTaskDetails } from '../engine/taskDetails';
 import { mergeRelated } from '../engine/related';
 import { CallsTab } from './CallsTab';
@@ -47,6 +48,8 @@ import { mockClientRef, mockTaskDetails, seedMockClient } from './mockClient';
 export function TaskDrawer(props: { card: BigTaskCard; canManage: boolean; managers: BigPerson[]; onClose: () => void; onChanged: (card?: BigTaskCard) => void; mock?: boolean;
   /** Когда смотрящий открывал карточку в прошлый раз — разделитель «новое» в лентах (индикатор «новое», 25.11). */
   lastSeenAt?: string | null;
+  /** Колонки проекта задачи (с доски) — список чипа колонки (16.12). */
+  columnsOfGroup?: readonly BigColumnKey[] | null;
 }) {
   const { card, managers, onClose, onChanged, mock = false, lastSeenAt = null } = props;
   const qc = useQueryClient();
@@ -113,7 +116,7 @@ export function TaskDrawer(props: { card: BigTaskCard; canManage: boolean; manag
       heading={card.productGroup && <span className="min-w-0 truncate font-semibold">{card.productGroup}</span>}
       badges={<>
         {/* Колонка канбана чипом со списком (собрание 14.12) — вместо «⋯ → Перенести в колонку…». */}
-        <ColumnChip card={card} canMove={canManage} mock={mock} onChanged={changed} />
+        <ColumnChip card={card} canMove={canManage} mock={mock} onChanged={changed} allowed={props.columnsOfGroup} />
         {deal && <StageBadge deal={deal} taskId={card.id} mock={mock} onChanged={changed} />}
         {deal && <BxLink href={deal.url} title="Сделка в Битриксе">Сделка № {deal.id}</BxLink>}
         <span className={`rounded px-1.5 py-0.5 text-[12px] font-medium ${st.cls}`} title={`Статус задачи · проект ${card.groupShort} · колонка «${card.stageTitle}»`}>{st.label}</span>

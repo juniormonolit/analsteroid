@@ -3,6 +3,8 @@
 // TaskThread + поле ThreadComposer (черновик в localStorage, @-упоминания, «Шаблоны» — источник пропом, вложения)
 // + плашка ошибки правки сообщения. Отправка, правка и источник шаблонов — у раздела: большие — вопросы РОПа,
 // повторка — ReplyTemplates, Задачник — без шаблонов (пока).
+import { needsBitrixLogin } from '@/lib/bitrix/openFromBitrix';
+import { OpenFromBitrix } from './OpenFromBitrix';
 import { useState, type ComponentProps, type ReactNode } from 'react';
 import type { BigChatFile, BigChatMessage } from '@/features/big-deals-kanban/engine/taskDetails';
 import { TaskThread, ThreadComposer } from './TaskThread';
@@ -44,7 +46,7 @@ export function TaskChatPane({ messages, me, roles = {}, lastSeenAt = null, load
       {notice ? <p className="p-3 text-[var(--color-text-muted)]">{notice}</p> : (
         <>
           {title && <h3 className="px-3 pt-3 text-[12px] font-semibold uppercase tracking-wide text-[var(--color-text-muted)]">{title}</h3>}
-          {error && <p className="px-3 pt-2 text-[var(--color-negative)]">{error}</p>}
+          {error && <p className="px-3 pt-2 text-[var(--color-negative)]">{error}{needsBitrixLogin(error) && <OpenFromBitrix className="mt-1.5" />}</p>}
           <TaskThread messages={messages} viewerId={me} roles={roles} lastSeenAt={lastSeenAt} loading={loading} emphasize={emphasize} marks={marks} thinDivider={thinDivider}
             fileHref={fileHref} emptyText={emptyText} className="min-h-40 flex-1 px-3 py-2"
             onEdit={onEdit ? async (messageId, text) => {
@@ -53,7 +55,7 @@ export function TaskChatPane({ messages, me, roles = {}, lastSeenAt = null, load
             } : undefined} />
           {editError && (
             <div role="alert" className="mx-3 mb-2 flex items-start justify-between gap-2 rounded-md bg-[var(--color-negative-soft)] px-2.5 py-1.5 text-[12px] text-[var(--color-negative)]">
-              <span className="min-w-0 break-words">{editError}</span>
+              <span className="min-w-0 break-words">{editError}{needsBitrixLogin(editError) && <OpenFromBitrix className="mt-1.5" />}</span>
               <button type="button" onClick={() => setEditError(null)} aria-label="Скрыть" className="tap-target shrink-0">×</button>
             </div>
           )}

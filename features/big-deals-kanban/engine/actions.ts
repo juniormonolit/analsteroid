@@ -23,7 +23,7 @@
 //
 // Сухой прогон: runBigAction(..., { dryRun: true }) — ничего не пишет, только читает задачу и возвращает
 // список REST-вызовов, которые ушли бы (scratchpad-скрипт проверки, без записи в прод-портал).
-import { BIG_COLUMNS, BIG_DEALS_GROUP_IDS, AUTO_COMPLETE_COLUMNS, type BigColumnKey } from './config';
+import { BIG_COLUMNS, BIG_DEALS_GROUP_IDS, BIG_DEALS_GROUPS, AUTO_COMPLETE_COLUMNS, type BigColumnKey } from './config';
 import type { BigAction, BigTaskCard } from './types';
 import { columnOfStage, stageIdForColumn, stagesOfGroup } from './stages';
 import { cardFromSnapshot, refreshTask } from './load';
@@ -261,7 +261,10 @@ export async function runBigAction(action: BigAction, actor: BigActor, opts: Run
 
   const moveTo = async (column: BigColumnKey) => {
     const stageId = Number(await stageIdForColumn(groupId, column));
-    if (!stageId) throw new BigActionError(`В проекте этой задачи нет колонки «${columnTitle(column)}»`);
+    if (!stageId) {
+      const project = BIG_DEALS_GROUPS.find(g => g.id === groupId)?.name ?? 'этой задачи';
+      throw new BigActionError(`В проекте «${project}» нет колонки «${columnTitle(column)}» — она есть только в других проектах больших чеков. Выберите другую колонку или заведите такую стадию в проекте в Битриксе.`);
+    }
     if (String(stageId) === String(t.stageId)) return false;
     await run.task('task.stages.movetask', { id: taskId, stageId });
     // Журнал «в колонке с…» движка (stageSince.ts): свежий перенос — отсчёт дней с нуля.

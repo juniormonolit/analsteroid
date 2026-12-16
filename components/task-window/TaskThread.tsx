@@ -9,6 +9,8 @@
 //  • автосообщения канбана («…из Монолитики», «из канбана больших чеков») — событием, текст РОПа после пустой строки — пузырём;
 //  • «— новое с прошлого раза —» по lastSeenAt и прокрутка к нему; иначе — к последнему сообщению.
 // ThreadComposer — поле ответа: Enter — отправить, Shift+Enter — строка, @ — отметить, «Шаблоны» — вопросы, скрепка — файлы.
+import { needsBitrixLogin } from '@/lib/bitrix/openFromBitrix';
+import { OpenFromBitrix } from './OpenFromBitrix';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { EditMessageButton, MessageEditForm } from '@/components/ui/MessageEdit';
 import { AlertTriangle, AtSign, CheckCircle2, ChevronDown, CornerUpLeft, Paperclip, Send, Settings, UserRoundCog, Zap } from 'lucide-react';
@@ -423,7 +425,7 @@ export function ThreadComposer({ onSend, placeholder, mentions = [], people, par
         </div>
       ))}
       {att.files.length > 0 && <AttachmentsRow a={att} />}
-      {(err || att.error) && <p role="alert" className="text-[12.5px] text-[var(--color-negative)]">{err ?? att.error}</p>}
+      {(err || att.error) && <p role="alert" className="text-[12.5px] text-[var(--color-negative)]">{err ?? att.error}{needsBitrixLogin(err) && <OpenFromBitrix className="mt-1.5" />}</p>}
       {warn && <p role="status" className="text-[12.5px] text-[var(--color-warning)]">{warn}</p>}
     </div>
   );
