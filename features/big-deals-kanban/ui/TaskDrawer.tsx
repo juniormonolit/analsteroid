@@ -7,7 +7,7 @@
 // Вкладки (собрание РОПов 18.11, заменили три колонки «всё на одном экране» — «глаза разбегаются»):
 // Работа — сделка, товары, ИИ-оценка | действия сверху, чат снизу (телефон — действия и чат первыми);
 // Звонки — все разговоры клиента расшифровкой (CallsTab); Задачи по сделке — с их чатом; Клиент — ClientSummaryPanel.
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { TaskWindowShell, useTaskWindowNav } from '@/components/task-window/TaskWindowShell';
 import { PhoneLink } from '@/components/ui/PhoneLink';
@@ -50,6 +50,8 @@ export function TaskDrawer(props: { card: BigTaskCard; canManage: boolean; manag
   lastSeenAt?: string | null;
   /** Колонки проекта задачи (с доски) — список чипа колонки (16.12). */
   columnsOfGroup?: readonly BigColumnKey[] | null;
+  /** Звёздочка «в избранное» доски (features/kanban-marks, 16.12). */
+  star?: ReactNode;
 }) {
   const { card, managers, onClose, onChanged, mock = false, lastSeenAt = null } = props;
   const qc = useQueryClient();
@@ -111,7 +113,7 @@ export function TaskDrawer(props: { card: BigTaskCard; canManage: boolean; manag
         Шапка в две строки — общая (TaskWindowShell): что и на сколько, стадия, статус, срок | клиент, телефон,
         исполнитель крупно, «Ссылки». */}
     <TaskWindowShell panelTitle={card.title} onClose={onClose} blockEsc={fullClient !== null} aside={<BigTaskCardView card={card} onOpen={() => {}} />}
-      nav={nav} track={{ section: 'big', id: card.id, title: card.title }}
+      nav={nav} track={{ section: 'big', id: card.id, title: card.title }} star={props.star}
       amount={amount != null ? money(amount) : null}
       heading={card.productGroup && <span className="min-w-0 truncate font-semibold">{card.productGroup}</span>}
       badges={<>

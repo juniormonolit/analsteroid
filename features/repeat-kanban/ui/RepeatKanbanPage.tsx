@@ -35,6 +35,9 @@ import { RepeatKanbanSettingsButton } from './RepeatKanbanSettings';
 import { RepeatKanbanAnalyticsPage } from './RepeatKanbanAnalyticsPage';
 import { QueueView } from './QueueView';
 import { TagsModal } from './TagsModal';
+import { useKanbanMarks, useRecordOpened } from '@/features/kanban-marks/ui/useKanbanMarks';
+import { FavoriteStar, useKanbanMarksPanel, type MarkRow } from '@/features/kanban-marks/ui/KanbanMarks';
+import { TASK_STATE } from './taskState';
 import { RepeatTaskDrawer } from './RepeatTaskDrawer';
 import { TaskCheckModal, useTaskChecks } from './TaskCheck';
 import { CustomColumnModal, type ColumnDraft } from './CustomColumns';
@@ -259,6 +262,23 @@ export function RepeatKanbanPage() {
   useEffect(() => { if (liveTaskCard) setStickyTask(liveTaskCard); }, [liveTaskCard]);
   const taskCard = liveTaskCard ?? (stickyTask?.task && String(stickyTask.task.id) === taskParam ? stickyTask : null);
 
+  // «Недавние и избранное» (16.12, общий компонент с большими — features/kanban-marks): строки — из карточек, которые
+  // доска уже загрузила для пользователя (его зона и фильтры); нет на доске — серая строка с сохранённым заголовком.
+  const marks = useKanbanMarks('repeat', mock);
+  useRecordOpened(marks, taskCard?.task ? { id: taskCard.task.id, title: cardName(taskCard) } : null);
+  const markRow = useCallback((id: number): MarkRow | null => {
+    const c = allCards.find(x => x.task?.id === id);
+    if (!c?.task) return null;
+    const st = TASK_STATE[c.task.state];
+    const amount = c.deal?.amount && c.deal.amount > 0 ? c.deal.amount : null;
+    return {
+      title: cardName(c), sub: c.managerName || null,
+      amount: amount ? (amount >= 1000 ? `${Math.round(amount / 1000)} тыс. ₽` : `${amount} ₽`) : null,
+      chip: st ? { label: st.label, color: st.fg } : null,
+    };
+  }, [allCards]);
+  const marksPanel = useKanbanMarksPanel({ board: 'repeat', marks, resolve: markRow, openId: taskCard?.task?.id ?? null, onOpen: id => setTaskParam(String(id)) });
+
   // Какой вид показать: «Сегодня» и «Очередь» — РОПу, «Аналитика» — по праву canSeeRepeatKanbanAnalytics (data.canSeeAnalytics).
   const wanted: View = (VIEWS as readonly string[]).includes(view) ? view as View : 'board';
   const activeView: View = !data ? (wanted === 'analytics' ? 'analytics' : 'board')
@@ -426,6 +446,7 @@ export function RepeatKanbanPage() {
         extra: <div className="hidden min-w-0 flex-wrap items-center gap-1.5 sm:flex">{scope}</div>,
         extraCount: Number(depts.length > 0) + Number(mgrs.length > 0) + Number(horizon.key !== DEFAULT_HORIZON),
         guideHref: '/repeat-kanban/guide',
+        marks: marksPanel.button,
         reset: { visible: anyFilter, onReset: () => { f.reset(); f.setMine(''); search.clear(); touch(); } },
       } : null}
       notices={<>
@@ -453,7 +474,9 @@ export function RepeatKanbanPage() {
         {(isLoading || (isFetching && !data && !error)) && <KanbanNotice>Собираю доску — первый раз по команде это до полуминуты…</KanbanNotice>}
       </>}
       fitBoard={onBoard}
+      side={onBoard ? marksPanel.side : null}
       overlays={<>
+        {marksPanel.overlay}
         {sel.mode && <SelectionBar count={sel.selected.size} actions={selActions} onClear={sel.clear} onExit={sel.exit}
           note={selReview.length && selWork.length ? 'Разобрать — только отмеченные «На разборе»; задачи и брак — остальные.' : null} />}
         {colEdit && <CustomColumnModal initial={colEdit === 'new' ? null : colEdit} tagDefs={data?.tagDefs ?? []} scopeQs={scopeQs}
@@ -484,6 +507,7 @@ export function RepeatKanbanPage() {
         {checkFor?.task && <TaskCheckModal taskId={checkFor.task.id} title={cardName(checkFor)} state={taskChecks?.[String(checkFor.task.id)]} onClose={() => setCheckFor(null)} />}
         {taskCard?.task && (
           <RepeatTaskDrawer key={taskCard.task.id} card={taskCard} name={cardName(taskCard)} note={notes?.[String(taskCard.task.id)] ?? null} canManage={canManage}
+            star={<FavoriteStar marks={marks} taskId={taskCard.task.id} title={cardName(taskCard)} />}
             checkState={data?.aiCounts ? taskChecks?.[String(taskCard.task.id)] ?? { hasCall: false, check: null } : null}
             renderReassign={reassignOpts ? (v, set, req) => <ReassignPicker opts={reassignOpts} currentId={taskCard.managerId} value={v} onChange={set} required={req} /> : null}
             stale={!liveTaskCard}

@@ -81,6 +81,8 @@ export interface KanbanToolbar {
   extra?: ReactNode;
   below?: ReactNode;
   extraCount?: number;
+  /** «Недавние и избранное» (features/kanban-marks, 16.12) — видна всегда, и на телефоне рядом с поиском. */
+  marks?: ReactNode;
 }
 
 function SearchBox({ s }: { s: NonNullable<KanbanToolbar['search']> }) {
@@ -151,6 +153,7 @@ function Toolbar({ t }: { t: KanbanToolbar }) {
               <span className="sr-only">Фильтры</span>
             </button>
           )}
+          {t.marks}
           {selectBtn}
           {guide}
         </div>
@@ -173,13 +176,14 @@ function Toolbar({ t }: { t: KanbanToolbar }) {
         {t.extra}
         {reset}
         {guide}
+        {t.marks}
       </div>
       {t.below && <div className="hidden min-w-0 sm:block">{t.below}</div>}
     </>
   );
 }
 
-export function KanbanPage({ title, status, updating, mock, headerRight, tabs, toolbar, notices, fitBoard = true, children, overlays }: {
+export function KanbanPage({ title, status, updating, mock, headerRight, tabs, toolbar, notices, fitBoard = true, children, overlays, side }: {
   title: string;
   /** Подпись рядом с заголовком («обновлено 12:30»). */
   status?: ReactNode;
@@ -194,6 +198,8 @@ export function KanbanPage({ title, status, updating, mock, headerRight, tabs, t
   children?: ReactNode;
   /** Окна, панель выделения, тосты — вне потока. */
   overlays?: ReactNode;
+  /** Панель справа от доски на компьютере («Недавние и избранное»); null — нет. */
+  side?: ReactNode;
 }) {
   return (
     <div className={`flex h-full min-w-0 flex-col overflow-y-auto overflow-x-hidden ${fitBoard ? 'sm:overflow-y-hidden' : ''}`}>
@@ -213,7 +219,12 @@ export function KanbanPage({ title, status, updating, mock, headerRight, tabs, t
         {toolbar && <Toolbar t={toolbar} />}
         {notices}
       </div>
-      {children}
+      {side ? (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
+          {side}
+        </div>
+      ) : children}
       {overlays}
     </div>
   );
