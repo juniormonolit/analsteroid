@@ -5,7 +5,7 @@ import { bxHistoryDate, workDaysBetween } from '../features/tasker/engine/deadli
 import { TASKER_POSTPONE_PLATE_WORKDAYS, type TaskerTask } from '../features/tasker/types';
 import { canRestoreRopOf, canReviewOf, practiceOnManager, submitsForReview } from '../features/tasker/engine/control';
 import { attemptsUsedText, bestOf, limitOf, mayStartAnother, UNTIL_PASSED } from '../features/tasker/tests/engine/attempts';
-import { reviewItems, taskInfo } from '../features/tasker/tests/engine/answers';
+import { reviewItems, sortResultRows, taskInfo } from '../features/tasker/tests/engine/answers';
 import { boardColumn, dayColumn, moveTargets } from '../features/tasker/ui/shared/format';
 
 const msk = (ymd: string, hm = '19:00') => new Date(Date.parse(`${ymd}T${hm}:00+03:00`)).toISOString();
@@ -153,4 +153,17 @@ console.log('assert-tasker-control: OK');
   assert.equal(taskInfo({ ...base, taskId: null, status: null }).canAccept, false);
   assert.equal(taskInfo({ ...base, status: null, readError: 'нет связи' }).canAccept, false);
   console.log('tasker test answers: ok');
+}
+
+// ── Порядок «Кто проходит» (16.12): не сдал → просрочен → проходит → назначен → сдал → снят ──
+{
+  const r = (name: string, state: 'failed' | 'overdue' | 'in_progress' | 'assigned' | 'passed' | 'cancelled', score: number | null, at = '2026-12-10T10:00:00Z', due = '2026-12-20T20:59:00Z') =>
+    ({ manager: { name }, state, dueAt: due, best: score == null ? null : { scorePercent: score, submittedAt: at } as never });
+  const out = sortResultRows([
+    r('Сдал-старый', 'passed', 100, '2026-12-01T10:00:00Z'), r('Светлана', 'failed', 78), r('Снят', 'cancelled', null),
+    r('Назначен', 'assigned', null), r('Сдал-свежий', 'passed', 90, '2026-12-15T10:00:00Z'), r('Хуже', 'failed', 40),
+    r('Проходит', 'in_progress', null), r('Просрочен', 'overdue', null, undefined, '2026-12-01T20:59:00Z'),
+  ]).map(x => x.manager.name);
+  assert.deepEqual(out, ['Хуже', 'Светлана', 'Просрочен', 'Проходит', 'Назначен', 'Сдал-свежий', 'Сдал-старый', 'Снят']);
+  console.log('tasker test results order: ok');
 }
