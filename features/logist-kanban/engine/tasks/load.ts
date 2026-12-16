@@ -257,7 +257,8 @@ export async function buildCores(raw: RawTask[], projects: Map<number, LogistPro
         outcome: o?.outcome ?? (d?.closed === 'won' ? 'sold' : d?.closed === 'lost' ? 'lost' : null), outcomeAt: o?.at ?? null,
       } : null,
       client: d?.title || null,
-      manager: personOf(creator), logist: personOf(resp),
+      // исполнитель = постановщик — задача ещё не взята логистом (поставлена из Монолитики «любому логисту очереди», 16.12)
+      manager: personOf(creator), logist: resp && resp !== creator ? personOf(resp) : null,
       auditors: (t.auditors ?? []).map(String), accomplices: (t.accomplices ?? []).map(String),
       bxStatus: status, column: columnOf(status),
       taskControl: String(t.taskControl ?? '').toUpperCase() === 'Y',

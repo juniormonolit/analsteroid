@@ -419,8 +419,19 @@ export interface CreateDraftBody {
   /** true — без черновика: сразу отправить (статус new; проверки как у action send, при ошибке ничего не создаётся).
    *  Черновик — опционален (решение по черновикам ещё у владельца). */
   send?: boolean;
+  /** Исполнитель — выбранный в форме логист (bitrix id из GET /api/logist-kanban/logists); нет — «любой логист очереди». */
+  logistBitrixId?: string | null;
+  /** Ключ одного открытия формы: повторное нажатие «Отправить» с тем же ключом вернёт уже созданный запрос. */
+  clientKey?: string | null;
 }
-export interface CreateDraftResponse { request: RequestDetails; created: boolean }
+/** Задача Битрикса, созданная по отправке из формы (LOGIST_BX_FORM_TASK / LOGIST_BX_WRITE).
+ *  off — запись выключена (задачи не будет); pending — ещё создаётся (повторим сами); error — Битрикс отказал, повторим. */
+export interface FormBxTask { state: 'ok' | 'pending' | 'error' | 'off'; taskId: number | null; error: string | null }
+export interface CreateDraftResponse { request: RequestDetails; created: boolean; bxTask?: FormBxTask }
+
+/** GET /api/logist-kanban/logists?groupId= — кого можно выбрать исполнителем в форме. */
+export interface LogistOption { bitrixId: string; name: string; role: 'logist' | 'lead' | 'head'; inQueue: boolean }
+export interface LogistsResponse { logists: LogistOption[] }
 
 /** PATCH /api/logist-kanban/request/:id — правка черновика (то же, что action update_draft). */
 export interface UpdateDraftBody { version?: number; header?: DraftHeaderInput; items?: ItemInput[] }

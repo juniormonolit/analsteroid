@@ -332,6 +332,10 @@ export interface DraftSeed {
   header: DraftHeaderInput; items: ItemInput[]; productGroups: string[];
   /** сразу отправить, без черновика (проверки как у send; не прошли — ничего не создаётся) */
   sendNow?: boolean;
+  /** исполнитель, выбранный в форме (только с sendNow): запрос сразу «в работе» у него */
+  logist?: PersonRef | null;
+  /** ключ открытия формы — защита от двойного нажатия «Отправить» */
+  clientKey?: string | null;
 }
 
 /** Создать черновик (или сразу отправленный запрос, sendNow). source='robot' — при открытом запросе того же типа
@@ -343,6 +347,13 @@ export async function createDraft(a: LogistActor, s: DraftSeed): Promise<{ reque
     if (s.deal) {
       // один черновик на (сделка, тип) от робота — защита от двойного срабатывания
       await q.query(`SELECT pg_advisory_xact_lock(hashtext('logist_request_deal'), $1::int)`, [s.deal.id % 2_000_000_000]);
+      if (s.clientKey) {
+        // двойное нажатие / повтор после обрыва сети: тот же ключ формы — тот же запрос
+        const dup = await q.query<{ id: string }>(
+          `SELECT r.id FROM logist_requests r JOIN logist_request_events e ON e.request_id = r.id AND e.kind = 'created'
+            WHERE r.deal_id = $1 AND e.data->>'clientKey' = $2 ORDER BY r.id DESC LIMIT 1`, [s.deal.id, s.clientKey]);
+        if (dup.rows[0]) return { id: Number(dup.rows[0].id), created: false, eventIds: [] as number[] };
+      }
       if (s.source === 'robot') {
         const open = await q.query<{ id: string }>(
           `SELECT id FROM logist_requests WHERE deal_id = $1 AND type = $2 AND status IN ('draft','new','in_work','answered') ORDER BY id DESC LIMIT 1`,
@@ -369,11 +380,18 @@ export async function createDraft(a: LogistActor, s: DraftSeed): Promise<{ reque
     void _q;
     await updateHeader(q, id, rest);
     await insertItems(q, id, s.items, 0, 0);
-    const eventIds = await addEvents(q, { id, cycle: 0, queueId }, a, [{ kind: 'created', to: 'draft', data: { source: s.source, dealId: s.deal?.id ?? null, autoQueue: auto?.id ?? null } }]);
+    const eventIds = await addEvents(q, { id, cycle: 0, queueId }, a, [{ kind: 'created', to: 'draft', data: { source: s.source, dealId: s.deal?.id ?? null, autoQueue: auto?.id ?? null, clientKey: s.clientKey ?? null } }]);
     if (s.sendNow) {
       await q.query(`UPDATE logist_requests SET status = 'new', cycle = 1, sent_at = now(), cycle_started_at = now(), last_event_at = now(),
                             version = version + 1 WHERE id = $1`, [id]);
       eventIds.push(...await addEvents(q, { id, cycle: 1, queueId }, a, [{ kind: 'sent', from: 'draft', to: 'new', data: { direct: true } }]));
+      if (s.logist?.bitrixId) {
+        // исполнитель выбран в форме — сразу у него «в работе» (как переназначение из «Новых»)
+        await q.query(`UPDATE logist_requests SET status = 'in_work', logist_bitrix_id = $2, logist_name = $3, taken_at = now(),
+                              version = version + 1 WHERE id = $1`, [id, s.logist.bitrixId, s.logist.name ?? null]);
+        eventIds.push(...await addEvents(q, { id, cycle: 1, queueId }, a, [{ kind: 'reassigned', from: 'new', to: 'in_work',
+          data: { from: null, to: { bitrixId: s.logist.bitrixId, name: s.logist.name ?? null }, viaForm: true } }]));
+      }
     }
     return { id, created: true, eventIds };
   });

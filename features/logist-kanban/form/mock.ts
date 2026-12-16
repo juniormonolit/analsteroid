@@ -31,8 +31,21 @@ export async function mockApi<T>(url: string, init?: RequestInit): Promise<T> {
   if (url.includes('/api/logist-kanban/queues')) return MOCK_QUEUES as T;
   const m = /\/api\/logist-requests\/deal\/(\d+)/.exec(url);
   if (m) return mockSnapshot(Number(m[1])) as T;
+  if (url.includes('/api/logist-kanban/logists')) {
+    return { logists: [
+      { bitrixId: '2062', name: 'Ольга Логинова', role: 'logist', inQueue: true },
+      { bitrixId: '2069', name: 'Сергей Доставкин', role: 'logist', inQueue: true },
+      { bitrixId: '2125', name: 'Ирина Старшова', role: 'lead', inQueue: true },
+      { bitrixId: '2200', name: 'Павел Южный', role: 'logist', inQueue: false },
+      { bitrixId: '1999', name: 'Анна Главная', role: 'head', inQueue: false },
+    ] } as T;
+  }
   if (init?.method === 'POST' && url.includes('/drafts')) {
-    return { request: { id: 9002, queue: MOCK_QUEUES.queues[0], status: 'new' } as unknown as RequestDetails, created: true } as T;
+    // мок «настоящей задачи»: исполнитель — выбранный, задача #990001 (есть во вкладках мок-окна БЧ после отправки)
+    const b = JSON.parse(String(init.body ?? '{}')) as { logistBitrixId?: string | null };
+    const logist = b.logistBitrixId ? { bitrixId: b.logistBitrixId, name: b.logistBitrixId === '2062' ? 'Ольга Логинова' : `id ${b.logistBitrixId}` } : null;
+    return { request: { id: 9002, queue: MOCK_QUEUES.queues[0], status: logist ? 'in_work' : 'new', logist } as unknown as RequestDetails, created: true,
+      bxTask: { state: 'ok', taskId: 990001, error: null } } as T;
   }
   throw new Error('В моке этого нет');
 }

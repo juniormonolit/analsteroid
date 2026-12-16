@@ -9,7 +9,10 @@ import { itemsAddedComment, messageComment, money, offerComment, requestMarker, 
 /** Операция очереди — один атомарный шаг (повтор после сбоя не задваивает уже сделанное до него).
  *  as — от чьего имени (bitrix id), asName — подпись, если id нет. */
 export type BxOp =
-  | { op: 'create_task'; title: string; description: string; groupId: number; managerId: string; dealId: number | null; deadline: string | null; marker: string }
+  /** responsibleId — исполнитель сразу (логист, выбранный в форме); нет — менеджер до взятия (как было в v1). */
+  | { op: 'create_task'; title: string; description: string; groupId: number; managerId: string; dealId: number | null; deadline: string | null; marker: string; responsibleId?: string | null;
+      /** настоящая задача из формы: как у бизнес-процесса — высокий приоритет, срок меняет только постановщик */
+      real?: boolean }
   | { op: 'comment'; as: string | null; asName: string; comment: string; messageId?: number }
   /** исполнитель (и проект); pause — «Выполняется» → «Ждёт выполнения»; start — от исполнителя → «Выполняется» */
   | { op: 'assign'; responsibleId: string; groupId?: number; pause?: boolean; start?: boolean }
@@ -22,7 +25,7 @@ const lastEvent = (r: RequestDetails, kind: string) => [...r.events].reverse().f
 const txt = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 
 /** Действие → шаги (с готовыми текстами: синк не перечитывает запрос). Пустой массив — писать нечего. */
-export function opsForChange(ctx: LogistHookCtx, app: string, portal: string): BxOp[] {
+export function opsForChange(ctx: LogistHookCtx, app: string, portal: string, o: { real?: boolean } = {}): BxOp[] {
   const r = ctx.request;
   const as = ctx.actor.bitrixId, asName = actorName(ctx);
   const who = (verb: string) => `[B]${asName}[/B] ${verb}`;
@@ -32,8 +35,9 @@ export function opsForChange(ctx: LogistHookCtx, app: string, portal: string): B
     case 'send':
       if (!r.queue || !mgr) return [];
       return [{
-        op: 'create_task', title: taskTitle(r), description: taskDescription(r, { app, portal }), groupId: r.queue.groupId,
+        op: 'create_task', title: taskTitle(r), description: taskDescription(r, { app, portal, real: o.real }), groupId: r.queue.groupId,
         managerId: mgr, dealId: r.deal?.id ?? null, deadline: r.sla.deadline, marker: requestMarker(app, r.id),
+        responsibleId: r.logist?.bitrixId ?? null, ...(o.real ? { real: true } : {}),
       }];
     case 'take':
       return r.logist ? [{ op: 'assign', responsibleId: r.logist.bitrixId, start: true }] : [];

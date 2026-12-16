@@ -7,11 +7,12 @@
 // Вкладки (собрание РОПов 18.11, заменили три колонки «всё на одном экране» — «глаза разбегаются»):
 // Работа — сделка, товары, ИИ-оценка | действия сверху, чат снизу (телефон — действия и чат первыми);
 // Звонки — все разговоры клиента расшифровкой (CallsTab); Задачи по сделке — с их чатом; Клиент — ClientSummaryPanel.
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { TaskWindowShell, useTaskWindowNav } from '@/components/task-window/TaskWindowShell';
 import { PhoneLink } from '@/components/ui/PhoneLink';
 import { LogistRequestButton } from '@/features/logist-kanban/form/LogistRequestForm';
+import type { FormBxTask, RequestDetails } from '@/features/logist-kanban/engine/requests/contract';
 import { CustomerCardLoader } from '@/features/customers/ui/CustomerCardLoader';
 import { ClientSummaryPanel } from '@/features/client-module/ui/ClientSummaryPanel';
 import type { ClientCardTab } from '@/features/client-module/ui/ClientModuleWidget';
@@ -94,13 +95,31 @@ export function TaskDrawer(props: { card: BigTaskCard; canManage: boolean; manag
   const related = useMemo(() => mergeRelated(card.related, d?.related), [card.related, d?.related]);
   const rel = active === 'main' ? null : related.find(r => r.id === active) ?? null;
   const [relInject, setRelInject] = useState<{ text: string; key: number } | null>(null);
+  // «Отправить логисту» создал задачу в Битриксе (16.12) — открыть её вкладку, как только она придёт в список задач сделки.
+  const [pendingRel, setPendingRel] = useState<number | null>(null);
+  useEffect(() => {
+    if (pendingRel && related.some(r => r.id === pendingRel)) { setActive(pendingRel); setPendingRel(null); }
+  }, [pendingRel, related]);
+  const onLogistSent = (r: RequestDetails, t?: FormBxTask) => {
+    if (!t?.taskId) return;
+    if (mock) {
+      qc.setQueryData<BigTaskDetails>(['big-deals-task', card.id, 'mock'], old => old ? { ...old, related: [{
+        id: t.taskId!, title: `${card.productGroup ?? 'Газобетон'} | запрос логисту №${r.id}`, groupName: r.queue?.name ?? 'Логистика',
+        state: r.logist ? 'pending' : 'unread', responsible: r.logist ? { id: r.logist.bitrixId ?? '', name: r.logist.name ?? '' } : null,
+        changedAt: new Date().toISOString(), url: '#',
+      }, ...(old.related ?? [])] } : old);
+    } else {
+      void details.refetch();
+    }
+    setPendingRel(t.taskId);
+  };
   const me = d?.viewer?.id ?? null;
   const portal = (() => { try { return new URL(card.url).origin; } catch { return null; } })();
   const clientUrl = portal && deal ? (deal.companyId ? `${portal}/crm/company/details/${deal.companyId}/` : deal.contactId ? `${portal}/crm/contact/details/${deal.contactId}/` : null) : null;
 
   const strip = (
     <TaskStrip main={{ label: 'Задача БЧ', person: card.responsible.name, url: card.url }} related={related} active={active} onPick={setActive} lastSeenAt={lastSeenAt}
-      extra={card.deal ? <LogistRequestButton dealId={card.deal.id} mock={mock} className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-md px-2.5 text-[12px] text-[var(--color-accent)] hover:bg-[var(--color-accent-soft)] sm:min-h-9" /> : null} />
+      extra={card.deal ? <LogistRequestButton dealId={card.deal.id} mock={mock} onDone={onLogistSent} className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-md px-2.5 text-[12px] text-[var(--color-accent)] hover:bg-[var(--color-accent-soft)] sm:min-h-9" /> : null} />
   );
   const relUrl = rel ? `/api/big-deals-kanban/task/${card.id}/related?rel=${rel.id}` : '';
   const relMock = mock ? MOCK_REL : undefined;

@@ -372,3 +372,38 @@ export const MANUAL_STATUS_LABEL: Record<ManualStatus, string> = {
   overrides: 'перекрывает Битрикс',
   blocks: 'запрет на будущее (в Битриксе сейчас нет)',
 };
+
+// ── выбор исполнителя в форме «Запрос логисту» (16.12) ───────────────────────────────────
+
+export interface PickableLogist {
+  bitrixId: string;
+  name: string;
+  /** главная роль: логист / руководитель логистов / руководитель логистики */
+  role: OrgRole;
+  /** ведёт проект выбранной очереди (сам или через подчинённых — для руководителя) */
+  inQueue: boolean;
+}
+
+const ROLE_RANK: Record<OrgRole, number> = { logist: 0, lead: 1, head: 2 };
+
+/** Кого можно поставить исполнителем: логисты оргструктуры + их руководители (+ head). Сверху — кто ведёт проект
+ *  очереди (groupId): сначала логисты этого проекта, потом их руководители; дальше остальные по роли и имени.
+ *  Уволенных (active=false) и исключённых нет. names — справочник logist_org_people. */
+export function pickableLogists(
+  org: EffectiveOrg, people: ReadonlyMap<string, { name: string | null; active: boolean }>, groupId: number | null,
+): PickableLogist[] {
+  const out: PickableLogist[] = [];
+  for (const [id, roles] of org.roles) {
+    if (org.excluded.has(id) || !roles.size) continue;
+    const p = people.get(id);
+    if (p && !p.active) continue;
+    const role = [...roles].sort((a, b) => ROLE_RANK[a] - ROLE_RANK[b])[0]!;
+    let inQueue = false;
+    if (groupId != null) {
+      if (org.projects.get(id)?.has(groupId)) inQueue = true;
+      else if (role !== 'logist') for (const s of allSubordinates(org, id)) if (org.projects.get(s)?.has(groupId)) { inQueue = true; break; }
+    }
+    out.push({ bitrixId: id, name: p?.name?.trim() || `id ${id}`, role, inQueue });
+  }
+  return out.sort((a, b) => Number(b.inQueue) - Number(a.inQueue) || ROLE_RANK[a.role] - ROLE_RANK[b.role] || a.name.localeCompare(b.name, 'ru'));
+}

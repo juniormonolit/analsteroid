@@ -6,10 +6,12 @@
  *  4. «Принять вариант» → строки товаров сделки (planDealRows): замена/сохранение/добавление, доставка.
  *  5. Действие → шаги синка (ops.ts).
  *  6. Разбор тела accept с подтверждением предпросмотра.
+ *  7. Настоящая задача из формы (LOGIST_BX_FORM_TASK, 16.12): флаг только на создание, исполнитель, текст; выбор логиста.
  *
  * Запуск: npm run test:logist-bx
  */
-import { bxFlags, dealRowsBlockedReason, tasksBlockedReason } from '../features/logist-kanban/engine/bitrix/config.ts';
+import { bxFlags, dealRowsBlockedReason, formTaskOnly, opAllowed, tasksBlockedReason } from '../features/logist-kanban/engine/bitrix/config.ts';
+import { effectiveOrg, pickableLogists, type OrgLink } from '../features/logist-kanban/engine/org/model.ts';
 import {
   bbSafe, messageComment, money, num, offerComment, planDealRows, rowsHash, ruDate, taskDescription, taskTitle, type BxProductRow,
 } from '../features/logist-kanban/engine/bitrix/format.ts';
@@ -209,6 +211,46 @@ console.log('6. accept с подтверждением');
   check(b.action === 'accept' && b.dealRows === undefined, 'confirm не true — без подтверждения');
   const c = parseAction({ action: 'accept', offerId: 7 });
   check(c.action === 'accept' && c.dealRows === undefined, 'без поля — без подтверждения (товары не трогаем)');
+}
+
+// ── 7. настоящая задача из формы (16.12) ────────────────────────────────────────────────
+console.log('7. задача из формы');
+{
+  const f = bxFlags({ LOGIST_BX_FORM_TASK: '1' });
+  check(f.formTask && !f.tasks && formTaskOnly(f), 'LOGIST_BX_FORM_TASK не включает LOGIST_BX_WRITE');
+  check(tasksBlockedReason(f, 5, 1, true) === null, 'отправка из формы — пишем');
+  check(tasksBlockedReason(f, 5, 1, false) !== null, 'отправка роботом / из черновика — не пишем');
+  check(opAllowed(f, 'create_task') && !opAllowed(f, 'comment') && !opAllowed(f, 'assign') && !opAllowed(f, 'close'), 'из очереди — только создание');
+  check(tasksBlockedReason(bxFlags({ LOGIST_BX_FORM_TASK: '1', LOGIST_BX_ONLY_GROUPS: '777' }), 5, 1, true) !== null, 'тестовый список проектов действует и здесь');
+  const all = bxFlags({ LOGIST_BX_WRITE: '1', LOGIST_BX_FORM_TASK: '1' });
+  check(!formTaskOnly(all) && opAllowed(all, 'comment'), 'оба флага — полный дубль v1');
+  check(!bxFlags({}).formTask && !opAllowed(bxFlags({}), 'create_task'), 'по умолчанию выключено');
+
+  const logist = { bitrixId: '2062', name: 'Ольга Логинова' };
+  const real = opsForChange(ctx('send', { logist }), APP, PORTAL, { real: true })[0];
+  check(real?.op === 'create_task' && real.responsibleId === '2062' && real.real === true && real.managerId === '1952', 'исполнитель — выбранный логист, задача настоящая', real);
+  check(real?.op === 'create_task' && real.description.includes('Поставлено из Монолитики') && !real.description.includes('копия для отчётов')
+    && real.description.includes('[B]Продукция из товаров:[/B]') && real.description.includes(`${APP}/logist-kanban?request=42`), 'описание — как у БП, без «копии», с маркером', real);
+  const any = opsForChange(ctx('send'), APP, PORTAL, { real: true })[0];
+  check(any?.op === 'create_task' && !any.responsibleId, '«любой логист» — исполнитель не задан (постановщик до взятия)');
+  const copy = opsForChange(ctx('send'), APP, PORTAL)[0];
+  check(copy?.op === 'create_task' && copy.description.includes('копия для отчётов') && !copy.real, 'LOGIST_BX_WRITE — прежняя дубль-копия');
+
+  const L = (subject: string, kind: OrgLink['kind'], object: string, source: OrgLink['source'] = 'bitrix', effect: OrgLink['effect'] = 'grant'): OrgLink => ({ source, kind, subject, object, effect });
+  const org = effectiveOrg([
+    L('10', 'role', 'logist'), L('10', 'project', '5'),
+    L('11', 'role', 'logist'), L('11', 'project', '6'),
+    L('12', 'role', 'lead'), L('12', 'logist', '10'),
+    L('13', 'role', 'head'),
+    L('14', 'role', 'logist'), L('14', 'project', '5'),
+    L('15', 'role', 'logist'), L('15', 'role', '*', 'manual', 'deny'),
+  ]);
+  const people = new Map([['10', { name: 'Яна', active: true }], ['11', { name: 'Борис', active: true }], ['12', { name: 'Глеб', active: true }],
+    ['13', { name: 'Анна', active: true }], ['14', { name: 'Уволен', active: false }], ['15', { name: 'Исключён', active: true }]]);
+  const pick = pickableLogists(org, people, 5);
+  check(pick.map(x => x.bitrixId).join(',') === '10,12,11,13', 'сверху логисты очереди, затем их руководитель, дальше остальные; без уволенных и исключённых', pick);
+  check(pick[1]?.inQueue === true && pick[1]?.role === 'lead' && pick[3]?.role === 'head' && !pick[3]?.inQueue, 'руководитель «ведёт очередь» через подчинённого');
+  check(pickableLogists(org, people, null).every(x => !x.inQueue), 'без очереди — никто не помечен');
 }
 
 console.log(`\n${passed} ok, ${failures} fail`);

@@ -50,6 +50,8 @@ export interface DescriptionCtx {
   portal: string;
   /** https://monolitika.mlt-it.ru */
   app: string;
+  /** Задача — настоящая (LOGIST_BX_FORM_TASK, 16.12): логист ведёт её в Битриксе/канбане v2; иначе — копия запроса v1. */
+  real?: boolean;
 }
 
 export function requestUrl(app: string, id: number): string {
@@ -96,7 +98,9 @@ export function taskDescription(r: RequestDetails, c: DescriptionCtx): string {
   const goodsTotal = goods.reduce((s, i) => s + (i.ourSum ?? 0), 0);
   L.push('', `[B]Общая сумма по всем товарам:[/B] ${money(goodsTotal)} руб`);
   L.push(`[B]Общая сумма по сделке:[/B] ${r.deal?.amount != null ? `${money(r.deal.amount)} руб` : '-'}`);
-  L.push('', `[B]Запрос в Монолитике:[/B] [URL=${requestUrl(c.app, r.id)}]№${r.id}[/URL] — ответ варианта, вопросы и возвраты ведутся там; эта задача — копия для отчётов.`);
+  L.push('', c.real
+    ? `[B]Поставлено из Монолитики:[/B] запрос [URL=${requestUrl(c.app, r.id)}]№${r.id}[/URL]${r.deal ? ` по сделке №${r.deal.id}` : ''}. Отвечайте в этой задаче, как на обычный запрос.`
+    : `[B]Запрос в Монолитике:[/B] [URL=${requestUrl(c.app, r.id)}]№${r.id}[/URL] — ответ варианта, вопросы и возвраты ведутся там; эта задача — копия для отчётов.`);
   return L.join('\n');
 }
 

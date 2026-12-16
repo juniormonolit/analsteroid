@@ -16,8 +16,12 @@ import { useAppMode } from '@/lib/hooks/useAppMode';
 import {
   OPEN_STATUSES, REQUEST_STATUS_LABEL, REQUEST_TYPE_LABEL,
   type CreateDraftResponse, type DealSnapshotResponse, type DraftHeaderInput, type ItemInput, type QueuesResponse,
-  type RequestDetails, type RequestType,
+  type FormBxTask, type LogistsResponse, type RequestDetails, type RequestType,
 } from '../engine/requests/contract';
+
+type Done = (request: RequestDetails, bxTask?: FormBxTask) => void;
+const ROLE_HINT = { logist: 'логист', lead: 'руководитель логистов', head: 'руководитель логистики' } as const;
+const newKey = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `k${Date.now()}${Math.random().toString(36).slice(2)}`);
 import { mockApi } from './mock';
 
 const input = 'w-full min-w-0 rounded-md border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-2.5 py-2 text-[16px] sm:text-sm outline-none focus:border-[var(--color-accent)]';
@@ -58,7 +62,8 @@ export interface LogistRequestFormProps {
   requestId?: number | null;
   /** тип по умолчанию для новой (иначе — по стадии сделки, иначе supply) */
   defaultType?: RequestType;
-  onDone?: (request: RequestDetails) => void;
+  /** после сохранения/отправки; bxTask — задача Битрикса, созданная отправкой (окно БЧ открывает её вкладку) */
+  onDone?: Done;
   /** открыта поверх выезжающей панели z-[70] (DealCard) — поднять слой; поповеры (z-[80]) остаются выше */
   overPanel?: boolean;
   /** превью без входа: данные из mock.ts, ничего не отправляется */
@@ -92,7 +97,7 @@ function useQueues(enabled = true) {
 }
 
 function NewFromDeal({ dealId, defaultType, onDone, close, openExisting }: {
-  dealId: number; defaultType?: RequestType; onDone?: (r: RequestDetails) => void; close: () => void; openExisting: (id: number) => void;
+  dealId: number; defaultType?: RequestType; onDone?: Done; close: () => void; openExisting: (id: number) => void;
 }) {
   const snap = useQuery<DealSnapshotResponse>({ queryKey: ['logist-deal-snapshot', dealId, MOCK], queryFn: () => api(`/api/logist-requests/deal/${dealId}`), staleTime: 30_000 });
   const queues = useQueues();
@@ -111,7 +116,7 @@ function NewFromDeal({ dealId, defaultType, onDone, close, openExisting }: {
   );
 }
 
-function ExistingRequest({ id, onDone, close }: { id: number; onDone?: (r: RequestDetails) => void; close: () => void }) {
+function ExistingRequest({ id, onDone, close }: { id: number; onDone?: Done; close: () => void }) {
   const req = useQuery<RequestDetails>({ queryKey: ['logist-request', id, 'peek'], queryFn: () => api(`/api/logist-kanban/request/${id}?peek=1`), staleTime: 0 });
   const queues = useQueues(req.data?.status === 'draft');
   if (req.isLoading) return <Loading text="Загружаю запрос…" />;
@@ -165,7 +170,7 @@ interface EditorInit { type: RequestType; queueId: number | null; header: DraftH
 function Editor(p: {
   mode: 'create' | 'draft'; dealId: number | null; snapshot?: DealSnapshotResponse; request?: RequestDetails;
   queues: QueuesResponse | null; initial: EditorInit;
-  openExisting?: (id: number) => void; onDone?: (r: RequestDetails) => void; close: () => void;
+  openExisting?: (id: number) => void; onDone?: Done; close: () => void;
 }) {
   const qc = useQueryClient();
   const [type, setType] = useState<RequestType>(p.initial.type);
@@ -174,7 +179,19 @@ function Editor(p: {
   const [rows, setRows] = useState<Row[]>(p.initial.rows);
   const [busy, setBusy] = useState<'send' | 'save' | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [sent, setSent] = useState<RequestDetails | null>(null);
+  const [sent, setSent] = useState<{ request: RequestDetails; bxTask?: FormBxTask } | null>(null);
+  // Исполнитель (16.12): '' — любой логист очереди (возьмёт свободный). Ключ формы — от двойного «Отправить».
+  const [logistId, setLogistId] = useState('');
+  const [clientKey] = useState(newKey);
+  const groupId = p.queues?.queues.find(q => q.id === queueId)?.groupId ?? null;
+  const logists = useQuery<LogistsResponse>({
+    queryKey: ['logist-pickable', groupId, MOCK], queryFn: () => api(`/api/logist-kanban/logists${groupId ? `?groupId=${groupId}` : ''}`),
+    staleTime: 5 * 60_000, enabled: p.mode === 'create',
+  });
+  const logistOptions = useMemo(() => [
+    { value: '', label: 'Любой логист очереди', hint: 'возьмёт свободный' },
+    ...(logists.data?.logists ?? []).map(x => ({ value: x.bitrixId, label: x.name, hint: `${ROLE_HINT[x.role]}${x.inQueue ? ' · ведёт эту очередь' : ''}` })),
+  ], [logists.data]);
 
   const openSame = p.snapshot?.openByType[type];
   const active = rows.filter(r => r.on && r.name.trim());
@@ -199,17 +216,22 @@ function Editor(p: {
     setBusy(send ? 'send' : 'save'); setError(null);
     try {
       let res: RequestDetails;
+      let bxTask: FormBxTask | undefined;
       if (p.mode === 'create') {
-        const r = await api<CreateDraftResponse>('/api/logist-kanban/drafts', { method: 'POST', body: JSON.stringify({ type, dealId: p.dealId, header: payloadHeader(), items: payloadItems(), send }) });
+        const r = await api<CreateDraftResponse>('/api/logist-kanban/drafts', { method: 'POST', body: JSON.stringify({
+          type, dealId: p.dealId, header: payloadHeader(), items: payloadItems(), send,
+          ...(send ? { logistBitrixId: logistId || null, clientKey } : {}),
+        }) });
         res = r.request;
+        bxTask = r.bxTask;
       } else {
         res = await api<RequestDetails>(`/api/logist-kanban/request/${p.request!.id}`, { method: 'PATCH', body: JSON.stringify({ version: p.request!.version, header: payloadHeader(), items: payloadItems() }) });
         if (send) res = await api<RequestDetails>(`/api/logist-kanban/request/${res.id}/action`, { method: 'POST', body: JSON.stringify({ action: 'send', version: res.version }) });
       }
       void qc.invalidateQueries({ queryKey: ['logist-request'] });
       void qc.invalidateQueries({ queryKey: ['logist-deal-snapshot'] });
-      p.onDone?.(res);
-      if (send) setSent(res); else p.close();
+      p.onDone?.(res, bxTask);
+      if (send) setSent({ request: res, bxTask }); else p.close();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -217,7 +239,7 @@ function Editor(p: {
     }
   }
 
-  if (sent) return <SentBox request={sent} close={p.close} />;
+  if (sent) return <SentBox request={sent.request} bxTask={sent.bxTask} close={p.close} />;
 
   const dealTitle = p.snapshot?.deal.title ?? p.request?.deal?.title ?? null;
   const client = p.snapshot?.client.name ?? p.request?.client.name ?? null;
@@ -297,6 +319,15 @@ function Editor(p: {
           placeholder={queueOptions.length ? 'Выберите очередь' : 'Очереди ещё не заведены'} searchable className="w-full min-h-11" ariaLabel="Очередь" />
         {p.snapshot?.defaultQueueId && queueId === p.snapshot.defaultQueueId && <p className="mt-1 text-[11.5px] text-[var(--color-text-muted)]">Подобрана по вашему региону и товарной группе — можно сменить.</p>}
       </Field>
+      {p.mode === 'create' && (
+        <Field label="Логист">
+          <SearchSelect options={logistOptions} value={logistId} onChange={setLogistId} searchable searchPlaceholder="Поиск логиста"
+            placeholder={logists.isLoading ? 'Загружаю…' : 'Любой логист очереди'} className="w-full min-h-11" ariaLabel="Логист" />
+          <p className="mt-1 text-[11.5px] text-[var(--color-text-muted)]">
+            {logistId ? 'Задача сразу у него; закрываете её вы, когда примете ответ.' : 'Задачу увидят логисты очереди, возьмёт свободный. Знаете, кто ведёт ваш объект, — выберите его.'}
+          </p>
+        </Field>
+      )}
 
       {error && <ErrorBox text={error} />}
       {problems.length > 0 && <p className="text-[12.5px] text-[var(--color-text-muted)]">Чтобы отправить: {problems.join('; ')}.</p>}
@@ -399,7 +430,7 @@ function MiniNum({ label: l, value, onChange }: { label: string; value: number |
 
 // ── «дополнить» отправленный ────────────────────────────────────────────────────────────
 
-function Supplement({ request: r, onDone, close }: { request: RequestDetails; onDone?: (r: RequestDetails) => void; close: () => void }) {
+function Supplement({ request: r, onDone, close }: { request: RequestDetails; onDone?: Done; close: () => void }) {
   const qc = useQueryClient();
   const [rows, setRows] = useState<Row[]>(() => r.items.map(i => ({ id: i.id, kind: i.kind, name: i.name, quantity: i.quantity, measure: i.measure, ourPrice: i.ourPrice, competitorPrice: i.competitorPrice, comment: i.comment, key: k(), on: true, locked: true })));
   const [note, setNote] = useState('');
@@ -478,19 +509,26 @@ function ReadOnly({ request: r }: { request: RequestDetails }) {
   );
 }
 
-function SentBox({ request: r, close }: { request: RequestDetails; close: () => void }) {
+function SentBox({ request: r, bxTask: t, close }: { request: RequestDetails; bxTask?: FormBxTask; close: () => void }) {
+  const who = r.logist?.name ? ` логисту ${r.logist.name}` : r.queue ? ` в очередь «${r.queue.name}»` : '';
   return (
     <div className="flex min-w-0 flex-col gap-3 text-sm">
       <p className="rounded-md bg-[color-mix(in_srgb,var(--color-positive)_12%,transparent)] px-3 py-2 text-[var(--color-positive)]">
-        Запрос №{r.id} отправлен{r.queue ? ` в очередь «${r.queue.name}»` : ''}. Логисты ответят вариантами — пришлём уведомление.
+        Запрос №{r.id} отправлен{who}.{t?.state === 'ok' && t.taskId ? ` В Битриксе — задача #${t.taskId}: она открыта во вкладке окна, ответ логиста придёт в её чат.` : ' Логисты ответят вариантами — пришлём уведомление.'}
       </p>
+      {t?.state === 'pending' && <p className="rounded-md bg-[var(--color-bg-hover)] px-3 py-2 text-[var(--color-text-secondary)]">Задача в Битриксе ещё создаётся — появится во вкладках окна через минуту-две. Отправлять повторно не нужно.</p>}
+      {t?.state === 'error' && (
+        <p className="rounded-md bg-[color-mix(in_srgb,var(--color-negative)_10%,transparent)] px-3 py-2 text-[var(--color-negative)]">
+          Битрикс не создал задачу: {t.error ?? 'ошибка без текста'}. Запрос сохранён — Монолитика повторит сама (через 1, 2, 4… минуты); отправлять заново не нужно.
+        </p>
+      )}
       <button type="button" onClick={close} className={`${btn} self-end border border-[var(--color-border)] hover:bg-[var(--color-bg-hover)]`}>Готово</button>
     </div>
   );
 }
 
 /** Кнопка «Запрос логисту» для карточек сделки (DealCard, TaskDrawer больших чеков). */
-export function LogistRequestButton({ dealId, className, label: text = 'Запрос логисту', overPanel, mock }: { dealId: number; className?: string; label?: string; overPanel?: boolean; mock?: boolean }) {
+export function LogistRequestButton({ dealId, className, label: text = 'Запрос логисту', overPanel, mock, onDone }: { dealId: number; className?: string; label?: string; overPanel?: boolean; mock?: boolean; onDone?: Done }) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -498,7 +536,7 @@ export function LogistRequestButton({ dealId, className, label: text = 'Запр
         className={className ?? 'inline-flex min-h-11 items-center gap-1.5 rounded-md border border-[var(--color-border)] px-3 text-[12.5px] font-medium hover:bg-[var(--color-bg-hover)] sm:min-h-8'}>
         <Send size={13} aria-hidden /> {text}
       </button>
-      <LogistRequestForm open={open} onOpenChange={setOpen} dealId={dealId} overPanel={overPanel} mock={mock} />
+      <LogistRequestForm open={open} onOpenChange={setOpen} dealId={dealId} overPanel={overPanel} mock={mock} onDone={onDone} />
     </>
   );
 }

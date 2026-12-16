@@ -1270,7 +1270,9 @@ function scheduleRopCycles() {
 function scheduleLogistBxSync() {
   let running = false;
   const tick = async () => {
-    if (running || !['1', 'true', 'on'].includes(process.env.LOGIST_BX_WRITE ?? '')) return;
+    const on = (v?: string) => ['1', 'true', 'on'].includes(v ?? '');
+    // LOGIST_BX_FORM_TASK (16.12) — только создание задачи из формы; повтор неудавшегося создания — тоже здесь
+    if (running || !(on(process.env.LOGIST_BX_WRITE) || on(process.env.LOGIST_BX_FORM_TASK))) return;
     running = true;
     try {
       const { drainAll } = await import('./features/logist-kanban/engine/bitrix/sync');

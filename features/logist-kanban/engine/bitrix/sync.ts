@@ -28,7 +28,8 @@ import { callAsUser, UserCallUnsure } from '@/lib/bitrix/userTokens';
 import { bitrixPortalOrigin } from '@/lib/bitrix/appAuth';
 import { postToTaskChat, read, taskWebhook, writeOnce } from '@/features/repeat-kanban/engine/createDeal';
 import type { LogistHookCtx } from '../requests/hooks';
-import { bxFlags, tasksBlockedReason } from './config';
+import type { FormBxTask } from '../requests/contract';
+import { bxFlags, formTaskOnly, opAllowed, tasksBlockedReason } from './config';
 import { opsForChange, type BxOp } from './ops';
 
 const db = () => systemDb();
@@ -41,14 +42,15 @@ const portalBaseUrl = () => (bitrixPortalOrigin() || 'https://td.monolit-crm.ru'
 export async function enqueueForChange(ctx: LogistHookCtx): Promise<void> {
   const r = ctx.request;
   const started = r.bxTaskId != null || (await db().query(`SELECT 1 FROM logist_bx_outbox WHERE request_id = $1 AND op = 'create_task' LIMIT 1`, [r.id])).rowCount;
+  const flags = bxFlags();
   if (ctx.action === 'send') {
     if (started) return;
-    const blocked = tasksBlockedReason(bxFlags(), r.queue?.groupId, r.deal?.id);
+    const blocked = tasksBlockedReason(flags, r.queue?.groupId, r.deal?.id, r.source === 'button');
     if (blocked) return; // флаг выключен / не тестовый проект — запрос живёт без дубль-задачи
-  } else if (!started) {
-    return; // задачи нет и не будет (отправлен при выключенной записи) — дописывать некуда
+  } else if (!started || !flags.tasks) {
+    return; // задачи нет (отправлен при выключенной записи) или пишем только создание (LOGIST_BX_FORM_TASK)
   }
-  const ops = opsForChange(ctx, appBaseUrl(), portalBaseUrl());
+  const ops = opsForChange(ctx, appBaseUrl(), portalBaseUrl(), { real: formTaskOnly(flags) });
   if (!ops.length) return;
   for (const o of ops) {
     await db().query(`INSERT INTO logist_bx_outbox (request_id, op, payload) VALUES ($1, $2, $3)`, [r.id, o.op, JSON.stringify(o)]);
@@ -56,6 +58,25 @@ export async function enqueueForChange(ctx: LogistHookCtx): Promise<void> {
   }
   await db().query(`UPDATE logist_requests SET bx_sync_status = CASE WHEN bx_sync_status = 'error' THEN 'error' ELSE 'pending' END WHERE id = $1`, [r.id]);
   void drainRequest(r.id).catch(e => console.error('[logist-bx] drain', r.id, e instanceof Error ? e.message : e));
+}
+
+/** Отправка из формы ждёт создания задачи (до ms), чтобы сразу показать её номер и открыть вкладку в окне БЧ.
+ *  Не дождались — pending: очередь допишет сама (фон logistBxSync + следующий синк), запрос уже сохранён. */
+export async function waitFormTask(requestId: number, ms = 15_000): Promise<FormBxTask> {
+  const until = Date.now() + ms;
+  for (;;) {
+    const r = await db().query<{ bx_task_id: string | null; bx_sync_error: string | null; st: string | null }>(
+      `SELECT r.bx_task_id, r.bx_sync_error,
+              (SELECT o.status FROM logist_bx_outbox o WHERE o.request_id = r.id AND o.op = 'create_task' ORDER BY o.id DESC LIMIT 1) AS st
+         FROM logist_requests r WHERE r.id = $1`, [requestId]);
+    const x = r.rows[0];
+    if (!x) return { state: 'off', taskId: null, error: null };
+    if (x.bx_task_id) return { state: 'ok', taskId: Number(x.bx_task_id), error: null };
+    if (!x.st) return { state: 'off', taskId: null, error: null };
+    if (x.st === 'error') return { state: 'error', taskId: null, error: x.bx_sync_error };
+    if (Date.now() >= until) return { state: 'pending', taskId: null, error: null };
+    await new Promise(res => setTimeout(res, 500));
+  }
 }
 
 // ── выполнение ──────────────────────────────────────────────────────────────────────────
@@ -73,10 +94,10 @@ export async function drainRequest(requestId: number, opts: { force?: boolean } 
     if (!lock.rows[0]?.ok) return { done: 0, error: null };
     try {
       for (;;) {
-        if (!bxFlags().tasks) return { done, error: null }; // выключили — ждём включения
         const r = await client.query<OutboxRow>(
           `SELECT * FROM logist_bx_outbox WHERE request_id = $1 AND status IN ('pending','running','error') ORDER BY id LIMIT 1`, [requestId]);
         const row = r.rows[0];
+        if (row && !opAllowed(bxFlags(), row.op)) return { done, error: null }; // выключили — ждём включения
         if (!row) {
           if (done) await client.query(`UPDATE logist_requests SET bx_sync_status = 'ok', bx_sync_error = NULL, bx_synced_at = now() WHERE id = $1`, [requestId]);
           return { done, error: null };
@@ -108,7 +129,8 @@ export async function drainRequest(requestId: number, opts: { force?: boolean } 
 
 /** Фоновая задача: все запросы, где есть что повторить. */
 export async function drainAll(limit = 50): Promise<{ requests: number; done: number; errors: number }> {
-  if (!bxFlags().tasks) return { requests: 0, done: 0, errors: 0 };
+  const f = bxFlags();
+  if (!f.tasks && !f.formTask) return { requests: 0, done: 0, errors: 0 };
   const r = await db().query<{ request_id: string }>(
     `SELECT request_id FROM logist_bx_outbox WHERE status IN ('pending','running','error') GROUP BY request_id
       HAVING min(next_at) <= now() ORDER BY min(id) LIMIT $1`, [limit]);
@@ -196,8 +218,12 @@ async function execute(requestId: number, o: BxOp, attempt: number, createdAt: D
     if (!taskId) {
       const fields: Record<string, unknown> = {
         TITLE: o.title, DESCRIPTION: o.description, GROUP_ID: o.groupId,
-        CREATED_BY: Number(o.managerId), RESPONSIBLE_ID: Number(o.managerId), TASK_CONTROL: 'Y',
+        // Постановщик — менеджер запроса (из формы — нажавший); исполнитель — выбранный логист, нет — менеджер до взятия.
+        // Контроль постановщика: логист сдаёт — «Ждёт контроля», закрывает постановщик.
+        CREATED_BY: Number(o.managerId), RESPONSIBLE_ID: Number(o.responsibleId || o.managerId), TASK_CONTROL: 'Y',
         ...(o.deadline ? { DEADLINE: o.deadline } : {}),
+        // как у задач бизнес-процесса (сверено чтением 16.12, задачи 173692/174414): PRIORITY 2, ALLOW_CHANGE_DEADLINE N
+        ...(o.real ? { PRIORITY: 2, ALLOW_CHANGE_DEADLINE: 'N' } : {}),
         ...(o.dealId ? { UF_CRM_TASK: [`D_${o.dealId}`] } : {}),
       };
       const res = await taskCall<{ task?: { id?: string | number } }>(o.managerId, 'tasks.task.add', { fields }).catch(e => {
