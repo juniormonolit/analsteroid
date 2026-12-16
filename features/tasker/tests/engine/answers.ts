@@ -1,7 +1,7 @@
 // Ответы менеджера по вопросам и состояние задачи «Пройти тест» для окна результатов (просьба РОПа 09.12:
 // «посмотреть, на какие вопросы менеджер не ответил» + «принимать задачу по тесту»). Чистые правила без БД и
 // Битрикса — их проверяет npm run test:tasker; файл без server-only.
-import type { AnswerReviewItem, AssignmentTaskInfo, TestQuestion } from '../types';
+import type { AnswerReviewItem, AssignmentState, AssignmentTaskInfo, TestAssignmentRow, TestQuestion } from '../types';
 
 /** Попытка как разбор: вопросы в том порядке, что видел менеджер, варианты — в его порядке, что выбрал и что верно. */
 export function reviewItems(
@@ -59,3 +59,24 @@ export function taskInfo(input: {
 }
 
 const fmt = (iso: string) => new Date(iso).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+
+/**
+ * Порядок «Кто проходит» (просьба владельца 16.12: не сдавшие сверху, сдавшие внизу). Сверху — кому нужно внимание РОПа:
+ * не сдал (разобрать ошибки, решить про пересдачу) → просрочен (не прошёл к сроку) → проходит сейчас → назначен, срок
+ * не вышел → сдал → снят. Внутри: не сдавшие — от худшего балла; проходящие/назначенные/просроченные — по сроку (ближе
+ * выше); сдавшие — свежие сдачи выше. Ничья — по имени.
+ */
+const STATE_ORDER: Record<AssignmentState, number> = { failed: 0, overdue: 1, in_progress: 2, assigned: 3, passed: 4, cancelled: 5 };
+type OrderRow = Pick<TestAssignmentRow, 'state' | 'dueAt' | 'best'> & { manager: { name: string } };
+export function sortResultRows<T extends OrderRow>(rows: T[]): T[] {
+  const t = (iso: string | null | undefined) => (iso ? Date.parse(iso) : 0);
+  return [...rows].sort((a, b) => {
+    const g = STATE_ORDER[a.state] - STATE_ORDER[b.state];
+    if (g) return g;
+    let d = 0;
+    if (a.state === 'failed') d = (a.best?.scorePercent ?? 0) - (b.best?.scorePercent ?? 0);
+    else if (a.state === 'passed') d = t(b.best?.submittedAt) - t(a.best?.submittedAt);
+    else d = t(a.dueAt) - t(b.dueAt);
+    return d || a.manager.name.localeCompare(b.manager.name, 'ru');
+  });
+}

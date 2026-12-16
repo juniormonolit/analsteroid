@@ -7,6 +7,7 @@ import { SearchSelect } from '@/components/ui/SearchSelect';
 import { SearchMultiSelect } from '@/components/ui/SearchMultiSelect';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import type { TestAssignOptionsResponse, TestAssignmentRow, TestResultsResponse, TestSummary } from '../types';
+import { sortResultRows } from '../engine/answers';
 import { TESTS_KEY, allowRetake, assignTest, cancelAssignment, getJson } from './api';
 import { ATTEMPT_CHOICES, attemptsUsedText } from '../engine/attempts';
 
@@ -92,7 +93,8 @@ export function TestResults({ testId, canManage, onOpenAnswers }: { testId: numb
     onSuccess: () => { setConfirm(null); qc.invalidateQueries({ queryKey: TESTS_KEY }); },
     onError: (e: Error) => setErr(e.message),
   });
-  const rows = useMemo(() => (q.data?.rows ?? []).filter(r => !filter || r.state === filter), [q.data, filter]);
+  // Не сдавшие сверху, сдавшие внизу (16.12) — порядок в sortResultRows.
+  const rows = useMemo(() => sortResultRows((q.data?.rows ?? []).filter(r => !filter || r.state === filter)), [q.data, filter]);
   if (q.isLoading) return <p className="text-sm text-[var(--color-text-muted)]">Загружаю…</p>;
   if (q.isError) return <p className="text-sm text-[var(--color-negative)]">{(q.error as Error).message}</p>;
   const d = q.data!;
