@@ -13,6 +13,7 @@
     "lint:responsive": "node scripts/check-responsive.mjs",
     "test:kc-goods": "node --import ./scripts/ts-resolve-register.mjs scripts/assert-kc-goods.ts",
     "test:task-chat-files": "node --experimental-strip-types --import ./scripts/test-stubs/register.mjs scripts/assert-task-chat-files.ts",
+    "test:repeat-reassign-overdue": "node --experimental-strip-types --import ./scripts/test-stubs/register.mjs scripts/assert-repeat-reassign-overdue.ts",
     "test:deals-taken": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-deals-taken.ts",
     "test:reports": "node --import ./scripts/ts-resolve-register.mjs scripts/assert-report-engine.ts",
     "test:unsell-deal": "node --import ./scripts/ts-resolve-register.mjs scripts/assert-unsell-deal.ts",

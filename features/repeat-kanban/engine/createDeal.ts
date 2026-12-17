@@ -23,6 +23,7 @@
 // постановщик — руководитель менеджера, контроль постановщика (менеджер переводит только в
 // «ждёт контроля»), срок +5 дней 19:00 без права переноса, привязка к сделке, текст по
 // шаблону: отгрузки со ссылками и суммами, комментарий РОПа, анкета последней отгрузки.
+import { traceBx } from './bxTrace';
 import { bx } from '@/lib/bitrix/notify';
 import { REPEAT_BRAK_STAGE } from '@/features/dismissal/types';
 import { cached } from '@/lib/cache/redis';
@@ -66,7 +67,8 @@ export function taskWebhook(): string {
 }
 
 export async function read<T>(method: string, params: Record<string, unknown>): Promise<T> {
-  const body = await bx(taskWebhook(), method, params) as { result: T };
+  const body = await bx(taskWebhook(), method, params).catch(e => { traceBx(method, false); throw e; }) as { result: T };
+  traceBx(method, true);
   return body.result;
 }
 
@@ -78,9 +80,11 @@ export async function writeOnce<T>(base: string, method: string, params: Record<
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(params), signal: AbortSignal.timeout(30_000),
     });
   } catch (e) {
+    traceBx(method, false);
     throw new DealCreateError(`Битрикс ${method}: ${e instanceof Error ? e.message : String(e)}`);
   }
   const body = await res.json().catch(() => null) as { result?: T; error?: string; error_description?: string } | null;
+  traceBx(method, !(!res.ok || !body || body.error || body.result === undefined || body.result === null || (body.result as unknown) === false));
   if (!res.ok || !body || body.error || body.result === undefined || body.result === null || (body.result as unknown) === false) {
     throw new DealCreateError(`Битрикс ${method}: ${body?.error ?? `HTTP ${res.status}`} ${body?.error_description ?? ''}`.trim());
   }
@@ -423,7 +427,8 @@ export async function createRepeatTask(input: {
     },
   };
   const asUser = await callAsUser<{ task?: { id?: string | number } }>(input.creatorBitrixId, 'tasks.task.add', taskParams)
-    .catch(e => { throw new DealCreateError(`${e instanceof Error ? e.message : e} — проверьте задачу в Битриксе, прежде чем ставить ещё раз`); });
+    .then(r => { if (r !== undefined) traceBx('tasks.task.add', true, true); return r; })
+    .catch(e => { traceBx('tasks.task.add', false, true); throw new DealCreateError(`${e instanceof Error ? e.message : e} — проверьте задачу в Битриксе, прежде чем ставить ещё раз`); });
   const task = asUser ?? await writeOnce<{ task?: { id?: string | number } }>(taskWebhook(), 'tasks.task.add', taskParams);
   const taskId = Number(task?.task?.id ?? 0);
   if (!taskId) throw new DealCreateError(`Сделка #${dealId} подготовлена, но задача в Битриксе не создалась`);

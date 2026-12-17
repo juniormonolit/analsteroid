@@ -13,7 +13,7 @@ const SORTS = ['default', 'ltv', 'potential', 'fresh', 'task', 'ev', 'tag', 'psu
 import { resolveManagersForDepartments } from '@/lib/org/teamRoster';
 import { analyticsDb } from '@/lib/db/clients';
 import { BRAK_REASONS, COLUMNS, horizonOf, type ColumnKey, type ReviewDecision } from '@/features/repeat-kanban/engine/config';
-import { createRepeatTask, DealCreateError, ropOfManager, closeDealAsLost } from '@/features/repeat-kanban/engine/createDeal';
+import { createRepeatTask, DealCreateError, ropOfManager, closeDealAsLost, read as bxRead } from '@/features/repeat-kanban/engine/createDeal';
 import { logEvent, newRequestId, type KanbanEventType } from '@/features/repeat-kanban/engine/log';
 import { dealClientKey, decideHideRequest, decideReview, hideFromPool, markBrakNow, postponeCustomer, requestHide, restoreFromBrak, ReviewError, unhide } from '@/features/repeat-kanban/engine/reviews';
 import { fetchManagerLoad } from '@/features/repeat-kanban/engine/board';
@@ -41,13 +41,18 @@ import { cleanRule as cleanBrakRule, fetchRules as fetchBrakRules } from '@/feat
 import type { BrakRuleCore } from '@/features/repeat-kanban/engine/autoBrakTypes';
 import { cleanFilters, CustomColumnError, fetchVisibleColumns, type CustomFilters } from '@/features/repeat-kanban/engine/customColumns';
 import { systemDb } from '@/lib/db/clients';
+import { withBxTrace } from '@/features/repeat-kanban/engine/bxTrace';
 
 /** «И сменить менеджера на…» — любой действующий менеджер компании (11.11, Коваленко: «список даёт только менеджеров
  *  того же отдела, нужны ВСЕ»; раньше — только зона РОПа). Проверка — по оргструктуре. */
 async function isActiveManager(id: string): Promise<boolean> {
   const { analyticsDb } = await import('@/lib/db/clients');
-  const r = await analyticsDb().query(`SELECT 1 FROM sa.org_resolved_hierarchy WHERE is_active AND manager_bitrix_user_id = $1 LIMIT 1`, [id]).catch(() => ({ rows: [] }));
-  return r.rows.length > 0;
+  const r = await analyticsDb().query(`SELECT 1 FROM sa.org_resolved_hierarchy WHERE is_active AND manager_bitrix_user_id = $1 LIMIT 1`, [id])
+    .catch(e => { console.warn('[repeat-kanban] isActiveManager: база недоступна, проверяю по Битриксу:', e instanceof Error ? e.message : e); return null; });
+  if (r) return r.rows.length > 0;
+  // База не ответила (17.12): раньше это молча становилось «Новый менеджер не найден» — как в БЧ, спрашиваем Битрикс.
+  const u = await bxRead<{ ACTIVE?: boolean | string }[]>('user.get', { ID: id }).catch(() => null);
+  return u?.[0]?.ACTIVE === true || u?.[0]?.ACTIVE === 'Y';
 }
 
 /** «Скрыть у себя» чужие общие колонки — users.ui_prefs.hiddenTodayColumns (миграция 258). */
@@ -222,19 +227,28 @@ async function ownsClient(managerId: string, clientKey: string): Promise<boolean
   return rows.some(r => r.clientKey === clientKey);
 }
 
-/** Отказы действий (4xx) раньше не оставляли следа: 08.12 «Сменить менеджера» по сделке 204874 не попала ни в журнал,
- *  ни в app.log — непонятно, дошла ли до сервера. Теперь каждый отказ — строка в логе: кто (id Битрикса), действие,
- *  задача/сделка, статус и текст ошибки. Без ПДн: ни комментариев, ни имён заказчиков. */
+/** Журнал действий (08.12 — отказы, 17.12 — все): «Сменить менеджера» у просроченной задачи не оставила в app.log ни строки,
+ *  что ушло в Битрикс. Теперь каждое действие — строка, как у «[big-deals action]»: кто (id Битрикса), действие,
+ *  задача/сделка/менеджеры, вызовы Битрикса (bxTrace: «метод!» — отказ, «@user» — от имени сотрудника), статус и текст
+ *  ошибки. Без ПДн: ни комментариев, ни имён заказчиков, ни параметров вызовов. */
 export async function POST(req: NextRequest) {
   const probe = await req.clone().json().catch(() => null) as Record<string, unknown> | null;
-  const res = await handlePost(req);
-  if (res.status >= 400 && res.status !== 401) {
+  const t0 = Date.now();
+  const { run, calls } = withBxTrace(() => handlePost(req));
+  const res = await run;
+  if (res.status === 401) return res;
+  const num = (v: unknown) => (typeof v === 'number' || typeof v === 'string') && /^\d{1,12}$/.test(String(v)) ? String(v) : '-';
+  const by = await getSession().then(s => s?.bitrixUserId ?? s?.id ?? '-', () => '-');
+  const head = `[repeat-kanban action] by=${by} ${typeof probe?.action === 'string' ? probe.action.slice(0, 40) : '-'}`
+    + ` task=${num(probe?.taskId)} deal=${num(probe?.dealId)} manager=${num(probe?.managerId)} newManager=${num(probe?.newManagerId)}`
+    + ` rollback=${probe?.rollback === true} calls=${calls.join(',') || '-'} ${Date.now() - t0}ms`;
+  if (res.status >= 400) {
     const err = await res.clone().json().then((j: { error?: unknown }) => String(j.error ?? ''), () => '');
-    const num = (v: unknown) => (typeof v === 'number' || typeof v === 'string') && /^\d{1,12}$/.test(String(v)) ? String(v) : '-';
-    const by = await getSession().then(s => s?.bitrixUserId ?? s?.id ?? '-', () => '-');
-    console.warn(`[repeat-kanban POST] отказ ${res.status}: action=${typeof probe?.action === 'string' ? probe.action.slice(0, 40) : '-'}`
-      + ` task=${num(probe?.taskId)} deal=${num(probe?.dealId)} manager=${num(probe?.managerId)} newManager=${num(probe?.newManagerId)}`
-      + ` rollback=${probe?.rollback === true} by=${by} — ${err.slice(0, 300)}`);
+    console.warn(`${head} ОТКАЗ ${res.status} — ${err.slice(0, 300)}`);
+  } else {
+    const j = await res.clone().json().catch(() => null) as Record<string, unknown> | null;
+    const extra = j ? ['taskId', 'dealId', 'dealMode', 'oldClosed', 'reassignWorkflowId'].filter(k => j[k] !== undefined && j[k] !== null).map(k => `${k}=${String(j[k]).slice(0, 20)}`).join(' ') : '';
+    console.info(`${head} OK${extra ? ` ${extra}` : ''}`);
   }
   return res;
 }
@@ -480,7 +494,8 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
           // По удалённой задаче описывать нечего — там текст обязателен.
           if (taskGone && comment.length < 3) return NextResponse.json({ error: 'Напишите, что сделать' }, { status: 400 });
           // Старую задачу уже могли закрыть в Битриксе руками (09.11, копия задач отстаёт) — новую ставим всё равно.
-          const old = await checkTask(taskId, dealId, { allowDone: true });
+          // Статус старой не важен (17.12): смену менеджера делают и из просроченной / «в работе» — она закроется ниже.
+          const old = await checkTask(taskId, dealId, { allowDone: true, anyStatus: true });
           const why = reassignOpen ? 'передано другому менеджеру' : taskGone ? 'старую задачу удалили в Битриксе' : state === 'lost' ? `сделка #${dealId} была закрыта в отказ` : `сделка #${dealId} уже отгружена`;
           const res = await runTask(`Повторно вместо задачи #${taskId} (${why}):\n${comment || 'Позвони, уточни потребность.'}`);
           const closed = String(old.status) === '5' ? true

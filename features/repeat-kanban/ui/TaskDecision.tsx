@@ -168,7 +168,8 @@ export function TaskDecision({ card, note, renderReassign, onDone, initialMode }
   const submit = async () => {
     setBusy(true); setErr(null);
     try {
-      const attachments = await att.upload();
+      let attachments: Awaited<ReturnType<typeof att.upload>>;
+      try { attachments = await att.upload(); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); setBusy(false); return; }
       const body = mode === 'return'
         ? { action: 'task_return', comment, ...splitDeadline(deadline), attachments, newManagerId: newManager || undefined }
         : mode === 'rollback' || (mode === 'reassign' && dealState !== 'open')
@@ -189,7 +190,12 @@ export function TaskDecision({ card, note, renderReassign, onDone, initialMode }
       if (Array.isArray(j.warnings) && j.warnings.length) info = [info, ...(j.warnings as string[])].filter(Boolean).join(' ');
       clearDraft();
       onDone(info);
-    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+    } catch (e) {
+      // Красная строка (17.12, «пишет другую хуйню»): голый текст сервера не говорил, к чему он. Теперь — какое действие
+      // не выполнено и почему; текст сервера сам говорит, что успело измениться в Битриксе (route.ts, createDeal.ts).
+      const what = MODES.find(m => m.key === mode)?.title ?? 'Действие';
+      setErr(`«${what}» не выполнено: ${e instanceof Error ? e.message : String(e)}`);
+    }
     setBusy(false);
   };
   const tplCtx = { clientKey: card.clientKey, managerId: card.managerId };

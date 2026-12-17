@@ -8,6 +8,7 @@
 // решение и комментарий РОПа всегда пишутся комментарием задачи ОТ ИМЕНИ нажавшего (как первый
 // комментарий при постановке, postToTaskChat). «Закрыть сделку» — тот же путь, что «Сразу в брак»
 // (route.ts: markBrakNow + closeDealAsLost).
+import { traceBx } from './bxTrace';
 import { DealCreateError, read, taskWebhook, writeOnce } from './createDeal';
 import { CHAT_FILES_ERROR, CHAT_FILES_WARNING, postTaskMessage, type ChatFile } from './taskChatMessage';
 import { REPEAT_PROJECT_GROUP_ID } from './config';
@@ -15,8 +16,9 @@ import { callAsUser } from '@/lib/bitrix/userTokens';
 
 /** Действие с задачей от имени нажавшего (его токен приложения), иначе вебхуком (09.11, userTokens.ts). */
 async function taskAction(userId: string | null, method: string, params: Record<string, unknown>): Promise<void> {
-  const r = await callAsUser(userId, method, params).catch(e => { throw new TaskReviewError(e instanceof Error ? e.message : String(e)); });
-  if (r === undefined) await writeOnce(taskWebhook(), method, params);
+  const r = await callAsUser(userId, method, params).catch(e => { traceBx(method, false, true); throw new TaskReviewError(e instanceof Error ? e.message : String(e)); });
+  if (r !== undefined) traceBx(method, true, true);
+  else await writeOnce(taskWebhook(), method, params);
 }
 
 export class TaskReviewError extends Error {}
@@ -92,7 +94,13 @@ async function closedText(t: BxTask): Promise<string> {
 /** Задачи больше нет в Битриксе (удалили). */
 export class TaskMissingError extends TaskReviewError {}
 
-export async function checkTask(taskId: number, dealId: number, opts: { allowDone?: boolean } = {}): Promise<BxTask> {
+export async function checkTask(taskId: number, dealId: number, opts: {
+  allowDone?: boolean;
+  /** Замена задачи (смена менеджера, откат, удалённая): старая закроется любой (closeReplacedTask), статус не важен. 17.12:
+   *  «Сменить менеджера» у ПРОСРОЧЕННОЙ задачи (статус 2/3) падала тут «Задача уже не ждёт приёмки (её вернули в работу)» —
+   *  до любой записи в Битрикс, поэтому ни сделка, ни задача не менялись (Билтэкс СПб). */
+  anyStatus?: boolean;
+} = {}): Promise<BxTask> {
   const r = await read<{ task?: BxTask }>('tasks.task.get', { taskId, select: ['ID', 'STATUS', 'GROUP_ID', 'UF_CRM_TASK', 'TITLE', 'CLOSED_BY', 'CLOSED_DATE', 'DEADLINE'] })
     .catch(e => { throw new TaskReviewError(`Битрикс не отдал задачу ${taskId}: ${e instanceof Error ? e.message : e}`); });
   const t = r?.task;
@@ -109,7 +117,8 @@ export async function checkTask(taskId: number, dealId: number, opts: { allowDon
   if (Number(t.groupId) !== REPEAT_PROJECT_GROUP_ID) throw new TaskReviewError('Задача не из проекта «Повторные продажи»');
   if (!(t.ufCrmTask ?? []).includes(`D_${dealId}`)) throw new TaskReviewError('Задача привязана к другой сделке — обновите доску');
   await rememberTaskStatus(taskId, Number(t.status), t.closedDate ?? null, t.deadline ?? null);
-  if (String(t.status) === '5' && opts.allowDone) return t;
+  if (String(t.status) === '5' && (opts.allowDone || opts.anyStatus)) return t;
+  if (opts.anyStatus) return t;
   if (String(t.status) === '5') {
     const ct = await closedText(t);
     throw new TaskReviewError(`Задача уже закрыта в Битриксе${ct ? ` — ${ct}` : ''}. Доска об этом не знала: копия задач Битрикса не обновляется с 08.10 (после переезда сервера). Карточка обновится сама.`);
