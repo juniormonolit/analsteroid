@@ -411,3 +411,18 @@ export function pickableLogists(
   if (order === 'heads') return out.sort((a, b) => ROLE_RANK[b.role] - ROLE_RANK[a.role] || a.name.localeCompare(b.name, 'ru'));
   return out.sort((a, b) => Number(b.inQueue) - Number(a.inQueue) || ROLE_RANK[a.role] - ROLE_RANK[b.role] || a.name.localeCompare(b.name, 'ru'));
 }
+
+/** Список для формы «Задача руководителю логистики» из logisticsPeople() (people.ts — общий «кто логист» с Задачником):
+ *  руководители логистики (head) сверху, затем руководители логистов, затем логисты; уволенные (active=false) — нет. */
+export function logistsHeadsFirst(
+  roles: ReadonlyMap<string, readonly OrgRole[]>, people: ReadonlyMap<string, { name: string | null; active: boolean }>,
+): PickableLogist[] {
+  const out: PickableLogist[] = [];
+  for (const [id, rs] of roles) {
+    const p = people.get(id);
+    if (!rs.length || (p && !p.active)) continue;
+    const role = [...rs].sort((a, b) => ROLE_RANK[b] - ROLE_RANK[a])[0]!;
+    out.push({ bitrixId: id, name: p?.name?.trim() || `id ${id}`, role, inQueue: false });
+  }
+  return out.sort((a, b) => ROLE_RANK[b.role] - ROLE_RANK[a.role] || a.name.localeCompare(b.name, 'ru'));
+}

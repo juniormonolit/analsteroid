@@ -11,7 +11,7 @@ import {
   LOGIST_TASK_MARKER_PREFIX, LogistTaskInputError, isLogistTaskMarker, itemLines, logistTaskDescription, logistTaskTitle, logistTodo,
   nextWorkdayYmd, parseLogistTask,
 } from '../features/tasker/logistTask.ts';
-import { effectiveOrg, pickableLogists, type OrgLink } from '../features/logist-kanban/engine/org/model.ts';
+import { effectiveOrg, logistsHeadsFirst, pickableLogists, type OrgLink } from '../features/logist-kanban/engine/org/model.ts';
 
 let failures = 0, passed = 0;
 function check(cond: boolean, label: string, extra?: unknown) {
@@ -63,6 +63,10 @@ const org = effectiveOrg([L('10', 'logist'), L('11', 'lead'), L('12', 'head'), L
 const people = new Map([['10', { name: 'Яна', active: true }], ['11', { name: 'Глеб', active: true }], ['12', { name: 'Тимошенко', active: true }],
   ['13', { name: 'Балацырь', active: true }], ['14', { name: 'Аня', active: true }]]);
 check(pickableLogists(org, people, null, 'heads').map(x => x.name).join(',') === 'Балацырь,Тимошенко,Глеб,Аня,Яна', 'руководители логистики сверху, затем руководители логистов, затем логисты');
+
+const roles = new Map<string, ('logist' | 'lead' | 'head')[]>([['10', ['logist']], ['11', ['lead', 'logist']], ['12', ['head']], ['13', ['head']], ['14', ['logist']], ['15', ['logist']]]);
+const ppl2 = new Map([...people, ['15', { name: 'Уволен', active: false }]]);
+check(logistsHeadsFirst(roles, ppl2).map(x => x.name).join(',') === 'Балацырь,Тимошенко,Глеб,Аня,Яна', 'из logisticsPeople: руководители логистики сверху, уволенных нет', logistsHeadsFirst(roles, ppl2));
 
 console.log(`\n${passed} ok, ${failures} fail`);
 if (failures) process.exit(1);
