@@ -64,9 +64,19 @@ const people = new Map([['10', { name: 'Яна', active: true }], ['11', { name:
   ['13', { name: 'Балацырь', active: true }], ['14', { name: 'Аня', active: true }]]);
 check(pickableLogists(org, people, null, 'heads').map(x => x.name).join(',') === 'Балацырь,Тимошенко,Глеб,Аня,Яна', 'руководители логистики сверху, затем руководители логистов, затем логисты');
 
-const roles = new Map<string, ('logist' | 'lead' | 'head')[]>([['10', ['logist']], ['11', ['lead', 'logist']], ['12', ['head']], ['13', ['head']], ['14', ['logist']], ['15', ['logist']]]);
-const ppl2 = new Map([...people, ['15', { name: 'Уволен', active: false }]]);
-check(logistsHeadsFirst(roles, ppl2).map(x => x.name).join(',') === 'Балацырь,Тимошенко,Глеб,Аня,Яна', 'из logisticsPeople: руководители логистики сверху, уволенных нет', logistsHeadsFirst(roles, ppl2));
+const roles = new Map<string, ('logist' | 'lead' | 'head')[]>([
+  ['10', ['logist']], ['11', ['lead', 'logist']], ['1878', ['head']], ['1998', ['lead', 'logist']], ['1999', ['lead', 'logist']],
+  ['14', ['logist']], ['15', ['logist']], ['16', ['lead']],
+]);
+const ppl2 = new Map([['10', { name: 'Яна', active: true }], ['11', { name: 'Глеб', active: true }], ['1878', { name: 'Сиваков', active: true }],
+  ['1998', { name: 'Балацырь', active: true }], ['1999', { name: 'Тимошенко', active: true }], ['14', { name: 'Аня', active: true }],
+  ['15', { name: 'Уволен', active: false }], ['16', { name: 'Аркадий', active: true }]]);
+check(logistsHeadsFirst(roles, ppl2).map(x => x.name).join(',') === 'Балацырь,Тимошенко,Сиваков,Аркадий,Глеб,Аня,Яна',
+  'Балацырь и Тимошенко закреплены первыми (решение 17.12), дальше head → lead → logist; уволенных нет', logistsHeadsFirst(roles, ppl2).map(x => x.name));
+const noTim = new Map(roles); noTim.delete('1999');
+check(logistsHeadsFirst(noTim, ppl2).map(x => x.name).slice(0, 2).join(',') === 'Балацырь,Сиваков', 'закреплённого нет в логистике — пропущен');
+const firedB = new Map([...ppl2, ['1998', { name: 'Балацырь', active: false }]]);
+check(logistsHeadsFirst(roles, firedB)[0]?.name === 'Тимошенко', 'уволенный закреплённый — не в списке');
 
 console.log(`\n${passed} ok, ${failures} fail`);
 if (failures) process.exit(1);
