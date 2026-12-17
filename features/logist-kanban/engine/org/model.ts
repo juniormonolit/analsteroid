@@ -391,6 +391,9 @@ const ROLE_RANK: Record<OrgRole, number> = { logist: 0, lead: 1, head: 2 };
  *  Уволенных (active=false) и исключённых нет. names — справочник logist_org_people. */
 export function pickableLogists(
   org: EffectiveOrg, people: ReadonlyMap<string, { name: string | null; active: boolean }>, groupId: number | null,
+  /** 'heads' — «Задача руководителю логистики» (17.12, правка владельца): руководители логистики (head) в самом верху,
+   *  затем руководители логистов, затем логисты; очередь не учитывается. */
+  order: 'queue' | 'heads' = 'queue',
 ): PickableLogist[] {
   const out: PickableLogist[] = [];
   for (const [id, roles] of org.roles) {
@@ -405,5 +408,6 @@ export function pickableLogists(
     }
     out.push({ bitrixId: id, name: p?.name?.trim() || `id ${id}`, role, inQueue });
   }
+  if (order === 'heads') return out.sort((a, b) => ROLE_RANK[b.role] - ROLE_RANK[a.role] || a.name.localeCompare(b.name, 'ru'));
   return out.sort((a, b) => Number(b.inQueue) - Number(a.inQueue) || ROLE_RANK[a.role] - ROLE_RANK[b.role] || a.name.localeCompare(b.name, 'ru'));
 }

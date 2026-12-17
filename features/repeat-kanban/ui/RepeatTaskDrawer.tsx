@@ -44,7 +44,8 @@ import { useBigPeople } from '@/features/big-deals-kanban/ui/usePeople';
 import { CallsAndAi, RelatedChat, RelatedList, RelatedSide, TaskStrip } from '@/components/task-window/TaskWindow';
 import type { BigTaskState } from '@/features/big-deals-kanban/engine/types';
 import { taskUrl } from '../engine/config';
-import { LogistRequestButton } from '@/features/logist-kanban/form/LogistRequestForm';
+import { LogistTaskButton } from '@/features/tasker/ui/LogistTaskButton';
+import type { LogistTaskResponse } from '@/features/tasker/logistTask';
 import type { KanbanCard } from '../engine/board';
 import type { TaskNote } from '../engine/taskNotes';
 import type { RepeatTaskDetails } from '../engine/taskWindow';
@@ -131,8 +132,19 @@ export function RepeatTaskDrawer({ card, name, note, canManage, star, checkState
   const companyId = card.clientType === 'company' ? card.clientId : null;
   const clientUrl = `${PORTAL}/crm/${card.clientType === 'company' ? 'company' : 'contact'}/details/${card.clientId}/`;
   const deal = d?.deal ?? null;
-  const related = d?.related ?? [];
+  const related = useMemo(() => d?.related ?? [], [d?.related]);
   const rel = active === 'main' ? null : related.find(r => r.id === active) ?? null;
+  // «Задача руководителю логистики» (17.12): созданная задача Битрикса — открыть её вкладку, как только придёт в список
+  // задач клиента (он живой из Битрикса по UF_CRM_TASK, без кэша — refetch окна её подхватывает).
+  const [pendingRel, setPendingRel] = useState<number | null>(null);
+  useEffect(() => {
+    if (pendingRel && related.some(r => r.id === pendingRel)) { setActive(pendingRel); setPendingRel(null); }
+  }, [pendingRel, related]);
+  const onLogistTask = (t: LogistTaskResponse) => {
+    if (!t.bitrixTaskId) return;
+    void details.refetch();
+    setPendingRel(t.bitrixTaskId);
+  };
   const manage = canManage && (d?.viewer.canManage ?? true) && !stale;
   const refresh = () => { void details.refetch(); void qc.invalidateQueries({ queryKey: ['repeat-kanban-notes'] }); };
   const taskDays = Math.max(0, Math.floor((Date.now() - Date.parse(task.createdAt)) / 86_400_000));
@@ -213,7 +225,7 @@ export function RepeatTaskDrawer({ card, name, note, canManage, star, checkState
   const strip = (
     <TaskStrip main={{ label: 'Задача повторки', person: task.responsibleName, url: taskUrl(task.id) }} related={related} active={active}
       onPick={setActive} lastSeenAt={lastSeenAt}
-      extra={task.dealId ? <LogistRequestButton dealId={task.dealId} className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-md px-2.5 text-[12px] text-[var(--color-accent)] hover:bg-[var(--color-accent-soft)] sm:min-h-9" /> : null} />
+      extra={task.dealId ? <LogistTaskButton board="repeat" sourceTaskId={task.id} dealId={task.dealId} onDone={onLogistTask} className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-md px-2.5 text-[12px] text-[var(--color-accent)] hover:bg-[var(--color-accent-soft)] sm:min-h-9" /> : null} />
   );
   const relUrl = rel ? `/api/repeat-kanban/task/${task.id}/related?rel=${rel.id}` : '';
   const noteCard = { id: task.id, note: d?.note ?? null };
@@ -285,7 +297,7 @@ export function RepeatTaskDrawer({ card, name, note, canManage, star, checkState
             left={<>
               {rel && (
                 <RelatedSide rel={rel} dataUrl={relUrl}
-                  buttons={task.dealId ? <LogistRequestButton dealId={task.dealId} className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md border border-[var(--color-border)] px-3 text-[13px] hover:bg-[var(--color-bg-hover)]" /> : null}
+                  buttons={task.dealId ? <LogistTaskButton board="repeat" sourceTaskId={task.id} dealId={task.dealId} onDone={onLogistTask} className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md border border-[var(--color-border)] px-3 text-[13px] hover:bg-[var(--color-bg-hover)]" /> : null}
                   onMention={() => { if (rel.responsible) { setRelInject({ text: `[USER=${rel.responsible.id}]${rel.responsible.name}[/USER], `, key: Date.now() }); setSeg('chat'); } }} />
               )}
               {/* Блоки задачи повторки при открытой связанной — скрыты, но смонтированы (черновики не теряются). */}
