@@ -7,7 +7,9 @@ import type {
   LogistDealOutcome, LogistDealResponse, LogistMyResponse, LogistPerson, LogistProjectRef, LogistTask, LogistView, LogistViewer,
 } from './contract';
 import { LOGIST_BOARD_COLUMNS, LOGIST_COLUMNS, LOGIST_DEAL_COLUMNS } from './contract';
-import { boardColumnOf, canOf, matchesQuery, median, onBoardInPeriod } from './mapper';
+import { boardColumnOf, canOf, median, onBoardInPeriod } from './mapper';
+import { matchLogistQuery } from './search';
+import { fetchRopNames } from '@/features/big-deals-kanban/engine/enrich';
 import { loadLive, projectMap, type TaskCore } from './load';
 import { loadHistory, mergeLive } from './history';
 import { loadSectionProjects, ruleOf, sectionPersonMatch } from './sections';
@@ -37,8 +39,10 @@ export function visible(t: TaskCore, s: LogistScope): boolean {
 }
 
 export function withCan(t: TaskCore, s: LogistScope): LogistTask {
+  // Строка поиска и цифры телефонов — только для фильтра на сервере, в ответ не уходят.
+  const { search: _s, phones: _p, ...pub } = t; // eslint-disable-line @typescript-eslint/no-unused-vars
   return {
-    ...t,
+    ...pub,
     can: canOf(
       { groupId: t.project.id, status: t.bxStatus, responsibleId: t.logist?.id ?? null, createdBy: t.manager?.id ?? null, section: t.section },
       { me: s.me, all: s.all, isLogist: s.isLogist, isLogistLead: s.isLogistLead, groupIds: s.groupIds },
@@ -87,16 +91,13 @@ export function parseBoardFilters(sp: URLSearchParams): LogistBoardFilters & { v
 /** Фильтры доски. Проект, логист и поиск — ко всем колонкам (логист у не-запросов — тот, по чьему правилу задача на
  *  доске: исполнитель, а у коррекции — постановщик); менеджер и статус — только к запросам (у остальных колонок нет
  *  менеджера-постановщика и колонок по статусу). */
-function passes(t: TaskCore, f: LogistBoardFilters): boolean {
+function passes(t: TaskCore, f: LogistBoardFilters, rops: ReadonlyMap<string, string> = new Map()): boolean {
   const req = t.section === 'request';
   if (f.projects?.length && !f.projects.includes(t.project.id)) return false;
   if (f.logists?.length && !logistsOf(t).some(p => f.logists!.includes(p.id))) return false;
   if (req && f.managers?.length && !(t.manager && f.managers.includes(t.manager.id))) return false;
   if (req && f.statuses?.length && !f.statuses.includes(t.column)) return false;
-  if (f.q && !matchesQuery(f.q, {
-    id: t.id, dealId: t.deal?.id ?? null,
-    haystack: [t.title.raw, t.client ?? '', t.logist?.name ?? '', t.manager?.name ?? '', t.deal?.title ?? ''],
-  })) return false;
+  if (f.q && !matchLogistQuery(t, f.q, t.manager ? rops.get(t.manager.id) ?? null : null)) return false;
   return true;
 }
 
@@ -131,7 +132,9 @@ export async function buildBoard(v: Viewer, f: LogistBoardFilters & { view: Logi
     logists: peopleOf(all.flatMap(logistsOf)),
     managers: peopleOf(all.filter(t => t.section === 'request').map(t => t.manager)),
   };
-  const rows = all.filter(t => passes(t, f));
+  // РОП менеджера — для поиска «по РОПу» (оргструктура, кэш 10 мин); без строки поиска не читаем.
+  const rops = f.q ? await fetchRopNames() : new Map<string, string>();
+  const rows = all.filter(t => passes(t, f, rops));
   const requests = rows.filter(t => t.section === 'request');
   let columns: LogistColumnData<LogistBoardColumnKey>[] | LogistColumnData<LogistDealOutcome>[];
   if (f.view === 'deals') {

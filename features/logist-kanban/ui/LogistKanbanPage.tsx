@@ -96,8 +96,9 @@ export function LogistKanbanPage({ canManage = false, mock = false }: { canManag
           </div>
           <label className="relative flex min-w-0 flex-1 basis-56 items-center sm:max-w-80">
             <Search size={15} className="pointer-events-none absolute left-3 text-[var(--color-text-muted)]" aria-hidden />
-            <input value={qInput} onChange={e => setQInput(e.target.value)} placeholder="№ задачи или сделки, товар, заказчик"
-              aria-label="Поиск по запросам" inputMode="search"
+            <input value={qInput} onChange={e => setQInput(e.target.value)} placeholder="Заказчик, товар, телефон…"
+              title="Ищет везде: заказчик, товар и группа, менеджер, РОП, логист, № задачи или сделки, адрес, телефон, текст запроса, цена"
+              aria-label="Поиск по запросам: заказчик, товар, люди, № задачи или сделки, адрес, телефон, текст, цена" inputMode="search"
               className="min-h-11 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] pl-9 pr-9 text-base text-[var(--color-text)] outline-none focus:border-[var(--color-border-focus)] sm:text-sm" />
             {qInput && (
               <button type="button" onClick={() => { setQInput(''); f.setQ(''); }} aria-label="Очистить поиск"
@@ -155,6 +156,15 @@ export function LogistKanbanPage({ canManage = false, mock = false }: { canManag
           ))}
         </div>
       </div>
+
+      {/* Поиск ничего не нашёл (17.12) — говорим прямо и даём сбросить, а не показываем пустые колонки молча. */}
+      {data && f.q && columns.every(c => c.count === 0) && (
+        <div role="status" className="mx-4 mt-3 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-4 py-3 text-sm sm:mx-6">
+          <span className="min-w-0 break-words">Ничего не нашлось по «{f.q}»{f.panelActive > 0 || f.logist.length > 0 ? ' с выбранными фильтрами' : ''}. <span className="text-[var(--color-text-muted)]">Завершённые ищутся за выбранный период.</span></span>
+          <button type="button" onClick={() => { setQInput(''); f.setQ(''); }} className={BTN_IDLE}><X size={14} aria-hidden />Сбросить поиск</button>
+          {(f.panelActive > 0 || f.logist.length > 0) && <button type="button" onClick={() => { f.resetAll(); setQInput(''); }} className={BTN_IDLE}>Сбросить всё</button>}
+        </div>
+      )}
 
       {/* Доска (порядок 17.12, правка владельца «зафиксируй названия, одинаковая высота»):
           • lg+ — колонки одной ширины (w-64) в горизонтальной прокрутке; доска занимает всю оставшуюся высоту экрана

@@ -17,6 +17,7 @@ import { TaskChatPane } from '@/components/task-window/TaskChatPane';
 import { TaskWindowShell, useTaskWindowNav } from '@/components/task-window/TaskWindowShell';
 import { primaryBtn, secondaryBtn } from '@/components/task-window/ActionBar';
 import type { BigChatMessage } from '@/features/big-deals-kanban/engine/taskDetails';
+import type { BigRelatedTask } from '@/features/big-deals-kanban/engine/types';
 import type { TaskerDealChatResponse } from '@/features/tasker/engine/dealChat';
 import type { TaskerTask, TaskerTemplatesResponse } from '../../types';
 import { BOARD_COLUMN_LABELS, STATUS_COLOR, boardColumn, cleanName, executorOf, fmtD, fmtDT, isOverdue } from './format';
@@ -158,7 +159,7 @@ export function Chip({ cls, title, children }: { cls: string; title?: string; ch
 }
 
 /** Шторка окна задачи Задачника: шапка в две строки + плашки + «Работа» (слева блоки, справа чат). */
-export function TaskerWindow({ t, panelTitle, lead, chips, people, links = [], banners, actions, left, chat, stripLabel, blockEsc, onClose, aside, callsPane, clientPane, meta, nav: navProp }: {
+export function TaskerWindow({ t, panelTitle, lead, chips, people, links = [], banners, actions, left, chat, stripLabel, blockEsc, onClose, aside, callsPane, clientPane, meta, nav: navProp, tabs }: {
   t: TaskerTask;
   /** Карточка доски, приклеенная слева (от 1280 px) — как у больших и повторки (ТЗ 08.12, этап 2). */
   aside?: ReactNode;
@@ -184,6 +185,8 @@ export function TaskerWindow({ t, panelTitle, lead, chips, people, links = [], b
   chat: ReactNode;
   /** Подпись вкладки над чатом. */
   stripLabel: string;
+  /** Другие задачи сделки вкладками рядом с этой (как в окне БЧ, 17.12); выбрана не эта — ряд действий прячется. */
+  tabs?: { related: BigRelatedTask[]; active: number | 'main'; onPick: (k: number | 'main') => void; lastSeenAt: string | null };
   blockEsc?: boolean;
   onClose: () => void;
 }) {
@@ -227,7 +230,9 @@ export function TaskerWindow({ t, panelTitle, lead, chips, people, links = [], b
         {banners}
       </>}
       actions={actions}
-      strip={t.bitrixUrl ? <TaskStrip main={{ label: stripLabel, person: ex ? cleanName(ex.person.name) : null, url: t.bitrixUrl }} related={[]} active="main" onPick={() => {}} lastSeenAt={null} /> : null}
+      hideActions={!!tabs && tabs.active !== 'main'}
+      strip={t.bitrixUrl ? <TaskStrip main={{ label: stripLabel, person: ex ? cleanName(ex.person.name) : null, url: t.bitrixUrl }}
+        related={tabs?.related ?? []} active={tabs?.active ?? 'main'} onPick={tabs?.onPick ?? (() => {})} lastSeenAt={tabs?.lastSeenAt ?? null} /> : null}
       left={left}
       chat={chat} />
   );

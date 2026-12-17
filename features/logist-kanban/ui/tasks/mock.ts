@@ -8,6 +8,7 @@ import type {
 } from '../../engine/tasks/contract';
 import { LOGIST_BOARD_COLUMNS, LOGIST_COLUMNS, LOGIST_DEAL_COLUMNS } from '../../engine/tasks/contract';
 import { boardColumnOf } from '../../engine/tasks/mapper';
+import { matchLogistQuery } from '../../engine/tasks/search';
 import { parseTaskDescription, productRows } from '../../engine/tasks/description';
 import type { LogistSuppliersResponse } from '../../engine/suppliers/contract';
 
@@ -151,8 +152,9 @@ const withCan = (t: LogistTask): LogistTask => {
 
 function board(url: URL): LogistBoardResponse {
   const view = url.searchParams.get('view') === 'deals' ? 'deals' : 'board';
-  const q = (url.searchParams.get('q') ?? '').toLowerCase();
-  const list = tasks.map(withCan).filter(t => !q || t.title.raw.toLowerCase().includes(q) || String(t.id) === q);
+  // Тот же поиск, что на сервере (engine/tasks/search.ts).
+  const q = url.searchParams.get('q') ?? '';
+  const list = tasks.map(withCan).filter(t => matchLogistQuery(t, q));
   const columns = view === 'board'
     ? LOGIST_BOARD_COLUMNS.map(c => { const ts = list.filter(t => boardColumnOf(t) === c.key); return { key: c.key, title: c.title, count: ts.length, tasks: ts }; })
     : LOGIST_DEAL_COLUMNS.map(c => { const ts = list.filter(t => t.section === 'request' && t.deal?.outcome === c.key); return { key: c.key, title: c.title, count: ts.length, tasks: ts }; });

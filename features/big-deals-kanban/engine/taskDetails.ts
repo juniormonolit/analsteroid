@@ -8,6 +8,7 @@ import { isPickupAddress, parseAddressCoords } from '@/lib/bitrix/addressUtils';
 import { buildBrief, type BigTaskBrief, type BriefDeal } from './taskBrief';
 import { REL_SELECT_PUBLIC, relatedOfDeal, type BxRelRow } from './enrich';
 import type { BigRelatedTask } from './types';
+import { BIG_DEALS_GROUP_IDS } from './config';
 
 export interface BigChatMessage { id: number; author: string | null; authorId: string; at: string; text: string; system: boolean;
   /** Исходный BB-текст (даты [TIMESTAMP] уже подставлены) — лента рисует ссылки/жирный/упоминания (ui/BbText). */
@@ -197,6 +198,19 @@ async function fetchDealTasks(dealId: number, selfId: number): Promise<{ descrip
     descriptions: rows.map(x => String(x.description ?? '')).filter(Boolean).slice(0, 10),
     related: relatedOfDeal(dealId, rows),
   };
+}
+
+/** Все задачи сделки списком для вкладок окна задачи Задачника (встреча владельца 17.12: «пускай будет всё в одном»):
+ *  тот же запрос, что у окна БЧ, но задачи проектов БЧ НЕ отбрасываются — в Задачнике задача БЧ по сделке тоже вкладка.
+ *  excludeId — задача Битрикса самого окна (её чат и так справа). */
+export async function fetchDealTaskList(dealId: number, excludeId: number | null): Promise<BigRelatedTask[]> {
+  const r = await read<{ tasks?: BxRelRow[] }>('tasks.task.list', {
+    filter: { UF_CRM_TASK: `D_${dealId}` }, select: [...REL_SELECT_PUBLIC], order: { ID: 'desc' },
+  });
+  const rows = (r?.tasks ?? []).filter(x => Number(x.id) !== excludeId);
+  // Задача из проекта БЧ подписана «Задача БЧ», а не названием проекта («МСК Большие сделки НЦ»).
+  const big = new Set(rows.filter(x => BIG_DEALS_GROUP_IDS.includes(Number(x.groupId))).map(x => Number(x.id)));
+  return relatedOfDeal(dealId, rows, { keepBig: true }).map(t => (big.has(t.id) ? { ...t, groupName: 'Задача БЧ' } : t));
 }
 
 interface ClientInfo { phone: string | null; contactName: string | null; companyName: string | null }

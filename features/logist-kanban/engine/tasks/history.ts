@@ -4,11 +4,12 @@
 // В копии нет наблюдателей/соисполнителей и чата — у таких строк видимость по исполнителю/постановщику/проекту,
 // waitingManager = false (задача закрыта). Результаты — колонка results ([{ text, createdAt }]).
 import { analyticsDb } from '@/lib/db/clients';
-import { fetchDeals, loadNames, personOf } from '@/features/big-deals-kanban/engine/enrich';
+import { fetchDealGroups, fetchDeals, loadNames, personOf } from '@/features/big-deals-kanban/engine/enrich';
 import type { BigDealInfo } from '@/features/big-deals-kanban/engine/types';
 import type { LogistProjectRef, LogistResult } from './contract';
 import { columnOf, cyclesOf, normStatus, parseTitle } from './mapper';
 import { requestMetaOf } from './description';
+import { logistPhones, logistSearchText } from './search';
 import { dealUrl, fetchOutcomes, fetchStatusMoves, fetchUfKinds, taskUrl, type TaskCore } from './load';
 
 const LIMIT = 2000;
@@ -75,14 +76,16 @@ async function mapRows(rows: Row[], projects: Map<number, LogistProjectRef>): Pr
   const dealIds = rows.map(x => Number(x.deal_id)).filter(x => x > 0);
   const ids = rows.map(x => Number(x.task_id));
   const minCreated = rows.reduce((m, x) => Math.min(m, new Date(x.created_at).getTime()), Date.now());
-  const [deals, outcomes, moves, ufKinds] = await Promise.all([
+  const [deals, outcomes, moves, ufKinds, dealGroups] = await Promise.all([
     // Сделки из Битрикса — только для небольших выборок (вкладка сделки, ЛК): на доске периода хватает sa.deals.
     dealIds.length <= 200 ? fetchDeals(dealIds).catch(() => new Map<number, BigDealInfo>()) : Promise.resolve(new Map<number, BigDealInfo>()),
     fetchOutcomes(dealIds),
     fetchStatusMoves(ids, new Date(minCreated - 86400_000).toISOString()),
     loadNames(rows.flatMap(x => [x.responsible_id, x.created_by]).filter((v): v is string => !!v)),
     fetchUfKinds(ids),
-  ]).then(([d, o, m, , k]) => [d, o, m, k] as const);
+    // Поиск «по всем параметрам» (17.12): товары и товарные группы сделок; БД не ответила — ищем без них.
+    fetchDealGroups(dealIds).catch(() => null),
+  ]).then(([d, o, m, , k, g]) => [d, o, m, k, g] as const);
   return rows.map(x => {
     const id = Number(x.task_id);
     const groupId = Number(x.group_id) || 0;
@@ -116,6 +119,8 @@ async function mapRows(rows: Row[], projects: Map<number, LogistProjectRef>): Pr
       waitingManager: false,
       result: results.at(-1) ?? null,
       source: 'history' as const,
+      search: logistSearchText({ description: x.description, result: results.at(-1)?.text, products: dealId ? dealGroups?.get(dealId)?.products : [], groups: dealId ? dealGroups?.get(dealId)?.all : [] }) || undefined,
+      phones: logistPhones([x.title, x.description]),
     } satisfies TaskCore;
   });
 }

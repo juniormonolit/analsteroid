@@ -13,3 +13,7 @@ export function mergeRelated(index: readonly BigRelatedTask[], live?: readonly B
   const ts = (r: BigRelatedTask) => (r.changedAt ? Date.parse(r.changedAt) : -Infinity);
   return [...by.values()].sort((a, b) => ts(b) - ts(a) || b.id - a.id);
 }
+
+/** Сделки, к которым привязана задача Битрикса (UF_CRM_TASK → D_<id>) — проверка «задача по этой сделке» (Задачник, 17.12). */
+export const dealsOfTask = (t: { ufCrmTask?: unknown[] | null }): Set<number> =>
+  new Set((t.ufCrmTask ?? []).map(x => Number(/^D_(\d+)$/.exec(String(x))?.[1])).filter(n => n > 0));

@@ -14,7 +14,8 @@
 import { systemDb, analyticsDb } from '@/lib/db/clients';
 import { bx } from '@/lib/bitrix/notify';
 import { bxBatch, taskWebhook, type BatchCmd } from '@/features/big-deals-kanban/engine/rest';
-import { dealIdOf, fetchDeals, loadNames, personOf, rememberName } from '@/features/big-deals-kanban/engine/enrich';
+import { dealIdOf, fetchDealGroups, fetchDealPhones, fetchDeals, loadNames, personOf, rememberName } from '@/features/big-deals-kanban/engine/enrich';
+import { logistPhones, logistSearchText } from './search';
 import type { BigDealInfo } from '@/features/big-deals-kanban/engine/types';
 import type { LogistDealOutcome, LogistProjectRef, LogistResult, LogistTask } from './contract';
 import { columnOf, cyclesOf, isClosed, KIND_UF, kindOfUf, normStatus, parseTitle, waitingManagerOf, type ChatTailMsg, type StatusMove } from './mapper';
@@ -145,7 +146,7 @@ export async function fetchLiveRaw(groupIds: readonly number[]): Promise<RawTask
     filters[`o${g}`] = { GROUP_ID: g, '<REAL_STATUS': 5 };
     filters[`c${g}`] = { GROUP_ID: g, '>=REAL_STATUS': 5, '>=CLOSED_DATE': closedSince };
   }
-  // Описание — для типа запроса и суммы товаров (разбирается в buildCores и отбрасывается).
+  // Описание — для типа запроса и суммы товаров; в снимке остаётся только строкой поиска (≤2500 зн., search.ts), телефоны — цифрами.
   return listTasks(filters, [...TASK_SELECT, 'DESCRIPTION', 'DATE_START', ...KIND_UF]);
 }
 
@@ -301,14 +302,18 @@ export async function buildCores(raw: RawTask[], projects: Map<number, LogistPro
   const answered = ids.filter(id => { const s = statuses.get(id)!; return s === 4 || isClosed(s); });
   const open = req.filter(t => !isClosed(statuses.get(Number(t.id))!) && Number(t.chatId));
   const changedOf = new Map(raw.map(t => [Number(t.id), t.changedDate ?? null]));
-  const [deals, outcomes, moves, results, chatTails] = await Promise.all([
+  const [deals, outcomes, moves, results, chatTails, , dealGroups] = await Promise.all([
     fetchDeals(dealIds).catch(e => { console.warn('[logist-v2] сделки:', e instanceof Error ? e.message : e); return new Map<number, BigDealInfo>(); }),
     withTimeout(fetchOutcomes(dealIds), DB_TIMEOUT_MS, 'исходы сделок'),
     withTimeout(fetchStatusMoves(ids, new Date(minCreated - 86400_000).toISOString()), DB_TIMEOUT_MS, 'события задач'),
     fetchResults(answered.map(id => ({ id, changed: changedOf.get(id) ?? null }))),
     fetchTails(open.map(t => ({ chatId: Number(t.chatId), activity: t.activityDate ?? t.changedDate ?? null }))),
     loadNames(raw.flatMap(t => [t.responsibleId, t.createdBy]).filter(Boolean).map(String)),
+    // Поиск «по всем параметрам» (17.12): товары и товарные группы сделок (sa.deals) — не ждать БД дольше обычного.
+    withTimeout(fetchDealGroups(dealIds), DB_TIMEOUT_MS, 'товары сделок для поиска'),
   ]);
+  // Телефоны клиентов сделок — только цифры, для совпадения в поиске; Битрикс не ответил — поиск по телефону не найдёт.
+  const dealPhones = await fetchDealPhones(deals.values()).catch(() => new Map<number, string[]>());
   const extraProject = new Map<number, LogistProjectRef>();
   if (sections) for (const k of Object.keys(sections) as (keyof SectionProjects)[]) for (const p of sections[k]) extraProject.set(p.id, p);
   const now = Date.now();
@@ -352,6 +357,8 @@ export async function buildCores(raw: RawTask[], projects: Map<number, LogistPro
       waitingManager: waitingManagerOf(status, resp, creator, chatTails.get(Number(t.chatId)) ?? []),
       result: res.at(-1) ?? null,
       source: 'live' as const,
+      search: logistSearchText({ description: t.description, result: res.at(-1)?.text, products: dealId ? dealGroups?.get(dealId)?.products : [], groups: dealId ? dealGroups?.get(dealId)?.all : [] }) || undefined,
+      phones: logistPhones([t.title, t.description], dealId ? dealPhones.get(dealId) : []),
     } satisfies TaskCore;
   });
 }

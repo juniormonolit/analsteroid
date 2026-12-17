@@ -302,8 +302,8 @@ interface BxRelRow {
   ufCrmTask?: string[] | null;
 }
 const REL_SELECT = ['ID', 'TITLE', 'STATUS', 'SUB_STATUS', 'GROUP_ID', 'RESPONSIBLE_ID', 'CHANGED_DATE', 'CLOSED_DATE', 'UF_CRM_TASK'];
-function addRelated(out: Map<string, BigRelatedTask[]>, t: BxRelRow, want: Set<string> | null): void {
-  if (BIG_DEALS_GROUP_IDS.includes(Number(t.groupId))) return;
+function addRelated(out: Map<string, BigRelatedTask[]>, t: BxRelRow, want: Set<string> | null, keepBig = false): void {
+  if (!keepBig && BIG_DEALS_GROUP_IDS.includes(Number(t.groupId))) return;
   if (t.responsible) rememberName(t.responsible.id, t.responsible.name);
   const rel: BigRelatedTask = {
     id: Number(t.id), title: t.title,
@@ -323,10 +323,11 @@ function addRelated(out: Map<string, BigRelatedTask[]>, t: BxRelRow, want: Set<s
 /** Задачи одной сделки из сырого ответа tasks.task.list (select REL_SELECT): вне проектов больших сделок, как в индексе.
  *  Окно задачи БЧ (taskDetails.ts) — все задачи сделки без ограничения по давности. */
 export const REL_SELECT_PUBLIC: readonly string[] = REL_SELECT;
-export function relatedOfDeal(dealId: number, rows: BxRelRow[]): BigRelatedTask[] {
+export function relatedOfDeal(dealId: number, rows: BxRelRow[], opts: { keepBig?: boolean } = {}): BigRelatedTask[] {
   const out = new Map<string, BigRelatedTask[]>();
   const key = `D_${dealId}`;
-  for (const t of rows) addRelated(out, t, new Set([key]));
+  // keepBig — окно задачи Задачника (17.12): там задача БЧ по сделке — одна из вкладок, а не «эта задача».
+  for (const t of rows) addRelated(out, t, new Set([key]), !!opts.keepBig);
   return out.get(key) ?? [];
 }
 export type { BxRelRow };

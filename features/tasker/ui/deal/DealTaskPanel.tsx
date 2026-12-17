@@ -29,11 +29,11 @@ import { VERDICT_CLS, cleanName, executorOf, fmtD, fmtDT, isOverdue, moveTargets
 import { TASKS_KEY, patchTask } from '../shared/api';
 import { DeadlineHistory, ReturnedNote } from '../shared/TaskControl';
 import { useTaskWindowNav } from '@/components/task-window/TaskWindowShell';
-import { CallsAndAi } from '@/components/task-window/TaskWindow';
+import { CallsAndAi, RelatedChat, RelatedSide, type RelData } from '@/components/task-window/TaskWindow';
 import { NextActivityLine } from '@/components/kanban/NextActivity';
 import { DealSection } from '@/features/big-deals-kanban/ui/DealSection';
 import { StageBadge, StageTrail, useStageSteps } from '@/features/big-deals-kanban/ui/StageHistory';
-import type { BigDealInfo } from '@/features/big-deals-kanban/engine/types';
+import type { BigDealInfo, BigRelatedTask } from '@/features/big-deals-kanban/engine/types';
 import { CallsTab } from '@/features/big-deals-kanban/ui/CallsTab';
 import { ClientSummaryPanel } from '@/features/client-module/ui/ClientSummaryPanel';
 import type { ClientCardTab } from '@/features/client-module/ui/ClientModuleWidget';
@@ -86,6 +86,13 @@ export function DealTaskPanel({ task: t, mock, onClose, onStatus, busy: boardBus
     staleTime: 60_000,
   });
   const dw = dealQ.data ?? null;
+  // Все задачи сделки вкладками над чатом, как в окне БЧ (встреча владельца 17.12: «пускай будет всё в одном»):
+  // задача БЧ / повторки, запросы логисту, «есть дешевле»… Только чтение — писать в них в Битриксе.
+  const related = useMemo<BigRelatedTask[]>(() => (mock ? mockRelated(t) : dw?.related ?? []), [mock, t, dw?.related]);
+  const [active, setActive] = useState<number | 'main'>('main');
+  const rel = active === 'main' ? null : related.find(r => r.id === active) ?? null;
+  const relUrl = rel ? `/api/tasker/tasks/${t.id}/related?rel=${rel.id}` : '';
+  const relMock = mock && rel ? MOCK_REL[rel.id] : undefined;
   const ref = { contactId: dw?.contactId ?? t.dealLive?.contactId ?? null, companyId: dw?.companyId ?? t.dealLive?.companyId ?? null };
   const hasClient = !!(ref.contactId || ref.companyId);
   const [fullClient, setFullClient] = useState<ClientCardTab | null>(null);
@@ -186,6 +193,8 @@ export function DealTaskPanel({ task: t, mock, onClose, onStatus, busy: boardBus
 
   const left = (
     <>
+      {rel && <RelatedSide rel={rel} dataUrl={relUrl} mockData={relMock} />}
+      <div className={rel ? 'hidden' : 'contents'}>
       <ReturnedNote t={t} />
 
       {/* Ответ менеджера: «Результат» задачи Битрикса или его последнее сообщение в чате. */}
@@ -263,6 +272,7 @@ export function DealTaskPanel({ task: t, mock, onClose, onStatus, busy: boardBus
 
       <TaskNote t={t} canEdit={canAssign} mock={mock} />
       <DeadlineHistory t={t} mock={mock} />
+      </div>
     </>
   );
 
@@ -313,8 +323,16 @@ export function DealTaskPanel({ task: t, mock, onClose, onStatus, busy: boardBus
           ] : []),
         ]}
         actions={actions}
+        tabs={{ related, active, onPick: setActive, lastSeenAt }}
         left={left}
-        chat={<TaskerChatPane t={t} mock={mock} chat={chat} lastSeenAt={lastSeenAt} emphasizeId={String(t.manager.id)} emphasizeLabel="ответ менеджера" />} />
+        chat={<>
+          {rel && <RelatedChat key={rel.id} rel={rel} dataUrl={relUrl} mockData={relMock} me={chat.data?.me ?? null} lastSeenAt={lastSeenAt} inject={null}
+            className="h-[70dvh] lg:h-auto lg:min-h-0 lg:flex-1" />}
+          {/* Чат этой задачи не размонтируем — недописанное сообщение остаётся. */}
+          <div className={rel ? 'hidden' : 'contents'}>
+            <TaskerChatPane t={t} mock={mock} chat={chat} lastSeenAt={lastSeenAt} emphasizeId={String(t.manager.id)} emphasizeLabel="ответ менеджера" />
+          </div>
+        </>} />
 
       {fullClient !== null && hasClient && (
         <CustomerCardLoader contactId={ref.contactId} companyId={ref.companyId} initialTab={fullClient} zIndex={70} onClose={() => setFullClient(null)} />
@@ -356,3 +374,19 @@ export function DealTaskPanel({ task: t, mock, onClose, onStatus, busy: boardBus
     </>
   );
 }
+
+// Мок (?mock=1): задачи сделки, как их увидит окно на «Тротуарная плитка» — задача БЧ, «есть дешевле», запрос логисту.
+function mockRelated(t: TaskerTask): BigRelatedTask[] {
+  const at = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
+  const who = (id: string, name: string) => ({ id, name });
+  return [
+    { id: 910001, title: `Большая сделка: ${t.deal?.title ?? 'сделка'}`, groupName: 'Задача БЧ', state: 'in_progress', responsible: who(String(t.manager.id), cleanName(t.manager.name)), changedAt: at(2), url: '#' },
+    { id: 910002, title: 'Есть дешевле: плитка 1 сорт', groupName: 'Логисты', state: 'control', responsible: who('7', 'Балацырь Анна'), changedAt: at(20), url: '#' },
+    { id: 910003, title: 'Запрос логисту: доставка на объект', groupName: 'Логисты', state: 'done', responsible: who('8', 'Петров Олег'), changedAt: at(50), url: '#' },
+  ];
+}
+const MOCK_REL: Record<number, RelData> = {
+  910001: { chat: [{ id: 1, authorId: '5', author: 'Осипов', at: new Date(Date.now() - 7200_000).toISOString(), text: 'Клиент ждёт доставку до пятницы — уточни у логистов.', system: false }], description: '', descriptionBb: '[B]Сумма:[/B] 907 314 ₽\n[B]Товар:[/B] тротуарная плитка' },
+  910002: { chat: [{ id: 2, authorId: '7', author: 'Балацырь Анна', at: new Date(Date.now() - 72000_000).toISOString(), text: 'Нашли поставщика на 6% дешевле, 1 сорт.', system: false }], description: '', descriptionBb: '[B]Цена конкурента:[/B] 830 руб/м2\n[B]Комментарий:[/B] есть дешевле' },
+  910003: { chat: [], description: '', descriptionBb: '[B]Адрес:[/B] Московская обл.\n[B]Оплата:[/B] безнал' },
+};

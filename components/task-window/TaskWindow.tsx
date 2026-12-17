@@ -136,7 +136,9 @@ export function useRelated(url: string, mockData?: RelData) {
 /** Левая часть, когда открыта связанная задача: свои кнопки (владелец 25.11: «кнопки — от того, какая задача открыта»)
  *  и её информация — описание как в Битриксе (таблица товаров, цена конкурента, комментарий). */
 export function RelatedSide({ rel, dataUrl, mockData, onMention, buttons }: {
-  rel: BigRelatedTask; dataUrl: string; mockData?: RelData; onMention: () => void; buttons?: ReactNode;
+  rel: BigRelatedTask; dataUrl: string; mockData?: RelData;
+  /** Нет — окно только читает задачу (Задачник, 17.12): кнопки упоминания нет. */
+  onMention?: () => void; buttons?: ReactNode;
 }) {
   const q = useRelated(dataUrl, mockData);
   const bb = q.data?.descriptionBb || q.data?.description || '';
@@ -144,7 +146,7 @@ export function RelatedSide({ rel, dataUrl, mockData, onMention, buttons }: {
   return (
     <>
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-        {rel.responsible && <button type="button" className={btn} onClick={onMention} title="Вставить упоминание исполнителя в сообщение — Битрикс пришлёт ему уведомление">@ {shortPerson(rel.responsible.name)}</button>}
+        {rel.responsible && onMention && <button type="button" className={btn} onClick={onMention} title="Вставить упоминание исполнителя в сообщение — Битрикс пришлёт ему уведомление">@ {shortPerson(rel.responsible.name)}</button>}
         {buttons}
         <a href={rel.url} target="_blank" rel="noreferrer" className={btn}><ExternalLink size={13} /> Открыть в Битриксе</a>
       </div>
@@ -170,8 +172,9 @@ export function RelatedChat({ rel, dataUrl, mockData, me, lastSeenAt, inject, fi
   rel: BigRelatedTask; dataUrl: string; mockData?: RelData; me: string | null; lastSeenAt: string | null;
   inject: { text: string; key: number } | null;
   fileHref?: (f: BigChatFile) => string | null;
-  /** Отправка; mock — вернуть 'mock', сообщение добавится локально. */
-  onSend: (text: string, attachments: string[]) => Promise<string[] | void | 'mock'>;
+  /** Отправка; mock — вернуть 'mock', сообщение добавится локально. Нет — только чтение (Задачник, 17.12):
+   *  вместо ввода — подсказка «написать — в Битриксе». */
+  onSend?: (text: string, attachments: string[]) => Promise<string[] | void | 'mock'>;
   onEdit?: (messageId: number, text: string) => Promise<void>;
   className?: string;
 }) {
@@ -182,7 +185,12 @@ export function RelatedChat({ rel, dataUrl, mockData, me, lastSeenAt, inject, fi
     <TaskChatPane messages={chat} me={me} roles={rel.responsible ? { [rel.responsible.id]: 'исполнитель' } : {}} lastSeenAt={lastSeenAt}
       fileHref={fileHref} loading={q.isLoading} error={q.error ? (q.error as Error).message : null} className={className}
       onEdit={onEdit ? async (messageId, text) => { await onEdit(messageId, text); await q.refetch(); } : undefined}
-      composer={{
+      footer={onSend ? undefined : (
+        <p className="border-t border-[var(--color-border)] px-3 py-2 text-[12px] text-[var(--color-text-muted)]">
+          Здесь переписка только для чтения — написать в эту задачу: <a href={rel.url} target="_blank" rel="noreferrer" className="text-[var(--color-accent)] underline">в Битриксе ↗</a>
+        </p>
+      )}
+      composer={!onSend ? null : {
         compact: true, mock: !!mockData, inject,
         placeholder: `Сообщение в задачу${rel.responsible ? ` (${rel.responsible.name})` : ''} — от вашего имени`,
         mentions: rel.responsible ? [{ id: rel.responsible.id, name: rel.responsible.name, role: 'исполнитель' }] : [],

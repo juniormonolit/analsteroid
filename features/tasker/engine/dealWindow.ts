@@ -4,9 +4,9 @@
 import type { SessionUser } from '@/lib/auth/session';
 import type { SessionScope } from '@/lib/org/sessionScope';
 import type { ClientRef } from '@/features/client-module/engine/types';
-import { fetchDealCard } from '@/features/big-deals-kanban/engine/taskDetails';
+import { fetchDealCard, fetchDealTaskList } from '@/features/big-deals-kanban/engine/taskDetails';
 import type { BigDealCard } from '@/features/big-deals-kanban/engine/taskDetails';
-import type { BigDealInfo } from '@/features/big-deals-kanban/engine/types';
+import type { BigDealInfo, BigRelatedTask } from '@/features/big-deals-kanban/engine/types';
 import { dealStageNames } from '@/features/big-deals-kanban/engine/enrich';
 import { TaskerError } from './config';
 import { getTaskRow, type TaskRow } from './repo';
@@ -20,6 +20,9 @@ export interface TaskerDealWindow {
   info: BigDealInfo;
   contactId: number | null;
   companyId: number | null;
+  /** Все задачи сделки (задача БЧ, повторки, запросы логисту, «есть дешевле»…) кроме самой задачи окна — вкладки над
+   *  чатом, как в окне БЧ (17.12). null — Битрикс не отдал список. */
+  related?: BigRelatedTask[] | null;
 }
 
 /** Задача по сделке, видимая смотрящему → строка и id сделки. */
@@ -32,13 +35,14 @@ export async function dealTaskForViewer(session: SessionUser, scope: SessionScop
 }
 
 export async function loadDealWindow(session: SessionUser, scope: SessionScope, taskId: number): Promise<TaskerDealWindow> {
-  const { dealId } = await dealTaskForViewer(session, scope, taskId);
-  const [bx, snaps, live, names] = await Promise.all([
+  const { row, dealId } = await dealTaskForViewer(session, scope, taskId);
+  const [bx, snaps, live, names, related] = await Promise.all([
     fetchDealCard(dealId).catch(e => { console.warn('[tasker deal window] crm.deal.get:', e instanceof Error ? e.message : e); return null; }),
     loadDealSnapshots([dealId]).catch(() => new Map()),
     loadDealsLive([dealId]),
     // Цвет стадии для чипа в шапке (как у больших); справочник стадий кэшируется на час.
     dealStageNames().catch(() => null),
+    fetchDealTaskList(dealId, Number(row.bitrix_task_id) || null).catch(e => { console.warn('[tasker deal window] задачи сделки:', e instanceof Error ? e.message : e); return null; }),
   ]);
   const s = snaps.get(dealId);
   const l = live?.get(dealId) ?? null;
@@ -59,7 +63,7 @@ export async function loadDealWindow(session: SessionUser, scope: SessionScope, 
     companyId,
     url: s?.url ?? dealUrl(dealId),
   };
-  return { card: bx?.card ?? null, info, contactId, companyId };
+  return { card: bx?.card ?? null, info, contactId, companyId, related };
 }
 
 /** Заказчик сделки задачи (компания, иначе контакт); null — у сделки нет заказчика. */

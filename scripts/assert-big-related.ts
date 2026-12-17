@@ -1,7 +1,7 @@
 // Задачи по сделке в окне БЧ (15.12, задача 173723): индекс доски + живой список окна, старые задачи не теряются.
 // npm run test:big-related
 import assert from 'node:assert/strict';
-import { mergeRelated } from '../features/big-deals-kanban/engine/related';
+import { dealsOfTask, mergeRelated } from '../features/big-deals-kanban/engine/related';
 import { relatedOfDeal, type BxRelRow } from '../features/big-deals-kanban/engine/enrich';
 import type { BigRelatedTask } from '../features/big-deals-kanban/engine/types';
 
@@ -35,6 +35,11 @@ const got = relatedOfDeal(276388, rows);
 assert.deepEqual(got.map(r => r.id).sort(), [173692, 174414]);
 assert.equal(got.find(r => r.id === 173692)?.groupName, 'Логисты');
 assert.equal(got.find(r => r.id === 174414)?.state, 'done');
+// Окно задачи Задачника (17.12): задача БЧ по сделке — тоже вкладка (keepBig), чужая сделка — нет.
+const all = relatedOfDeal(276388, [...rows, { id: '1', title: 'Другая сделка', status: '2', groupId: '13', responsibleId: '10', ufCrmTask: ['D_1'] }], { keepBig: true });
+assert.deepEqual(all.map(r => r.id).sort(), [173692, 173723, 174414], 'keepBig — задача БЧ в списке');
+assert.deepEqual([...dealsOfTask({ ufCrmTask: ['D_276388', 'C_5', 'D_x', 'D_12'] })], [276388, 12], 'сделки задачи — только D_<число>');
+assert.equal(dealsOfTask({ ufCrmTask: null }).size, 0);
 
 // Чип колонки (16.12): только колонки проекта задачи. Набор «МСК Большие сделки ОС» (81) — как в Битриксе 16.12.
 import('../features/big-deals-kanban/engine/columns').then(({ columnsForGroup }) => {

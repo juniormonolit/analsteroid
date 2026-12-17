@@ -12,7 +12,7 @@ import { TaskThread, ThreadComposer } from './TaskThread';
 export type ComposerProps = ComponentProps<typeof ThreadComposer>;
 
 export function TaskChatPane({ messages, me, roles = {}, lastSeenAt = null, loading = false, error, emptyText = 'Сообщений пока нет',
-  emphasize, marks, thinDivider, fileHref, onEdit, title, composer, composerTop, notice, className = 'h-[70dvh] lg:h-auto lg:min-h-0 lg:flex-1' }: {
+  emphasize, marks, thinDivider, fileHref, onEdit, title, composer, composerTop, notice, footer, className = 'h-[70dvh] lg:h-auto lg:min-h-0 lg:flex-1' }: {
   messages: BigChatMessage[] | null;
   /** Bitrix id смотрящего: свои сообщения — справа. */
   me: string | null;
@@ -38,6 +38,8 @@ export function TaskChatPane({ messages, me, roles = {}, lastSeenAt = null, load
   composerTop?: ReactNode;
   /** Вместо ленты (например, «Чат появится, когда задача уйдёт в Битрикс»). */
   notice?: string | null;
+  /** Под лентой, когда поля ответа нет (переписка только для чтения — «написать в Битриксе»). */
+  footer?: ReactNode;
   className?: string;
 }) {
   const [editError, setEditError] = useState<string | null>(null);
@@ -60,6 +62,7 @@ export function TaskChatPane({ messages, me, roles = {}, lastSeenAt = null, load
             </div>
           )}
           {composer && <div className="flex min-w-0 flex-col gap-1.5 border-t border-[var(--color-border)] p-2">{composerTop}<ThreadComposer {...composer} /></div>}
+          {!composer && footer}
         </>
       )}
     </section>
