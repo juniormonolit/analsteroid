@@ -1,5 +1,5 @@
 // Кто закрывает задачу Задачника (чистые функции — без БД, их проверяет scripts/assert-tasker-control.ts).
-import type { TaskerTaskKind } from '../types';
+import type { TaskerStatus, TaskerTaskKind } from '../types';
 import { isAddressTaskMarker } from '@/features/big-deals-kanban/gasbeton/rules';
 
 export interface ControlRow {
@@ -67,3 +67,10 @@ export function canRestoreRopOf(r: ReviewRow, v: TaskViewer): boolean {
   return !!v.bitrixId && (r.creator_bitrix_id === v.bitrixId || r.rop_bitrix_id === v.bitrixId || r.director_bitrix_id === v.bitrixId);
 }
 
+
+/** Статус «Задачи РОПу» (331) по статусу Битрикса: замера нет — закрыта и принята = «Завершена» (без «На замере»),
+ *  сдана = «Ждёт контроля» (TASK_CONTROL=Y, принимает постановщик). */
+export function ropTaskStatus(bitrixStatus: number | null): TaskerStatus {
+  const s = bitrixStatus ?? 2;
+  return s === 5 || s === 7 ? 'done' : s === 4 ? 'review' : s === 3 ? 'in_progress' : 'new';
+}

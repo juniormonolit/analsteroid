@@ -15,7 +15,7 @@ import { systemDb } from '@/lib/db/clients';
 import type { SessionUser } from '@/lib/auth/session';
 import type { SessionScope } from '@/lib/org/sessionScope';
 import type { AnaExecutorBy, AnaOption, AnaTaskInput, TaskerAnalyticsResponse } from '../analyticsTypes';
-import { TASKER_KIND_LABELS, type TaskerTaskKind } from '../types';
+import { isMeasuredKind, TASKER_KIND_LABELS, type TaskerTaskKind } from '../types';
 import { addDaysYmd, loadMetricDefs, loadSettings, mskToday } from './config';
 import { TASK_COLUMNS, mapTask, visibilitySql, type TaskRow } from './repo';
 import { readCurrent } from './warm';
@@ -76,7 +76,7 @@ export async function buildTaskerAnalytics(session: SessionUser, scope: SessionS
     managers.set(x.manager_bitrix_id, x.manager_name ?? `#${x.manager_bitrix_id}`);
     const kind = (x.kind ?? 'practice') as TaskerTaskKind;
     kinds.set(kind, TASKER_KIND_LABELS[kind]);
-    if (kind !== 'deal') topics.set(x.metric_id, metrics.get(x.metric_id)?.label ?? x.metric_id);
+    if (isMeasuredKind(kind)) topics.set(x.metric_id, metrics.get(x.metric_id)?.label ?? x.metric_id);
   }
 
   const rows = r.rows.filter(x => (!q.ropId || x.rop_bitrix_id === q.ropId)
@@ -85,7 +85,7 @@ export async function buildTaskerAnalytics(session: SessionUser, scope: SessionS
     && (!q.kind || (x.kind ?? 'practice') === q.kind));
 
   const mapped = rows.map(x => mapTask(x, metrics, settings.groupId, null, null));
-  const cur = await readCurrent(mapped.filter(t => !t.verdict && t.kind !== 'deal').map(t => ({ id: t.id, createdAt: t.createdAt })))
+  const cur = await readCurrent(mapped.filter(t => !t.verdict && isMeasuredKind(t.kind)).map(t => ({ id: t.id, createdAt: t.createdAt })))
     .catch(() => new Map());
 
   const tasks: AnaTaskInput[] = rows.map((x, i) => {
@@ -101,7 +101,7 @@ export async function buildTaskerAnalytics(session: SessionUser, scope: SessionS
     // Возврат в Битриксе в outbox не попадает — +1 за текущий returned_at «в Битриксе» (или без записи outbox вообще).
     const mono = Number(x.returns_mono ?? 0);
     const returns = mono + (x.returned_at && (x.returned_by === 'в Битриксе' || mono === 0) ? 1 : 0);
-    const isMetric = t.kind !== 'deal';
+    const isMetric = isMeasuredKind(t.kind);
     const snapBefore = isMetric ? num(t.snapshot?.value) : null;
     let now: number | null = null;
     let nowSource: AnaTaskInput['nowSource'] = null;
@@ -113,7 +113,7 @@ export async function buildTaskerAnalytics(session: SessionUser, scope: SessionS
       if (c) { nowSource = 'current'; now = c.enoughData ? num(c.value) : null; }
     }
     return {
-      id: t.id, title: t.title, kind: t.kind, metricId: t.metricId, metricLabel: t.kind === 'deal' ? 'Задача по сделке' : t.metricLabel,
+      id: t.id, title: t.title, kind: t.kind, metricId: t.metricId, metricLabel: t.kind === 'deal' ? 'Задача по сделке' : t.kind === 'rop' ? `Задача РОПу${t.metricId !== 'rop' ? ` · ${t.metricLabel}` : ''}` : t.metricLabel,
       format: t.format, higherIsBetter: t.higherIsBetter,
       manager: t.manager, rop: t.rop, director: t.director, creator: t.creator, executor: t.assignee,
       status: t.status, createdAt: t.createdAt, deadline: t.deadline, submittedAt, acceptedAt,

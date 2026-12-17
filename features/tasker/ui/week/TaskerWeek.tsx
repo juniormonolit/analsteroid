@@ -4,7 +4,7 @@
 // регулярных собраний (features/tasker/meetings).
 // Десктоп — 5 колонок; планшет — 2; телефон — дни списком сверху вниз.
 import { CalendarClock, GraduationCap, Users } from 'lucide-react';
-import type { TaskerMeetingOccurrence, TaskerSession, TaskerTask, TrainingEnrollment } from '../../types';
+import { isMeasuredKind, type TaskerMeetingOccurrence, type TaskerSession, type TaskerTask, type TrainingEnrollment } from '../../types';
 import { MeetingBlock } from '../../meetings/ui/MeetingBlock';
 import { addDays, fmtDayLong, fmtTime, mskDay, shortName, todayMsk } from '../shared/format';
 import { TaskCard } from '../shared/TaskCard';
@@ -132,7 +132,7 @@ export function TaskerWeek({ monday, tasks, sessions, trainings, meetings = [], 
         const isToday = d === today;
         // Замеры дня — как в «Сегодня» (аудит 23.11, п.36): мелкими чипами внизу, клик — карточка задачи.
         // Задача по сделке проверяется в день срока — уже стоит в дне как задача, второй плашкой не дублируем.
-        const measures = tasks.filter(t => t.controlDate === d && !t.verdict && t.kind !== 'deal');
+        const measures = tasks.filter(t => t.controlDate === d && !t.verdict && isMeasuredKind(t.kind));
         return (
           <section key={d} aria-label={fmtDayLong(d)}
             className={`flex min-w-0 flex-col gap-2 rounded-xl bg-[var(--color-bg-surface)] p-2 ${isToday ? 'ring-2 ring-[var(--color-accent)]' : ''}`}>

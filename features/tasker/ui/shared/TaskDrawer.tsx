@@ -15,7 +15,7 @@ import { Modal } from '@/components/ui/Modal';
 import { useAppMode } from '@/lib/hooks/useAppMode';
 import { useStoredDraft } from '@/lib/hooks/useStoredDraft';
 import {
-  TASKER_METRIC_GROUP_LABELS, TASKER_VERDICT_LABELS,
+  isMeasuredKind, TASKER_METRIC_GROUP_LABELS, TASKER_ROP_TOPIC_ID, TASKER_VERDICT_LABELS,
   type Snapshot, type TaskerSnapshotResponse, type TaskerTask,
 } from '../../types';
 import { DealTaskPanel } from '../deal/DealTaskPanel';
@@ -76,7 +76,7 @@ function useLiveValue(t: TaskerTask, mock: boolean) {
   const from = mskDay(t.createdAt);
   const to = todayMsk();
   // Задача по сделке (289) без метрики — «Сейчас» не считаем.
-  const enabled = t.kind !== 'deal' && t.status !== 'result' && from <= to;
+  const enabled = isMeasuredKind(t.kind) && t.status !== 'result' && from <= to;
   // Прогретое значение из ответа /tasks (фоновая задача) — показываем сразу, без запроса.
   const warm = t.current && t.current.from === from && t.current.to === to ? t.current : null;
   return useQuery<Snapshot | null>({
@@ -198,6 +198,9 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy, lastSeenAt =
   const overdue = isOverdue(t);
   const targets = moveTargets(t);
   const { kind, doneNote, doneAt } = t;
+  // «Задача РОПу» (331): без менеджера, замера, обучений и тренера — только что сделать, цифры отдела при постановке, чат.
+  const isRop = kind === 'rop';
+  const ropHasMetric = isRop && t.metricId !== TASKER_ROP_TOPIC_ID;
   const canChangeStatus = targets.length > 0;
   const executor = executorOf(t);
   const lockReason = canChangeStatus ? null : statusLockReason(t);
@@ -289,19 +292,29 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy, lastSeenAt =
   const left = (
     <>
       <ReturnedNote t={t} />
-      <PracticeOnManagerNote t={t} mock={mock} />
+      {!isRop && <PracticeOnManagerNote t={t} mock={mock} />}
 
       {t.noReport && (
         <section aria-label="Нет отчёта" className="flex min-w-0 flex-col gap-2 rounded-lg border border-[var(--color-negative)]/40 bg-[var(--color-negative-soft)] p-3">
           <p className="text-[13px] leading-snug text-[var(--color-negative)]">
-            Задачу закрыли без отчёта «Что сделано» (скорее всего — прямо в Битриксе). Директор не видит, что сделано с менеджером.
+            Задачу закрыли без отчёта «Что сделано» (скорее всего — прямо в Битриксе). Директор не видит, что сделано{isRop ? '' : ' с менеджером'}.
             {canReport ? ' Отчёт — кнопкой «Написать отчёт» вверху.' : ''}
           </p>
         </section>
       )}
 
+      {ropHasMetric && (
+        <section aria-label="Цифры отдела" className="min-w-0">
+          <h3 className={`${h3Cls} mb-2`}>{t.metricLabel}</h3>
+          <div className="min-w-0 divide-y divide-[var(--color-border)] text-xs">
+            <Row label={`При постановке · ${t.snapshot.deptName ? `отдел ${t.snapshot.deptName}` : 'отдел'}, с ${fmtD(t.period.from)} по ${fmtD(t.period.to)}`}>{fmtValue(t.snapshot.value, t.format)}</Row>
+          </div>
+          <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">Без замера и вердикта: цифры по менеджерам — в описании задачи Битрикса.</p>
+        </section>
+      )}
+
       {/* Снимок → текущее → вердикт */}
-      <section aria-label="Цифры" className="min-w-0">
+      {!isRop && <section aria-label="Цифры" className="min-w-0">
         <h3 className={`${h3Cls} mb-2`}>Цифры {t.higherIsBetter ? '(больше — лучше)' : '(меньше — лучше)'}</h3>
         <div className="grid min-w-0 grid-cols-3 gap-2">
           <div className="min-w-0 rounded-lg bg-[var(--color-bg-surface)] p-2 sm:p-3">
@@ -353,21 +366,21 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy, lastSeenAt =
           <Row label="Своё среднее за 6 мес.">{fmtValue(t.snapshot.ownAvg6m, t.format)}</Row>
           {!t.snapshot.enoughData && <Row label="Объём при постановке">мало данных{t.snapshot.denominator != null ? ` (${t.snapshot.denominator})` : ''}</Row>}
         </div>
-      </section>
+      </section>}
 
       {t.body.trim() && (
         <section aria-label="Рекомендации" className="min-w-0">
-          <h3 className={`${h3Cls} mb-2`}>Рекомендации</h3>
+          <h3 className={`${h3Cls} mb-2`}>{isRop ? 'Что сделать' : 'Рекомендации'}</h3>
           <p className="whitespace-pre-line break-words rounded-lg bg-[var(--color-bg-surface)] p-3 text-[var(--color-text)]">{t.body}</p>
         </section>
       )}
 
       {/* Резюме по менеджеру (14.12, п.6 (b)): рядом с «Рекомендациями» — что проседает, тренер, тесты, задачи.
           Менеджеру сервер его не отдаёт (403) — карточка молчит. */}
-      <ManagerSummaryCard managerId={t.manager.id} managerName={t.manager.name} deptName={t.snapshot.deptName}
-        canAssign={canAssign} collapsible enabled={!mock} />
+      {!isRop && <ManagerSummaryCard managerId={t.manager.id} managerName={t.manager.name} deptName={t.snapshot.deptName}
+        canAssign={canAssign} collapsible enabled={!mock} />}
 
-      {feedback.focus && (
+      {!isRop && feedback.focus && (
         <section aria-label="Комментарий тренера" className="min-w-0">
           <TrainerFeedbackBlock text={feedback.focus.text} trainer={feedback.focus.trainer} at={feedback.focus.at} />
         </section>
@@ -407,7 +420,7 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy, lastSeenAt =
         </section>
       )}
 
-      {t.canChangeStatus && !t.sessionId && !t.trainingEventId && (t.status === 'new' || t.status === 'in_progress') && t.bitrixTaskId != null && (
+      {!isRop && t.canChangeStatus && !t.sessionId && !t.trainingEventId && (t.status === 'new' || t.status === 'in_progress') && t.bitrixTaskId != null && (
         <PlanBlock key={`${t.id}|${t.slotStart ?? ''}`} t={t} mock={mock} />
       )}
 
@@ -417,7 +430,7 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy, lastSeenAt =
       )}
 
       {/* Обучения менеджера (сессия D): на что, зачем, кто отправил, был ли, что изменилось. */}
-      {!mock && (
+      {!mock && !isRop && (
         <section aria-label="Обучения менеджера" className="min-w-0">
           <h3 className={`${h3Cls} mb-2`}>Обучения менеджера</h3>
           <ManagerTrainingHistory managerId={t.manager.id} compact focusEventId={t.trainingEventId} focusTaskId={t.id}
@@ -428,9 +441,9 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy, lastSeenAt =
       <DeadlineHistory t={t} mock={mock} />
 
       <section aria-label="Кто и когда" className="min-w-0 divide-y divide-[var(--color-border)] text-xs">
-        <Row label="Менеджер">{cleanName(t.manager.name)}</Row>
+        <Row label={isRop ? 'РОП' : 'Менеджер'}>{cleanName(t.manager.name)}</Row>
         {/* Тот же исполнитель и та же роль, что на карточке доски (executorOf). */}
-        {executor && (
+        {executor && !isRop && (
           <Row label={executor.role ? `Ведёт · ${executor.role}` : 'Ведёт'}>
             {executor.role === 'менеджер' ? `${cleanName(executor.person.name)} (сам)` : cleanName(executor.person.name)}
           </Row>
@@ -440,7 +453,7 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy, lastSeenAt =
         <Row label="Поставил">{cleanName(t.creator.name)}</Row>
         <Row label="Срок"><span className={overdue ? 'font-medium text-[var(--color-negative)]' : ''}>{fmtDT(t.deadline)}</span></Row>
         {t.slotStart && <Row label="Сессия">{fmtDT(t.slotStart)} · {t.durationMin} мин</Row>}
-        <Row label="Контрольная дата">{fmtD(t.controlDate)}</Row>
+        {isMeasuredKind(kind) && <Row label="Контрольная дата">{fmtD(t.controlDate)}</Row>}
         {t.taskControl && <Row label="Контроль">сдача → приёмка постановщиком</Row>}
       </section>
     </>
@@ -451,19 +464,19 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy, lastSeenAt =
   return (
     <>
       <TaskerWindow t={t} onClose={onClose} blockEsc={completing || reporting}
-        panelTitle={`${t.metricLabel} · ${cleanName(t.manager.name)}`}
+        panelTitle={isRop ? `Задача РОПу · ${cleanName(t.manager.name)}` : `${t.metricLabel} · ${cleanName(t.manager.name)}`}
         stripLabel={kind ? TASK_KIND_LABELS[kind] : 'Задача'}
-        lead={<span className="min-w-0 break-words text-[15px] font-semibold" title="Тема задачи">{t.metricLabel}</span>}
+        lead={<span className="min-w-0 break-words text-[15px] font-semibold" title="Тема задачи">{isRop ? t.title.replace(/^Задача РОПу: /, '') : t.metricLabel}</span>}
         chips={<>
           {kind && <Chip cls={chip}>{TASK_KIND_LABELS[kind]}</Chip>}
-          <Chip cls="text-[var(--color-text-muted)]">{TASKER_METRIC_GROUP_LABELS[t.metricGroup]}</Chip>
+          {!isRop && <Chip cls="text-[var(--color-text-muted)]">{TASKER_METRIC_GROUP_LABELS[t.metricGroup]}</Chip>}
           {t.noReport && <Chip cls={neg}>закрыта без отчёта</Chip>}
           {t.trainingMissedAt && <Chip cls={neg} title="Задача не закрыта: менеджер снова в очереди тренера на следующее занятие">не был на обучении</Chip>}
           {t.verdict && <Chip cls={VERDICT_CLS[t.verdict]}>{TASKER_VERDICT_LABELS[t.verdict]}</Chip>}
         </>}
         people={<>
-          {executor?.person.id !== t.manager.id && <span className="min-w-0 truncate">Менеджер: <b className="font-medium text-[var(--color-text)]">{cleanName(t.manager.name)}</b></span>}
-          {t.rop && executor?.role !== 'РОП' && <span className="min-w-0 truncate">РОП: {cleanName(t.rop.name)}</span>}
+          {!isRop && executor?.person.id !== t.manager.id && <span className="min-w-0 truncate">Менеджер: <b className="font-medium text-[var(--color-text)]">{cleanName(t.manager.name)}</b></span>}
+          {!isRop && t.rop && executor?.role !== 'РОП' && <span className="min-w-0 truncate">РОП: {cleanName(t.rop.name)}</span>}
           <span className="min-w-0 truncate">Поставил: {cleanName(t.creator.name)}</span>
         </>}
         actions={actions}

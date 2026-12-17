@@ -7,11 +7,11 @@
 // Удаления темы нет — архив; старые задачи с архивной темой живут и замеряются.
 import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Archive, ArchiveRestore, ArrowDown, ArrowUp, BarChart3, Handshake, ImagePlus, Link2, Loader2, Package, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, ArrowDown, ArrowUp, BarChart3, Handshake, ImagePlus, Link2, Loader2, Package, Pencil, Plus, Trash2, UserCheck } from 'lucide-react';
 import { SearchSelect } from '@/components/ui/SearchSelect';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import {
-  TASKER_METRIC_GROUP_LABELS, type TaskerMetric, type TaskerPgMeasure, type TaskerTemplateFull,
+  isServiceTopicKind, TASKER_METRIC_GROUP_LABELS, type TaskerMetric, type TaskerPgMeasure, type TaskerTemplateFull,
   type TaskerTopicKind, type TaskerTopicSaveRequest,
 } from '../../types';
 import { TaskerTabs } from '../shared/TaskerPage';
@@ -305,7 +305,7 @@ function TopicForm({ topic, onDone, onCancel }: { topic?: TaskerMetric; onDone: 
             options={[{ value: 'up', label: 'Больше — лучше' }, { value: 'down', label: 'Меньше — лучше' }]} />
         </div>
       </div>
-      {topic && topic.kind !== 'deal' && (
+      {topic && !isServiceTopicKind(topic.kind) && (
         <label className={FIELD}>
           План разбора для РОПа («Практика»)
           <textarea value={plan} onChange={e => setPlan(e.target.value)} rows={5} maxLength={8000}
@@ -336,6 +336,7 @@ function TopicForm({ topic, onDone, onCancel }: { topic?: TaskerMetric; onDone: 
 const KindIcon = ({ t, className }: { t: TaskerMetric; className?: string }) =>
   t.kind === 'product_group' ? <Package size={14} className={className} aria-hidden />
     : t.kind === 'deal' ? <Handshake size={14} className={className} aria-hidden />
+    : t.kind === 'rop' ? <UserCheck size={14} className={className} aria-hidden />
     : <BarChart3 size={14} className={className} aria-hidden />;
 
 // ── Страница ────────────────────────────────────────────────────────────────
@@ -436,7 +437,7 @@ export function TemplatesPage() {
 
   const topicOptions = topics.map(m => ({
     value: m.id, label: m.active === false ? `${m.label} (архив)` : m.label,
-    hint: `${m.kind === 'product_group' ? 'Товарная группа' : m.kind === 'deal' ? 'Задачи по сделке' : 'Показатель'} · ${counts.get(m.id) ?? 0} вар.`,
+    hint: `${m.kind === 'product_group' ? 'Товарная группа' : m.kind === 'deal' ? 'Задачи по сделке' : m.kind === 'rop' ? 'Задачи РОПу' : 'Показатель'} · ${counts.get(m.id) ?? 0} вар.`,
   }));
   const archivedTopicsCount = allTopics.filter(t => t.active === false).length;
   const loadErr = (topicsQ.error ?? q.error) as Error | null;
@@ -525,6 +526,8 @@ export function TemplatesPage() {
                         <span className="text-xs text-[var(--color-text-muted)]">
                           {metric.kind === 'deal'
                             ? 'Тексты задач по сделке (кнопка в списке сделок отчёта) · без замера — к сроку проверяется движение сделки'
+                            : metric.kind === 'rop'
+                            ? 'Тексты «Задачи РОПу» («Новая задача» → «Задача РОПу») · без замера — РОП сдаёт отчёт, принимает постановщик'
                             : <>
                               {metric.kind === 'product_group'
                                 ? `Товарная группа · ${metric.pgMeasure === 'share' ? 'доля в продажах' : 'сумма продаж'}`
@@ -534,7 +537,7 @@ export function TemplatesPage() {
                         </span>
                       )}
                     </div>
-                    {metric && metric.kind !== 'deal' && (
+                    {metric && !isServiceTopicKind(metric.kind) && (
                       <div className="flex shrink-0 items-center gap-0.5">
                         {metric.active !== false && (
                           <>

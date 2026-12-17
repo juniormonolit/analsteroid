@@ -9,7 +9,7 @@ import { KanbanCard } from '@/components/kanban/KanbanCard';
 import type { MenuItem } from '@/components/kanban/ColumnHeader';
 import { CardNoteLine, FreshChip, NextActivityChip } from '@/components/kanban/CardChips';
 import { money } from '@/features/big-deals-kanban/ui/format';
-import { TASKER_VERDICT_LABELS, type TaskerTask } from '../../types';
+import { TASKER_ROP_TOPIC_ID, TASKER_VERDICT_LABELS, type TaskerTask } from '../../types';
 import { TASK_KIND_LABELS, VERDICT_CLS, cleanName, executorOf, fmtD, fmtDT, fmtValue, isLongPostponed, isOverdue, postponeLabel, shortName } from './format';
 
 /** Сумма задачи по сделке: сделка «сейчас», иначе — при постановке. null — не сделка / суммы нет. */
@@ -19,8 +19,12 @@ export function taskAmount(t: TaskerTask): number | null {
   return a && a > 0 ? a : null;
 }
 
+/** Первая строка «что сделать» без BB-кодов — заголовок карточки «Задачи РОПу». */
+const ropFirstLine = (body: string) => body.replace(/\[\/?[A-Z]+(=[^\]]*)?\]/gi, '').split('\n').map(x => x.trim()).find(Boolean) ?? 'Задача РОПу';
+
 const KIND_CLS = (kind: TaskerTask['kind']) => (kind === 'theory' ? 'bg-[var(--color-warning)]/15 text-[var(--color-warning)]'
-  : kind === 'deal' ? 'bg-[var(--color-positive)]/15 text-[var(--color-positive)]' : 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]');
+  : kind === 'deal' ? 'bg-[var(--color-positive)]/15 text-[var(--color-positive)]'
+  : kind === 'rop' ? 'bg-[var(--color-text)]/10 text-[var(--color-text)]' : 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]');
 
 /** «5 ч» / «2 дн.» — сколько прошло с момента (меньше часа — «< 1 ч»). */
 export function waitingFor(sinceIso: string, now = Date.now()): string {
@@ -114,6 +118,9 @@ export function TaskCard({ task: t, onOpen, draggable, dragging, onDragStart, on
           </span>
           {amount != null && <span className="shrink-0 whitespace-nowrap text-sm font-bold tabular-nums text-[var(--color-text)]" title={live?.amount != null ? 'Сумма сделки сейчас' : 'Сумма сделки при постановке'}>{money(amount)}</span>}
         </div>
+      ) : kind === 'rop' ? (
+        // «Задача РОПу» (331): вместо темы — что сделать (первая строка), показатель — ниже, если выбран.
+        <span className="line-clamp-2 min-w-0 break-words text-[13px] leading-snug text-[var(--color-text)]" title={t.body}>{ropFirstLine(t.body)}</span>
       ) : (
         <span className="min-w-0 break-words text-[13px] leading-snug text-[var(--color-text)]">{t.metricLabel}</span>
       )}
@@ -121,7 +128,13 @@ export function TaskCard({ task: t, onOpen, draggable, dragging, onDragStart, on
       {!compact && kind === 'deal' && live?.nextActivity && (
         <div className="flex min-w-0 items-center gap-1"><NextActivityChip deal={live} /></div>
       )}
-      {!compact && kind !== 'deal' && (
+      {!compact && kind === 'rop' && t.metricId !== TASKER_ROP_TOPIC_ID && (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums text-[var(--color-text)]" title="Показатель отдела при постановке">
+          <Target size={12} className="shrink-0 text-[var(--color-text-muted)]" aria-hidden />
+          <span className="min-w-0 break-words">{t.metricLabel}{t.snapshot.value != null && <> <span className="text-[var(--color-text-muted)]">· отдел {t.snapshot.deptName ?? ''}</span> {fmtValue(t.snapshot.value, t.format)}</>}</span>
+        </div>
+      )}
+      {!compact && kind !== 'deal' && kind !== 'rop' && (
         <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums text-[var(--color-text)]" title="Значение при постановке → цель">
           <Target size={12} className="shrink-0 text-[var(--color-text-muted)]" aria-hidden />
           <span><span className="text-[var(--color-text-muted)]">было</span> {fmtValue(t.snapshot.value, t.format)}</span>
@@ -147,7 +160,8 @@ export function TaskCard({ task: t, onOpen, draggable, dragging, onDragStart, on
         {fresh && <FreshChip fresh={fresh} />}
         {!compact && executor && (
           <span className="min-w-0 break-words text-[var(--color-text-secondary)]">
-            Ведёт: {executor.role === 'менеджер' ? 'сам менеджер' : `${executor.role ? `${executor.role} ` : ''}${shortName(executor.person.name)}`}
+            {kind === 'rop' ? `Поставил: ${shortName(t.creator.name)}` : null}
+            {kind !== 'rop' && <>Ведёт: {executor.role === 'менеджер' ? 'сам менеджер' : `${executor.role ? `${executor.role} ` : ''}${shortName(executor.person.name)}`}</>}
           </span>
         )}
         {t.trainingMissedAt && (

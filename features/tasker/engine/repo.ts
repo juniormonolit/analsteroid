@@ -56,7 +56,7 @@ export interface TaskRow {
 }
 
 export { canRestoreRopOf, canReviewOf, isControlled, practiceOnManager, submitsForReview } from './control';
-import { canRestoreRopOf, canReviewOf, isControlled, practiceOnManager, submitsForReview } from './control';
+import { canRestoreRopOf, canReviewOf, isControlled, practiceOnManager, ropTaskStatus, submitsForReview } from './control';
 import { isAddressTaskMarker } from '@/features/big-deals-kanban/gasbeton/rules';
 
 export type { TaskViewer } from './control';
@@ -101,6 +101,8 @@ export function deriveStatus(
   // это не закрытие, а «ждёт приёмки» постановщиком/РОПом (Принять / Возобновить в карточке). Вердикт автопроверки
   // к сроку этого не меняет — задачу ещё не приняли.
   if (kind === 'deal' && s === 4) return 'review';
+  // «Задача РОПу» (331): замера нет — закрыта и принята = «Завершена», без «На замере»; сдана = «Ждёт контроля».
+  if (kind === 'rop') return ropTaskStatus(s);
   // Задача по сделке: вердикт ставит автопроверка К СРОКУ (checkDealsDue), даже если менеджер задачу не закрывал.
   // Раньше любой вердикт = «result» — незакрытые задачи по сделкам падали в «Выполнено» через час после постановки
   // (жалоба 01.12). Теперь «result» у сделки — только когда задача закрыта в Битриксе; открытая остаётся в работе

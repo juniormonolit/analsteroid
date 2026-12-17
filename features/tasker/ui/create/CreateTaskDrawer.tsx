@@ -16,12 +16,13 @@ import {
 import { AvailabilityWarning } from '../shared/AvailabilityWarning';
 import { PracticeTimeBlock } from './PracticeTimeBlock';
 import { renderTemplateBody, templateToBitrix } from '../templates/templateBody';
-import { TASKER_METRIC_GROUP_LABELS, type TaskerAvailabilityRequest } from '@/features/tasker/types';
+import { isServiceTopicKind, TASKER_METRIC_GROUP_LABELS, type TaskerAvailabilityRequest } from '@/features/tasker/types';
 import { aboveDept, aboveDeptLabel, defaultGoal, goalWorseThanCurrent } from '@/features/tasker/goal';
 import { CLOSURES_KEY, fetchClosures } from '@/features/tasker/trainings/ui/api';
 import { closuresAt, closureWhen } from '@/features/tasker/trainings/ui/Closures';
 import { mskDateKey } from '@/features/tasker/trainings/ui/format';
 import { SlotTimePicker } from '@/features/tasker/trainings/ui/SlotTimePicker';
+import { fetchRopTaskOptions, ROP_OPTIONS_KEY, RopTaskForm } from './RopTaskForm';
 
 /**
  * Форма постановки задачи «подтянуть показатель» (Задачник, сессия C; ТЗ —
@@ -123,9 +124,12 @@ function CreateTaskForm({ onClose, managerIds: initialManagers, metricId: initia
   const metricsQ = useQuery({ queryKey: ['tasker', 'metrics'], queryFn: fetchMetrics, staleTime: 5 * 60_000 });
   const managersQ = useQuery({ queryKey: ['tasker', 'managers'], queryFn: fetchAssignableManagers, staleTime: 5 * 60_000, retry: false });
   const trainingsQ = useQuery({ queryKey: ['tasker', 'trainings-upcoming'], queryFn: fetchUpcomingTrainings, staleTime: 60_000, retry: false });
+  // «Задача РОПу» (17.12) — третий вид, только тем, кто может ставить задачи РОПам (директора/админы; решает сервер).
+  const ropQ = useQuery({ queryKey: ROP_OPTIONS_KEY, queryFn: fetchRopTaskOptions, staleTime: 5 * 60_000, retry: false });
+  const canRop = !!ropQ.data?.allowed;
 
   // Архивные темы (миграция 282) в форме не предлагаются.
-  const metrics = useMemo(() => (metricsQ.data?.metrics ?? []).filter(m => m.active !== false && m.kind !== 'deal'), [metricsQ.data]);
+  const metrics = useMemo(() => (metricsQ.data?.metrics ?? []).filter(m => m.active !== false && !isServiceTopicKind(m.kind)), [metricsQ.data]);
 
   const [managerIds, setManagerIds] = useState<string[]>(initialManagers ?? []);
   const [metricId, setMetricId] = useState('');
@@ -440,6 +444,11 @@ function CreateTaskForm({ onClose, managerIds: initialManagers, metricId: initia
       onOverride={ids => mutation.mutate(buildRequest(ids, true))} />;
   }
 
+  if (kind === 'rop' && canRop) {
+    return <RopTaskForm metrics={metricsQ.data?.metrics ?? []} onClose={onClose}
+      banner={<KindSwitch kind={kind} onKind={setKind} trainerName={trainer?.name ?? null} withRop />} />;
+  }
+
   return (
     <div className="flex min-h-full flex-col">
       <div className="flex flex-col gap-4 p-4">
@@ -448,7 +457,7 @@ function CreateTaskForm({ onClose, managerIds: initialManagers, metricId: initia
         )}
         {metricsQ.error && <Banner tone="error">Не загрузился список тем: {(metricsQ.error as Error).message}</Banner>}
 
-        <KindSwitch kind={kind} onKind={setKind} trainerName={trainer?.name ?? null} />
+        <KindSwitch kind={kind} onKind={setKind} trainerName={trainer?.name ?? null} withRop={canRop} />
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Менеджеры" hint="Несколько — у каждого своя задача и свой снимок">
@@ -777,13 +786,15 @@ function CustomersBlock({ enabled, onToggle, groups, managerName, multi, uncheck
 /** Проверка наложения для слота (предупреждение, не запрет): менеджеры + постановщик; выбранная сессия — её время,
  *  сама сессия не конфликтует сама с собой. */
 /** Две кнопки вверху формы вместо поля исполнителя (собрание 23.11: «не надо никого выбирать»). */
-function KindSwitch({ kind, onKind, trainerName }: { kind: TaskerTaskKind; onKind: (k: TaskerTaskKind) => void; trainerName: string | null }) {
+function KindSwitch({ kind, onKind, trainerName, withRop = false }: { kind: TaskerTaskKind; onKind: (k: TaskerTaskKind) => void; trainerName: string | null; withRop?: boolean }) {
   const opts: { k: TaskerTaskKind; title: string; sub: string }[] = [
     { k: 'theory', title: `Теория — ${trainerName && !trainerName.startsWith('#') ? trainerName.split(' ')[0] : 'тренер'}`, sub: 'Исполнитель — тренер, он соберёт менеджеров на занятие' },
     { k: 'practice', title: 'Практика — разбор с РОПом', sub: 'Исполнитель — РОП менеджера (можно выбрать), разбор с менеджером' },
+    // Отзыв руководителей 17.12: «ставить задачу чисто на РОПа… не надо даже выбора менеджеров».
+    ...(withRop ? [{ k: 'rop' as const, title: 'Задача РОПу', sub: 'Исполнитель — РОП, без менеджеров: что сделать и срок' }] : []),
   ];
   return (
-    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Кто исполняет задачу">
+    <div className={`grid grid-cols-1 gap-2 ${withRop ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`} role="radiogroup" aria-label="Кто исполняет задачу">
       {opts.map(o => {
         const on = kind === o.k;
         return (

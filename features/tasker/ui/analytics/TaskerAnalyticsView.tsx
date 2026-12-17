@@ -14,7 +14,7 @@ import { Modal } from '@/components/ui/Modal';
 import type {
   AnaEffectRow, AnaExecutorBy, AnaTaskBrief, TaskerAnalyticsResponse,
 } from '../../analyticsTypes';
-import { TASKER_KIND_LABELS, TASKER_STATUS_LABELS, type TaskerMetric } from '../../types';
+import { isMeasuredKind, TASKER_KIND_LABELS, TASKER_STATUS_LABELS, type TaskerMetric } from '../../types';
 import { mockTaskerAnalytics } from './mock';
 
 const FIELD = 'min-h-11 min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-3 text-base text-[var(--color-text)] outline-none focus:border-[var(--color-border-focus)] sm:text-sm';
@@ -353,7 +353,7 @@ function TaskList({ ids, tasks, onOpen }: { ids: number[]; tasks: Record<string,
             <span className="min-w-0 truncate text-xs text-[var(--color-text-muted)]">
               {TASKER_KIND_LABELS[t.kind]} · {shortName(t.manager.name)} · поставил {shortName(t.creator.name)} {fmtD(t.createdAt)} · срок {fmtD(t.deadline)}
             </span>
-            {t.kind !== 'deal' && (
+            {isMeasuredKind(t.kind) && (
               <span className="flex min-w-0 flex-wrap items-center gap-1 text-xs tabular-nums text-[var(--color-text-secondary)]">
                 {t.metricLabel}: {fmtValue(t.before, t.format)} <ArrowRight size={12} aria-hidden /> {fmtValue(t.now, t.format)}
                 {t.nowSource === 'current' && <span className="text-[var(--color-text-muted)]">(сейчас)</span>}

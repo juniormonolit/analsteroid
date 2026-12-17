@@ -170,7 +170,7 @@ async function openStats(managerIds: string[], metricId: string, kind: TaskerTas
             array_agg(DISTINCT to_char(COALESCE(t.slot_start, t.deadline) AT TIME ZONE 'Europe/Moscow', 'YYYY-MM-DD'))
               FILTER (WHERE t.metric_id = $2 AND COALESCE(t.kind, 'practice') = $3) AS same_days
        FROM tasker_tasks t WHERE t.manager_bitrix_id = ANY($1::text[]) AND ${OPEN_TASK_SQL}
-        AND COALESCE(t.kind, 'practice') <> 'deal' -- задачи по сделке в лимит не входят (289)
+        AND COALESCE(t.kind, 'practice') NOT IN ('deal', 'rop') -- задачи по сделке в лимит не входят (289)
       GROUP BY t.manager_bitrix_id`, [managerIds, metricId, kind]);
   return new Map(r.rows.map(x => [x.manager_bitrix_id, { open: Number(x.open), sameDays: new Set(x.same_days ?? []), sameAny: !!x.same_days?.length }]));
 }

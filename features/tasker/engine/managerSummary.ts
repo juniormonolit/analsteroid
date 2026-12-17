@@ -92,7 +92,7 @@ async function tasksPart(managerId: string, labels: Map<string, TaskerMetricDef>
     `SELECT t.id, t.kind, t.metric_id, t.created_at, t.control_date::text AS control_date, t.creator_name,
             t.snapshot ->> 'value' AS before, t.target, t.measured_value, t.verdict, t.bitrix_status
        FROM tasker_tasks t
-      WHERE t.manager_bitrix_id = $1 AND t.cancelled_at IS NULL AND COALESCE(t.kind, 'practice') <> 'deal'
+      WHERE t.manager_bitrix_id = $1 AND t.cancelled_at IS NULL AND COALESCE(t.kind, 'practice') NOT IN ('deal', 'rop')
       ORDER BY t.created_at DESC LIMIT 6`, [managerId]);
   const num = (v: string | null) => (v === null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
   return r.rows.map(x => {

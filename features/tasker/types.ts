@@ -5,7 +5,7 @@
 // ── Справочники ─────────────────────────────────────────────────────────────
 
 /** Группа темы — для группировки/фильтра на доске. */
-export type TaskerMetricGroup = 'conversion' | 'check' | 'activity' | 'repeat' | 'product' | 'deal';
+export type TaskerMetricGroup = 'conversion' | 'check' | 'activity' | 'repeat' | 'product' | 'deal' | 'rop';
 
 export const TASKER_METRIC_GROUP_LABELS: Record<TaskerMetricGroup, string> = {
   conversion: 'Конверсии',
@@ -14,6 +14,7 @@ export const TASKER_METRIC_GROUP_LABELS: Record<TaskerMetricGroup, string> = {
   repeat: 'Повторка',
   product: 'Товарные группы',
   deal: 'Сделки',
+  rop: 'Задачи РОПу',
 };
 
 /** Метрика из белого списка «прокачиваемых» (таблица tasker_metrics). */
@@ -43,8 +44,12 @@ export interface TaskerMetric {
 
 /** Тема задачи (миграция 282): «metric» — показатель каталога отчётов, «product_group» — товарная группа.
  *  «deal» (миграция 289) — служебная тема задач по сделке (id 'deal'): только шаблоны текста, без замера,
- *  в формах показателей не предлагается. */
-export type TaskerTopicKind = 'metric' | 'product_group' | 'deal';
+ *  в формах показателей не предлагается. «rop» (миграция 331) — то же для «Задачи РОПу» (id 'rop'). */
+export type TaskerTopicKind = 'metric' | 'product_group' | 'deal' | 'rop';
+/** Служебная тема (только шаблоны текста, без замера): 'deal' и 'rop'. */
+export const isServiceTopicKind = (k: TaskerTopicKind | null | undefined) => k === 'deal' || k === 'rop';
+/** id служебной темы «Задачи РОПу» (tasker_metrics, миграция 331). */
+export const TASKER_ROP_TOPIC_ID = 'rop';
 
 /** id служебной темы задач по сделке (tasker_metrics, миграция 289). */
 export const TASKER_DEAL_TOPIC_ID = 'deal';
@@ -119,13 +124,17 @@ export const TASKER_STATUS_LABELS: Record<TaskerStatus, string> = {
 export type TaskerPatchableStatus = 'new' | 'in_progress' | 'done';
 
 /** Тип задачи (правка 23.11): теория — исполнитель тренер (tasker_settings.trainer), практика — РОП/постановщик.
- *  deal (миграция 289) — задача по конкретной сделке из дриллдауна: исполнитель — менеджер сделки. */
-export type TaskerTaskKind = 'theory' | 'practice' | 'deal';
+ *  deal (миграция 289) — задача по конкретной сделке из дриллдауна: исполнитель — менеджер сделки.
+ *  rop (миграция 331, 17.12) — «Задача РОПу»: исполнитель РОП, менеджеров нет, без замера; принимает постановщик. */
+export type TaskerTaskKind = 'theory' | 'practice' | 'deal' | 'rop';
+/** У задачи есть замер показателя и вердикт (практика / теория). У 'deal' — автопроверка сделки, у 'rop' — ничего. */
+export const isMeasuredKind = (k: TaskerTaskKind | null | undefined) => k == null || k === 'practice' || k === 'theory';
 
 export const TASKER_KIND_LABELS: Record<TaskerTaskKind, string> = {
   theory: 'Теория',
   practice: 'Практика',
   deal: 'Сделка',
+  rop: 'Задача РОПу',
 };
 
 /** achieved…not_enough_data — замер метрики; deal_* — автопроверка задачи по сделке к сроку. */

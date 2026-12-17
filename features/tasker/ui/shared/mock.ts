@@ -140,6 +140,16 @@ export function mockTasks(): TaskerTasksResponse {
   }
   // Вкладки «на ком задача» (17.12): часть задач — РОПам и логистам, чтобы вкладки было видно в моке.
   tasks.forEach((t, i) => { t.group = i % 5 === 3 ? 'logistics' : i % 5 === 4 ? 'rops' : 'managers'; });
+  // «Задача РОПу» (331): на РОПе, без менеджера и замера; цифры отдела при постановке.
+  {
+    const base = task(20, 'in_progress', { day: addDays(today, 1) });
+    tasks.push({
+      ...base, id: 7100, kind: 'rop', group: 'rops', manager: ROPS[1], rop: ROPS[1], assignee: ROPS[1], director: null,
+      metricId: 'cr_deal_sale', title: 'Задача РОПу: CR Сделка → Продажа — Разобрать просадку конверсии в отделе',
+      body: 'Разобрать просадку конверсии в отделе: у кого упала и почему. Провести разборы и прислать план до пятницы.',
+      snapshot: { value: 14.2, deptAvg: 14.2, ownAvg6m: null, deptName: 'ОП-2', enoughData: true }, target: null, taskControl: true, slotStart: null, sessionId: null,
+    });
+  }
   // ?mock=1&dense=1 — как на проде 24.11: 17 задач в «Новая», длинные ФИО, исполнители с ролями, задачи по сделке.
   if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('dense')) {
     const keep = tasks.filter(t => t.status === 'new');

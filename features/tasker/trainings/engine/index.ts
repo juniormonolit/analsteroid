@@ -20,7 +20,7 @@ import { getSalesDepartmentOptions, resolveManagersForDepartments } from '@/lib/
 import { canSeeManager, getSessionScope, type SessionScope } from '@/lib/org/sessionScope';
 import { loadMetricDefs, publicMetric } from '../../engine/config';
 import { ensureTopicIds } from '../../engine/topics';
-import type { Snapshot, TaskerMetric } from '../../types';
+import { isServiceTopicKind, type Snapshot, type TaskerMetric } from '../../types';
 import { retryStaleCalendarSyncs, syncTrainingCalendar } from './calendar';
 import { adoptOrphanTheoryTasks, releaseTasksFromEvent } from './adopt';
 import { closureMessage, findClosure } from './closures';
@@ -312,7 +312,7 @@ async function cleanMetricIds(raw: unknown, login: string): Promise<string[]> {
   if (!ids.length) return [];
   await ensureTopicIds(login, ids);
   // Служебная тема «Сделки» (289) — без замера, в обучения не годится.
-  const known = new Set((await loadMetricDefs()).filter(m => m.kind !== 'deal').map(m => m.id));
+  const known = new Set((await loadMetricDefs()).filter(m => !isServiceTopicKind(m.kind)).map(m => m.id));
   const bad = ids.filter(id => !known.has(id));
   if (bad.length) throw new TrainingError(`Показатель не из списка Задачника: ${bad.join(', ')}`);
   return ids;

@@ -63,8 +63,8 @@ function addEffect(row: AnaEffectRow, t: AnaTaskInput): void {
   else if (g === false) push('goalMissed');
 }
 
-/** Задача «на показатель» — практика и теория (у задачи по сделке своя автопроверка сделки, не показатель). */
-export const isMetricTask = (t: Pick<AnaTaskInput, 'kind'>) => t.kind !== 'deal';
+/** Задача «на показатель» — практика и теория (у задачи по сделке своя автопроверка сделки, у «Задачи РОПу» замера нет). */
+export const isMetricTask = (t: Pick<AnaTaskInput, 'kind'>) => t.kind !== 'deal' && t.kind !== 'rop';
 
 export function briefOf(t: AnaTaskInput): AnaTaskBrief {
   return {

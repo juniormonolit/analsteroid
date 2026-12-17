@@ -156,7 +156,9 @@ export type ExecutorRole = 'тренер' | 'РОП' | 'менеджер' | 'п�
 export function executorOf(t: TaskerTask): { person: TaskerPerson; role: ExecutorRole | null } | null {
   const p = t.assignee ?? t.rop;
   if (!p) return null;
+  // «Задача РОПу» (331): РОП — и «человек задачи», и исполнитель; роль — «РОП», не «сам менеджер».
   const role: ExecutorRole | null = t.kind === 'theory' && t.assignee ? 'тренер'
+    : t.kind === 'rop' ? 'РОП'
     : p.id === t.manager.id ? 'менеджер'
     : t.rop && p.id === t.rop.id ? 'РОП'
     : t.director && p.id === t.director.id ? 'директор'
@@ -169,8 +171,8 @@ export function executorOf(t: TaskerTask): { person: TaskerPerson; role: Executo
 export function statusLockReason(t: TaskerTask): string | null {
   if (verdictLocks(t)) return 'По задаче есть итог замера — она закрыта. Нужен новый подход — поставьте новую задачу.';
   if (t.status === 'review') {
-    const who = t.kind === 'deal' ? 'Менеджер' : 'Исполнитель';
-    return t.canReview ? `${who} завершил задачу — примите работу или верните на доработку.` : `${who} завершил задачу — ждёт контроля постановщиком${t.kind === 'deal' ? ' или РОПом' : ' или директором'}.`;
+    const who = t.kind === 'deal' ? 'Менеджер' : t.kind === 'rop' ? 'РОП' : 'Исполнитель';
+    return t.canReview ? `${who} завершил задачу — примите работу или верните на доработку.` : `${who} завершил задачу — ждёт контроля постановщиком${t.kind === 'deal' ? ' или РОПом' : t.kind === 'rop' ? '' : ' или директором'}.`;
   }
   if (t.bitrixTaskId == null) return 'Задача ещё не создана в Битриксе — статус можно будет менять после отправки.';
   if (t.canChangeStatus === false) {

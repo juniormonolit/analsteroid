@@ -3,7 +3,7 @@
 // сроки сегодня, замеры сегодня. Задача может попасть в несколько блоков (слот сегодня и срок
 // сегодня) — это нормально: каждый блок отвечает на свой вопрос.
 import { useMemo } from 'react';
-import type { TaskerMeetingOccurrence, TaskerSession, TaskerTask, TrainingEnrollment } from '../../types';
+import { isMeasuredKind, type TaskerMeetingOccurrence, type TaskerSession, type TaskerTask, type TrainingEnrollment } from '../../types';
 import { fmtDayLong, isOpen, isOverdue, mskDay, todayMsk } from '../shared/format';
 import { TaskCard } from '../shared/TaskCard';
 import { DayItems, layoutDays } from '../week/TaskerWeek';
@@ -38,7 +38,7 @@ export function TaskerToday({ tasks, sessions, trainings, meetings = [], onOpen 
       agenda: items.filter(i => i.kind !== 'task' || i.bySlot),
       overdue: tasks.filter(t => isOverdue(t)).sort((a, b) => a.deadline.localeCompare(b.deadline)),
       dueToday: tasks.filter(t => isOpen(t) && !isOverdue(t) && mskDay(t.deadline) === today).sort((a, b) => a.deadline.localeCompare(b.deadline)),
-      measureToday: tasks.filter(t => t.controlDate === today && t.kind !== 'deal'),
+      measureToday: tasks.filter(t => t.controlDate === today && isMeasuredKind(t.kind)),
     };
   }, [today, tasks, sessions, trainings, meetings]);
 

@@ -20,6 +20,8 @@ assert.equal(g('deal_logist', '100', '50'), 'rops');
 // Нет исполнителя — по менеджеру
 assert.equal(g('deal', '901', null), 'logistics');
 assert.equal(g(null, '100'), 'managers');
+// «Задача РОПу» (331) — всегда «РОПы», даже если РОП не попал в набор
+assert.equal(g('rop', '777', '777'), 'rops');
 
 // Вкладка по умолчанию
 assert.equal(defaultGroup([]), 'managers');
