@@ -91,6 +91,16 @@ t('sortPurchases: свой регион первым, затем свежие, �
   assert.deepEqual(s.map(x => x.id), ['b', 'c', 'a', 'd']);
 });
 
+t('sortPurchases: при «похожих» ближайший товар первым, даже если далёкий свежее и в своём регионе', () => {
+  const near = new Map([[1, 0.82], [2, 0.38]]);
+  const s = sortPurchases([
+    { id: 'far-fresh', productId: 2, sameRegion: true, lastDate: '2026-11-07', lastPrice: 2600 },
+    { id: 'near-old', productId: 1, sameRegion: false, lastDate: '2026-01-10', lastPrice: 1500 },
+    { id: 'near-own', productId: 1, sameRegion: true, lastDate: '2025-05-01', lastPrice: 1200 },
+  ], near);
+  assert.deepEqual(s.map(x => x.id), ['near-own', 'near-old', 'far-fresh']);
+});
+
 t('dataRegion: регион проекта → регион данных', () => {
   assert.equal(dataRegion('СПБ'), 'СПб');
   assert.equal(dataRegion('Санкт-Петербург'), 'СПб');

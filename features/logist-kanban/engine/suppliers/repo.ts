@@ -67,10 +67,19 @@ const iso = (v: unknown) => (v == null ? null : v instanceof Date ? v.toISOStrin
 const MAX_PURCHASES = 30;
 const MAX_QUOTES = 15;
 
-/** Сортировка закупок: свой регион первым, дальше — свежая последняя закупка, при равной дате — дешевле. */
-export function sortPurchases<T extends { sameRegion: boolean; lastDate: string | null; lastPrice: number | null }>(xs: T[]): T[] {
+/**
+ * Сортировка закупок/котировок: сначала самый близкий товар (при «похожих» — по score сопоставления, правка владельца 17.12:
+ * свежая закупка далёкого кандидата не должна обгонять ближайший), внутри товара — свой регион первым,
+ * дальше свежая последняя закупка, при равной дате — дешевле. Без closeness (или при точном совпадении, где все score = 1)
+ * — прежний порядок.
+ */
+export function sortPurchases<T extends { productId?: number; sameRegion: boolean; lastDate: string | null; lastPrice: number | null }>(
+  xs: T[], closeness?: Map<number, number>,
+): T[] {
+  const near = (x: T) => (closeness && x.productId != null ? closeness.get(x.productId) ?? 0 : 0);
   return xs.sort((a, b) =>
-    Number(b.sameRegion) - Number(a.sameRegion)
+    near(b) - near(a)
+    || Number(b.sameRegion) - Number(a.sameRegion)
     || String(b.lastDate ?? '').localeCompare(String(a.lastDate ?? ''))
     || (a.lastPrice ?? Infinity) - (b.lastPrice ?? Infinity));
 }
@@ -122,9 +131,11 @@ export async function buildSuppliers(db: Pool, positions: PositionInput[], opts:
 
   const out: SupPosition[] = matched.map(({ p, m }) => {
     const prodIds = m.hits.map(h => h.id);
-    const purchases = sortPurchases(prodIds.flatMap(id => purBy.get(id) ?? []));
+    const closeness = new Map(m.hits.map(h => [h.id, h.score]));
+    const purchases = sortPurchases(prodIds.flatMap(id => purBy.get(id) ?? []), closeness);
     const quotes = prodIds.flatMap(id => quoBy.get(id) ?? [])
-      .sort((a, b) => Number(b.sameRegion) - Number(a.sameRegion) || b.date.localeCompare(a.date) || a.price - b.price);
+      .sort((a, b) => (closeness.get(b.productId) ?? 0) - (closeness.get(a.productId) ?? 0)
+        || Number(b.sameRegion) - Number(a.sameRegion) || b.date.localeCompare(a.date) || a.price - b.price);
     return {
       name: p.name, source: p.source, kind: p.kind, qtyText: p.qtyText, match: m.kind,
       products: m.hits.map(h => ({ id: h.id, name: h.name, unit: h.unit, ...(m.kind === 'similar' ? { score: h.score } : {}) })),
