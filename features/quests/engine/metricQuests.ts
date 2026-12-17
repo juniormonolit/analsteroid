@@ -21,7 +21,7 @@
 
 import { analyticsDb } from '@/lib/db/clients';
 import { loadMetrics } from '@/lib/metrics/catalog';
-import { buildCollectedSQL, dateFieldExpr } from '@/lib/metrics/sqlGen';
+import { buildCollectedSQL, dateBucket } from '@/lib/metrics/sqlGen';
 import { computeCalculated } from '@/features/reports/engine/calculated';
 import { seriesDeps } from '@/features/reports/engine/metricSeries';
 import { cached } from '@/lib/cache/redis';
@@ -87,15 +87,17 @@ async function sampleMetric(
   const sums = new Map<string, Record<string, number | null>>();
 
   for (const dep of deps) {
+    const bk = unit === 'none' ? { expr: '', join: '' } : dateBucket(dep.dateField);
     const bucketExpr = unit === 'none'
       ? `'all'`
-      : `to_char(date_trunc('${unit}', (${dateFieldExpr(dep.dateField)} AT TIME ZONE '${MSK}')), 'YYYY-MM-DD')`;
+      : `to_char(date_trunc('${unit}', (${bk.expr} AT TIME ZONE '${MSK}')), 'YYYY-MM-DD')`;
     const where = [
       'd.current_manager_id IS NOT NULL',
       mgrIds && mgrIds.length > 0 ? `d.current_manager_id = ANY('{${mgrIds.join(',')}}'::bigint[])` : '',
     ].filter(Boolean).join(' AND ');
     const sql = buildCollectedSQL([dep], {
       idExpr: `d.current_manager_id::text || '|' || ${bucketExpr}`,
+      extraJoins: bk.join || undefined,
       groupBy: 'GROUP BY 1',
       notNullWhere: where,
     });

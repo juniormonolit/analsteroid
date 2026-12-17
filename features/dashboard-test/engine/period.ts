@@ -36,7 +36,7 @@
 import { analyticsDb } from '@/lib/db/clients';
 import { cached } from '@/lib/cache/redis';
 import { loadMetrics } from '@/lib/metrics/catalog';
-import { buildCollectedSQL, isSqlIdent, dateFieldExpr } from '@/lib/metrics/sqlGen';
+import { buildCollectedSQL, isSqlIdent, dateBucket } from '@/lib/metrics/sqlGen';
 import type { Metric } from '@/lib/metrics/types';
 import { mskMidnightIso, mskTodayStr } from '@/features/tv/engine/feed';
 import { scopeManagerIds, type SessionScope } from '@/lib/org/sessionScope';
@@ -181,8 +181,10 @@ const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
 async function loadByManager(group: Metric[], idsNum: number[], keyFmt: 'day' | null, fromIso: string, toExclIso: string): Promise<{ key: string; managerId: string; row: Record<string, unknown> }[]> {
   if (idsNum.length === 0 || group.length === 0) return [];
   const manager = 'd.current_manager_id::text';
+  const bk = keyFmt ? dateBucket(group[0].dateField) : { expr: '', join: '' };
   const sql = buildCollectedSQL(group, {
-    idExpr: keyFmt ? `to_char(${dateFieldExpr(group[0].dateField)} AT TIME ZONE 'Europe/Moscow', 'YYYY-MM-DD') || '|' || ${manager}` : `'|' || ${manager}`,
+    idExpr: keyFmt ? `to_char(${bk.expr} AT TIME ZONE 'Europe/Moscow', 'YYYY-MM-DD') || '|' || ${manager}` : `'|' || ${manager}`,
+    extraJoins: bk.join || undefined,
     groupBy: 'GROUP BY 1',
     notNullWhere: `d.current_manager_id IN (${idsNum.join(',')})`,
   });
