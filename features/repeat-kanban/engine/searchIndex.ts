@@ -1,8 +1,8 @@
 // Поиск на доске повторки (владелец 17.12: «что угодно, чтобы туда можно было хуйнуть») — данные для строки поиска.
 // Объём: у РОПа ~12 тыс. заказчиков, поэтому тяжёлое собирается ОДИН раз на всю компанию в снимок (кэш 10 мин, протухший
 // отдаётся сразу и обновляется в фоне — как shippedGroups.ts), а не на каждый запрос доски:
-//   * сделки заказчика (только заказчики повторки; воронки 0–3, последние 20): название, товары и группы, адрес доставки
-//     из заявок 1С (sa.request_addresses); номера — всех сделок;
+//   * сделки заказчика (только заказчики повторки; воронки 0–3, последние 20): название, товары и группы; номера — всех;
+//   * адреса объектов сделок (deal_addresses — UF_ADDRESS_COORDS, без самовывоза);
 //   * тексты задач, которые ставили из канбана (комментарий РОПа) — журнал repeat_kanban_events;
 //   * отчёт менеджера по задаче (repeat_task_notes) — по № задачи;
 //   * РОП и отдел менеджера — sa.org_resolved_hierarchy;
@@ -53,9 +53,11 @@ const refOf = (k: string) => (k.startsWith('x') ? `c${k.slice(1)}` : k);
 async function loadSearchIndex(): Promise<SearchIndex> {
   const t0 = Date.now();
   const empty = <T,>() => ({ rows: [] as T[] });
-  const [deals, tasks, notes, org, keys] = await Promise.all([
+  // Каждый источник — своим запросом с catch: нет вспомогательной таблицы — поиск живёт без этого поля, снимок не падает
+  // (прод 17.12: sa.request_addresses нет — первая версия с адресами в запросе сделок уронила бы весь снимок).
+  const [deals, tasks, notes, org, keys, addrs] = await Promise.all([
     // Только заказчики повторки (была повторная сделка или отгрузка; прод 17.12: без отбора — 247 тыс., max 61 тыс.
-    // символов). Товары и адреса — только по последним 20 сделкам (их считают уже после ранжирования), текст ≤ 2000.
+    // символов). Товары — только по последним 20 сделкам (считаются уже после ранжирования), текст ≤ 2000.
     // Номера сделок — все (до 300): номер ищется точно, это дёшево.
     analyticsDb().query<{ client_key: string; ids: string[]; contacts: string[] | null; text: string | null }>(
       `WITH r AS (
@@ -68,16 +70,13 @@ async function loadSearchIndex(): Promise<SearchIndex> {
          SELECT client_key, (array_agg(deal_id::text ORDER BY deal_id DESC))[1:300] AS ids FROM r GROUP BY client_key HAVING bool_or(rep)
        )
        SELECT k.client_key, k.ids,
-              left(string_agg(concat_ws(' ', d.deal_name, d.head_group_name, pr.t, ad.a), ' | ' ORDER BY r.deal_id DESC), ${SNAPSHOT_MAX}) AS text,
+              left(string_agg(concat_ws(' ', d.deal_name, d.head_group_name, pr.t), ' | ' ORDER BY r.deal_id DESC), ${SNAPSHOT_MAX}) AS text,
               array_remove(array_agg(DISTINCT CASE WHEN k.client_key LIKE 'k%' AND r.contact_id > 0 THEN r.contact_id::text END), NULL) AS contacts
          FROM keep k
          JOIN r ON r.client_key = k.client_key AND r.rn <= 20
          JOIN sa.deals d ON d.deal_id = r.deal_id
          LEFT JOIN LATERAL (SELECT string_agg(DISTINCT concat_ws(' ', p->>'name', p->>'head_group_name'), ' ') AS t
                               FROM jsonb_array_elements(coalesce(d.products, '[]'::jsonb)) p) pr ON true
-         -- Адрес доставки из заявок 1С (как карточка клиента, clientModule.ts). «Париж» — самовывоз, не адрес.
-         LEFT JOIN LATERAL (SELECT string_agg(DISTINCT ra.address, ' ') AS a FROM sa.request_addresses ra
-                             WHERE ra.bitrix_id = r.deal_id AND coalesce(ra.address, '') <> '' AND ra.address NOT ILIKE '%париж%') ad ON true
         GROUP BY k.client_key, k.ids`,
     ).catch(e => { console.warn('[repeat-search] сделки:', e instanceof Error ? e.message : e); return empty<{ client_key: string; ids: string[]; contacts: string[] | null; text: string | null }>(); }),
     systemDb().query<{ client_key: string; text: string | null }>(
@@ -98,7 +97,14 @@ async function loadSearchIndex(): Promise<SearchIndex> {
     systemDb().query<{ client_ref: string; phones: string[] | null; inn: string[] | null }>(
       'SELECT client_ref, phones, inn FROM client_search_keys',
     ).catch(() => empty<{ client_ref: string; phones: string[] | null; inn: string[] | null }>()), // до миграции 333 — без телефонов
+    // Адреса объектов из сделок (UF_ADDRESS_COORDS, кэш lib/bitrix/dealAddress.ts, миграции 216–219); самовывоз — не адрес.
+    systemDb().query<{ client_key: string; text: string | null }>(
+      `SELECT client_key, left(string_agg(DISTINCT address, ' | '), 600) AS text FROM deal_addresses
+        WHERE found AND NOT coalesce(is_pickup, false) AND client_key IS NOT NULL AND coalesce(btrim(address), '') <> ''
+        GROUP BY client_key`,
+    ).catch(e => { console.warn('[repeat-search] адреса:', e instanceof Error ? e.message : e); return empty<{ client_key: string; text: string | null }>(); }),
   ]);
+  const addr = new Map(addrs.rows.map(r => [r.client_key, r.text ?? '']));
   // «Контактное имя» у компании (владелец 17.12): имена контактов её сделок — из кэша имён (lib/bitrix/clientNames.ts).
   const contactKeys = [...new Set(deals.rows.flatMap(r => (r.contacts ?? []).slice(0, 10).map(id => `c${id}`)))];
   const names = contactKeys.length ? await systemDb().query<{ client_key: string; name: string | null }>(
@@ -109,7 +115,7 @@ async function loadSearchIndex(): Promise<SearchIndex> {
   const text = new Map<string, string>();
   const dealIds = new Map<string, number[]>();
   const phones = new Map<string, string[]>();
-  const all = new Set([...deals.rows.map(r => r.client_key), ...taskText.keys()]);
+  const all = new Set([...deals.rows.map(r => r.client_key), ...taskText.keys()]); // адрес без сделок повторки — не заказчик доски
   const dealRow = new Map(deals.rows.map(r => [r.client_key, r]));
   for (const k of all) {
     const d = dealRow.get(k);
@@ -118,7 +124,7 @@ async function loadSearchIndex(): Promise<SearchIndex> {
     if (kr?.phones?.length) phones.set(k, kr.phones);
     const people = (d?.contacts ?? []).slice(0, 10).map(id => names.get(`c${id}`));
     // Старые сделки — в конце: обрезка по SNAPSHOT_MAX съедает их хвост, а не имена/ИНН/свежие задачи.
-    text.set(k, hayOf([...people, ...(kr?.inn ?? []), taskText.get(k), d?.text]).slice(0, SNAPSHOT_MAX));
+    text.set(k, hayOf([...people, ...(kr?.inn ?? []), addr.get(k), taskText.get(k), d?.text]).slice(0, SNAPSHOT_MAX));
   }
   // Две копии снимка живут только пока собирается новый (старый отдаётся поиску); присвоение state.hit отпускает старый.
   const ix: SearchIndex = {
