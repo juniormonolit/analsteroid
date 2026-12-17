@@ -1,6 +1,6 @@
 // Вкладки Задачника «Менеджеры / РОПы / Логистика» (собрание 17.12): на ком задача. npm run test:tasker (без БД).
 import assert from 'node:assert/strict';
-import { defaultGroup, isOpenForCount, taskGroup, type GroupSets } from '../features/tasker/executorGroup';
+import { defaultGroup, groupPersonId, isOpenForCount, taskGroup, type GroupSets } from '../features/tasker/executorGroup';
 
 const sets: GroupSets = { logistics: new Set(['900', '901']), rops: new Set(['50', '60']) };
 const g = (kind: string | null, managerId: string, executorId: string | null = null) => taskGroup({ kind, managerId, executorId }, sets);
@@ -22,6 +22,16 @@ assert.equal(g('deal', '901', null), 'logistics');
 assert.equal(g(null, '100'), 'managers');
 // «Задача РОПу» (331) — всегда «РОПы», даже если РОП не попал в набор
 assert.equal(g('rop', '777', '777'), 'rops');
+
+// Фильтр «исполнитель во вкладке» (17.12): по кому задача во вкладке
+const who = (kind: string | null, managerId: string, executorId: string | null, group: 'managers' | 'rops' | 'logistics') => groupPersonId({ kind, managerId, executorId }, group);
+assert.equal(who('deal', '100', '900', 'logistics'), '900', 'Логистика — исполнитель-логист, не менеджер сделки');
+assert.equal(who('deal', '901', null, 'logistics'), '901', 'нет исполнителя — менеджер');
+assert.equal(who('rop', '50', '50', 'rops'), '50', 'Задача РОПу — сам РОП');
+assert.equal(who('practice', '50', '60', 'rops'), '50', 'показатель РОПа — РОП, не исполнитель-директор');
+assert.equal(who('deal_logist', '100', '50', 'rops'), '50', 'задача на исполнителя-РОПа — исполнитель');
+assert.equal(who('practice', '100', '50', 'managers'), '100', 'Менеджеры — менеджер');
+assert.equal(who('deal', '100', '100', 'managers'), '100');
 
 // Вкладка по умолчанию
 assert.equal(defaultGroup([]), 'managers');

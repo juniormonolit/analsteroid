@@ -28,7 +28,7 @@ import type { TaskerGroup, TaskerTask, TaskerTasksResponse, TaskerView } from '.
 import { TASKER_GROUPS, TASKER_GROUP_LABELS, defaultGroup, isOpenForCount } from '../../executorGroup';
 import { TASKS_KEY, patchTask, useMockFlag, useTaskerFilters, useTaskerMetrics, useTaskerTaskById, useTaskerTasks } from './api';
 import { addDays, executorOf, fmtD, isOverdue, mondayOf, todayMsk, type MoveTarget } from './format';
-import { TaskerFilterFields, TaskerRopSelect, taskerFilterCount } from './TaskerFilters';
+import { TaskerExecutorSelect, TaskerFilterFields, TaskerRopSelect, taskGroupPerson, taskerFilterCount } from './TaskerFilters';
 import { TabStrip } from './TabStrip';
 import { TaskDrawer } from './TaskDrawer';
 import { CreateTaskDrawer } from '../create/CreateTaskDrawer';
@@ -48,7 +48,7 @@ type PageView = (typeof PAGE_VIEWS)[number];
 const LAYOUTS = ['days', 'status'] as const;
 const LAYOUT_LABELS: Record<BoardLayout, string> = { days: 'По дням', status: 'По статусам' };
 const VIEW_LABELS: Record<TaskerView, string> = { board: 'Доска', week: 'Неделя', today: 'Сегодня' };
-const TASKER_STICKY = ['rop', 'manager', 'metric', 'mine', 'tab'] as const;
+const TASKER_STICKY = ['rop', 'manager', 'metric', 'mine', 'tab', 'ropExec', 'logist'] as const;
 const tabCls = (on: boolean) => `inline-flex min-h-10 items-center gap-1 rounded-md px-3 text-sm ${on ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`;
 const BTN = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-3 text-sm text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]';
 /** Быстрые фильтры (в адресе): ждёт контроля · новое · просрочено · мои. */
@@ -143,12 +143,29 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
   const [tabParam, setTabParam] = useUrlState('tab', { ...stringParam(''), mode: 'push' });
   const autoGroup = useMemo(() => defaultGroup((data?.tasks ?? []).map(t => t.group)), [data]);
   const group: TaskerGroup = (TASKER_GROUPS as readonly string[]).includes(tabParam) ? tabParam as TaskerGroup : autoGroup;
+  // Исполнитель вкладки (17.12, «хочу выбрать логиста»): у каждой вкладки свой. «Менеджеры» — прежний ?manager=
+  // (фильтрует сервер), «РОПы» — ?ropExec=, «Логистика» — ?logist= (на клиенте, по человеку вкладки — groupPersonId).
+  // Учитывается в счётчике своей вкладки, в колонках и в быстрых фильтрах; сбрасывается общей «Сбросить».
+  const [ropExec, setRopExec] = useUrlState('ropExec', stringParam(''));
+  const [logist, setLogist] = useUrlState('logist', stringParam(''));
+  const clientExec: Record<TaskerGroup, string> = { managers: '', rops: ropExec, logistics: logist };
+  const execOf: Record<TaskerGroup, { value: string; onChange: (v: string) => void }> = {
+    managers: { value: f.manager, onChange: f.setManager },
+    rops: { value: ropExec, onChange: setRopExec },
+    logistics: { value: logist, onChange: setLogist },
+  };
   const groupCounts = useMemo(() => {
     const c: Record<TaskerGroup, number> = { managers: 0, rops: 0, logistics: 0 };
-    for (const t of searched) if (isOpenForCount(t.status)) c[t.group ?? 'managers']++;
+    for (const t of searched) {
+      const g = t.group ?? 'managers';
+      if (isOpenForCount(t.status) && (!clientExec[g] || taskGroupPerson(t, g) === clientExec[g])) c[g]++;
+    }
     return c;
-  }, [searched]);
-  const inGroup = useMemo(() => searched.filter(t => (t.group ?? 'managers') === group), [searched, group]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searched, ropExec, logist]);
+  const inGroup = useMemo(() => searched.filter(t => (t.group ?? 'managers') === group && (!clientExec[group] || taskGroupPerson(t, group) === clientExec[group])),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [searched, group, ropExec, logist]);
   const now = Date.now();
   const quickCounts = useMemo(() => {
     const c: Record<Quick, number> = { ctl: 0, fresh: 0, overdue: 0, my: 0 };
@@ -259,7 +276,8 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
 
   const filterCount = taskerFilterCount(f);
   const anyQuick = QUICK.some(k => quickOn[k]);
-  const resetAll = () => { f.reset(); search.clear(); for (const k of QUICK) quickSet[k](false); };
+  const resetAll = () => { f.reset(); setRopExec(''); setLogist(''); search.clear(); for (const k of QUICK) quickSet[k](false); };
+  const anyExec = !!(f.manager || ropExec || logist);
 
   const quick: QuickFilter[] = [
     { key: 'ctl', label: 'Ждёт контроля', icon: <Eye size={14} aria-hidden />, count: data ? quickCounts.ctl : null, active: qCtl, onToggle: () => setCtl(!qCtl), title: 'Исполнитель сдал — принять или вернуть' },
@@ -286,7 +304,7 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
   ) : null;
 
   const empty = data && data.tasks.length === 0 && data.sessions.length === 0 && data.trainings.length === 0 && !(data.meetings?.length);
-  const narrowedEmpty = data && !empty && tasks.length === 0 && (anyQuick || !!q);
+  const narrowedEmpty = data && !empty && tasks.length === 0 && (anyQuick || !!q || !!clientExec[group]);
   const groupEmpty = data && !empty && !narrowedEmpty && inGroup.length === 0 && !anyQuick && !q;
 
   // Без ленты (правило 12): три вкладки — на телефоне равной сеткой в ряд, шире — обычный ряд.
@@ -333,12 +351,17 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
         lead,
         search: { value: search.input, onChange: search.setInput, onClear: search.clear, placeholder: 'Менеджер, сделка, клиент, тема, №' },
         quick,
-        filters: { content: <TaskerFilterFields f={f} data={data} metrics={metricList} />, activeCount: filterCount, onReset: () => { f.setManager(''); f.setMetric(''); f.setMine(''); } },
-        extra: <TaskerRopSelect f={f} data={data} />,
-        extraCount: f.rop ? 1 : 0,
+        filters: { content: <TaskerFilterFields f={f} metrics={metricList} />, activeCount: filterCount, onReset: () => { f.setMetric(''); f.setMine(''); } },
+        // Список «Все РОПы» (команда РОПа, ?rop=) — про менеджеров; в «РОПах»/«Логистике» он только мешал бы исполнителю
+        // вкладки — там прячем (включённый — оставляем, чтобы было видно и можно снять).
+        extra: <>
+          {(group === 'managers' || f.rop) && <TaskerRopSelect f={f} data={data} />}
+          <TaskerExecutorSelect key={group} group={group} exec={execOf[group]} data={data} mock={mock} />
+        </>,
+        extraCount: (f.rop ? 1 : 0) + (execOf[group].value ? 1 : 0),
         select: canAssign && view === 'board' ? { active: selectMode, onToggle: () => (selectMode ? exitSelect() : setSelectMode(true)), title: 'Выбрать задачи для массовых действий' } : null,
         guideHref: '/tasker/guide',
-        reset: { visible: filterCount > 0 || !!f.rop || anyQuick || !!q, onReset: resetAll },
+        reset: { visible: filterCount > 0 || !!f.rop || anyExec || anyQuick || !!q, onReset: resetAll },
       }}
       notices={analytics ? orphanGone : <>
         {orphanGone}
@@ -359,7 +382,7 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
         )}
         {narrowedEmpty && (
           <KanbanNotice>
-            По поиску и быстрым фильтрам задач нет. <button type="button" onClick={resetAll} className="underline">Сбросить</button>
+            По {clientExec[group] ? 'выбранному исполнителю, ' : ''}поиску и быстрым фильтрам задач нет. <button type="button" onClick={resetAll} className="underline">Сбросить</button>
           </KanbanNotice>
         )}
       </>}
