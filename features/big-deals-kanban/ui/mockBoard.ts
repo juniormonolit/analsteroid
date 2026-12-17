@@ -1,7 +1,7 @@
 // ТОЛЬКО для разработки: `?mock=1` в dev рисует экран без API (движок пишется параллельно,
 // а войти в превью можно не всегда). В проде флаг игнорируется (см. BigDealsKanbanPage).
 // Фильтры, сортировка и свои колонки на моке применяются здесь же, на клиенте (грубо, как движок).
-import { matchQuery } from '../engine/filters';
+import { dealFunnel, matchQuery } from '../engine/filters';
 import { BIG_COLUMNS, BIG_DEALS_GROUPS, STUCK_DAYS, taskUrl, dealUrl, type BigColumnKey } from '../engine/config';
 import type { BigAnalyticsResponse, BigBoardResponse, BigCustomColumn, BigFilters, BigManagerStat, BigSort, BigTaskCard, BigTaskState, BigTodaySection } from '../engine/types';
 
@@ -88,6 +88,7 @@ export function matchFilters(c: BigTaskCard, f: BigFilters): boolean {
   if (f.fresh && !c.fresh?.kinds.length) return false;
   if (f.unassigned && (!c.unassigned || c.state === 'done' || c.column === 'sold' || c.column === 'lost_check' || c.column === 'lost_done')) return false;
   if (f.products?.length && !c.productGroups.some(p => f.products!.includes(p))) return false;
+  if (f.client && dealFunnel(c) !== (f.client === 'chl' ? 0 : 1)) return false;
   if (f.q && !matchQuery(c, f.q)) return false; // тот же поиск, что на сервере (engine/filters.ts)
   const a = amountOf(c);
   if (f.sumMin && a < f.sumMin) return false;

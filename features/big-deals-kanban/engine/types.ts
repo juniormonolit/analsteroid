@@ -190,6 +190,9 @@ export interface BigFilters {
   unassigned?: boolean;
   /** Сделка: won | lost | open. */
   deal?: 'won' | 'lost' | 'open' | null;
+  /** Клиент сделки по воронке (владелец 17.12, кнопки «ЧЛ»/«ЮЛ»): chl — воронка 0 (частные лица), ul — воронка 1 (C1:*,
+   *  юрлица). Сделка в другой воронке или без сделки — только без этого фильтра. Query client=chl|ul. */
+  client?: 'chl' | 'ul' | null;
 }
 export type BigSort = 'default' | 'sum' | 'days' | 'created' | 'idle';
 

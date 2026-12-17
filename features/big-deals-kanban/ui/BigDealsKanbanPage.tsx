@@ -312,6 +312,21 @@ export function BigDealsKanbanPage() {
   ) : null;
 
   // Проектов шесть — переносом строки, без горизонтальной ленты (CLAUDE.md, правило 12, вариант flex-wrap).
+  // «ЧЛ» / «ЮЛ» (владелец 17.12): переключатель по воронке сделки; повторное нажатие — снова все.
+  const clientChips = (
+    <div className="flex shrink-0 items-center gap-1.5" role="group" aria-label="Клиент сделки">
+      {([['chl', 'ЧЛ', 'Сделки частных лиц'], ['ul', 'ЮЛ', 'Сделки юрлиц']] as const).map(([k, label, title]) => {
+        const on = f.client === k;
+        return (
+          <button key={k} type="button" aria-pressed={on} title={on ? 'Показать все сделки' : title} onClick={() => f.setClient(on ? '' : k)}
+            className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border px-3 text-sm ${on ? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] font-medium text-[var(--color-accent)]' : 'border-[var(--color-border)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
+            {label}
+          </button>
+        );
+      })}
+    </div>
+  );
+
   const projectChips = groupOptions.length > 0 ? (
     <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5" role="group" aria-label="Проекты">
       <button type="button" onClick={() => f.setGroupSel([])} aria-pressed={f.groupSel.length === 0}
@@ -360,8 +375,8 @@ export function BigDealsKanbanPage() {
         guideHref: '/big-deals-kanban/guide',
         marks: marksPanel.button,
         reset: { visible: f.anyActive, onReset: () => { f.resetAll(); search.setInput(''); } },
-        below: (pickers || projectChips) ? <div className="flex min-w-0 flex-wrap items-center gap-1.5">{pickers}{projectChips}</div> : null,
-        extraCount: (f.manager ? 1 : 0) + (f.products.length ? 1 : 0) + (f.groupSel.length ? 1 : 0),
+        below: <div className="flex min-w-0 flex-wrap items-center gap-1.5">{pickers}{clientChips}{projectChips}</div>,
+        extraCount: (f.manager ? 1 : 0) + (f.products.length ? 1 : 0) + (f.groupSel.length ? 1 : 0) + (f.client ? 1 : 0),
       }}
       notices={<>
         {error && (

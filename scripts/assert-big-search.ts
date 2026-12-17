@@ -1,7 +1,8 @@
 // Поиск «по слову» на доске БЧ (владелец 14.12): товары сделки, товарные группы, описание задачи; слова в любом порядке.
 // npm run test:big-search
 import assert from 'node:assert/strict';
-import { matchFilters, publicCard } from '../features/big-deals-kanban/engine/filters';
+import { dealFunnel, filtersFromQuery, matchFilters, normalizeFilters, publicCard } from '../features/big-deals-kanban/engine/filters';
+import { filtersToParams } from '../features/big-deals-kanban/ui/filters';
 import { SEARCH_EXTRA_MAX, SEARCH_MAX, compactDigits, phoneKey, searchExtraOf, searchTextOf } from '../features/big-deals-kanban/engine/search';
 import type { BigTaskCard } from '../features/big-deals-kanban/engine/types';
 
@@ -95,5 +96,28 @@ assert.equal(fq('кузнецова knauf'), false);
 // Цифры телефона и строки поиска в ответ клиенту не уходят
 const pub = publicCard(full);
 assert.equal('phones' in pub || 'searchExtra' in pub || 'search' in pub, false);
+
+// ── Кнопки «ЧЛ» / «ЮЛ» (владелец 17.12): воронка сделки, не название стадии ──
+const chl = card({ deal: { id: 1, title: 'x', stageId: 'FINAL_INVOICE', stageName: 'Бронь (ЮЛ)', categoryId: 0 } as never });
+const ul = card({ deal: { id: 2, title: 'y', stageId: 'C1:NEW', stageName: 'Новая (ЧЛ)', categoryId: 1 } as never });
+const ulOld = card({ deal: { id: 3, title: 'z', stageId: 'C1:PREPARATION', stageName: 'Счёт' } as never }); // старый снимок без categoryId
+const chlOld = card({ deal: { id: 4, title: 'w', stageId: 'NEW', stageName: 'Новая' } as never });
+const other = card({ deal: { id: 5, title: 'v', stageId: 'C2:NEW', stageName: 'Тендер', categoryId: 2 } as never });
+const noDeal = card({ deal: null });
+assert.deepEqual([chl, ul, ulOld, chlOld, other, noDeal].map(dealFunnel), [0, 1, 1, 0, 2, null]);
+const cl = (x: BigTaskCard, client: 'chl' | 'ul') => matchFilters(x, { client }, Date.now());
+assert.deepEqual([chl, ul, ulOld, chlOld, other, noDeal].map(x => cl(x, 'chl')), [true, false, false, true, false, false]);
+assert.deepEqual([chl, ul, ulOld, chlOld, other, noDeal].map(x => cl(x, 'ul')), [false, true, true, false, false, false]);
+assert.equal([chl, ul, other, noDeal].every(x => matchFilters(x, {}, Date.now())), true); // ни одна не нажата — все
+// Вместе с поиском и проектами
+const ulOs = card({ groupId: 74, title: 'Кровля для ООО', deal: { id: 6, title: 'q', stageId: 'C1:NEW', categoryId: 1 } as never });
+assert.equal(matchFilters(ulOs, { client: 'ul', q: 'кровля', groups: [74] }, Date.now()), true);
+assert.equal(matchFilters(ulOs, { client: 'chl', q: 'кровля', groups: [74] }, Date.now()), false);
+assert.equal(matchFilters(ulOs, { client: 'ul', q: 'кровля', groups: [72] }, Date.now()), false);
+// URL: client=chl|ul туда и обратно, мусор отбрасывается
+assert.equal(filtersFromQuery(new URLSearchParams('client=ul')).client, 'ul');
+assert.equal(filtersFromQuery(new URLSearchParams('client=xx')).client, undefined);
+assert.equal(normalizeFilters({ client: 'chl' }).client, 'chl');
+assert.equal(filtersToParams({ client: 'chl', q: 'a' }).get('client'), 'chl');
 
 console.log('assert-big-search: OK');

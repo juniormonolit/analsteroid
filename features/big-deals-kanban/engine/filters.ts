@@ -61,6 +61,18 @@ export function matchQuery(c: BigTaskCard, raw: string): boolean {
   return q.split(/\s+/).every(w => hay.includes(w));
 }
 
+/** Воронка сделки карточки: CATEGORY_ID сделки, а если его нет в снимке — по префиксу стадии («C1:…» → 1, без
+ *  префикса → 0). Не по названию стадии. Сделки нет — null. Чистая — тест scripts/assert-big-search.ts. */
+export function dealFunnel(c: Pick<BigTaskCard, 'deal'>): number | null {
+  const d = c.deal;
+  if (!d) return null;
+  if (d.categoryId != null && Number.isFinite(Number(d.categoryId))) return Number(d.categoryId);
+  const st = String(d.stageId ?? '');
+  if (!st) return null;
+  const m = /^C(\d+):/.exec(st);
+  return m ? Number(m[1]) : 0;
+}
+
 /** Дней без изменений (changedAt, иначе createdAt). */
 export const idleDays = (c: BigTaskCard, now = Date.now()) =>
   Math.max(0, Math.floor((now - new Date(c.changedAt ?? c.createdAt).getTime()) / DAY));
@@ -93,6 +105,7 @@ export function matchFilters(c: BigTaskCard, f: BigFilters, now = Date.now()): b
     const st = c.deal?.closed ?? null;
     if (f.deal === 'open' ? st !== null : st !== f.deal) return false;
   }
+  if (f.client && dealFunnel(c) !== (f.client === 'chl' ? 0 : 1)) return false;
   if (f.q && !matchQuery(c, f.q)) return false;
   return true;
 }
@@ -156,6 +169,7 @@ export function normalizeFilters(raw: unknown): BigFilters {
   if (r.unassigned === true) f.unassigned = true;
   if (r.fresh === true) f.fresh = true;
   if (r.deal === 'won' || r.deal === 'lost' || r.deal === 'open') f.deal = r.deal;
+  if (r.client === 'chl' || r.client === 'ul') f.client = r.client;
   return f;
 }
 
@@ -169,6 +183,6 @@ export function filtersFromQuery(sp: URLSearchParams): BigFilters {
     groups: list('group', ','), manager: sp.get('manager'), products: list('product', '|'), q: sp.get('q'),
     sumMin: sp.get('smin'), sumMax: sp.get('smax'), createdFrom: sp.get('cfrom'), createdTo: sp.get('cto'),
     states: list('states', ','), columns: list('cols', ','), daysMin: sp.get('dmin'), idleDaysMin: sp.get('idle'),
-    stuck: sp.get('stuck') === '1', noCalls: sp.get('nocalls') === '1', hideLost: sp.get('nolost') === '1', unassigned: sp.get('unas') === '1', fresh: sp.get('fresh') === '1', deal: sp.get('deal'),
+    stuck: sp.get('stuck') === '1', noCalls: sp.get('nocalls') === '1', hideLost: sp.get('nolost') === '1', unassigned: sp.get('unas') === '1', fresh: sp.get('fresh') === '1', deal: sp.get('deal'), client: sp.get('client'),
   });
 }

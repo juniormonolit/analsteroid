@@ -46,6 +46,9 @@ export function useBigFilters() {
   const [unas, setUnas] = useUrlState('unas', boolParam(false));
   // Кнопка «Новое» (владелец 25.11): только карточки, где есть новое с прошлого открытия.
   const [fresh, setFresh] = useUrlState('fresh', boolParam(false));
+  // Кнопки «ЧЛ» / «ЮЛ» (владелец 17.12: «раздели на 2 кнопочки… список большой») — воронка сделки.
+  const [clientRaw, setClient] = useUrlState('client', stringParam(''));
+  const client = clientRaw === 'chl' || clientRaw === 'ul' ? clientRaw : null;
   const batch = useUrlStateBatch();
 
   const filters = useMemo<BigFilters>(() => ({
@@ -62,20 +65,21 @@ export function useBigFilters() {
     idleDaysMin: posInt(idle),
     stuck, noCalls,
     deal: deal === 'won' || deal === 'lost' || deal === 'open' ? deal : null,
-  }), [groupSel, manager, products, q, smin, smax, cfrom, cto, states, idle, stuck, noCalls, deal, ctl, unas, fresh]);
+    client,
+  }), [groupSel, manager, products, q, smin, smax, cfrom, cto, states, idle, stuck, noCalls, deal, ctl, unas, fresh, client]);
 
   /** Сколько условий включено в панели «Фильтры» (проекты/менеджер/группы/поиск — на виду, не считаем). */
   const panelActive = [smin || smax, cfrom || cto, states.length, idle, stuck, noCalls, deal, sort !== 'default'].filter(Boolean).length;
-  const anyActive = ctl || unas || fresh || panelActive > 0 || groupSel.length > 0 || !!manager || products.length > 0 || !!q;
+  const anyActive = !!client || ctl || unas || fresh || panelActive > 0 || groupSel.length > 0 || !!manager || products.length > 0 || !!q;
 
   const resetPanel = () => batch({ smin: null, smax: null, cfrom: null, cto: null, states: null, idle: null, stuck: null, nocalls: null, deal: null, sort: null });
-  const resetAll = () => batch({ ctl: null, unas: null, fresh: null, group: null, manager: null, product: null, q: null, smin: null, smax: null, cfrom: null, cto: null, states: null, idle: null, stuck: null, nocalls: null, deal: null, sort: null });
+  const resetAll = () => batch({ client: null, ctl: null, unas: null, fresh: null, group: null, manager: null, product: null, q: null, smin: null, smax: null, cfrom: null, cto: null, states: null, idle: null, stuck: null, nocalls: null, deal: null, sort: null });
 
   return {
     filters, sort: sort as BigSort, panelActive, anyActive, resetPanel, resetAll,
     groupSel, setGroupSel, manager, setManager, products, setProducts, q, setQ,
     smin, setSmin, smax, setSmax, cfrom, setCfrom, cto, setCto, states, setStates, idle, setIdle,
-    stuck, setStuck, noCalls, setNoCalls, deal, setDeal, setSort, ctl, setCtl, unas, setUnas, fresh, setFresh,
+    stuck, setStuck, noCalls, setNoCalls, deal, setDeal, setSort, ctl, setCtl, unas, setUnas, fresh, setFresh, client, setClient,
   };
 }
 export type BigFilterState = ReturnType<typeof useBigFilters>;
