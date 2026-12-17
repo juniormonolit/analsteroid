@@ -7,6 +7,8 @@
 //   * звонки по ней (успешные/недозвоны) после начала окна;
 //   * ручные контакты, задачи, решения по отказам, отметки «брак» (системная БД);
 //   * тип клиента: карточка клиента, иначе поле Битрикса (clientTypes.ts).
+import { hayOf, matchCard, parseQuery } from './searchMatch';
+import { fetchSearchIndex, warmSearchKeys } from './searchIndex';
 import { analyticsDb, systemDb } from '@/lib/db/clients';
 import { CLIENT_KEY_SQL } from '@/features/customers/engine/clientKey';
 import { fetchManagerCustomers, fetchCustomersOfManagers, fetchCustomerMarks, type CustomerRow } from '@/features/customers/engine/customers';
@@ -264,6 +266,8 @@ export interface RepeatBoard {
   /** Кнопка «Настройки» (норма задач, шаблоны сообщений) — только админам. */
   canManageSettings?: boolean;
   notice: string | null;
+  /** Поиск ничего не нашёл (17.12): UI пишет «Ничего не нашлось по „…“»; horizon — доска ограничена периодом. */
+  searchEmpty?: { horizon: boolean };
   /** Общий список заказчиков ещё считается (первый запуск) — клиент повторит запрос. */
   warming?: boolean;
   /** «Данные на ЧЧ:ММ»: когда посчитан общий список заказчиков (живые стадии/звонки/задачи — на сейчас). */
@@ -785,9 +789,16 @@ export async function buildRepeatBoard(opts: {
   // Поиск: имена — из кэша (без Битрикса; кэш на всю компанию докачивается прогревом ниже).
   const norm = (x: string) => x.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
   const q = opts.search ? norm(opts.search).slice(0, 80) : '';
-  const qNum = /^#?\d{2,12}$/.test(q) ? Number(q.replace('#', '')) : null;
-  const qWords = q && qNum === null ? q.split(' ').filter(Boolean) : [];
-  const searchNames = qWords.length ? await getCachedClientNames(allKeys).catch(() => new Map<string, string | null>()) : null;
+  // «Что угодно» (владелец 17.12): каждое слово — где угодно в строке поиска карточки; номер — заказчик/сделка/задача;
+  // цифры (≥ 5) в любом формате — ещё и телефон (searchMatch.ts). Тяжёлое — из снимка на всю компанию (searchIndex.ts).
+  const pq = parseQuery(q);
+  const qWords = pq?.words ?? [];
+  const [searchNames, sIx] = pq
+    ? await Promise.all([
+      getCachedClientNames(allKeys).catch(() => new Map<string, string | null>()),
+      fetchSearchIndex().catch(e => { console.warn('[repeat-search] снимок недоступен:', e instanceof Error ? e.message : e); return null; }),
+    ])
+    : [null, null];
   // Поиск по товарной группе (владелец 22.10: «нельзя ввести „газобетон“»): группы ВСЕХ отгрузок заказчика
   // за всю историю (shippedGroups, кэш 10 мин) — «газобетон» находит всех, кто его когда-либо брал.
   const { from: allFrom, to: allTo } = resolvePeriod('all', null, null);
@@ -809,7 +820,7 @@ export async function buildRepeatBoard(opts: {
   const CONTRACTOR_TYPES = new Set(['construction_org', 'own_needs_org']);
   // Источник склейки — для плашки «N карточек» (кэш 5 мин; флаг выключен — пустая карта).
   const aliasMap = allKeys.length === keys.length ? new Map<string, AliasInfo>() : await fetchAliasMap().catch(() => new Map<string, AliasInfo>());
-  if (!opts.skipNames) warmClientNames(keys);
+  if (!opts.skipNames) { warmClientNames(keys); warmSearchKeys(keys); }
   const poolGroups = new Set(opts.poolGroups ?? []);
   const shipped = opts.groupsEver ? await fetchShippedGroups(opts.groupsEver.from, opts.groupsEver.to) : null;
   const shipSums = opts.shipSum ? await fetchShippedSums(opts.shipSum.from, opts.shipSum.to).catch(() => null) : null;
@@ -938,13 +949,21 @@ export async function buildRepeatBoard(opts: {
     if (opts.typeFilter && opts.typeFilter !== typeKey) continue;
     const lastOutcome: 'won' | 'lost' = current && LOST_STAGES.has(current.stageId) ? 'lost' : 'won';
     const lastDelDealId = r.lastDeliveredDealId ?? lastDelivered.get(r.clientKey) ?? null;
-    if (qNum !== null && ![...membersOf(r).map(k => Number(k.slice(1))), deal?.dealId, lastDelDealId, task?.id].includes(qNum)) continue;
     const cardTags = tagsOf(r);
-    if (qWords.length) {
-      // Имя/название и названия тегов (владелец 22.10: «сортировку (и поиск) по ним»).
-      const nm = [...membersOf(r).map(k => norm(searchNames?.get(k) ?? '')), ...cardTags.map(t => norm(tagName.get(t) ?? '')),
-        ...membersOf(r).flatMap(k => searchGroups?.get(k) ?? []).map(norm), norm(r.lastDeliveredGroup ?? '')].filter(Boolean).join(' | ');
-      if (!nm || !qWords.every(w => nm.includes(w))) continue;
+    if (pq) {
+      const mem = membersOf(r);
+      // Строка поиска карточки: имя/название, теги (22.10), группы отгрузок (22.10), менеджер, РОП и отдел, задача (№,
+      // название, отчёт менеджера) + из снимка: сделки и товары, тексты задач, адреса, ИНН, контакты компании (17.12).
+      const hay = hayOf([
+        ...mem.map(k => searchNames?.get(k)), ...cardTags.map(t => tagName.get(t)),
+        ...mem.flatMap(k => searchGroups?.get(k) ?? []), r.lastDeliveredGroup,
+        r.managerName, sIx?.org.get(r.managerId),
+        task ? `#${task.id} ${task.title}` : null, task ? sIx?.notes.get(task.id) : null,
+        ...mem.map(k => sIx?.text.get(k)),
+      ]);
+      const ids = [...mem.map(k => Number(k.slice(1))), deal?.dealId, lastDelDealId, task?.id, ...mem.flatMap(k => sIx?.dealIds.get(k) ?? [])]
+        .filter((x): x is number => typeof x === 'number' && x > 0);
+      if (!matchCard(pq, { hay, ids, phones: mem.flatMap(k => sIx?.phones.get(k) ?? []) })) continue;
     }
     const offer = opts.skipNames ? [] : potentialGroups({
       recent: r.lastGroups?.length ? r.lastGroups : r.lastDeliveredGroup ? [r.lastDeliveredGroup] : [],
@@ -1276,10 +1295,11 @@ export async function buildRepeatBoard(opts: {
       + tm.map(([l, ms]) => `${l}=${ms}`).join(' '));
   }
   const found = columns.reduce((s, c) => s + c.total, 0);
-  const notice = q && found === 0
-    ? `По запросу «${opts.search}» никого не нашли. Ищется по имени или названию, тегам и товарным группам отгрузок (все слова) и по номерам: ID заказчика (контакт/компания), сделка, задача; имена из Битрикса ещё докачиваются — попробуйте через пару минут.${opts.horizonMonths ? ' Ищем среди заказчиков выбранного периода доски — давних найдёт период «Все заказчики».' : ''}`
-    : null;
-  return { ...base, horizon, columns, typeCounts, poolGroupCounts, everGroupCounts: shipped ? everGroupCounts : undefined, tagDefs: tagData?.defs, tagCounts: tagData ? tagCounts : undefined, aiCounts: opts.withAi ? aiCounts : undefined, offerCounts: opts.skipNames ? undefined : offerCounts, taskCounts, kpi, notice, dataAt,
+  // Поиск ничего не дал (17.12): коротко «Ничего не нашлось по „…“» + «Сбросить поиск» в UI; horizon — ищем только среди
+  // заказчиков периода доски (давних найдёт «Все заказчики»).
+  const searchEmpty = q && found === 0 ? { horizon: !!opts.horizonMonths } : undefined;
+  const notice: string | null = null;
+  return { ...base, horizon, columns, typeCounts, poolGroupCounts, everGroupCounts: shipped ? everGroupCounts : undefined, tagDefs: tagData?.defs, tagCounts: tagData ? tagCounts : undefined, aiCounts: opts.withAi ? aiCounts : undefined, offerCounts: opts.skipNames ? undefined : offerCounts, taskCounts, kpi, notice, searchEmpty, dataAt,
     taskLimit: settings.managerTaskLimit, reassignEnabled: settings.reassignEnabled, managerLoad, outcomeCounts, shipCountCounts, today, preview: previewOut,
     brak: (() => { for (const k of Object.keys(brakOut)) if (k.startsWith('preview:')) brakOut[k].candidates = brakPreviewCards.map(toCand); return Object.keys(brakOut).length ? brakOut : undefined; })(),
     brakAll: brakAllOut };
