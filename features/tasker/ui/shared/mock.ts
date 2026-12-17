@@ -138,6 +138,8 @@ export function mockTasks(): TaskerTasksResponse {
     if (t.status === 'review') t.reviewSince = t.id === 7016 ? new Date(Date.now() - 5 * 3_600_000).toISOString() : at(addDays(today, -2), '12:00');
     if (t.status === 'new' && t.id % 3 === 0) t.fresh = { kinds: ['task'], since: t.createdAt };
   }
+  // Вкладки «на ком задача» (17.12): часть задач — РОПам и логистам, чтобы вкладки было видно в моке.
+  tasks.forEach((t, i) => { t.group = i % 5 === 3 ? 'logistics' : i % 5 === 4 ? 'rops' : 'managers'; });
   // ?mock=1&dense=1 — как на проде 24.11: 17 задач в «Новая», длинные ФИО, исполнители с ролями, задачи по сделке.
   if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('dense')) {
     const keep = tasks.filter(t => t.status === 'new');

@@ -94,6 +94,9 @@ export interface Snapshot {
  * measuring — Битрикс-задача завершена, ждёт контрольной даты замера.
  * result — вердикт поставлен.
  */
+/** Вкладка Задачника по тому, на ком задача (собрание 17.12): менеджеры / РОПы и директора / логистика. */
+export type TaskerGroup = 'managers' | 'rops' | 'logistics';
+
 export type TaskerStatus =
   | 'new'
   | 'in_progress'
@@ -239,6 +242,8 @@ export interface TaskerTask {
   controlDate: string;
 
   status: TaskerStatus;
+  /** Вкладка «на ком задача» (17.12; features/tasker/executorGroup.ts). Нет — «Менеджеры» (одиночная задача по ?ids=). */
+  group?: TaskerGroup;
   /** Сырой статус Битрикса (1..7), если известен. */
   bitrixStatus: number | null;
   closedAt: string | null;
