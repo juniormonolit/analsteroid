@@ -169,6 +169,8 @@ const MEASURE_CODES: Record<string, number> = {
   'шт': 796, 'м': 6, 'пм': 18, 'п.м': 18, 'м2': 55, 'м²': 55, 'м3': 113, 'м³': 113, 'кг': 166, 'т': 168, 'л': 112, 'упак': 778, 'уп': 778,
 };
 const normMeasure = (m: string | null | undefined) => (m ?? '').trim().toLowerCase().replace(/\.$/, '');
+/** Код ОКЕИ единицы (шт → 796 …); неизвестная — undefined. */
+export const measureCodeOf = (m: string | null | undefined): number | undefined => MEASURE_CODES[normMeasure(m)];
 const n0 = (v: unknown) => { const x = Number(v); return Number.isFinite(x) ? x : 0; };
 
 export function viewOfBx(r: BxProductRow): DealRowView {
@@ -181,7 +183,7 @@ export function viewOfBx(r: BxProductRow): DealRowView {
   };
 }
 
-function keepInput(r: BxProductRow): BxRowInput {
+export function keepInput(r: BxProductRow): BxRowInput {
   const out: BxRowInput = {};
   for (const k of KEEP_FIELDS) { const v = r[k]; if (v !== null && v !== undefined && v !== '') out[k] = v as string | number; }
   return out;

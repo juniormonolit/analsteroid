@@ -1,0 +1,249 @@
+/**
+ * Assert-скрипт формы «Ответить на запрос» (../*.ts, инструкция коллег MONOLITIKA_BUTTON.md): цена менеджера (п. 4),
+ * разбор дела задачи и таблиц (п. 3), текст ответа, товары сделки read-merge-write, тело /api/logisti (п. 5.5),
+ * порядок шагов отправки и стоп на первой ошибке — на моках, без сети.
+ *
+ * Запуск: npm run test:logist-answer
+ */
+import assert from 'node:assert/strict';
+import { coefOf, managerPrice, multiplierOf, multipliersFor } from '../managerPrice';
+import { itemsFromDescription, normalizePayForm, parseActivityDescription } from '../parse';
+import { answerText, rub } from '../text';
+import { activityFields, logistiPayload, mergeDealRows, todayNineMsk, validateSend } from '../build';
+import { answerFlags, sendBlockedReason } from '../config';
+import { runAnswerSteps, StepUnsure, type AnswerDeps } from '../steps';
+import type { AnswerMargins, AnswerRowInput, AnswerSendBody } from '../contract';
+import type { BxProductRow } from '../../bitrix/format';
+
+let n = 0;
+const eq = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} ≠ ${b}`);
+const tests: [string, () => void | Promise<void>][] = [];
+const t = (name: string, fn: () => void | Promise<void>) => { tests.push([name, fn]); };
+
+// ── п. 4: цена менеджера ────────────────────────────────────────────────────
+
+t('пример инструкции: 1000 при 1,30 → 1428,57', () => {
+  assert.equal(managerPrice(1000, { nal: multiplierOf(1.3), unnal: multiplierOf(1.3) }, 'Безнал'), 1428.57);
+  assert.equal(Math.round(multiplierOf(1.3) * 1e6) / 1e6, 1.428571);
+});
+t('коэффициент: пусто и 1 — «не задано»', () => {
+  assert.equal(coefOf(''), null); assert.equal(coefOf(null), null); assert.equal(coefOf('1.00'), null); assert.equal(coefOf(1), null);
+  assert.equal(coefOf('1.3'), 1.3); assert.equal(coefOf('1,25'), 1.25);
+  assert.equal(multiplierOf(null), 1); assert.equal(multiplierOf(2), 1);
+});
+
+const M: AnswerMargins = {
+  region: [
+    { payment_type: 'cash', region: 'СПб', nal: '1.08', unnal: '1.30' },
+    { payment_type: 'nonCash', region: 'СПб', nal: '1.10', unnal: '1.25' },
+    { payment_type: 'nonCash', region: 'МСК', nal: '1', unnal: '1' },
+  ],
+  priceList: [
+    { payment_type: 'nonCash', peice_list_bd: 'storage_beton', nal: '1.08', unnal: '1.50', effective_nal: '1.00', effective_unnal: '1.40' },
+  ],
+  category: [
+    { payment_type: 'nonCash', price_list_bd: 'storage_beton', category: 'Бетон П3/П4 и раствор', nal: '0.95', unnal: '' },
+  ],
+  production: [
+    { payment_type: 'nonCash', production: 'СТД СКС ООО', nal: '1.3', unnal: null },
+    { payment_type: 'cash', production: 'СТД СКС ООО', nal: '1.1', unnal: '1.2' },
+  ],
+  priceListIndex: { 'Бетон|СПБ': 'storage_beton' },
+};
+
+t('уровни: production → category → priceList → region, nal/unnal независимо', () => {
+  // поставщик задан только для nal (Безнал-закупка): nal с production, unnal — дальше по уровням
+  const a = multipliersFor(M, { production: 'СТД СКС ООО', category: 'Бетон П3/П4 и раствор', calculator: 'Бетон', region: 'СПБ', purchaseType: 'Безнал' });
+  assert.equal(a.from.nal, 'production'); eq(a.nal, 1 / 0.7);
+  // unnal: category пустое → priceList effective_unnal 1.40
+  assert.equal(a.from.unnal, 'priceList'); eq(a.unnal, 1 / 0.6);
+  // без поставщика: nal — category 0.95
+  const b = multipliersFor(M, { production: 'Другой', category: 'Бетон П3/П4 и раствор', calculator: 'Бетон', region: 'СПБ', purchaseType: 'Безнал' });
+  assert.equal(b.from.nal, 'category'); eq(b.nal, 1 / 1.05);
+  // нет калькулятора → только регион (регион «СПб» в справочнике, «СПБ» у логиста)
+  const c = multipliersFor(M, { production: null, category: null, calculator: null, region: 'СПБ', purchaseType: 'Безнал' });
+  assert.equal(c.from.nal, 'region'); eq(c.nal, 1 / 0.9); eq(c.unnal, 1 / 0.75);
+  // payment_type — как закупаем: Нал → cash
+  const d = multipliersFor(M, { production: 'СТД СКС ООО', category: null, calculator: null, region: 'СПБ', purchaseType: 'Нал' });
+  eq(d.nal, 1 / 0.9); eq(d.unnal, 1 / 0.8);
+  // нигде не задано (МСК: 1 и 1) → множитель 1
+  const e = multipliersFor(M, { production: null, category: null, calculator: null, region: 'МСК', purchaseType: 'Безнал' });
+  assert.deepEqual([e.nal, e.unnal, e.from.nal], [1, 1, null]);
+  assert.deepEqual(multipliersFor(null, { production: null, category: null, calculator: null, region: null, purchaseType: 'Нал' }).nal, 1);
+});
+t('цена менеджера — по форме ПРОДАЖИ', () => {
+  const m = { nal: 1 / 0.9, unnal: 1 / 0.75 };
+  assert.equal(managerPrice(900, m, 'Нал'), 1000);
+  assert.equal(managerPrice(750, m, 'Безнал'), 1000);
+  assert.equal(managerPrice(0, m, 'Нал'), 0);
+});
+
+// ── п. 3: разбор ────────────────────────────────────────────────────────────
+
+t('форма оплаты: «безнал» первым, пусто — Нал', () => {
+  assert.equal(normalizePayForm('Безнал'), 'Безнал'); assert.equal(normalizePayForm('безналичный расчёт'), 'Безнал');
+  assert.equal(normalizePayForm('Нал'), 'Нал'); assert.equal(normalizePayForm(''), 'Нал'); assert.equal(normalizePayForm(null), 'Нал');
+  assert.equal(normalizePayForm('Без нал'), 'Безнал');
+});
+t('DESCRIPTION дела: BBCode', () => {
+  const r = parseActivityDescription('[B]Менеджер:[/B] Ирина\n[B]Форма оплаты:[/B] Безнал\n[B]Цена которую предлагают конкуренты:[/B] 1 200 руб\n[B]Комментарий:[/B] срочно,\nдо пятницы\n[B]Дата:[/B] 12.12');
+  assert.deepEqual(r, { paymentForm: 'Безнал', competitorPrice: '1 200 руб', comment: 'срочно,\nдо пятницы' });
+});
+t('DESCRIPTION дела: HTML старых задач', () => {
+  const r = parseActivityDescription('<p><strong>Форма оплаты:</strong> Нал<br><strong>Цена которую предлагают конкуренты:</strong> -<br><strong>Комментарий:</strong> звонить&nbsp;после 12</p>');
+  assert.deepEqual(r, { paymentForm: 'Нал', competitorPrice: null, comment: 'звонить после 12' });
+  assert.equal(parseActivityDescription('').paymentForm, 'Нал');
+});
+t('товары: BB-таблица описания (готовый разбор окна)', () => {
+  const d = `[B]Продукция из товаров:[/B]
+[TABLE][TR][TD][B]Товар[/B][/TD][TD][B]Кол-во[/B][/TD][TD][B]Наша цена[/B][/TD][TD][B]Сумма[/B][/TD][/TR][TR][TD]Газобетон D400[/TD][TD]10 шт[/TD][TD]1 000 руб[/TD][TD]10 000 руб[/TD][/TR][/TABLE]
+[B]Доставка и услуги:[/B]
+[TABLE][TR][TD]Наименование[/TD][TD]Кол-во[/TD][TD]Цена[/TD][/TR][TR][TD]Доставка[/TD][TD]1 рейс[/TD][TD]5000[/TD][/TR][/TABLE]`;
+  assert.deepEqual(itemsFromDescription(d), [{ name: 'Газобетон D400', qty: 10, unit: 'шт', price: 1000, productId: null }]);
+});
+t('товары: HTML-таблица старых задач', () => {
+  const T = 'table'; // не литералом: lint:responsive ищет тег в исходниках UI
+  const d = `<p>Товары:</p><${T}><tr><th>Товар</th><th>Кол-во</th><th>Наша цена</th></tr><tr><td>Кирпич М150</td><td>1 000 шт</td><td>25,50 руб</td></tr><tr><td> </td><td></td><td></td></tr></${T}>`;
+  assert.deepEqual(itemsFromDescription(d), [{ name: 'Кирпич М150', qty: 1000, unit: 'шт', price: 25.5, productId: null }]);
+  assert.deepEqual(itemsFromDescription('[B]Комментарий:[/B] нет таблицы'), []);
+});
+
+// ── текст ───────────────────────────────────────────────────────────────────
+
+t('текст ответа — как в инструкции', () => {
+  assert.equal(rub(14285.7), '14 285,7');
+  const s = answerText({ rows: [{ name: 'Газобетон D400', qty: 10, unit: 'шт', managerPrice: 1428.57, production: 'Поставщик' }], logist: 'Иван Иванов', paymentForm: 'Безнал', comment: '' });
+  assert.equal(s, 'Из сервиса "Ответы" 💜\n\nГазобетон D400 10 шт по 1 428,57 руб. (14 285,7 руб.)  Поставщик\nОбщая сумма: 14 285,7 руб.\nЛогист: Иван Иванов\nФорма оплаты: Безнал\nДоп. информация:\nНет');
+});
+
+// ── п. 5 ────────────────────────────────────────────────────────────────────
+
+const row = (o: Partial<AnswerRowInput> = {}): AnswerRowInput => ({
+  sourceName: 'Газоблок', name: 'Газобетон D400', bitrixId: '555', production: 'Поставщик', unit: 'шт', qty: 10,
+  purchasePrice: 1000, purchaseType: 'Безнал', managerPrice: 1428.57, multipliers: { nal: 1.25, unnal: 1 / 0.7 }, characteristic: '', skipCalculator: false, ...o,
+});
+const body = (o: Partial<AnswerSendBody> = {}): AnswerSendBody => ({ rows: [row()], paymentForm: 'Безнал', comment: '', region: 'СПБ', ...o });
+
+t('товары сделки: ответ + нетронутые; сравнение по ID и по названию', () => {
+  const existing: BxProductRow[] = [
+    { ID: 1, PRODUCT_ID: 555, PRODUCT_NAME: 'Газобетон старое имя', PRICE: 900, QUANTITY: 10, TAX_RATE: 20, TAX_INCLUDED: 'Y' },
+    { ID: 2, PRODUCT_ID: 0, PRODUCT_NAME: 'Доставка', PRICE: 5000, QUANTITY: 1, MEASURE_NAME: 'рейс' },
+    { ID: 3, PRODUCT_ID: 0, PRODUCT_NAME: 'газоблок', PRICE: 1, QUANTITY: 1 },
+  ];
+  const m = mergeDealRows(existing, [row(), row({ name: 'Клей', bitrixId: null, sourceName: null, qty: null, managerPrice: 300, unit: 'мешок' })]);
+  assert.deepEqual(m.rows, [
+    { PRODUCT_ID: 555, PRODUCT_NAME: 'Газобетон D400', PRICE: 1428.57, QUANTITY: 10, CUSTOMIZED: 'Y', MEASURE_CODE: 796, MEASURE_NAME: 'шт', TAX_RATE: 20, TAX_INCLUDED: 'Y' },
+    { PRODUCT_ID: 0, PRODUCT_NAME: 'Клей', PRICE: 300, QUANTITY: 1, MEASURE_NAME: 'мешок' },
+    { PRODUCT_ID: 0, PRODUCT_NAME: 'Доставка', PRICE: 5000, QUANTITY: 1, MEASURE_NAME: 'рейс' },
+  ]);
+  assert.deepEqual([m.kept, m.replaced], [1, 2]);
+});
+t('дело менеджеру: контакт → компания → нет дела', () => {
+  assert.equal(todayNineMsk(new Date('2026-12-17T20:00:00Z')), '2026-12-17T09:00:00+03:00'); // 23:00 МСК — ещё 17-е
+  const a = activityFields(67890, { ASSIGNED_BY_ID: '7', CONTACT_ID: '11', COMPANY_ID: '0' }, 'txt', new Date('2026-12-17T06:00:00Z'))!;
+  assert.deepEqual(a.COMMUNICATIONS, [{ ENTITY_ID: 11, ENTITY_TYPE: 'CONTACT', VALUE: 'example@example.com' }]);
+  assert.deepEqual([a.OWNER_ID, a.OWNER_TYPE_ID, a.TYPE_ID, a.SUBJECT, a.RESPONSIBLE_ID, a.START_TIME], [67890, 2, 2, 'Связаться с клиентом', 7, '2026-12-17T09:00:00+03:00']);
+  assert.deepEqual(activityFields(1, { CONTACT_ID: null, COMPANY_ID: '5' }, 'x')!.COMMUNICATIONS, [{ ENTITY_ID: 5, ENTITY_TYPE: 'COMPANY', VALUE: 'example@example.com' }]);
+  assert.equal(activityFields(1, { CONTACT_ID: '0', COMPANY_ID: '' }, 'x'), null);
+});
+t('МСК-дата для «сегодня» после 21:00 UTC', () => {
+  assert.equal(todayNineMsk(new Date('2026-12-17T21:30:00Z')), '2026-12-18T09:00:00+03:00');
+});
+
+const ctx = { taskId: 12345, dealId: 67890, taskStatus: '2', taskCreatedAt: '2026-12-17T09:00:00+03:00', responsible: { id: '100', name: 'Иван Иванов' }, creator: { id: '200', name: 'Пётр Петров' }, senderName: 'Иван Иванов', taskProducts: ['Газоблок'], now: new Date('2026-12-17T10:00:00Z') };
+
+t('/api/logisti: порядок полей строки и параллельные массивы', () => {
+  const p = logistiPayload(body(), ctx);
+  assert.deepEqual(p.rows, [['2026-12-17', '12345', 'Иван Иванов', '555', 'Газобетон D400', 'Поставщик', '1000', '1428.57', 'Безнал', 'Безнал', '', 'шт']]);
+  assert.deepEqual(p.marginMultipliers, [{ nal: 1.25, unnal: 1.428571 }]);
+  assert.deepEqual(p.skipCalculatorFlags, [false]);
+  assert.equal(p.rows.length, p.marginMultipliers.length);
+  assert.deepEqual(p.allNamesMappings, [{ was: 'Газоблок', became: 'Газобетон D400' }]);
+  assert.deepEqual([p.newItemsRows, p.newItemsMarginMultipliers, p.newItemsMappings], [[], [], []]);
+  assert.deepEqual(p.analyticsPayload, {
+    task_id: 12345, deal_id: 67890, task_status: '2', task_created_at: '2026-12-17T09:00:00+03:00',
+    responsible_id: 100, responsible_name: 'Иван Иванов', creator_id: 200, creator_name: 'Пётр Петров',
+    region: 'СПБ', payment_method: 'Безнал', task_products: ['Газоблок'], productions: ['Поставщик'],
+    items_total_count: 1, items_selected_count: 1, total_sum: 14285.7, avg_price: 1428.57, min_price: 1428.57, max_price: 1428.57,
+  });
+});
+t('проверка тела', () => {
+  assert.equal(validateSend(body()), null);
+  assert.match(validateSend(body({ rows: [] }))!, /ни одной строки/);
+  assert.match(validateSend(body({ rows: [row({ purchasePrice: 0 })] }))!, /больше 0/);
+  assert.match(validateSend(body({ rows: [row({ production: ' ' })] }))!, /поставщик/);
+  assert.match(validateSend(body({ region: 'ЕКБ' }))!, /регион/);
+  assert.equal(validateSend(body({ rows: [row({ qty: null })] })), null); // количество форма не проверяет
+});
+t('флаги: по умолчанию выключено; dry-run в dev; белые списки', () => {
+  const f0 = answerFlags({});
+  assert.equal(f0.form, false); assert.equal(f0.dryRun, true); assert.equal(f0.repeatSec, 600);
+  assert.equal(answerFlags({ NODE_ENV: 'production' }).dryRun, false);
+  assert.equal(answerFlags({ LOGIST_ANSWER_DRY_RUN: '0' }).dryRun, false);
+  const f = answerFlags({ LOGIST_ANSWER_FORM: '1', LOGIST_ANSWER_API_URL: 'https://svc.example/', LOGIST_ANSWER_ONLY_DEALS: '67890' });
+  assert.equal(f.apiUrl, 'https://svc.example');
+  assert.equal(sendBlockedReason(f, 1, 67890), null);
+  assert.match(sendBlockedReason(f, 1, 5)!, /ONLY_DEALS/);
+  assert.match(sendBlockedReason(answerFlags({ LOGIST_ANSWER_FORM: '1' }), 1, 2)!, /LOGIST_ANSWER_API_URL/);
+  assert.match(sendBlockedReason(answerFlags({ LOGIST_ANSWER_FORM: '1', LOGIST_ANSWER_API_URL: 'https://x', LOGIST_ANSWER_ONLY_TASKS: '7' }), 1, 2)!, /ONLY_TASKS/);
+});
+
+// ── шаги на моках ───────────────────────────────────────────────────────────
+
+function mocks(over: Partial<AnswerDeps> = {}) {
+  const log: string[] = [];
+  const deps: AnswerDeps = {
+    taskComment: async () => { log.push('task'); return 'user'; },
+    dealComment: async () => { log.push('deal'); return 'user'; },
+    readDealRows: async () => { log.push('read'); return [{ ID: 9, PRODUCT_ID: 0, PRODUCT_NAME: 'Второй товар', PRICE: 50, QUANTITY: 2 }]; },
+    writeDealRows: async (_d, rows) => { log.push(`write:${rows.length}`); return 'user'; },
+    getDeal: async () => { log.push('getDeal'); return { ASSIGNED_BY_ID: '7', CONTACT_ID: '11' }; },
+    addActivity: async () => { log.push('activity'); return 'user'; },
+    postLogisti: async () => { log.push('logisti'); },
+    ...over,
+  };
+  return { log, deps };
+}
+const input = { taskId: 12345, dealId: 67890, text: 'txt', body: body(), author: { id: '100', name: 'Иван Иванов' }, logisti: ctx };
+
+t('шаги: порядок п. 5, второй товар сделки остаётся', async () => {
+  const { log, deps } = mocks();
+  const r = await runAnswerSteps(input, deps);
+  assert.deepEqual(log, ['task', 'deal', 'read', 'write:2', 'getDeal', 'activity', 'logisti']);
+  assert.ok(r.steps.every(s => s.status === 'ok')); assert.equal(r.viaWebhook, false);
+});
+t('стоп на первой ошибке: остальные not_run', async () => {
+  const { log, deps } = mocks({ dealComment: async () => { throw new Error('Битрикс crm.timeline.comment.add: ACCESS_DENIED'); } });
+  const r = await runAnswerSteps(input, deps);
+  assert.deepEqual(log, ['task']);
+  assert.deepEqual(r.steps.map(s => s.status), ['ok', 'error', 'not_run', 'not_run', 'not_run']);
+  assert.match(r.steps[1].detail!, /ACCESS_DENIED/);
+});
+t('товары сделки не прочитались — НЕ пишем, дальше не идём', async () => {
+  const { log, deps } = mocks({ readDealRows: async () => { throw new Error('timeout'); } });
+  const r = await runAnswerSteps(input, deps);
+  assert.ok(!log.some(x => x.startsWith('write')));
+  assert.equal(r.steps[2].status, 'error'); assert.match(r.steps[2].detail!, /не прочитались/);
+  assert.deepEqual(r.steps.slice(3).map(s => s.status), ['not_run', 'not_run']);
+});
+t('таймаут — unsure, без повтора', async () => {
+  let calls = 0;
+  const { deps } = mocks({ postLogisti: async () => { calls++; throw new StepUnsure('Сервис ответов не ответил'); } });
+  const r = await runAnswerSteps(input, deps);
+  assert.equal(calls, 1); assert.equal(r.steps[4].status, 'unsure'); assert.match(r.steps[4].detail!, /мог пройти/);
+});
+t('нет контакта и компании — дело пропущено, база ответов всё равно', async () => {
+  const { log, deps } = mocks({ getDeal: async () => ({ ASSIGNED_BY_ID: '7' }) });
+  const r = await runAnswerSteps(input, deps);
+  assert.equal(r.steps[3].status, 'skipped'); assert.equal(r.steps[4].status, 'ok'); assert.ok(!log.includes('activity'));
+});
+t('вебхук без токена — viaWebhook', async () => {
+  const { deps } = mocks({ taskComment: async () => 'webhook' });
+  const r = await runAnswerSteps(input, deps);
+  assert.equal(r.viaWebhook, true); assert.match(r.steps[0].detail!, /подписью/);
+});
+
+for (const [name, fn] of tests) {
+  try { await fn(); n++; } catch (e) { console.error(`✗ ${name}`); throw e; }
+}
+console.log(`✓ logist answer: ${n} проверок`);

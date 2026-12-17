@@ -69,7 +69,7 @@ export function Modal({
             // лежит поверх уже заблюренного+уплотнённого тела модалки (bg-[var(--color-bg-overlay)]
             // выше), а не поверх страницы — повторный blur тут ничего не даёт, только
             // расходует GPU и рискует артефактами вложенного backdrop-filter в Safari.
-            <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--color-border)] sticky top-0 bg-[var(--color-bg-overlay)] rounded-t-xl sm:rounded-t-lg">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--color-border)] sticky top-0 z-10 bg-[var(--color-bg-overlay)] rounded-t-xl sm:rounded-t-lg">
               {/* min-w-0: без него h2 как flex-item держит min-content ширину всего
                   nowrap-заголовка — truncate внутри не срабатывает, а крестик на 375px
                   уезжает за край и тело модала скроллится вбок. */}
