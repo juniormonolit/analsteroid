@@ -1,4 +1,6 @@
 // Чтение задач и сессий Задачника из system БД + сведение со живыми статусами Битрикса.
+import { loadGroupSets } from './executorGroups';
+import { taskGroup } from '../executorGroup';
 import { measureWindow } from '../measureWindow';
 import { systemDb } from '@/lib/db/clients';
 import type { SessionUser } from '@/lib/auth/session';
@@ -269,6 +271,9 @@ export async function listTasks(session: SessionUser, scope: SessionScope, q: Ta
   const live = r.rows.some(x => x.bitrix_task_id) ? await loadLiveTasks(settings.groupId) : null;
   const viewer = viewerOf(session);
   const tasks = r.rows.map(x => mapTask(x, mm, settings.groupId, live, viewer));
+  // Вкладка «на ком задача» (17.12): Менеджеры / РОПы / Логистика.
+  const sets = await loadGroupSets();
+  r.rows.forEach((x, i) => { tasks[i].group = taskGroup({ kind: x.kind, managerId: String(x.manager_bitrix_id), executorId: x.executor_bitrix_id ? String(x.executor_bitrix_id) : null }, sets); });
   // «Сейчас» для карточки — из прогретого кэша (warm.ts), без ожидания отчёта.
   const cur = await readCurrent(tasks.filter(t => !t.verdict).map(t => ({ id: t.id, createdAt: t.createdAt }))).catch(() => new Map());
   for (const t of tasks) t.current = cur.get(t.id) ?? null;

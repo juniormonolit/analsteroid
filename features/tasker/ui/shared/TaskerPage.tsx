@@ -24,7 +24,8 @@ import { SelectionBar } from '@/components/kanban/SelectionBar';
 import type { KanbanColumn } from '@/components/kanban/KanbanBoard';
 import type { MenuItem } from '@/components/kanban/ColumnHeader';
 import { MAX_CUSTOM_COLUMNS } from '@/components/kanban/CustomColumns';
-import type { TaskerTask, TaskerTasksResponse, TaskerView } from '../../types';
+import type { TaskerGroup, TaskerTask, TaskerTasksResponse, TaskerView } from '../../types';
+import { TASKER_GROUPS, TASKER_GROUP_LABELS, defaultGroup, isOpenForCount } from '../../executorGroup';
 import { TASKS_KEY, patchTask, useMockFlag, useTaskerFilters, useTaskerMetrics, useTaskerTaskById, useTaskerTasks } from './api';
 import { addDays, executorOf, fmtD, isOverdue, mondayOf, todayMsk, type MoveTarget } from './format';
 import { TaskerFilterFields, TaskerRopSelect, taskerFilterCount } from './TaskerFilters';
@@ -47,7 +48,7 @@ type PageView = (typeof PAGE_VIEWS)[number];
 const LAYOUTS = ['days', 'status'] as const;
 const LAYOUT_LABELS: Record<BoardLayout, string> = { days: 'По дням', status: 'По статусам' };
 const VIEW_LABELS: Record<TaskerView, string> = { board: 'Доска', week: 'Неделя', today: 'Сегодня' };
-const TASKER_STICKY = ['rop', 'manager', 'metric', 'mine'] as const;
+const TASKER_STICKY = ['rop', 'manager', 'metric', 'mine', 'tab'] as const;
 const tabCls = (on: boolean) => `inline-flex min-h-10 items-center gap-1 rounded-md px-3 text-sm ${on ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`;
 const BTN = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-3 text-sm text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]';
 /** Быстрые фильтры (в адресе): ждёт контроля · новое · просрочено · мои. */
@@ -137,20 +138,33 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
     const needle = q.trim().toLowerCase();
     return needle ? all.filter(t => searchText(t).includes(needle)) : all;
   }, [data, q]);
+  // ── Вкладки «на ком задача» (собрание 17.12): Менеджеры / РОПы / Логистика, в адресе ?tab=. Без ?tab= —
+  // «Менеджеры», а если все задачи пользователя в одной вкладке — она. Видимость не меняется: делим то, что пришло.
+  const [tabParam, setTabParam] = useUrlState('tab', { ...stringParam(''), mode: 'push' });
+  const autoGroup = useMemo(() => defaultGroup((data?.tasks ?? []).map(t => t.group)), [data]);
+  const group: TaskerGroup = (TASKER_GROUPS as readonly string[]).includes(tabParam) ? tabParam as TaskerGroup : autoGroup;
+  const groupCounts = useMemo(() => {
+    const c: Record<TaskerGroup, number> = { managers: 0, rops: 0, logistics: 0 };
+    for (const t of searched) if (isOpenForCount(t.status)) c[t.group ?? 'managers']++;
+    return c;
+  }, [searched]);
+  const inGroup = useMemo(() => searched.filter(t => (t.group ?? 'managers') === group), [searched, group]);
   const now = Date.now();
   const quickCounts = useMemo(() => {
     const c: Record<Quick, number> = { ctl: 0, fresh: 0, overdue: 0, my: 0 };
     const n = Date.now();
-    for (const t of searched) for (const k of QUICK) if (QUICK_TEST[k](t, n)) c[k]++;
+    for (const t of inGroup) for (const k of QUICK) if (QUICK_TEST[k](t, n)) c[k]++;
     return c;
-  }, [searched]);
+  }, [inGroup]);
   const tasks = useMemo(() => {
     const on = QUICK.filter(k => quickOn[k]);
-    if (!on.length) return searched;
+    if (!on.length) return inGroup;
     const n = Date.now();
-    return searched.filter(t => on.every(k => QUICK_TEST[k](t, n)));
+    return inGroup.filter(t => on.every(k => QUICK_TEST[k](t, n)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searched, qCtl, qFresh, qOverdue, qMy]);
+  }, [inGroup, qCtl, qFresh, qOverdue, qMy]);
+  // Обучения, разборы и собрания в «Неделе»/«Сегодня» — про продажи: во вкладке «Логистика» их не показываем.
+  const salesExtras = group !== 'logistics';
 
   const [toast, setToast] = useState<string | null>(null);
   useEffect(() => {
@@ -269,6 +283,31 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
 
   const empty = data && data.tasks.length === 0 && data.sessions.length === 0 && data.trainings.length === 0 && !(data.meetings?.length);
   const narrowedEmpty = data && !empty && tasks.length === 0 && (anyQuick || !!q);
+  const groupEmpty = data && !empty && !narrowedEmpty && inGroup.length === 0 && !anyQuick && !q;
+
+  // Без ленты (правило 12): три вкладки — на телефоне равной сеткой в ряд, шире — обычный ряд.
+  const groupTabs = !analytics && (
+    <div role="tablist" aria-label="На ком задача" className="grid min-w-0 grid-cols-3 gap-1.5 sm:flex sm:flex-wrap">
+      {TASKER_GROUPS.map(g => {
+        const on = g === group;
+        return (
+          <button key={g} type="button" role="tab" aria-selected={on} data-tab-key={g}
+            onClick={() => { if (selectMode) clearSelect(); setTabParam(g); }}
+            className={`inline-flex min-h-11 min-w-0 items-center justify-center gap-0.5 rounded-lg border px-1 text-[12.5px] sm:gap-1.5 sm:px-3 sm:text-sm ${on
+              ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)]'
+              : 'border-[var(--color-border)] bg-[var(--color-bg-surface)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
+            <span className="min-w-0 truncate">{TASKER_GROUP_LABELS[g]}</span>
+            {data && (
+              <span title="Открытых задач: новые, в работе, ждут контроля"
+                className={`shrink-0 rounded-full px-1 text-[11px] tabular-nums sm:px-1.5 sm:text-[12px] ${on ? 'bg-[var(--color-text-inverse)]/20' : 'bg-[var(--color-bg-hover)] text-[var(--color-text-secondary)]'}`}>
+                {groupCounts[g]}
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
 
   return (
     <KanbanPage
@@ -282,7 +321,10 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
           <Plus size={16} aria-hidden /> Новая задача
         </button>
       )}
-      tabs={<TaskerTabs active={analytics ? 'analytics' : view} onSelect={v => { if (v === 'analytics') exitSelect(); setView(v); }} />}
+      tabs={<>
+        <TaskerTabs active={analytics ? 'analytics' : view} onSelect={v => { if (v === 'analytics') exitSelect(); setView(v); }} />
+        {groupTabs}
+      </>}
       toolbar={analytics ? null : {
         lead,
         search: { value: search.input, onChange: search.setInput, onClear: search.clear, placeholder: 'Менеджер, сделка, клиент, тема, №' },
@@ -307,6 +349,9 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
           <KanbanNotice>
             {f.active ? 'По фильтру задач нет.' : canAssign ? 'Задач пока нет. Поставьте первую — кнопкой «Новая задача» или из отчёта «По менеджерам».' : 'Задач пока нет.'}
           </KanbanNotice>
+        )}
+        {groupEmpty && (
+          <KanbanNotice>Во вкладке «{TASKER_GROUP_LABELS[group]}» задач нет.</KanbanNotice>
         )}
         {narrowedEmpty && (
           <KanbanNotice>
@@ -357,9 +402,9 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
           select={select} menuFor={menuFor}
           custom={{ columns: customColumns, onAdd: () => setColEdit('new'), addDisabled: custom.cols.length >= MAX_CUSTOM_COLUMNS }} />
       ) : view === 'week' ? (
-        <TaskerWeek monday={monday} tasks={tasks} sessions={data.sessions} trainings={data.trainings} meetings={data.meetings ?? []} onOpen={onOpen} />
+        <TaskerWeek monday={monday} tasks={tasks} sessions={salesExtras ? data.sessions : []} trainings={salesExtras ? data.trainings : []} meetings={salesExtras ? data.meetings ?? [] : []} onOpen={onOpen} />
       ) : (
-        <TaskerToday tasks={tasks} sessions={data.sessions} trainings={data.trainings} meetings={data.meetings ?? []} onOpen={onOpen} />
+        <TaskerToday tasks={tasks} sessions={salesExtras ? data.sessions : []} trainings={salesExtras ? data.trainings : []} meetings={salesExtras ? data.meetings ?? [] : []} onOpen={onOpen} />
       ))}
     </KanbanPage>
   );
