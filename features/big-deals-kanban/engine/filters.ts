@@ -61,6 +61,9 @@ export function matchQuery(c: BigTaskCard, raw: string): boolean {
   return q.split(/\s+/).every(w => hay.includes(w));
 }
 
+/** Воронки кнопок «ЧЛ»/«ЮЛ» (прод 17.12): 0 — частные, 2 — повторные частные; 1 — юрлица, 3 — повторные юрлица. */
+export const clientFunnels = (client: 'chl' | 'ul'): readonly number[] => (client === 'chl' ? [0, 2] : [1, 3]);
+
 /** Воронка сделки карточки: CATEGORY_ID сделки, а если его нет в снимке — по префиксу стадии («C1:…» → 1, без
  *  префикса → 0). Не по названию стадии. Сделки нет — null. Чистая — тест scripts/assert-big-search.ts. */
 export function dealFunnel(c: Pick<BigTaskCard, 'deal'>): number | null {
@@ -105,7 +108,7 @@ export function matchFilters(c: BigTaskCard, f: BigFilters, now = Date.now()): b
     const st = c.deal?.closed ?? null;
     if (f.deal === 'open' ? st !== null : st !== f.deal) return false;
   }
-  if (f.client && dealFunnel(c) !== (f.client === 'chl' ? 0 : 1)) return false;
+  if (f.client && !clientFunnels(f.client).includes(dealFunnel(c) ?? -1)) return false;
   if (f.q && !matchQuery(c, f.q)) return false;
   return true;
 }

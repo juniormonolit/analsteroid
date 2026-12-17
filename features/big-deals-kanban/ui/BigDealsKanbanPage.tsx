@@ -363,7 +363,7 @@ export function BigDealsKanbanPage() {
       mock={mock}
       tabs={tabs}
       toolbar={{
-        search: { value: search.input, onChange: search.setInput, onClear: search.clear, placeholder: narrow ? 'Найти…' : 'Поиск: клиент, менеджер, адрес, телефон…' },
+        search: { value: search.input, onChange: search.setInput, onClear: search.clear, placeholder: narrow ? 'Клиент, менеджер, телефон…' : 'Поиск: клиент, менеджер, адрес, телефон…' },
         quick,
         filters: onBoardViews ? {
           // На компьютере — поповер, поля длинные: прокрутка внутри, а не за край экрана.

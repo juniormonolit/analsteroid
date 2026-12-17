@@ -143,14 +143,14 @@ function Toolbar({ t }: { t: KanbanToolbar }) {
   return (
     <>
       {t.lead && <div className="flex min-w-0 flex-wrap items-center gap-2">{t.lead}</div>}
-      {/* Телефон: поиск + одна кнопка «Фильтры» + иконки. */}
+      {/* Телефон: поиск — своей строкой на всю ширину (17.12: в одной строке с иконками и счётчиком фильтров поле
+          сжималось до ~95px и подсказка резалась до «Най»), под ним одна кнопка «Фильтры» + иконки. */}
       <div className="flex min-w-0 flex-col gap-2 sm:hidden">
-        <div className="flex min-w-0 items-center gap-1.5">
-          {t.search && <SearchBox s={t.search} />}
+        {t.search && <div className="flex min-w-0"><SearchBox s={t.search} /></div>}
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           {(quick.length > 0 || t.filters || t.extra || t.below) && (
             <button type="button" onClick={() => setPhoneOpen(o => !o)} aria-expanded={phoneOpen} className={phoneCount ? BTN_ACTIVE : BTN_IDLE}>
-              <SlidersHorizontal size={16} aria-hidden />{t.search ? null : 'Фильтры'}{phoneCount ? <span className="tabular-nums">{phoneCount}</span> : null}
-              <span className="sr-only">Фильтры</span>
+              <SlidersHorizontal size={16} aria-hidden />Фильтры{phoneCount ? <span className="tabular-nums">{phoneCount}</span> : null}
             </button>
           )}
           {t.marks}

@@ -102,12 +102,14 @@ const chl = card({ deal: { id: 1, title: 'x', stageId: 'FINAL_INVOICE', stageNam
 const ul = card({ deal: { id: 2, title: 'y', stageId: 'C1:NEW', stageName: 'Новая (ЧЛ)', categoryId: 1 } as never });
 const ulOld = card({ deal: { id: 3, title: 'z', stageId: 'C1:PREPARATION', stageName: 'Счёт' } as never }); // старый снимок без categoryId
 const chlOld = card({ deal: { id: 4, title: 'w', stageId: 'NEW', stageName: 'Новая' } as never });
-const other = card({ deal: { id: 5, title: 'v', stageId: 'C2:NEW', stageName: 'Тендер', categoryId: 2 } as never });
+const other = card({ deal: { id: 5, title: 'v', stageId: 'C7:NEW', stageName: 'Тендер', categoryId: 7 } as never });
+const chlRep = card({ deal: { id: 7, title: 'r', stageId: 'C2:NEW', categoryId: 2 } as never });   // повторные частные
+const ulRep = card({ deal: { id: 8, title: 's', stageId: 'C3:NEW' } as never });                  // повторные юрлица, по префиксу
 const noDeal = card({ deal: null });
-assert.deepEqual([chl, ul, ulOld, chlOld, other, noDeal].map(dealFunnel), [0, 1, 1, 0, 2, null]);
+assert.deepEqual([chl, ul, ulOld, chlOld, other, noDeal, chlRep, ulRep].map(dealFunnel), [0, 1, 1, 0, 7, null, 2, 3]);
 const cl = (x: BigTaskCard, client: 'chl' | 'ul') => matchFilters(x, { client }, Date.now());
-assert.deepEqual([chl, ul, ulOld, chlOld, other, noDeal].map(x => cl(x, 'chl')), [true, false, false, true, false, false]);
-assert.deepEqual([chl, ul, ulOld, chlOld, other, noDeal].map(x => cl(x, 'ul')), [false, true, true, false, false, false]);
+assert.deepEqual([chl, ul, ulOld, chlOld, other, noDeal, chlRep, ulRep].map(x => cl(x, 'chl')), [true, false, false, true, false, false, true, false]);
+assert.deepEqual([chl, ul, ulOld, chlOld, other, noDeal, chlRep, ulRep].map(x => cl(x, 'ul')), [false, true, true, false, false, false, false, true]);
 assert.equal([chl, ul, other, noDeal].every(x => matchFilters(x, {}, Date.now())), true); // ни одна не нажата — все
 // Вместе с поиском и проектами
 const ulOs = card({ groupId: 74, title: 'Кровля для ООО', deal: { id: 6, title: 'q', stageId: 'C1:NEW', categoryId: 1 } as never });
