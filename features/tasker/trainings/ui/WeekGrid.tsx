@@ -1,10 +1,13 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { Ban, ChevronLeft, ChevronRight, History, Lock, Plus, Users, X } from 'lucide-react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowRight, Ban, ChevronLeft, ChevronRight, History, Lock, Plus, Users, X } from 'lucide-react';
 import { Drawer } from '@/components/ui/Drawer';
+import { Modal } from '@/components/ui/Modal';
+import { useIsTouch } from '@/lib/hooks/useMediaQuery';
+import { canDragEvent, dropVerdict, movedEnough, type DropVerdict } from '../dragRules';
 import type { TrainingEvent, TrainingQueueResponse, TrainingSlot, TrainingSlotsResponse, TrainingsResponse } from '../types';
-import { CLOSURES_KEY, QUEUE_KEY, SLOTS_KEY, TRAININGS_KEY, fetchClosures, getJson } from './api';
+import { CLOSURES_KEY, QUEUE_KEY, SLOTS_KEY, TRAININGS_KEY, fetchClosures, getJson, updateTraining } from './api';
 import { ClosureForm, ClosureList, closuresAt } from './Closures';
 import { addDaysKey, ddmm, endOf, isoWeekday, mskDateKey, mskTime, plural, surname, weekStart, WEEKDAYS_SHORT } from './format';
 import type { TrainingFormPreset } from './TrainingForm';
@@ -20,6 +23,8 @@ import { SlotAssemble, type SlotPick } from './SlotAssemble';
  * - прошедшие слоты приглушены и без действий, сегодня — подписанная акцентная колонка;
  * - над сеткой — полоса «что делать»: сколько ждут в очереди / пустая неделя.
  * lg+ — таблица; уже — карточки по дням (на 768 с сайдбаром 5 колонок не читаются).
+ * - перенос перетаскиванием (17.12): в таблице, мышью — зажать карточку и бросить в слот; подтверждение и тот же PATCH,
+ *   что у «Изменить». На таче и в ленте дней — нет (долгое нажатие спорит со скроллом), там «Изменить».
  */
 export function WeekGrid({ canManage, canEnroll, onOpen, onCreate, onOpenQueue, onOpenSettings, onCreateTask }: {
   canManage: boolean;
@@ -115,6 +120,91 @@ export function WeekGrid({ canManage, canEnroll, onOpen, onCreate, onOpenQueue, 
   const nowMs = Date.now();
   const startMsOf = (day: string, time: string) => Date.parse(`${day}T${time}:00+03:00`);
 
+  // ── Перенос перетаскиванием (только таблица и мышь) ──
+  const qc = useQueryClient();
+  const isTouch = useIsTouch();
+  const dragOn = asTable && !isTouch;
+  const [drag, setDrag] = useState<{ e: TrainingEvent; x: number; y: number; target: { day: string; time: string } | null } | null>(null);
+  const [confirm, setConfirm] = useState<{ e: TrainingEvent; day: string; time: string; startsAt: string; durationMin: number } | null>(null);
+  const [moving, setMoving] = useState(false);
+  const [moveErr, setMoveErr] = useState<string | null>(null);
+  const [dropNote, setDropNote] = useState<string | null>(null);
+  // Клик после перетаскивания не должен открывать детали.
+  const suppressClickUntil = useRef(0);
+  const verdictAt = (e: TrainingEvent, day: string, time: string): DropVerdict => {
+    const slot = grid.slotAt.get(`${isoWeekday(day)}|${time}`) ?? null;
+    const st = startMsOf(day, time);
+    const cl = slot ? closuresAt(closures, st, st + slot.durationMin * 60_000) : [];
+    return dropVerdict({
+      event: e, day, time, slot,
+      occupants: (grid.evAt.get(`${day}|${time}`) ?? []).map(o => ({ id: o.id, title: o.title })),
+      closed: cl.length ? cl.map(c => c.reason).filter(Boolean).join('; ') : null,
+      nowMs: Date.now(),
+    });
+  };
+  const startDrag = (e: TrainingEvent, pe: React.PointerEvent) => {
+    if (pe.button !== 0 || !pe.isPrimary) return;
+    pe.preventDefault(); // без выделения текста и нативного drag; клик (детали) всё равно придёт
+    const sx = pe.clientX, sy = pe.clientY;
+    let started = false;
+    let target: { day: string; time: string } | null = null;
+    const move = (m: PointerEvent) => {
+      if (!started) {
+        if (!movedEnough(m.clientX - sx, m.clientY - sy)) return;
+        started = true;
+        setDropNote(null);
+        document.body.style.userSelect = 'none';
+        document.body.style.cursor = 'grabbing';
+      }
+      const td = (document.elementFromPoint(m.clientX, m.clientY) as HTMLElement | null)?.closest<HTMLElement>('td[data-drop-day]');
+      target = td ? { day: td.dataset.dropDay!, time: td.dataset.dropTime! } : null;
+      setDrag({ e, x: m.clientX, y: m.clientY, target });
+    };
+    const finish = (drop: boolean) => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', cancel);
+      window.removeEventListener('keydown', esc);
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
+      if (!started) return;
+      suppressClickUntil.current = Date.now() + 300;
+      setDrag(null);
+      if (!drop || !target) return;
+      const v = verdictAt(e, target.day, target.time);
+      if (v.ok) { setMoveErr(null); setConfirm({ e, day: target.day, time: target.time, startsAt: v.startsAt, durationMin: v.durationMin }); }
+      else if (!v.same) setDropNote(`«${e.title}» не перенесено: ${v.reason.charAt(0).toLowerCase()}${v.reason.slice(1)}.`);
+    };
+    const up = () => finish(true);
+    const cancel = () => finish(false);
+    const esc = (k: KeyboardEvent) => { if (k.key === 'Escape') finish(false); };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', cancel);
+    window.addEventListener('keydown', esc);
+  };
+  const doMove = async () => {
+    if (!confirm) return;
+    setMoving(true); setMoveErr(null);
+    try {
+      // Тот же PATCH, что у «Изменить»: сервер проверит сетку и права, перенесёт задачи участников, напоминалку, календарь.
+      await updateTraining(confirm.e.id, { startsAt: confirm.startsAt, durationMin: confirm.durationMin });
+      setConfirm(null);
+      qc.invalidateQueries({ queryKey: TRAININGS_KEY });
+      qc.invalidateQueries({ queryKey: QUEUE_KEY });
+    } catch (err) {
+      setMoveErr(err instanceof Error ? err.message : String(err)); // карточка осталась на месте
+    } finally {
+      setMoving(false);
+    }
+  };
+  const dropState = (day: string, time: string): 'ok' | 'bad' | null => {
+    if (!drag?.target || drag.target.day !== day || drag.target.time !== time) return null;
+    const v = verdictAt(drag.e, day, time);
+    return v.ok ? 'ok' : v.same ? null : 'bad';
+  };
+  const ghostVerdict = drag?.target ? verdictAt(drag.e, drag.target.day, drag.target.time) : null;
+
   const freeFuture = grid.cols.reduce((n, d) => n + grid.rows.filter(t => {
     const slot = grid.slotAt.get(`${isoWeekday(d)}|${t}`);
     return slot && !grid.evAt.has(`${d}|${t}`) && startMsOf(d, t) > nowMs
@@ -142,8 +232,19 @@ export function WeekGrid({ canManage, canEnroll, onOpen, onCreate, onOpenQueue, 
   const cell = (day: string, time: string, showMeta: boolean) => {
     const evs = grid.evAt.get(`${day}|${time}`) ?? [];
     const slot = grid.slotAt.get(`${isoWeekday(day)}|${time}`) ?? null;
-    if (evs.length) return evs.map(e => <EventCard key={e.id} e={e} compact={!showMeta} past={endOf(e.startsAt, e.durationMin).getTime() < nowMs} onOpen={() => onOpen(e.id)}
-      offTime={mskTime(e.startsAt) !== time ? `${mskTime(e.startsAt)}–${mskTime(endOf(e.startsAt, e.durationMin))}` : null} />);
+    const pending = confirm && confirm.day === day && confirm.time === time ? (
+      <span key="pending" className="flex min-h-11 w-full min-w-0 items-center gap-1 rounded-lg border-2 border-dashed border-[var(--color-accent)] px-2 text-[12px] text-[var(--color-accent)]">
+        <ArrowRight size={13} className="shrink-0" /><span className="min-w-0 truncate">сюда: {confirm.e.title}</span>
+      </span>
+    ) : null;
+    if (evs.length) return [...evs.map(e => {
+      const draggable = dragOn && canDragEvent(e, nowMs);
+      return <EventCard key={e.id} e={e} compact={!showMeta} past={endOf(e.startsAt, e.durationMin).getTime() < nowMs}
+        onOpen={() => { if (Date.now() < suppressClickUntil.current) return; onOpen(e.id); }}
+        onDragStart={draggable ? pe => startDrag(e, pe) : undefined} dragging={drag?.e.id === e.id || confirm?.e.id === e.id}
+        offTime={mskTime(e.startsAt) !== time ? `${mskTime(e.startsAt)}–${mskTime(endOf(e.startsAt, e.durationMin))}` : null} />;
+    }), pending];
+    if (pending) return pending;
     if (!slot) return null;
     const past = startMsOf(day, time) <= nowMs;
     const closed = past ? [] : closuresAt(closures, startMsOf(day, time), startMsOf(day, time) + slot.durationMin * 60_000);
@@ -303,6 +404,16 @@ export function WeekGrid({ canManage, canEnroll, onOpen, onCreate, onOpenQueue, 
 
       {banner}
 
+      {dropNote && (
+        <div role="status" className="flex min-w-0 items-start gap-2 rounded-xl bg-[var(--color-negative-soft)] px-3 py-2 text-[13px] text-[var(--color-negative)]">
+          <span className="min-w-0 flex-1 break-words">{dropNote}</span>
+          <button type="button" aria-label="Скрыть" onClick={() => setDropNote(null)} className="tap-target shrink-0"><X size={14} /></button>
+        </div>
+      )}
+      {dragOn && !drag && events.some(e => canDragEvent(e, nowMs)) && (
+        <p className="-mt-1 text-[12px] text-[var(--color-text-muted)]">Перенести занятие — зажмите карточку и перетащите в другой слот.</p>
+      )}
+
       {closures.length > 0 && (
         <div className="flex min-w-0 flex-col gap-1.5">
           <span className="text-[12.5px] text-[var(--color-text-secondary)]">Запись закрыта на этой неделе:</span>
@@ -350,7 +461,13 @@ export function WeekGrid({ canManage, canEnroll, onOpen, onCreate, onOpenQueue, 
                         {info.meta && <span className="mt-1 inline-flex max-w-full items-start gap-1 rounded bg-[var(--color-bg-hover)] px-1.5 py-0.5 text-[12px] font-medium leading-snug text-[var(--color-text-secondary)]"><Lock size={11} className="mt-0.5 shrink-0" /><span className="min-w-0 break-words">{info.meta}</span></span>}
                       </th>
                       {grid.cols.map(d => (
-                        <td key={d} className={`border-b border-l border-[var(--color-border)] p-1.5 ${d === today ? 'bg-[var(--color-accent-soft)]' : ''}`}>
+                        <td key={d} data-drop-day={dragOn ? d : undefined} data-drop-time={dragOn ? t : undefined}
+                          className={`border-b border-l border-[var(--color-border)] p-1.5 ${(() => {
+                            const st = dropState(d, t);
+                            return st === 'ok' ? 'bg-[var(--color-accent-soft)] outline outline-2 -outline-offset-2 outline-[var(--color-accent)]'
+                              : st === 'bad' ? 'bg-[var(--color-negative-soft)] outline outline-2 -outline-offset-2 outline-[var(--color-negative)]'
+                                : d === today ? 'bg-[var(--color-accent-soft)]' : '';
+                          })()}`}>
                           <div className="flex min-w-0 flex-col gap-1">{cell(d, t, false)}</div>
                         </td>
                       ))}
@@ -419,6 +536,42 @@ export function WeekGrid({ canManage, canEnroll, onOpen, onCreate, onOpenQueue, 
         </>
       )}
 
+      {/* Тянущаяся карточка: следует за указателем, под ней — куда встанет или почему нельзя. */}
+      {drag && (
+        <div aria-hidden style={{ left: drag.x + 14, top: drag.y + 14 }}
+          className="pointer-events-none fixed z-[90] flex max-w-[min(260px,calc(100vw-16px))] flex-col gap-0.5 rounded-lg border border-[var(--color-border)] border-l-[3px] border-l-[var(--color-accent)] bg-[var(--color-bg)] px-2 py-1.5 text-[12.5px] shadow-lg">
+          <span className="line-clamp-2 font-semibold">{drag.e.title}</span>
+          {drag.target && ghostVerdict ? (
+            ghostVerdict.ok ? (
+              <span className="text-[12px] text-[var(--color-accent)]">→ {WEEKDAYS_SHORT[isoWeekday(drag.target.day)]} {ddmm(drag.target.day)}, {drag.target.time}</span>
+            ) : !ghostVerdict.same && <span className="text-[12px] text-[var(--color-negative)]">{ghostVerdict.reason}</span>
+          ) : <span className="text-[12px] text-[var(--color-text-muted)]">наведите на слот</span>}
+        </div>
+      )}
+
+      <Modal open={confirm !== null} onOpenChange={o => { if (!o && !moving) { setConfirm(null); setMoveErr(null); } }} title="Перенести занятие?">
+        {confirm && (
+          <div className="flex min-w-0 flex-col gap-3 text-sm">
+            <p className="break-words">
+              Перенести «{confirm.e.title}» на <b>{WEEKDAYS_SHORT[isoWeekday(confirm.day)].toLowerCase()} {ddmm(confirm.day)}, {confirm.time}</b>?
+              <span className="block text-[12.5px] text-[var(--color-text-muted)]">
+                Сейчас: {WEEKDAYS_SHORT[isoWeekday(mskDateKey(confirm.e.startsAt))].toLowerCase()} {ddmm(mskDateKey(confirm.e.startsAt))}, {mskTime(confirm.e.startsAt)}.
+                Задачи участников, напоминание и календарь тренера в Битриксе перенесутся следом.
+              </span>
+            </p>
+            {moveErr && <p role="alert" className="break-words rounded-lg bg-[var(--color-negative-soft)] px-3 py-2 text-[var(--color-negative)]">Не перенесено: {moveErr}</p>}
+            <div className="flex flex-wrap justify-end gap-2">
+              <button type="button" disabled={moving} onClick={() => { setConfirm(null); setMoveErr(null); }}
+                className="min-h-11 rounded-lg border border-[var(--color-border)] px-4 hover:bg-[var(--color-bg-hover)] disabled:opacity-50">Отмена</button>
+              <button type="button" disabled={moving} onClick={doMove} autoFocus
+                className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 font-medium text-[var(--color-text-inverse)] hover:opacity-90 disabled:opacity-60">
+                {moving ? 'Переношу…' : 'Перенести'}
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
       <Drawer open={closing} onOpenChange={setClosing} title="Закрыть запись">
         {closing && <ClosureForm initialDate={!asTable ? shownPhone : undefined} onDone={() => setClosing(false)} />}
       </Drawer>
@@ -445,7 +598,12 @@ const SLOT_COL = 128;
 const DAY_MIN = 150;
 
 /** compact — ячейка таблицы: название без разрыва слов (2 строки + «…», полное — в title), одна фамилия «+N». */
-function EventCard({ e, past, compact, onOpen, offTime }: { e: TrainingEvent; past: boolean; compact?: boolean; onOpen: () => void; offTime?: string | null }) {
+function EventCard({ e, past, compact, onOpen, offTime, onDragStart, dragging }: {
+  e: TrainingEvent; past: boolean; compact?: boolean; onOpen: () => void; offTime?: string | null;
+  /** Есть — карточку можно тащить (мышь, таблица, право «Изменить», будущее). */
+  onDragStart?: (pe: React.PointerEvent) => void;
+  dragging?: boolean;
+}) {
   const names = e.attendees.map(a => surname(a.manager.name));
   const shown = names.slice(0, compact ? 1 : 3);
   const more = e.enrolledCount - shown.length;
@@ -453,8 +611,9 @@ function EventCard({ e, past, compact, onOpen, offTime }: { e: TrainingEvent; pa
   const full = cap != null && e.enrolledCount >= cap;
   const small = cap != null && e.enrolledCount < 3;
   return (
-    <button type="button" onClick={onOpen} title={[e.title, e.departmentLabel, names.join(', ')].filter(Boolean).join('\n')}
-      className={`flex w-full min-w-0 flex-col gap-0.5 overflow-hidden rounded-lg border border-[var(--color-border)] border-l-[3px] bg-[var(--color-bg)] px-2 py-1.5 text-left shadow-sm hover:shadow ${past ? 'border-l-[var(--color-text-muted)] opacity-75' : small ? 'border-l-[var(--color-warning)]' : 'border-l-[var(--color-accent)]'}`}>
+    <button type="button" onClick={onOpen} onPointerDown={onDragStart} onDragStart={ev => ev.preventDefault()}
+      title={[e.title, e.departmentLabel, names.join(', '), onDragStart ? 'Перенести — зажмите и перетащите в другой слот' : ''].filter(Boolean).join('\n')}
+      className={`flex w-full min-w-0 flex-col gap-0.5 overflow-hidden rounded-lg border border-[var(--color-border)] border-l-[3px] bg-[var(--color-bg)] px-2 py-1.5 text-left shadow-sm hover:shadow ${onDragStart ? 'cursor-grab touch-none select-none' : ''} ${dragging ? 'opacity-40' : ''} ${past ? 'border-l-[var(--color-text-muted)] opacity-75' : small ? 'border-l-[var(--color-warning)]' : 'border-l-[var(--color-accent)]'}`}>
       {/* Без break-words: слово не рвётся по слогам; не влезает — обрезается многоточием строки (полное — в title). */}
       {offTime && <span title="Время занятия не совпадает со слотом" className="min-w-0 truncate text-[11.5px] font-medium tabular-nums text-[var(--color-warning)]">{offTime}</span>}
       <span className="line-clamp-2 min-w-0 text-[12.5px] font-semibold leading-snug [hyphens:none] [overflow-wrap:normal]">{e.title}</span>
