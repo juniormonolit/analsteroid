@@ -412,8 +412,14 @@ export function pickableLogists(
   return out.sort((a, b) => Number(b.inQueue) - Number(a.inQueue) || ROLE_RANK[a.role] - ROLE_RANK[b.role] || a.name.localeCompare(b.name, 'ru'));
 }
 
+/** Закреплены первыми в форме «Задача руководителю логистики» — решение владельца 17.12: «у Балацырь и Тимошенко
+ *  (руководители логистики) высший приоритет. Остальные логисты ниже». В оргструктуре у них роль 'lead' (как у
+ *  начальников отделов), поэтому порядок — явным списком: 1998 Балацырь, 1999 Тимошенко (сверено оркестратором по проду).
+ *  Нет в logisticsPeople (уволен/исключён) — просто пропускаются. */
+export const LOGISTICS_TOP_IDS: readonly string[] = ['1998', '1999'];
+
 /** Список для формы «Задача руководителю логистики» из logisticsPeople() (people.ts — общий «кто логист» с Задачником):
- *  руководители логистики (head) сверху, затем руководители логистов, затем логисты; уволенные (active=false) — нет. */
+ *  сначала LOGISTICS_TOP_IDS (в их порядке), дальше head, затем руководители логистов, затем логисты; уволенные (active=false) — нет. */
 export function logistsHeadsFirst(
   roles: ReadonlyMap<string, readonly OrgRole[]>, people: ReadonlyMap<string, { name: string | null; active: boolean }>,
 ): PickableLogist[] {
@@ -424,5 +430,6 @@ export function logistsHeadsFirst(
     const role = [...rs].sort((a, b) => ROLE_RANK[b] - ROLE_RANK[a])[0]!;
     out.push({ bitrixId: id, name: p?.name?.trim() || `id ${id}`, role, inQueue: false });
   }
-  return out.sort((a, b) => ROLE_RANK[b.role] - ROLE_RANK[a.role] || a.name.localeCompare(b.name, 'ru'));
+  const top = (id: string) => { const k = LOGISTICS_TOP_IDS.indexOf(id); return k < 0 ? Infinity : k; };
+  return out.sort((a, b) => top(a.bitrixId) - top(b.bitrixId) || ROLE_RANK[b.role] - ROLE_RANK[a.role] || a.name.localeCompare(b.name, 'ru'));
 }
