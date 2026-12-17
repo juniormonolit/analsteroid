@@ -37,6 +37,8 @@ import { LogistV2Error, UPLOAD_URL, V2, postTaskAction, qk, useRefreshLogist, v2
 import { BX_STATUS_LABEL, SECTION_LABEL, fmtDT, fmtDate, headline, money, overdueOf, portalOf, templateContext } from './format';
 import { REQUEST_KIND_LABEL } from '../../engine/tasks/contract';
 import { SuppliersSlot } from './SuppliersSlot';
+import { AnswerForm, answerKey } from './AnswerForm';
+import type { AnswerStatusResponse } from '../../engine/answer/contract';
 import type { DescTable } from '../../engine/tasks/description';
 
 type Mode = 'message' | 'ask' | 'answer';
@@ -99,6 +101,15 @@ export function LogistTaskDrawer({ taskId, hint = null, logists = [], navSection
   // Подтверждение ответа-результата: отправка ждёт решения в окне.
   const confirmRes = useRef<((ok: boolean) => void) | null>(null);
   const settle = (ok: boolean) => { confirmRes.current?.(ok); confirmRes.current = null; setConfirmOpen(false); };
+
+  // «Ответить на запрос» (17.12, по инструкции коллег): наша форма при LOGIST_ANSWER_FORM, иначе — задача в Битриксе,
+  // где стоит кнопка коллег. Только логисту / руководителю снабжения, только у запросов со сделкой (права — на сервере).
+  const answerAllowed = !!d && (d.viewer.isLogist || d.viewer.isLogistLead) && (task?.section ?? 'request') === 'request' && !!task?.deal;
+  const answerStatus = useQuery<AnswerStatusResponse, LogistV2Error>({
+    queryKey: answerKey(taskId, 'status'), queryFn: () => v2Fetch<AnswerStatusResponse>(`${V2}/task/${taskId}/answer/status`),
+    enabled: answerAllowed, staleTime: 5 * 60_000, retry: false,
+  });
+  const [answerOpen, setAnswerOpen] = useState(false);
 
   const after = (r: LogistActionResponse, okText: string) => {
     setNoToken(false);
@@ -164,6 +175,15 @@ export function LogistTaskDrawer({ taskId, hint = null, logists = [], navSection
       onClick: () => toChat('answer'), title: 'Ответ уйдёт в чат результатом, задача завершится — менеджер примет или вернёт' },
     { key: 'ask', label: isReq ? 'Вопрос менеджеру' : 'Вопрос постановщику', hidden: !c.ask, onClick: () => toChat('ask'),
       title: `Уточнить у ${isReq ? 'менеджера' : 'постановщика'} в чате — статус и срок не меняются` },
+    { key: 'bx-answer', label: 'Ответить на запрос', hidden: !answerAllowed || closed,
+      onClick: () => {
+        if (answerStatus.data?.formEnabled) { setAnswerOpen(true); return; }
+        const portal = portalOf(t.url);
+        const who = t.logist?.id ?? me;
+        window.open(portal && who ? `${portal}/company/personal/user/${who}/tasks/task/view/${t.id}/` : t.url, '_blank', 'noopener');
+      },
+      title: answerStatus.data?.formEnabled ? 'Цены по позициям → комментарий в задачу и сделку, товары сделки, дело менеджеру, база ответов'
+        : 'Откроет задачу в Битриксе — там кнопка «Ответить на запрос» сервиса ответов' },
     { key: 'reassign', label: 'Переназначить', hidden: !canReassign, onClick: () => setDialog('reassign'),
       title: t.logist ? `Сейчас: ${t.logist.name}. Выбрать другого логиста` : 'Назначить логиста' },
   ];
@@ -182,7 +202,7 @@ export function LogistTaskDrawer({ taskId, hint = null, logists = [], navSection
 
   return (
     <>
-      <TaskWindowShell panelTitle={panelTitle} onClose={onClose} blockEsc={dialog !== null || confirmOpen}
+      <TaskWindowShell panelTitle={panelTitle} onClose={onClose} blockEsc={dialog !== null || confirmOpen || answerOpen}
         nav={nav} track={navSection ? { section: navSection, id: t.id, title: headline(t) } : null}
         amount={t.deal?.amount ? money(t.deal.amount) : null}
         heading={<span className="min-w-0 break-words text-[15px] font-semibold">{headline(t)}</span>}
@@ -223,6 +243,7 @@ export function LogistTaskDrawer({ taskId, hint = null, logists = [], navSection
         chat={<ChatPane task={t} d={d} me={me} loading={details.isLoading} mode={mode} modes={modes} setMode={setMode}
           askConfirm={() => new Promise<boolean>(res => { confirmRes.current = res; setConfirmOpen(true); })}
           onSent={after} onFail={fail} />} />
+      {answerAllowed && answerOpen && <AnswerForm taskId={t.id} open={answerOpen} onClose={() => setAnswerOpen(false)} />}
       <ActionDialogs task={t} kind={dialog} logists={logists} busy={busy} onClose={() => setDialog(null)}
         onSubmit={async a => {
           const ok = await run(a, a.type === 'accept' ? 'Ответ принят, задача закрыта.' : a.type === 'return' ? 'Задача возвращена логисту на доработку.' : 'Задача переназначена.');
