@@ -90,7 +90,7 @@ export function logistiPayload(body: Pick<AnswerSendBody, 'rows' | 'paymentForm'
   return {
     region: body.region,
     rows,
-    marginMultipliers: body.rows.map(r => ({ nal: round6(r.multipliers.nal), unnal: round6(r.multipliers.unnal) })),
+    marginMultipliers: body.rows.map(r => (r.multipliers ? { nal: round6(r.multipliers.nal), unnal: round6(r.multipliers.unnal) } : null)),
     skipCalculatorFlags: body.rows.map(r => !!r.skipCalculator),
     newItemsRows: [] as unknown[],
     newItemsMarginMultipliers: [] as unknown[],
@@ -136,7 +136,8 @@ export function validateSend(b: AnswerSendBody | null | undefined): string | nul
     if (!(Number(r.managerPrice) > 0)) return `${n}: нет цены менеджера`;
     if (r.purchaseType !== 'Нал' && r.purchaseType !== 'Безнал') return `${n}: тип закупки — Нал или Безнал`;
     const m = r.multipliers;
-    if (!m || !(m.nal >= 0.5 && m.nal <= 20) || !(m.unnal >= 0.5 && m.unnal <= 20)) return `${n}: некорректные множители маржи`;
+    // null — резервная матрица (маржа не загрузилась). Нижней границы 0,5 нет: маржа < 0 у коллег — настоящее значение.
+    if (m !== null && (!m || !(m.nal > 0 && m.nal <= 20) || !(m.unnal > 0 && m.unnal <= 20))) return `${n}: некорректные множители маржи`;
     if (r.qty != null && !(Number(r.qty) >= 0)) return `${n}: некорректное количество`;
   }
   return null;

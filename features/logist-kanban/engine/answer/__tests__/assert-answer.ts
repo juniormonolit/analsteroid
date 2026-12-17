@@ -27,10 +27,10 @@ t('пример инструкции: 1000 при 1,30 → 1428,57', () => {
   assert.equal(managerPrice(1000, { nal: multiplierOf(1.3), unnal: multiplierOf(1.3) }, 'Безнал'), 1428.57);
   assert.equal(Math.round(multiplierOf(1.3) * 1e6) / 1e6, 1.428571);
 });
-t('коэффициент: пусто и 1 — «не задано»', () => {
+t('коэффициент: пусто и 1 — «не задано», < 1 — настоящее', () => {
   assert.equal(coefOf(''), null); assert.equal(coefOf(null), null); assert.equal(coefOf('1.00'), null); assert.equal(coefOf(1), null);
-  assert.equal(coefOf('1.3'), 1.3); assert.equal(coefOf('1,25'), 1.25);
-  assert.equal(multiplierOf(null), 1); assert.equal(multiplierOf(2), 1);
+  assert.equal(coefOf('1.3'), 1.3); assert.equal(coefOf('1,25'), 1.25); assert.equal(coefOf('0.95'), 0.95); assert.equal(coefOf('0'), 0);
+  assert.equal(multiplierOf(null), 1); assert.equal(multiplierOf(2), 1); assert.equal(multiplierOf(2.5), 1); assert.equal(multiplierOf(0), 0.5);
 });
 
 const M: AnswerMargins = {
@@ -70,13 +70,61 @@ t('уровни: production → category → priceList → region, nal/unnal н�
   // нигде не задано (МСК: 1 и 1) → множитель 1
   const e = multipliersFor(M, { production: null, category: null, calculator: null, region: 'МСК', purchaseType: 'Безнал' });
   assert.deepEqual([e.nal, e.unnal, e.from.nal], [1, 1, null]);
-  assert.deepEqual(multipliersFor(null, { production: null, category: null, calculator: null, region: null, purchaseType: 'Нал' }).nal, 1);
 });
 t('цена менеджера — по форме ПРОДАЖИ', () => {
   const m = { nal: 1 / 0.9, unnal: 1 / 0.75 };
   assert.equal(managerPrice(900, m, 'Нал'), 1000);
   assert.equal(managerPrice(750, m, 'Безнал'), 1000);
   assert.equal(managerPrice(0, m, 'Нал'), 0);
+});
+
+// ── сверка с managerPrice.js коллег (17.12): каждый случай — их результат (посчитан руками по их коду) и прежний наш ──
+const P = (o: Partial<Parameters<typeof multipliersFor>[1]> = {}) => ({ production: null, category: null, calculator: null, region: 'СПБ', purchaseType: 'Безнал' as const, ...o });
+t('сверка: effective_* пусто → обычные nal/unnal (было: уровень прайса пропускался)', () => {
+  const m: AnswerMargins = { ...M, priceList: [{ payment_type: 'nonCash', peice_list_bd: 'storage_beton', nal: '1.20', unnal: '1.20', effective_nal: null, effective_unnal: null }] };
+  const r = multipliersFor(m, P({ calculator: 'Бетон' }));
+  // их: 1/(2−1,20) = 1,25 → 1000 × 1,25 = 1250.00; прежний наш: регион СПб nal 1,10 → 1111,11
+  assert.equal(r.from.nal, 'priceList'); eq(r.nal, 1.25); assert.equal(managerPrice(1000, r, 'Нал'), 1250);
+});
+t('сверка: регион не найден/не задан → первая строка того же payment_type (было: множитель 1)', () => {
+  const r = multipliersFor(M, P({ region: null }));
+  // их: regionCandidates[0] = nonCash «СПб» 1,10/1,25 → 1000 → 1111.11 / 1333.33; прежний наш: 1000 / 1000
+  assert.equal(managerPrice(1000, r, 'Нал'), 1111.11); assert.equal(managerPrice(1000, r, 'Безнал'), 1333.33);
+  assert.equal(multipliersFor(M, P({ region: 'Новосибирск' })).from.unnal, 'region');
+});
+t('сверка: на уровне — первая подходящая строка, её пустое поле уходит ниже (было: искали строку с заданным)', () => {
+  const m: AnswerMargins = { ...M, production: [
+    { payment_type: 'nonCash', production: 'Завод', nal: '1', unnal: '1' }, { payment_type: 'nonCash', production: 'Завод', nal: '1.5', unnal: '1.5' }] };
+  const r = multipliersFor(m, P({ production: 'Завод' }));
+  // их: первая строка «Завод» — 1/1 не задано → регион СПб 1,10 → 1111.11; прежний наш: вторая строка 1,5 → 2000
+  assert.equal(r.from.nal, 'region'); assert.equal(managerPrice(1000, r, 'Нал'), 1111.11);
+});
+t('сверка: поставщик и категория — точное имя (было: без регистра)', () => {
+  const r = multipliersFor(M, P({ production: 'стд скс ооо' }));
+  // их: «стд скс ооо» ≠ «СТД СКС ООО» → регион 1,10; прежний наш: поставщик 1,3 → 1428,57
+  assert.equal(r.from.nal, 'region'); eq(r.nal, 1 / 0.9);
+});
+t('сверка: коэффициент ≤ 0 — настоящее значение (было: пропускался)', () => {
+  const m: AnswerMargins = { ...M, production: [{ payment_type: 'nonCash', production: 'Завод', nal: '0', unnal: '2.5' }] };
+  const r = multipliersFor(m, P({ production: 'Завод' }));
+  // их: nal 0 → 1/2 = 0,5 → 500.00; unnal 2,5 задан, но 2−2,5 < 0 → множитель 1 (не уходит ниже) → 1000.00
+  eq(r.nal, 0.5); eq(r.unnal, 1); assert.equal(r.from.unnal, 'production');
+  assert.equal(managerPrice(1000, r, 'Нал'), 500); assert.equal(managerPrice(1000, r, 'Безнал'), 1000);
+});
+t('сверка: маржа не загрузилась → резервная матрица напрямую, в базу ответов null (было: множитель 1)', () => {
+  const r = multipliersFor(null, P({ region: 'МСК' }));
+  // их: nonCash/МСК: Нал 0,95, Безнал 1,09 → 950.00 / 1090.00; прежний наш: 1000 / 1000
+  assert.equal(r.fallback, true); assert.equal(managerPrice(1000, r, 'Нал'), 950); assert.equal(managerPrice(1000, r, 'Безнал'), 1090);
+  // регион неизвестен → СПБ; закупка Нал → cash 1,08 / 1,3
+  const c = multipliersFor({ region: [], priceList: [], category: [], production: [{ payment_type: 'cash', production: 'X', nal: '1.5', unnal: '1.5' }], priceListIndex: {} }, P({ region: null, purchaseType: 'Нал', production: 'X' }));
+  assert.equal(c.fallback, true); assert.equal(managerPrice(1000, c, 'Нал'), 1080); assert.equal(managerPrice(1000, c, 'Безнал'), 1300);
+  assert.deepEqual(logistiPayload(body({ rows: [row({ multipliers: null })] }), ctx).marginMultipliers, [null]);
+  assert.equal(validateSend(body({ rows: [row({ multipliers: null })] })), null);
+});
+t('сверка: округление toFixed(2), форма оплаты не Нал/Безнал — без накрутки', () => {
+  // их: (1.005).toFixed(2) = "1.00"; прежний наш round2 → 1.01
+  assert.equal(managerPrice(1.005, { nal: 1, unnal: 1 }, 'Нал'), 1);
+  assert.equal(managerPrice(1000, { nal: 1.25, unnal: 1.5 }, null), 1000);
 });
 
 // ── п. 3: разбор ────────────────────────────────────────────────────────────

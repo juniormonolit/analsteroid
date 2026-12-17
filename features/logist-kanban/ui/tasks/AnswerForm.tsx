@@ -31,7 +31,7 @@ import { fmtDT } from './format';
 const INPUT = 'min-h-11 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 text-base text-[var(--color-text)] outline-none focus:border-[var(--color-border-focus)] sm:min-h-9 sm:text-sm';
 /** Незаполненное обязательное поле строки, которая уйдёт в ответ (правка владельца 17.12: подсветка прямо в строке). */
 const BAD = '!border-[var(--color-negative)] ring-1 ring-[var(--color-negative)]';
-const LEVEL_LABEL: Record<Level, string> = { production: 'по поставщику', category: 'по категории', priceList: 'по прайсу', region: 'по региону' };
+const LEVEL_LABEL: Record<Level, string> = { production: 'по поставщику', category: 'по категории', priceList: 'по прайсу', region: 'по региону', fallback: 'резервная матрица — маржа не загрузилась' };
 
 interface Row {
   key: number;
@@ -166,7 +166,7 @@ export function AnswerForm({ taskId, open, onClose }: { taskId: number; open: bo
     const c = calc(r);
     return {
       sourceName: r.sourceName, name: r.name, bitrixId: r.bitrixId, production: r.production, unit: r.unit, qty: num(r.qty),
-      purchasePrice: num(r.purchase) ?? 0, purchaseType: r.purchaseType, managerPrice: c.price, multipliers: { nal: c.mult.nal, unnal: c.mult.unnal },
+      purchasePrice: num(r.purchase) ?? 0, purchaseType: r.purchaseType, managerPrice: c.price, multipliers: c.mult.fallback ? null : { nal: c.mult.nal, unnal: c.mult.unnal },
       characteristic: r.characteristic.trim(), skipCalculator: r.skipCalc,
     };
   });

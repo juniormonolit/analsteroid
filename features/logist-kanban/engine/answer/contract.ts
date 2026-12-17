@@ -124,8 +124,9 @@ export interface AnswerRowInput {
   purchasePrice: number;
   purchaseType: PayForm;
   managerPrice: number;
-  /** Множители обеих форм продажи (п. 4) — в marginMultipliers. */
-  multipliers: { nal: number; unnal: number };
+  /** Множители обеих форм продажи (п. 4) — в marginMultipliers. null — справочник маржи не загрузился, цена по резервной
+   *  матрице (как у коллег: сервер ответов тогда считает справочник по ней же). */
+  multipliers: { nal: number; unnal: number } | null;
   characteristic: string;
   skipCalculator: boolean;
 }
