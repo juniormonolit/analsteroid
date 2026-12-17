@@ -2,6 +2,7 @@
 // Форма — строго по контракту features/tasker/types.ts.
 import type { TaskerMetric, TaskerPerson, TaskerSession, TaskerStatus, TaskerTask, TaskerTasksResponse, TaskerVerdict, TrainingEnrollment } from '../../types';
 import type { LogistsResponse } from '@/features/logist-kanban/engine/requests/contract';
+import type { TaskerSearchExtra } from '../../search';
 import { addDays, mondayOf, todayMsk } from './format';
 
 export const MOCK_METRICS: TaskerMetric[] = [
@@ -73,6 +74,12 @@ function task(i: number, status: TaskerStatus, opts: { day: string; hm?: string;
     createdAt: at(addDays(opts.day, -3), '10:00'),
   };
 }
+
+/** Скрытые поля поиска мока (как дочитывает сервер, engine/search.ts): товары, группы, адрес, телефоны клиента. */
+export const MOCK_SEARCH_EXTRA: Record<number, TaskerSearchExtra> = {
+  7016: { text: 'газобетон d500 бонолит\nгазобетон\nмосква, ул. ленина, 5', phones: ['9161234567'] },
+  7019: { text: 'кирпич облицовочный\nкирпич\nмытищи, ул. мира, 12', phones: ['9037654321'] },
+};
 
 /** Логисты мока (фильтр вкладки «Логистика», 17.12): руководители логистики первыми, как в живом списке. */
 export const MOCK_LOGISTS: LogistsResponse = { logists: [
@@ -164,6 +171,18 @@ export function mockTasks(): TaskerTasksResponse {
       metricId: 'cr_deal_sale', title: 'Задача РОПу: CR Сделка → Продажа — Разобрать просадку конверсии в отделе',
       body: 'Разобрать просадку конверсии в отделе: у кого упала и почему. Провести разборы и прислать план до пятницы.',
       snapshot: { value: 14.2, deptAvg: 14.2, ownAvg6m: null, deptName: 'ОП-2', enoughData: true }, target: null, taskControl: true, slotStart: null, sessionId: null,
+    });
+  }
+  // «Задача по товару» (встреча 17.12): на логисте, тема — товарная группа, цифры из строки отчёта в описании.
+  {
+    const base = task(21, 'new', { day: addDays(today, 1) });
+    const lg = { id: 1999, name: 'Балацырь (мок)' };
+    tasks.push({
+      ...base, id: 7101, kind: 'rop', group: 'logistics', manager: lg, rop: lg, assignee: lg, executorBitrixId: '1999', director: null,
+      metricId: 'pg_7_amount', metricLabel: 'Газобетон', metricGroup: 'product', format: 'money',
+      title: 'Задача по товару: Газобетон — Проверить цены и наличие',
+      body: 'По товарной группе (цифры ниже) проверить цены у поставщиков и конкурентов, наличие и сроки поставки.',
+      snapshot: { value: null, deptAvg: null, ownAvg6m: null, deptName: null, enoughData: false }, target: null, taskControl: true, slotStart: null, sessionId: null,
     });
   }
   // ?mock=1&dense=1 — как на проде 24.11: 17 задач в «Новая», длинные ФИО, исполнители с ролями, задачи по сделке.

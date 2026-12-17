@@ -3,6 +3,9 @@
 // написал (шаблон + своё), срок (общий пикер срока БЧ/Задачника, по умолчанию — конец следующего рабочего дня), «Поставить».
 // Менеджеров, длительности, пары «срок / контрольная дата», записи на обучение, цели и снимка по менеджерам — нет.
 // Показатель / товарная группа — по желанию: сервер кладёт цифры отдела РОПа за период в описание задачи.
+// «Задача по товару» (встреча 17.12): выбрана товарная группа (открыли из товарного отчёта или выбрали в поле) — сверху
+// «Кому»: РОПу / Логисту (руководители логистики первыми) / Директору по продажам; шаблоны — свой раздел «Задача по
+// товару»; цифры строки отчёта, откуда открыли, уходят в описание.
 // Контракт — features/tasker/ropTask.ts, движок — engine/ropTask.ts.
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -10,9 +13,9 @@ import { CheckCircle2, ExternalLink } from 'lucide-react';
 import { SearchSelect, type SearchSelectOption } from '@/components/ui/SearchSelect';
 import { DeadlineField } from '@/components/task-window/DeadlineField';
 import { END_OF_DAY } from '@/components/task-window/deadline';
-import { TASKER_METRIC_GROUP_LABELS, TASKER_ROP_TOPIC_ID, isServiceTopicKind, type TaskerMetric } from '@/features/tasker/types';
+import { TASKER_METRIC_GROUP_LABELS, TASKER_PRODUCT_TASK_TOPIC_ID, TASKER_ROP_TOPIC_ID, isServiceTopicKind, type TaskerMetric } from '@/features/tasker/types';
 import { nextWorkdayYmd } from '@/features/tasker/logistTask';
-import type { RopTaskOptionsResponse, RopTaskRequest, RopTaskResponse } from '@/features/tasker/ropTask';
+import { ROP_RECIPIENT_LABELS, type RopReportFigures, type RopTaskOptionsResponse, type RopTaskRecipient, type RopTaskRequest, type RopTaskResponse } from '@/features/tasker/ropTask';
 import { fetchTemplates, TaskerApiError } from './api';
 import { renderTemplateBody, templateToBitrix } from '../templates/templateBody';
 import { TASKS_KEY } from '../shared/api';
@@ -46,35 +49,64 @@ function Field({ label, hint, children }: { label: string; hint?: React.ReactNod
   );
 }
 
-export function RopTaskForm({ metrics, onClose, banner }: { metrics: TaskerMetric[]; onClose: () => void; banner?: React.ReactNode }) {
+/** Открыли из товарного отчёта: тема группы (pg_<id>_amount или готовая), период и цифры строки. */
+export interface RopProductContext {
+  metricId: string;
+  label: string;
+  period?: { from: string; to: string };
+  figures: RopReportFigures | null;
+}
+
+const RECIPIENTS: RopTaskRecipient[] = ['rop', 'logist', 'director'];
+const PERSON_LABEL: Record<RopTaskRecipient, string> = { rop: 'РОП', logist: 'Логист', director: 'Директор по продажам' };
+
+export function RopTaskForm({ metrics, onClose, banner, product }: { metrics: TaskerMetric[]; onClose: () => void; banner?: React.ReactNode; product?: RopProductContext | null }) {
   const qc = useQueryClient();
   const optsQ = useQuery({ queryKey: ROP_OPTIONS_KEY, queryFn: fetchRopTaskOptions, staleTime: 5 * 60_000, retry: false });
+  const [recipient, setRecipient] = useState<RopTaskRecipient>('rop');
   const [ropId, setRopId] = useState('');
   const [templateChoice, setTemplateChoice] = useState('');
   const [extra, setExtra] = useState('');
   const [templateOpen, setTemplateOpen] = useState(false);
-  const [metricId, setMetricId] = useState('');
+  const [metricId, setMetricId] = useState(product?.metricId ?? '');
   const today = ymd(new Date());
-  const [periodFrom, setPeriodFrom] = useState(`${today.slice(0, 8)}01`);
-  const [periodTo, setPeriodTo] = useState(today);
+  const [periodFrom, setPeriodFrom] = useState(product?.period?.from ?? `${today.slice(0, 8)}01`);
+  const [periodTo, setPeriodTo] = useState(product?.period?.to ?? today);
   const [deadline, setDeadline] = useState(() => `${nextWorkdayYmd()}T${END_OF_DAY}`);
   const [clientKey, setClientKey] = useState(newKey);
   const [result, setResult] = useState<RopTaskResponse | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
-  const ropOptions = useMemo<SearchSelectOption[]>(() => (optsQ.data?.options ?? []).map(o => ({
-    value: o.id, label: o.name, hint: o.hint,
-    group: o.mine ? 'Ваши РОПы' : o.role === 'director' ? 'Директора отделов' : 'РОПы',
-  })), [optsQ.data]);
-  const topicOptions = useMemo<SearchSelectOption[]>(() => metrics
-    .filter(m => m.active !== false && !isServiceTopicKind(m.kind))
-    .map(m => m.kind === 'product_group'
-      ? { value: m.id, label: m.label, group: 'Товарные группы', hint: m.pgMeasure === 'share' ? 'Доля в продажах' : 'Сумма продаж группы' }
-      : { value: m.id, label: m.label, group: 'Показатели', hint: TASKER_METRIC_GROUP_LABELS[m.group] }), [metrics]);
+  const topicOptions = useMemo<SearchSelectOption[]>(() => {
+    const out: SearchSelectOption[] = metrics
+      .filter(m => m.active !== false && !isServiceTopicKind(m.kind))
+      .map(m => m.kind === 'product_group'
+        ? { value: m.id, label: m.label, group: 'Товарные группы', hint: m.pgMeasure === 'share' ? 'Доля в продажах' : 'Сумма продаж группы' }
+        : { value: m.id, label: m.label, group: 'Показатели', hint: TASKER_METRIC_GROUP_LABELS[m.group] });
+    // Группа из отчёта без своей темы (pg_<id>_amount) — тема заведётся при постановке.
+    if (product && !out.some(o => o.value === product.metricId)) out.unshift({ value: product.metricId, label: product.label, group: 'Товарные группы', hint: 'Сумма продаж группы' });
+    return out;
+  }, [metrics, product]);
+  // «Задача по товару»: выбрана товарная группа → сверху «Кому» (РОПу / Логисту / Директору по продажам).
+  const productMode = !!metricId && (topicOptions.find(o => o.value === metricId)?.group === 'Товарные группы' || /^pg_\d+_/.test(metricId));
+  const who: RopTaskRecipient = productMode ? recipient : 'rop';
+  const ropOptions = useMemo<SearchSelectOption[]>(() => {
+    if (who === 'logist') return (optsQ.data?.logists ?? []).map(o => ({ value: o.id, label: o.name, hint: o.hint }));
+    if (who === 'director') return (optsQ.data?.salesDirectors ?? []).map(o => ({ value: o.id, label: o.name, hint: o.hint }));
+    return (optsQ.data?.options ?? []).map(o => ({
+      value: o.id, label: o.name, hint: o.hint,
+      group: o.mine ? 'Ваши РОПы' : o.role === 'director' ? 'Директора отделов' : 'РОПы',
+    }));
+  }, [optsQ.data, who]);
+  // Цифры строки отчёта — пока выбрана та же группа, что в строке.
+  const reportFigures = product?.figures && metricId === product.metricId ? product.figures : null;
 
   // Шаблоны — служебная тема «Задачи РОПу» в «Задачник → Шаблоны» (как у задач по сделке); первый — по умолчанию.
-  const templatesQ = useQuery({ queryKey: ['tasker', 'templates', TASKER_ROP_TOPIC_ID], queryFn: () => fetchTemplates(TASKER_ROP_TOPIC_ID), staleTime: 5 * 60_000, retry: false });
-  const templates = useMemo(() => templatesQ.data?.templates ?? [], [templatesQ.data]);
+  // «Задача по товару» — свой раздел (миграция 334); пока он пуст — варианты «Задачи РОПу».
+  const ropTplQ = useQuery({ queryKey: ['tasker', 'templates', TASKER_ROP_TOPIC_ID], queryFn: () => fetchTemplates(TASKER_ROP_TOPIC_ID), staleTime: 5 * 60_000, retry: false });
+  const productTplQ = useQuery({ queryKey: ['tasker', 'templates', TASKER_PRODUCT_TASK_TOPIC_ID], queryFn: () => fetchTemplates(TASKER_PRODUCT_TASK_TOPIC_ID), staleTime: 5 * 60_000, retry: false, enabled: productMode });
+  const productTpl = productTplQ.data?.templates ?? [];
+  const templates = useMemo(() => (productMode && productTpl.length ? productTpl : ropTplQ.data?.templates ?? []), [productMode, productTpl, ropTplQ.data]);
   const template = templateChoice === 'none' ? null
     : templates.find(t => String(t.id) === templateChoice) ?? (templateChoice === '' ? templates[0] ?? null : null);
   const body = [template ? templateToBitrix(template.body) : '', extra.trim()].filter(Boolean).join('\n\n');
@@ -88,7 +120,7 @@ export function RopTaskForm({ metrics, onClose, banner }: { metrics: TaskerMetri
   });
 
   const problems: string[] = [];
-  if (!ropId) problems.push('выберите РОПа');
+  if (!ropId) problems.push(who === 'logist' ? 'выберите логиста' : who === 'director' ? 'выберите директора' : 'выберите РОПа');
   if (!body.trim()) problems.push('напишите, что сделать');
   if (!deadline) problems.push('укажите срок');
   if (metricId && !periodOk) problems.push('проверьте период');
@@ -102,7 +134,9 @@ export function RopTaskForm({ metrics, onClose, banner }: { metrics: TaskerMetri
           <CheckCircle2 size={20} className="mt-0.5 shrink-0 text-[var(--color-positive)]" aria-hidden />
           <div className="min-w-0">
             <p className="font-semibold">{result.duplicate ? 'Эта задача уже поставлена' : 'Задача поставлена'} — {result.ropName}</p>
-            <p className="text-[13px] text-[var(--color-text-secondary)]">РОП сдаёт её с отчётом «Что сделано», принимаете вы. Задача — во вкладке «РОПы».</p>
+            <p className="text-[13px] text-[var(--color-text-secondary)]">
+              {who === 'logist' ? 'Логист' : who === 'director' ? 'Директор' : 'РОП'} сдаёт её с отчётом «Что сделано», принимаете вы. Задача — во вкладке «{who === 'logist' ? 'Логистика' : 'РОПы'}».
+            </p>
           </div>
         </div>
         {result.warning && <p className="rounded-lg bg-[var(--color-warning)]/10 px-3 py-2 text-[13px] text-[var(--color-text)]">{result.warning}</p>}
@@ -126,12 +160,30 @@ export function RopTaskForm({ metrics, onClose, banner }: { metrics: TaskerMetri
         {banner}
         {optsQ.error && <p className="text-[13px] text-[var(--color-negative)]">Не загрузился список РОПов: {(optsQ.error as Error).message}</p>}
 
-        <Field label="РОП" hint="Задача — на него: исполнитель РОП, постановщик — вы. Менеджеров выбирать не нужно">
-          <SearchSelect searchable options={ropOptions} value={ropId} onChange={setRopId}
-            placeholder={optsQ.isLoading ? 'Загрузка…' : 'Выберите РОПа'} ariaLabel="РОП" className="w-full sm:max-w-[calc(50%-8px)]" disabled={optsQ.isLoading} />
+        {productMode && (
+          <Field label="Кому задача по товару">
+            <div role="radiogroup" aria-label="Кому задача по товару" className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+              {RECIPIENTS.map(r => (
+                <button key={r} type="button" role="radio" aria-checked={who === r} onClick={() => { if (r !== who) { setRecipient(r); setRopId(''); } }}
+                  className={`min-h-11 rounded-lg border px-3 text-sm font-medium ${who === r
+                    ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)]'
+                    : 'border-[var(--color-border)] bg-[var(--color-bg-surface)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
+                  {ROP_RECIPIENT_LABELS[r]}
+                </button>
+              ))}
+            </div>
+          </Field>
+        )}
+
+        <Field label={PERSON_LABEL[who]} hint={who === 'logist' ? 'Руководители логистики — первыми. Задача — во вкладке «Логистика», постановщик — вы'
+          : who === 'director' ? 'Роль «Директор» и директора из настроек Задачника. Задача — во вкладке «РОПы», постановщик — вы'
+          : 'Задача — на него: исполнитель РОП, постановщик — вы. Менеджеров выбирать не нужно'}>
+          <SearchSelect key={who} searchable options={ropOptions} value={ropId} onChange={setRopId}
+            placeholder={optsQ.isLoading ? 'Загрузка…' : who === 'logist' ? 'Выберите логиста' : who === 'director' ? 'Выберите директора' : 'Выберите РОПа'}
+            ariaLabel={PERSON_LABEL[who]} className="w-full sm:max-w-[calc(50%-8px)]" disabled={optsQ.isLoading} />
         </Field>
 
-        <Field label="Что сделать" hint="Вариант текста и ваше дополнение уходят в задачу Битрикса и первым сообщением в её чат. Варианты правят в «Задачник → Шаблоны» → «Задача РОПу»">
+        <Field label="Что сделать" hint={`Вариант текста и ваше дополнение уходят в задачу Битрикса и первым сообщением в её чат. Варианты правят в «Задачник → Шаблоны» → «${productMode && productTpl.length ? 'Задача по товару' : 'Задача РОПу'}»`}>
           {templates.length > 0 && (
             <SearchSelect
               options={[...templates.map(t => ({ value: String(t.id), label: t.title })), { value: 'none', label: 'Без шаблона — только своё' }]}
@@ -151,16 +203,27 @@ export function RopTaskForm({ metrics, onClose, banner }: { metrics: TaskerMetri
           )}
           <textarea value={extra} rows={template ? 3 : 5} onChange={e => setExtra(e.target.value)}
             aria-label={template ? 'Дописать своё' : 'Что сделать'}
-            placeholder={template ? 'Дописать своё (необязательно)…' : 'Например: продажи газобетона в отделе упали на 20 % — разберитесь с менеджерами и пришлите план'}
+            placeholder={template ? 'Дописать своё (необязательно)…' : productMode ? 'Например: продажи группы упали на 20 % — проверьте цены и наличие, пришлите план' : 'Например: продажи газобетона в отделе упали на 20 % — разберитесь с менеджерами и пришлите план'}
             className={`${INPUT} ${template ? 'min-h-[80px]' : 'min-h-[110px]'} resize-y py-2 leading-snug`} />
         </Field>
 
-        <Field label="Показатель или товарная группа (необязательно)"
-          hint={metricId ? `Цифры отдела РОПа за ${fmtPeriod(periodFrom)} – ${fmtPeriod(periodTo)} (итог отдела и по менеджерам) уйдут в описание задачи. Без замера и вердикта` : 'Если задача про просевший показатель — его цифры по отделу РОПа попадут в описание'}>
-          <SearchSelect searchable options={topicOptions} value={metricId} onChange={setMetricId}
+        <Field label={productMode ? 'Товарная группа' : 'Показатель или товарная группа (необязательно)'}
+          hint={reportFigures ? 'Цифры из строки отчёта (ниже) уйдут в описание задачи. Без замера и вердикта'
+            : metricId && who === 'rop' ? `Цифры отдела РОПа за ${fmtPeriod(periodFrom)} – ${fmtPeriod(periodTo)} (итог отдела и по менеджерам) уйдут в описание задачи. Без замера и вердикта`
+            : metricId ? 'Группа попадёт в заголовок и теги задачи. Без замера и вердикта'
+            : 'Выберите товарную группу — появится «Кому»: РОПу, логисту или директору по продажам. Показатель — его цифры по отделу РОПа попадут в описание'}>
+          <SearchSelect searchable options={topicOptions} value={metricId} onChange={v => { setMetricId(v); if (!v) { setRecipient('rop'); setRopId(''); } }}
             allLabel="Без показателя" ariaLabel="Показатель" className="w-full sm:max-w-[calc(50%-8px)]" />
         </Field>
-        {metricId && (
+        {reportFigures && (
+          <div className="min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-hover)]/40 p-3 text-[13px]">
+            <p className="mb-1 font-semibold text-[var(--color-text)]">Цифры из отчёта{reportFigures.source ? ` · ${reportFigures.source}` : ''}</p>
+            <ul className="flex flex-col gap-0.5 text-[var(--color-text-secondary)]">
+              {reportFigures.rows.map(r => <li key={r.label} className="flex min-w-0 justify-between gap-3"><span className="min-w-0 truncate">{r.label}</span><span className="shrink-0 font-medium tabular-nums text-[var(--color-text)]">{r.value}</span></li>)}
+            </ul>
+          </div>
+        )}
+        {metricId && who === 'rop' && !reportFigures && (
           <div className="grid grid-cols-2 gap-3 sm:max-w-[calc(50%-8px)]">
             <Field label="Цифры с"><input type="date" value={periodFrom} max={periodTo} onChange={e => setPeriodFrom(e.target.value)} className={INPUT} /></Field>
             <Field label="по"><input type="date" value={periodTo} min={periodFrom} onChange={e => setPeriodTo(e.target.value)} className={INPUT} /></Field>
@@ -183,7 +246,7 @@ export function RopTaskForm({ metrics, onClose, banner }: { metrics: TaskerMetri
           </button>
           <button type="button" disabled={!canSubmit}
             onClick={() => mutation.mutate({
-              ropBitrixId: ropId, body: body.trim(), templateId: template?.id ?? null,
+              ropBitrixId: ropId, recipient: who, reportFigures, body: body.trim(), templateId: template?.id ?? null,
               metricId: metricId || null, period: metricId ? { from: periodFrom, to: periodTo } : null, deadline, clientKey,
             })}
             className="min-h-11 flex-1 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-semibold text-[var(--color-text-inverse)] disabled:opacity-50 sm:flex-none">

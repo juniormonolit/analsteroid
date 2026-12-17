@@ -22,12 +22,16 @@ assert.equal(g('deal', '901', null), 'logistics');
 assert.equal(g(null, '100'), 'managers');
 // «Задача РОПу» (331) — всегда «РОПы», даже если РОП не попал в набор
 assert.equal(g('rop', '777', '777'), 'rops');
+// «Задача по товару» (17.12) на логиста — «Логистика», на директора по продажам — «РОПы»
+assert.equal(g('rop', '900', '900'), 'logistics');
+assert.equal(g('rop', '2098', '2098'), 'rops');
 
 // Фильтр «исполнитель во вкладке» (17.12): по кому задача во вкладке
 const who = (kind: string | null, managerId: string, executorId: string | null, group: 'managers' | 'rops' | 'logistics') => groupPersonId({ kind, managerId, executorId }, group);
 assert.equal(who('deal', '100', '900', 'logistics'), '900', 'Логистика — исполнитель-логист, не менеджер сделки');
 assert.equal(who('deal', '901', null, 'logistics'), '901', 'нет исполнителя — менеджер');
 assert.equal(who('rop', '50', '50', 'rops'), '50', 'Задача РОПу — сам РОП');
+assert.equal(who('rop', '900', '900', 'logistics'), '900', 'Задача по товару на логиста — логист');
 assert.equal(who('practice', '50', '60', 'rops'), '50', 'показатель РОПа — РОП, не исполнитель-директор');
 assert.equal(who('deal_logist', '100', '50', 'rops'), '50', 'задача на исполнителя-РОПа — исполнитель');
 assert.equal(who('practice', '100', '50', 'managers'), '100', 'Менеджеры — менеджер');

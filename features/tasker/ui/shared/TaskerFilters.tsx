@@ -133,3 +133,23 @@ export function TaskerExecutorSelect({ group, exec, data, mock }: { group: Taske
     </div>
   );
 }
+
+/**
+ * Постановщик (встреча 17.12: «можно ещё здесь постановщика, чтобы не бегать не искать, кому я вообще ставил»): рядом с
+ * исполнителем вкладки, ?creator=. Варианты — постановщики задач, загруженных во вкладке (выбранный остаётся в списке:
+ * фильтр на клиенте, выдачу не сужает). На телефоне — в панели «Фильтры», с подписью.
+ */
+export function TaskerCreatorSelect({ tasks, value, onChange }: { tasks: TaskerTask[] | undefined; value: string; onChange: (v: string) => void }) {
+  const options = useMemo(() => {
+    const m = new Map<number, string>();
+    for (const t of tasks ?? []) if (!m.has(t.creator.id)) m.set(t.creator.id, t.creator.name);
+    return toOptions(m, value);
+  }, [tasks, value]);
+  return (
+    <div className="flex min-w-0 flex-col gap-1 sm:contents">
+      <span className="text-xs font-medium text-[var(--color-text-muted)] sm:hidden">Постановщик</span>
+      <SearchSelect ariaLabel="Постановщик" value={value} onChange={onChange} allLabel="Все постановщики" options={options} searchable
+        searchPlaceholder="Поиск постановщика" className="w-full min-w-0 max-w-full sm:w-auto sm:max-w-[240px]" />
+    </div>
+  );
+}

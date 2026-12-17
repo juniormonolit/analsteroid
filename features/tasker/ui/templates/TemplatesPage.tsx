@@ -437,7 +437,7 @@ export function TemplatesPage() {
 
   const topicOptions = topics.map(m => ({
     value: m.id, label: m.active === false ? `${m.label} (архив)` : m.label,
-    hint: `${m.kind === 'product_group' ? 'Товарная группа' : m.kind === 'deal' ? 'Задачи по сделке' : m.kind === 'rop' ? 'Задачи РОПу' : 'Показатель'} · ${counts.get(m.id) ?? 0} вар.`,
+    hint: `${m.kind === 'product_group' ? 'Товарная группа' : m.kind === 'deal' ? 'Задачи по сделке' : m.kind === 'rop' ? (m.id === 'product_task' ? 'Задачи по товару' : 'Задачи РОПу') : 'Показатель'} · ${counts.get(m.id) ?? 0} вар.`,
   }));
   const archivedTopicsCount = allTopics.filter(t => t.active === false).length;
   const loadErr = (topicsQ.error ?? q.error) as Error | null;
@@ -526,6 +526,8 @@ export function TemplatesPage() {
                         <span className="text-xs text-[var(--color-text-muted)]">
                           {metric.kind === 'deal'
                             ? 'Тексты задач по сделке (кнопка в списке сделок отчёта) · без замера — к сроку проверяется движение сделки'
+                            : metric.kind === 'rop' && metric.id === 'product_task'
+                            ? 'Тексты «Задачи по товару» (товарный отчёт или товарная группа в «Задаче РОПу») · РОПу, логисту или директору по продажам · без замера'
                             : metric.kind === 'rop'
                             ? 'Тексты «Задачи РОПу» («Новая задача» → «Задача РОПу») · без замера — РОП сдаёт отчёт, принимает постановщик'
                             : <>

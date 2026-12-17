@@ -27,8 +27,8 @@ import { MAX_CUSTOM_COLUMNS } from '@/components/kanban/CustomColumns';
 import type { TaskerGroup, TaskerTask, TaskerTasksResponse, TaskerView } from '../../types';
 import { TASKER_GROUPS, TASKER_GROUP_LABELS, defaultGroup, isOpenForCount } from '../../executorGroup';
 import { TASKS_KEY, patchTask, useMockFlag, useTaskerFilters, useTaskerMetrics, useTaskerTaskById, useTaskerTasks } from './api';
-import { addDays, executorOf, fmtD, isOverdue, mondayOf, todayMsk, type MoveTarget } from './format';
-import { TaskerExecutorSelect, TaskerFilterFields, TaskerRopSelect, taskGroupPerson, taskerFilterCount } from './TaskerFilters';
+import { addDays, fmtD, isOverdue, mondayOf, todayMsk, type MoveTarget } from './format';
+import { TaskerCreatorSelect, TaskerExecutorSelect, TaskerFilterFields, TaskerRopSelect, taskGroupPerson, taskerFilterCount } from './TaskerFilters';
 import { TabStrip } from './TabStrip';
 import { TaskDrawer } from './TaskDrawer';
 import { CreateTaskDrawer } from '../create/CreateTaskDrawer';
@@ -48,7 +48,7 @@ type PageView = (typeof PAGE_VIEWS)[number];
 const LAYOUTS = ['days', 'status'] as const;
 const LAYOUT_LABELS: Record<BoardLayout, string> = { days: 'По дням', status: 'По статусам' };
 const VIEW_LABELS: Record<TaskerView, string> = { board: 'Доска', week: 'Неделя', today: 'Сегодня' };
-const TASKER_STICKY = ['rop', 'manager', 'metric', 'mine', 'tab', 'ropExec', 'logist'] as const;
+const TASKER_STICKY = ['rop', 'manager', 'metric', 'mine', 'tab', 'ropExec', 'logist', 'creator'] as const;
 const tabCls = (on: boolean) => `inline-flex min-h-10 items-center gap-1 rounded-md px-3 text-sm ${on ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`;
 const BTN = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-3 text-sm text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]';
 /** Быстрые фильтры (в адресе): ждёт контроля · новое · просрочено · мои. */
@@ -90,12 +90,6 @@ function replaceTask(d: TaskerTasksResponse | undefined, t: TaskerTask): TaskerT
   return d && { ...d, tasks: d.tasks.map(x => (x.id === t.id ? t : x)) };
 }
 
-/** Строка поиска по задаче: менеджер, исполнитель, тема, название, сделка, клиент, id. */
-function searchText(t: TaskerTask): string {
-  return [t.id, t.title, t.metricLabel, t.manager.name, executorOf(t)?.person.name, t.rop?.name, t.dealId, t.deal?.title, t.deal?.client, t.note?.text]
-    .filter(Boolean).join(' ').toLowerCase();
-}
-
 const QUICK_TEST: Record<Quick, (t: TaskerTask, now: number) => boolean> = {
   ctl: t => t.status === 'review',
   fresh: t => !!t.fresh?.kinds.length,
@@ -128,16 +122,18 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
   const monday = /^\d{4}-\d{2}-\d{2}$/.test(weekParam) ? mondayOf(weekParam) : mondayOf(today);
   const range = view === 'week' ? { from: monday, to: addDays(monday, 4) } : view === 'today' ? { from: today, to: today } : null;
 
-  const { data, error, isLoading, isFetching, refetch, queryKey } = useTaskerTasks(view, range, f, mock);
+  // Поиск — на сервере (встреча 17.12, features/tasker/search.ts): товары, адрес, телефон клиента в ответ не приходят.
+  const { data, error, isLoading, isFetching, refetch, queryKey } = useTaskerTasks(view, range, f, mock, q);
   const metrics = useTaskerMetrics(mock);
   const metricList = useMemo(() => metrics.data?.metrics ?? [], [metrics.data]);
 
-  // ── Поиск → счётчики быстрых фильтров (по найденному) → быстрые фильтры ──
+  // ── Постановщик (встреча 17.12: «кому я вообще ставил, выбираю Осипова») → вкладки → быстрые фильтры ──
+  // Найденное сервером (?q=) делим дальше на клиенте; постановщик — во всех вкладках сразу и в их счётчиках.
+  const [creator, setCreator] = useUrlState('creator', stringParam(''));
   const searched = useMemo(() => {
     const all = data?.tasks ?? [];
-    const needle = q.trim().toLowerCase();
-    return needle ? all.filter(t => searchText(t).includes(needle)) : all;
-  }, [data, q]);
+    return creator ? all.filter(t => String(t.creator.id) === creator) : all;
+  }, [data, creator]);
   // ── Вкладки «на ком задача» (собрание 17.12): Менеджеры / РОПы / Логистика, в адресе ?tab=. Без ?tab= —
   // «Менеджеры», а если все задачи пользователя в одной вкладке — она. Видимость не меняется: делим то, что пришло.
   const [tabParam, setTabParam] = useUrlState('tab', { ...stringParam(''), mode: 'push' });
@@ -276,8 +272,8 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
 
   const filterCount = taskerFilterCount(f);
   const anyQuick = QUICK.some(k => quickOn[k]);
-  const resetAll = () => { f.reset(); setRopExec(''); setLogist(''); search.clear(); for (const k of QUICK) quickSet[k](false); };
-  const anyExec = !!(f.manager || ropExec || logist);
+  const resetAll = () => { f.reset(); setRopExec(''); setLogist(''); setCreator(''); search.clear(); for (const k of QUICK) quickSet[k](false); };
+  const anyExec = !!(f.manager || ropExec || logist || creator);
 
   const quick: QuickFilter[] = [
     { key: 'ctl', label: 'Ждёт контроля', icon: <Eye size={14} aria-hidden />, count: data ? quickCounts.ctl : null, active: qCtl, onToggle: () => setCtl(!qCtl), title: 'Исполнитель сдал — принять или вернуть' },
@@ -303,9 +299,11 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
     </div>
   ) : null;
 
-  const empty = data && data.tasks.length === 0 && data.sessions.length === 0 && data.trainings.length === 0 && !(data.meetings?.length);
-  const narrowedEmpty = data && !empty && tasks.length === 0 && (anyQuick || !!q || !!clientExec[group]);
-  const groupEmpty = data && !empty && !narrowedEmpty && inGroup.length === 0 && !anyQuick && !q;
+  // Поиск ничего не нашёл — своё сообщение с запросом (встреча 17.12), а не «задач нет».
+  const searchEmpty = data && !!q.trim() && tasks.length === 0;
+  const empty = data && !q.trim() && data.tasks.length === 0 && data.sessions.length === 0 && data.trainings.length === 0 && !(data.meetings?.length);
+  const narrowedEmpty = data && !empty && !searchEmpty && tasks.length === 0 && (anyQuick || !!clientExec[group] || !!creator);
+  const groupEmpty = data && !empty && !searchEmpty && !narrowedEmpty && inGroup.length === 0 && !anyQuick;
 
   // Без ленты (правило 12): три вкладки — на телефоне равной сеткой в ряд, шире — обычный ряд.
   const groupTabs = !analytics && (
@@ -349,7 +347,7 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
       </>}
       toolbar={analytics ? null : {
         lead,
-        search: { value: search.input, onChange: search.setInput, onClear: search.clear, placeholder: 'Менеджер, сделка, клиент, тема, №' },
+        search: { value: search.input, onChange: search.setInput, onClear: search.clear, placeholder: 'Что угодно: заказчик, товар, адрес, телефон, №' },
         quick,
         filters: { content: <TaskerFilterFields f={f} metrics={metricList} />, activeCount: filterCount, onReset: () => { f.setMetric(''); f.setMine(''); } },
         // Список «Все РОПы» (команда РОПа, ?rop=) — про менеджеров; в «РОПах»/«Логистике» он только мешал бы исполнителю
@@ -357,8 +355,9 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
         extra: <>
           {(group === 'managers' || f.rop) && <TaskerRopSelect f={f} data={data} />}
           <TaskerExecutorSelect key={group} group={group} exec={execOf[group]} data={data} mock={mock} />
+          <TaskerCreatorSelect tasks={data?.tasks.filter(t => (t.group ?? 'managers') === group)} value={creator} onChange={setCreator} />
         </>,
-        extraCount: (f.rop ? 1 : 0) + (execOf[group].value ? 1 : 0),
+        extraCount: (f.rop ? 1 : 0) + (execOf[group].value ? 1 : 0) + (creator ? 1 : 0),
         select: canAssign && view === 'board' ? { active: selectMode, onToggle: () => (selectMode ? exitSelect() : setSelectMode(true)), title: 'Выбрать задачи для массовых действий' } : null,
         guideHref: '/tasker/guide',
         reset: { visible: filterCount > 0 || !!f.rop || anyExec || anyQuick || !!q, onReset: resetAll },
@@ -380,9 +379,16 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
         {groupEmpty && (
           <KanbanNotice>Во вкладке «{TASKER_GROUP_LABELS[group]}» задач нет.</KanbanNotice>
         )}
+        {searchEmpty && (
+          <KanbanNotice>
+            Ничего не нашлось по «{q.trim()}»{anyQuick || clientExec[group] || creator || f.active ? ' с выбранными фильтрами' : ''}.{' '}
+            <button type="button" onClick={search.clear} className="underline">Сбросить поиск</button>
+            {(anyQuick || clientExec[group] || creator || f.active) && <> · <button type="button" onClick={resetAll} className="underline">Сбросить всё</button></>}
+          </KanbanNotice>
+        )}
         {narrowedEmpty && (
           <KanbanNotice>
-            По {clientExec[group] ? 'выбранному исполнителю, ' : ''}поиску и быстрым фильтрам задач нет. <button type="button" onClick={resetAll} className="underline">Сбросить</button>
+            По {clientExec[group] || creator ? 'выбранным людям и ' : ''}быстрым фильтрам задач нет. <button type="button" onClick={resetAll} className="underline">Сбросить</button>
           </KanbanNotice>
         )}
       </>}

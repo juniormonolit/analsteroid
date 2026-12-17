@@ -55,6 +55,8 @@ import { SupplyTasksDrill } from '@/features/realizations/ui/SupplyTasksDrill';
 import { LogistCallsDrill } from '@/features/realizations/ui/LogistCallsDrill';
 import { isCallMetric } from '@/lib/realizations/callMetrics';
 import { CreateTaskDrawer } from '@/features/tasker/ui/create/CreateTaskDrawer';
+import { fetchRopTaskOptions, ROP_OPTIONS_KEY, type RopProductContext } from '@/features/tasker/ui/create/RopTaskForm';
+import { formatValue } from '@/lib/format';
 import { REALIZATION_SLUGS, REGIONS_SLUG, LOGIST_DRILL_STATUS, LOGIST_METRICS, needsCallUpgrade, upgradeLogistView } from '@/lib/realizations/logistMetrics';
 
 
@@ -1360,6 +1362,29 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
     return out;
   }, [taskFor, data]);
 
+  // «Задача по товару» (встреча владельца 17.12: «такую же… только в товарах… РОПу и логисту… и директору по
+  // продажам»): иконка у строки товарной группы → «Поставить задачу» сразу видом «Задача по товару» с группой строки и её
+  // цифрами (видимые колонки за период отчёта, в срезе выбранных отделов). Кнопка — тем, кто может ставить задачи РОПам
+  // (тот же GET /api/tasker/rop-task → allowed, права не расширяем); только шкала kc — там id строки = id группы.
+  const ropOptsQ = useQuery({ queryKey: ROP_OPTIONS_KEY, queryFn: fetchRopTaskOptions, staleTime: 5 * 60_000, retry: false,
+    enabled: canAssignTasks && dimensionType === 'product-group' && productGroupMode === 'kc' });
+  const canProductTask = canAssignTasks && dimensionType === 'product-group' && productGroupMode === 'kc' && !!ropOptsQ.data?.allowed;
+  const [productTask, setProductTask] = useState<RopProductContext | null>(null);
+  const handleProductTask = useCallback((id: string, name: string) => {
+    if (!/^\d+$/.test(id)) return;
+    const row = ((data?.rows as MergedRow[] | undefined) ?? []).find(r => r.dimensionId === id);
+    const ymdOf = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const from = ymdOf(period.from), to = ymdOf(period.to);
+    const dm = (v: string) => `${v.slice(8, 10)}.${v.slice(5, 7)}`;
+    const rows = row ? (orderedMetrics as Metric[]).slice(0, 12)
+      .map(m => ({ label: m.nameRu, value: formatValue(row.deltas[m.id]?.current ?? null, m.dataType, m.decimalPlaces) }))
+      .filter(x => x.value !== '—') : [];
+    setProductTask({
+      metricId: `pg_${id}_amount`, label: name, period: { from, to },
+      figures: rows.length ? { source: `${title} · ${dm(from)} — ${dm(to)}${departmentIds.length ? ' · выбранные отделы' : ''}`, rows } : null,
+    });
+  }, [data, orderedMetrics, period, title, departmentIds]);
+
   const applyCellClick = useCallback(
     (id: string, name: string, metricId: string) => {
       const m = catalogMetrics.find((x: { id: string }) => x.id === metricId)
@@ -2167,7 +2192,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
               }),
             } : undefined}
             onSubtitleClick={dimensionType === 'manager' ? handleSubtitleClick : undefined}
-            onCreateTask={dimensionType === 'manager' && canAssignTasks ? handleCreateTask : undefined}
+            onCreateTask={dimensionType === 'manager' && canAssignTasks ? handleCreateTask : canProductTask ? handleProductTask : undefined}
             // «Обычная» скрывает настройки колонок и drag-перетаскивание (п.3а спеки) —
             // не передаём обработчики вовсе, ReportTable сам не рендерит соответствующий UI.
             // Перемещение (←/→) и удаление метрики (onMetricRemove/MoveLeft/MoveRight) больше
@@ -2241,6 +2266,9 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
           period={period}
           managerOptions={taskManagerOptions}
         />
+      )}
+      {canProductTask && (
+        <CreateTaskDrawer open={productTask !== null} onClose={() => setProductTask(null)} product={productTask} />
       )}
       {clientMode && clientCardParam && /^[1-9]\d*$/.test(clientCardParam) && (
         <ClientCardDrawer contactId={clientCardParam} onClose={() => patchUrl({ client: null })} />

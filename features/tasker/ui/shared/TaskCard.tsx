@@ -10,7 +10,7 @@ import type { MenuItem } from '@/components/kanban/ColumnHeader';
 import { CardNoteLine, FreshChip, NextActivityChip } from '@/components/kanban/CardChips';
 import { money } from '@/features/big-deals-kanban/ui/format';
 import { TASKER_ROP_TOPIC_ID, TASKER_VERDICT_LABELS, type TaskerTask } from '../../types';
-import { TASK_KIND_LABELS, VERDICT_CLS, cleanName, executorOf, fmtD, fmtDT, fmtValue, isLongPostponed, isOverdue, postponeLabel, shortName } from './format';
+import { taskKindLabel, VERDICT_CLS, cleanName, executorOf, fmtD, fmtDT, fmtValue, isLongPostponed, isOverdue, postponeLabel, shortName } from './format';
 
 /** Сумма задачи по сделке: сделка «сейчас», иначе — при постановке. null — не сделка / суммы нет. */
 export function taskAmount(t: TaskerTask): number | null {
@@ -93,7 +93,7 @@ export function TaskCard({ task: t, onOpen, draggable, dragging, onDragStart, on
     if (b == null || v === b) return 'text-[var(--color-text-muted)]';
     return (v > b) === t.higherIsBetter ? 'text-[var(--color-positive)]' : 'text-[var(--color-negative)]';
   };
-  const kindChip = kind && <span className={`shrink-0 rounded px-1.5 py-px text-[11px] font-medium ${KIND_CLS(kind)}`}>{TASK_KIND_LABELS[kind]}</span>;
+  const kindChip = kind && <span className={`shrink-0 rounded px-1.5 py-px text-[11px] font-medium ${KIND_CLS(kind)}`}>{taskKindLabel(t)}</span>;
   return (
     <KanbanCard id={t.id} onOpen={() => onOpen(t)} compact={compact}
       titleAttr={`№ ${t.id} · ${t.title}`}
