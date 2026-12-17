@@ -1,6 +1,7 @@
 // Моковые данные Задачника — только для dev (?mock=1): проверка экранов без API и входа.
 // Форма — строго по контракту features/tasker/types.ts.
 import type { TaskerMetric, TaskerPerson, TaskerSession, TaskerStatus, TaskerTask, TaskerTasksResponse, TaskerVerdict, TrainingEnrollment } from '../../types';
+import type { LogistsResponse } from '@/features/logist-kanban/engine/requests/contract';
 import { addDays, mondayOf, todayMsk } from './format';
 
 export const MOCK_METRICS: TaskerMetric[] = [
@@ -73,6 +74,13 @@ function task(i: number, status: TaskerStatus, opts: { day: string; hm?: string;
   };
 }
 
+/** Логисты мока (фильтр вкладки «Логистика», 17.12): руководители логистики первыми, как в живом списке. */
+export const MOCK_LOGISTS: LogistsResponse = { logists: [
+  { bitrixId: '1999', name: 'Балацырь (мок)', role: 'head', inQueue: false },
+  { bitrixId: '2001', name: 'Тимошенко (мок)', role: 'head', inQueue: false },
+  { bitrixId: '2062', name: 'Ольга Логинова', role: 'logist', inQueue: false },
+] };
+
 export function mockTasks(): TaskerTasksResponse {
   const today = todayMsk();
   const mon = mondayOf(today);
@@ -139,7 +147,15 @@ export function mockTasks(): TaskerTasksResponse {
     if (t.status === 'new' && t.id % 3 === 0) t.fresh = { kinds: ['task'], since: t.createdAt };
   }
   // Вкладки «на ком задача» (17.12): часть задач — РОПам и логистам, чтобы вкладки было видно в моке.
-  tasks.forEach((t, i) => { t.group = i % 5 === 3 ? 'logistics' : i % 5 === 4 ? 'rops' : 'managers'; });
+  // У логистических исполнитель — логист из MOCK_LOGISTS (фильтр «Все логисты», TaskerFilters).
+  let lg = 0;
+  tasks.forEach((t, i) => {
+    t.group = i % 5 === 3 ? 'logistics' : i % 5 === 4 ? 'rops' : 'managers';
+    if (t.group === 'logistics') {
+      const l = MOCK_LOGISTS.logists[lg++ % 2];
+      t.kind = 'deal'; t.assignee = { id: Number(l.bitrixId), name: l.name }; t.executorBitrixId = l.bitrixId;
+    }
+  });
   // «Задача РОПу» (331): на РОПе, без менеджера и замера; цифры отдела при постановке.
   {
     const base = task(20, 'in_progress', { day: addDays(today, 1) });

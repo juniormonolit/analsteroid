@@ -27,6 +27,19 @@ export function taskGroup(t: { kind: TaskerTaskKind | string | null; managerId: 
   return 'managers';
 }
 
+/**
+ * Чей это фильтр «исполнитель во вкладке» (17.12, «хочу выбрать логиста»): человек, по которому задача попала во вкладку.
+ *   • «Менеджеры» — менеджер задачи;
+ *   • «Логистика» — исполнитель (логист), нет исполнителя — менеджер;
+ *   • «РОПы» — РОП на задаче: «Задача РОПу» и «Практика/Теория» — менеджер (сам РОП), по сделке — исполнитель.
+ */
+export function groupPersonId(t: { kind: TaskerTaskKind | string | null; managerId: string; executorId: string | null }, group: TaskerGroup): string {
+  if (group === 'managers' || t.kind === 'rop') return t.managerId;
+  if (group === 'logistics') return t.executorId ?? t.managerId;
+  const metricKind = t.kind === 'practice' || t.kind === 'theory' || t.kind == null;
+  return metricKind ? t.managerId : (t.executorId ?? t.managerId);
+}
+
 /** «Открытая» для счётчика вкладки: новая, в работе, ждёт контроля. */
 export const isOpenForCount = (s: TaskerStatus) => s === 'new' || s === 'in_progress' || s === 'review';
 
