@@ -3,6 +3,7 @@
 // в памяти процесса на 5 минут. POST /api/logisti — без автоповтора: защиты от дублей у сервиса нет.
 import { answerFlags } from './config';
 import type { AnswerCategory, AnswerMargins, AnswerNomenclature, AnswerProduction } from './contract';
+import { nomenclatureOf, searchQueryOf, type RawNom } from './match';
 
 export class AnswerServiceError extends Error {
   /** unsure — запрос ушёл, но ответа не дождались (мог пройти). */
@@ -43,13 +44,11 @@ async function cached<T>(key: string, ttlMs: number, fn: () => Promise<T>): Prom
 const TTL = 5 * 60_000;
 
 export async function searchNomenclature(query: string, limit = 50): Promise<AnswerNomenclature[]> {
-  const q = query.trim().slice(0, 120);
+  const q = searchQueryOf(query);
   if (q.length < 2) return [];
-  const j = await call<{ data?: AnswerNomenclature[] }>(`/api/adminka/search?${new URLSearchParams({ query: q, limit: String(Math.min(50, limit)) })}`);
-  return (j.data ?? []).map(x => ({
-    bitrix_id: x.bitrix_id != null && String(x.bitrix_id).trim() ? String(x.bitrix_id) : null,
-    name: String(x.name ?? ''), category: x.category ?? null, measure: x.measure ?? null,
-  })).filter(x => x.name);
+  const j = await call<{ data?: RawNom[] }>(`/api/adminka/search?${new URLSearchParams({ query: q, limit: String(Math.min(50, limit)) })}`);
+  const seen = new Set<string>();
+  return (j.data ?? []).map(nomenclatureOf).filter(x => x.name && !seen.has(`${x.bitrix_id}|${x.name}`) && seen.add(`${x.bitrix_id}|${x.name}`));
 }
 
 export const getProductions = () => cached('productions', TTL, async () =>

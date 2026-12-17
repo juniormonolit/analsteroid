@@ -28,6 +28,21 @@ export interface AnswerSourceItem {
   productId: number | null;
   /** «Цена конкурента» из таблицы описания (у задач БП она по позициям, а не отдельным полем дела). */
   competitorPrice?: number | null;
+  /** Подобранная номенклатура (open.ts → match.ts). null — ничего похожего: логист выбирает сам. */
+  suggestion?: AnswerSuggestion | null;
+  /** Единица, приведённая к справочнику (из позиции, иначе из номенклатуры). */
+  unitSuggested?: string | null;
+}
+
+export interface AnswerSuggestion {
+  nomenclature: AnswerNomenclature;
+  category: string | null;
+  calculator: string | null;
+  /** sure — подставлено уверенно; check — лучший из нескольких, форма просит проверить. */
+  confidence: 'sure' | 'check';
+  /** Как нашли: по ID товара сделки или по названию. */
+  by: 'product_id' | 'name';
+  alternatives: AnswerNomenclature[];
 }
 
 /** Строка товаров сделки, как сейчас в Битриксе (для «было/станет»). */
@@ -48,8 +63,10 @@ export interface AnswerOpenResponse {
   /** Ответственный задачи (логист) и постановщик. */
   responsible: { id: string; name: string } | null;
   creator: { id: string; name: string } | null;
-  /** Кто отвечает (вошедший) — его имя пойдёт в текст и в базу ответов. */
-  sender: { id: string | null; name: string };
+  /** Кто отвечает — его ФИО из Битрикса пойдёт в текст и в базу ответов. source: bitrix — вошедший, привязан к Битриксу;
+   *  responsible — у вошедшего нет привязки к Битриксу (админ-учётка), подписываем ответственным логистом задачи;
+   *  none — подписать некем, отправка заблокирована. */
+  sender: { id: string | null; name: string; source: 'bitrix' | 'responsible' | 'none'; note: string | null };
   /** Регион по ответственному (сервис ответов /api/user-department): СПБ / МСК / КРД. null — не определился. */
   region: string | null;
   regionSource: 'service' | 'project' | null;

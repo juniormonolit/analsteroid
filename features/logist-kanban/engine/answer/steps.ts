@@ -4,7 +4,9 @@ import type { BxProductRow, BxRowInput } from '../bitrix/format';
 import { activityFields, logistiPayload, mergeDealRows, type DealForActivity, type LogistiCtx } from './build';
 import type { AnswerSendBody, AnswerStep, AnswerStepKey } from './contract';
 
-export interface Author { id: string | null; name: string }
+/** viaToken: false — писать только вебхуком (с AUTHOR_ID = id), токен сотрудника id не трогать: так подписываем ответ
+ *  ответственным логистом, когда у вошедшего нет привязки к Битриксу (действовать его токеном нельзя). */
+export interface Author { id: string | null; name: string; viaToken?: boolean }
 export type Via = 'user' | 'webhook';
 
 /** Ответ не дошёл до конца, но мог пройти (таймаут/сеть) — повтор задвоил бы запись. */

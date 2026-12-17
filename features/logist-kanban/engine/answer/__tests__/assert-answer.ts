@@ -14,6 +14,7 @@ import { answerFlags, sendBlockedReason } from '../config';
 import { runAnswerSteps, StepUnsure, type AnswerDeps } from '../steps';
 import type { AnswerMargins, AnswerRowInput, AnswerSendBody } from '../contract';
 import type { BxProductRow } from '../../bitrix/format';
+import { innOf, matchProduction, nomenclatureOf, normalizeUnit, normSupplier, pickNomenclature, searchQueryOf } from '../match';
 
 let n = 0;
 const eq = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} ≠ ${b}`);
@@ -241,6 +242,52 @@ t('вебхук без токена — viaWebhook', async () => {
   const { deps } = mocks({ taskComment: async () => 'webhook' });
   const r = await runAnswerSteps(input, deps);
   assert.equal(r.viaWebhook, true); assert.match(r.steps[0].detail!, /подписью/);
+});
+
+// ── автоподстановки (правка 17.12, задача 188814) ──
+const nom = (bitrix_id: string, name: string, measure: string | null = 'м3') => ({ bitrix_id, name, category: 'Газобетон', measure });
+t('поиск: латинская x в размерах → кириллическая х', () => {
+  assert.equal(searchQueryOf('Газобетон Istkult D400 400x250x600 мм'), 'Газобетон Istkult D400 400х250х600 мм');
+  assert.equal(searchQueryOf('Блок 600 X 300'), 'Блок 600х300');
+});
+t('номенклатура: точное совпадение — sure', () => {
+  const r = pickNomenclature('Газобетон Istkult D400 400x250x600 мм', [nom('1', 'Газобетон Istkult D500 400х250х600 мм'), nom('95772', 'Газобетон Istkult D400 400х250х600 мм')]);
+  assert.equal(r?.pick.bitrix_id, '95772'); assert.equal(r?.confidence, 'sure');
+});
+t('номенклатура: PRODUCT_ID товара сделки главнее названия', () => {
+  const r = pickNomenclature('Газобетон Istkult D400 400x250x600', [nom('95772', 'Газобетон Istkult D400 400х250х600 мм'), nom('777', 'Совсем другое')], 777);
+  assert.equal(r?.pick.bitrix_id, '777'); assert.equal(r?.confidence, 'sure');
+});
+t('номенклатура: несколько похожих — лучший + проверьте + варианты', () => {
+  const r = pickNomenclature('Газобетон D400 600х300х250', [nom('1', 'Газобетон Istkult D400 600х300х250 мм'), nom('2', 'Газобетон Bonolit D400 600х300х250 мм')]);
+  assert.equal(r?.confidence, 'check'); assert.ok(r!.alternatives.length >= 1);
+});
+t('номенклатура: ничего похожего — пусто', () => {
+  assert.equal(pickNomenclature('Кирпич облицовочный красный', [nom('1', 'Газобетон Istkult D400')]), null);
+});
+t('нечёткий ответ поиска (label/bitrixId) читается так же', () => {
+  assert.deepEqual(nomenclatureOf({ value: 'X', label: 'Газобетон', bitrixId: 95772, measure: 'м3', category: 'Газобетон' }),
+    { bitrix_id: '95772', name: 'Газобетон', category: 'Газобетон', measure: 'м3' });
+  assert.equal(nomenclatureOf({ bitrix_id: '5', name: 'Блок', category: null, measure: 'шт' }).name, 'Блок');
+});
+t('единица: из запроса и синонимы → справочник', () => {
+  const units = ['кг', 'тн', 'м', 'м2', 'пог. м', 'шт', 'м3', 'лист'];
+  assert.equal(normalizeUnit('м3', units), 'м3'); assert.equal(normalizeUnit('м³', units), 'м3');
+  assert.equal(normalizeUnit('куб.м', units), 'м3'); assert.equal(normalizeUnit('шт.', units), 'шт');
+  assert.equal(normalizeUnit('ед.', units), null); assert.equal(normalizeUnit('', units), null);
+});
+const prods = [
+  { production: 'Исткульт, Егорьевск', inn: null, kpp: null }, { production: 'Исткульт, Можайск', inn: null, kpp: null },
+  { production: 'Куби Блок Егорьевский', inn: '3328019713', kpp: null }, { production: 'Бонолит', inn: null, kpp: null },
+];
+t('поставщик: ИНН, нормализованное название, неоднозначность → поиск', () => {
+  assert.equal(normSupplier('ООО «Бонолит»'), 'бонолит');
+  assert.equal(innOf('Куби, ИНН 3328019713'), '3328019713');
+  assert.equal(matchProduction('Совсем иначе', '3328019713', prods).production, 'Куби Блок Егорьевский');
+  assert.equal(matchProduction('ООО "Бонолит"', null, prods).production, 'Бонолит');
+  const m = matchProduction('Исткульт Виктор', null, prods);
+  assert.equal(m.production, null); assert.equal(m.query, 'исткульт');
+  assert.deepEqual(matchProduction('Неизвестный завод', null, prods), { production: null, query: 'неизвестный завод' });
 });
 
 for (const [name, fn] of tests) {

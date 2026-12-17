@@ -1,5 +1,5 @@
 'use client';
-import { Fragment, useMemo, useRef, useState } from 'react';
+import { Fragment, useMemo, useRef, useState, useEffect } from 'react';
 import { Check, ChevronDown, Search, X } from 'lucide-react';
 import { twMerge } from 'tailwind-merge';
 import { Popover } from '@/components/ui/Popover';
@@ -35,6 +35,7 @@ export function SearchSelect({
   panelClassName,
   ariaLabel,
   disabled,
+  openWith,
 }: {
   options: SearchSelectOption[];
   value: string;
@@ -52,11 +53,18 @@ export function SearchSelect({
   panelClassName?: string;
   ariaLabel?: string;
   disabled?: boolean;
+  /** Открыть список снаружи с готовой строкой поиска (меняется key — открывается снова). Форма ответа логиста: поставщика
+   *  из базы закупок нет в справочнике однозначно — сразу показать поиск с его названием. */
+  openWith?: { query: string; key: number } | null;
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const [active, setActive] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!openWith) return;
+    setOpen(true); setQ(openWith.query); setActive(0);
+  }, [openWith?.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const items = useMemo(() => {
     const needle = q.trim().toLowerCase();

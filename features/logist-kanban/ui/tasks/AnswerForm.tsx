@@ -23,11 +23,14 @@ import {
 } from '../../engine/answer/contract';
 import { managerPrice, multipliersFor, type Level } from '../../engine/answer/managerPrice';
 import { answerText, rub } from '../../engine/answer/text';
+import { matchProduction, normalizeUnit } from '../../engine/answer/match';
 import type { LogistSuppliersResponse } from '../../engine/suppliers/contract';
 import { LogistV2Error, V2, qk, useRefreshLogist, v2Fetch } from './api';
 import { fmtDT } from './format';
 
 const INPUT = 'min-h-11 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 text-base text-[var(--color-text)] outline-none focus:border-[var(--color-border-focus)] sm:min-h-9 sm:text-sm';
+/** Незаполненное обязательное поле строки, которая уйдёт в ответ (правка владельца 17.12: подсветка прямо в строке). */
+const BAD = '!border-[var(--color-negative)] ring-1 ring-[var(--color-negative)]';
 const LEVEL_LABEL: Record<Level, string> = { production: 'по поставщику', category: 'по категории', priceList: 'по прайсу', region: 'по региону' };
 
 interface Row {
@@ -48,12 +51,16 @@ interface Row {
   manual: string | null;
   characteristic: string;
   skipCalc: boolean;
+  /** Номенклатура подобрана автоматически из нескольких похожих — «проверьте» + другие варианты. */
+  check: AnswerNomenclature[] | null;
+  /** Открыть поиск поставщика с этой строкой (не нашёлся однозначно в справочнике). */
+  supplierSearch: { query: string; key: number } | null;
 }
 
 let seq = 1;
 const emptyRow = (o: Partial<Row> = {}): Row => ({
   key: seq++, sourceName: null, sourceQty: null, competitor: null, name: '', bitrixId: null, category: null, calculator: null, production: '', unit: '',
-  qty: '', purchase: '', purchaseType: 'Безнал', manual: null, characteristic: '', skipCalc: false, ...o,
+  qty: '', purchase: '', purchaseType: 'Безнал', manual: null, characteristic: '', skipCalc: false, check: null, supplierSearch: null, ...o,
 });
 const num = (s: string): number | null => {
   const t = s.replace(/\s| /g, '').replace(',', '.');
@@ -97,7 +104,15 @@ export function AnswerForm({ taskId, open, onClose }: { taskId: number; open: bo
   useEffect(() => {
     if (!d) return;
     setRows(d.items.length
-      ? d.items.map(i => emptyRow({ sourceName: i.name, competitor: i.competitorPrice ?? null, sourceQty: i.qty != null ? `${rub(i.qty)}${i.unit ? ` ${i.unit}` : ''}` : null, qty: i.qty != null ? String(i.qty) : '', unit: '' }))
+      ? d.items.map(i => {
+        const s = i.suggestion;
+        return emptyRow({
+          sourceName: i.name, competitor: i.competitorPrice ?? null, sourceQty: i.qty != null ? `${rub(i.qty)}${i.unit ? ` ${i.unit}` : ''}` : null,
+          qty: i.qty != null ? String(i.qty) : '', unit: i.unitSuggested ?? '',
+          ...(s ? { name: s.nomenclature.name, bitrixId: s.nomenclature.bitrix_id, category: s.category, calculator: s.calculator,
+            check: s.confidence === 'check' ? [s.nomenclature, ...s.alternatives] : null } : {}),
+        });
+      })
       : [emptyRow()]);
     setPayForm(d.paymentForm); setRegion(d.region ?? ''); setComment(''); setTextEdit(null); setResult(null); setError(null); setRecentAt(null);
   }, [d]);
@@ -114,7 +129,8 @@ export function AnswerForm({ taskId, open, onClose }: { taskId: number; open: bo
 
   // Категория и калькулятор товара — для уровней маржи (getCategories).
   const pickNomenclature = async (key: number, n: AnswerNomenclature) => {
-    set(key, { name: n.name, bitrixId: n.bitrix_id, category: n.category, calculator: null, ...(n.measure ? { unit: n.measure } : {}) });
+    const unit = normalizeUnit(n.measure, units.data?.items ?? []);
+    setRows(rs => rs.map(r => (r.key === key ? { ...r, name: n.name, bitrixId: n.bitrix_id, category: n.category, calculator: null, check: null, ...(unit && !r.unit ? { unit } : {}) } : r)));
     try {
       const j = await v2Fetch<{ items: (AnswerCategory | null)[] }>(`${base}/dict`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: [{ name: n.name, bitrixId: n.bitrix_id }] }),
@@ -124,11 +140,13 @@ export function AnswerForm({ taskId, open, onClose }: { taskId: number; open: bo
     } catch { /* без категории — маржа по региону */ }
   };
 
-  const prodByName = useMemo(() => new Map((productions.data?.items ?? []).map(p => [normName(p.production), p.production])), [productions.data]);
-  const fromBase = (key: number, supplier: string, price: number | null, cash: boolean | null) => {
-    const known = prodByName.get(normName(supplier));
-    set(key, { ...(known ? { production: known } : {}), ...(price != null ? { purchase: String(price) } : {}), ...(cash != null ? { purchaseType: cash ? 'Нал' : 'Безнал' } : {}), manual: null });
-    setHint(known ? null : `Поставщика «${supplier}» нет в справочнике сервиса ответов — цена подставлена, поставщика выберите из списка.`);
+  const fromBase = (key: number, supplier: string, inn: string | null, price: number | null, cash: boolean | null) => {
+    const m = matchProduction(supplier, inn, productions.data?.items ?? []);
+    set(key, {
+      ...(m.production ? { production: m.production, supplierSearch: null } : { production: '', supplierSearch: { query: m.query, key: Date.now() } }),
+      ...(price != null ? { purchase: String(price) } : {}), ...(cash != null ? { purchaseType: cash ? 'Нал' : 'Безнал' } : {}), manual: null,
+    });
+    setHint(m.production ? null : `«${supplier}» в справочнике производств однозначно не нашёлся — цена подставлена, выберите поставщика в открывшемся поиске.`);
   };
 
   const filled = rows.filter(r => r.name || r.production || r.purchase);
@@ -195,7 +213,7 @@ export function AnswerForm({ taskId, open, onClose }: { taskId: number; open: bo
                 <RowsTable taskId={taskId} rows={rows} calc={calc} set={set} payForm={payForm}
                   productions={productions.data?.items ?? []} units={units.data?.items ?? []}
                   dictError={productions.error?.message ?? units.error?.message ?? margins.error?.message ?? null}
-                  suppliers={suppliers.data ?? null} onPick={pickNomenclature} onBase={fromBase}
+                  suppliers={suppliers.data ?? null} onPick={pickNomenclature} onBase={fromBase} filledKeys={new Set(filled.map(r => r.key))}
                   onRemove={key => setRows(rs => rs.filter(r => r.key !== key))} />
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <button type="button" className={secondaryBtn} onClick={() => setRows(rs => [...rs, emptyRow()])}><Plus size={15} aria-hidden /> Строка</button>
@@ -275,7 +293,8 @@ function Head({ d, payForm, setPayForm, region, setRegion }: {
         <Note tone="info">Режим проверки: в Битрикс и в базу ответов ничего не запишется — после «Проверить отправку» будет видно, что ушло бы.</Note>
       )}
       {!d.sendEnabled && <Note tone="warn">Отправить отсюда пока нельзя: {d.sendBlockedReason}. Цены посчитать можно.</Note>}
-      {d.sendEnabled && !d.asUser && (
+      {d.sender.note && d.sender.source !== 'none' && <Note tone="warn">{d.sender.note}</Note>}
+      {d.sendEnabled && !d.asUser && d.sender.source === 'bitrix' && (
         <Note tone="warn">Нет вашего входа через Битрикс: комментарии уйдут от служебной учётки, с вашей подписью в тексте. Чтобы автором были вы — откройте Монолитику из левого меню Битрикса и вернитесь сюда.</Note>
       )}
       {d.lastAnsweredAt && <Note tone="info">Ответ из Монолитики по задаче уже отправлялся — {fmtDT(d.lastAnsweredAt)}.</Note>}
@@ -308,11 +327,13 @@ function Toggle({ value, onChange, label }: { value: PayForm; onChange: (p: PayF
 
 type Calc = (r: Row) => { mult: ReturnType<typeof multipliersFor>; auto: number; price: number; manual: boolean };
 
-function RowsTable({ taskId, rows, calc, set, payForm, productions, units, dictError, suppliers, onPick, onBase, onRemove }: {
+function RowsTable({ taskId, rows, calc, set, payForm, productions, units, dictError, suppliers, onPick, onBase, onRemove, filledKeys }: {
   taskId: number; rows: Row[]; calc: Calc; set: (key: number, p: Partial<Row>) => void; payForm: PayForm;
   productions: AnswerProduction[]; units: string[]; dictError: string | null; suppliers: LogistSuppliersResponse | null;
-  onPick: (key: number, n: AnswerNomenclature) => void; onBase: (key: number, supplier: string, price: number | null, cash: boolean | null) => void;
+  onPick: (key: number, n: AnswerNomenclature) => void; onBase: (key: number, supplier: string, inn: string | null, price: number | null, cash: boolean | null) => void;
   onRemove: (key: number) => void;
+  /** Строки, которые уйдут в ответ, — у них незаполненные обязательные поля подсвечиваются красным. */
+  filledKeys: Set<number>;
 }) {
   const prodOptions = useMemo(() => productions.map(p => ({ value: p.production, label: p.production, hint: p.inn || null })), [productions]);
   const unitOptions = useMemo(() => units.map(u => ({ value: u, label: u })), [units]);
@@ -334,24 +355,36 @@ function RowsTable({ taskId, rows, calc, set, payForm, productions, units, dictE
               const c = calc(r);
               const lvl = payForm === 'Нал' ? c.mult.from.nal : c.mult.from.unnal;
               const pos = suppliers?.positions.find(p => r.sourceName && normName(p.name) === normName(r.sourceName));
+              const req = filledKeys.has(r.key);
+              const bad = (empty: boolean) => (req && empty ? BAD : '');
               return (
                 <tr key={r.key} className="border-b border-[var(--color-border)] align-top last:border-0">
                   <td className="w-[26%] px-1.5 py-1.5">
                     {r.sourceName && <div className="mb-1 text-[11.5px] text-[var(--color-text-muted)]">в запросе: <span className="text-[var(--color-text)]">{r.sourceName}</span>{r.sourceQty ? ` · ${r.sourceQty}` : ''}{r.competitor ? <> · конкурент <b className="font-medium text-[var(--color-text)]">{rub(r.competitor)} ₽</b></> : null}</div>}
-                    <NomenclaturePicker taskId={taskId} value={r.name} initial={r.sourceName ?? ''} onPick={n => onPick(r.key, n)} />
+                    <NomenclaturePicker taskId={taskId} value={r.name} initial={r.sourceName ?? ''} onPick={n => onPick(r.key, n)} invalid={!!bad(!r.name)} />
                     {r.bitrixId && <div className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">ID {r.bitrixId}{r.category ? ` · ${r.category}` : ''}</div>}
+                    {r.check && (
+                      <div className="mt-1 flex min-w-0 flex-col gap-0.5 rounded border border-[var(--color-warning)] px-1.5 py-1 text-[11.5px]">
+                        <span className="text-[var(--color-warning)]">Подобрано по похожему названию — проверьте.</span>
+                        {r.check.filter(a => a.name !== r.name).slice(0, 3).map((a, i) => (
+                          <button key={i} type="button" onClick={() => onPick(r.key, a)} className="min-h-11 text-left text-[var(--color-accent)] hover:underline sm:min-h-6">или: {a.name}</button>
+                        ))}
+                        <button type="button" onClick={() => set(r.key, { check: null })} className="min-h-11 self-start text-[var(--color-text-muted)] hover:underline sm:min-h-6">верно</button>
+                      </div>
+                    )}
                   </td>
                   <td className="w-[17%] px-1.5 py-1.5">
-                    <SearchSelect ariaLabel="Поставщик" searchable value={r.production} onChange={v => set(r.key, { production: v })} placeholder="поставщик"
-                      searchPlaceholder="Поиск поставщика" options={prodOptions} className="min-h-11 w-full min-w-0 sm:min-h-9" panelClassName="w-80 max-w-[calc(100vw-16px)]" />
-                    {pos && (pos.purchases.length > 0 || pos.quotes.length > 0) && <FromBase pos={pos} onPick={(s, p, cash) => onBase(r.key, s, p, cash)} />}
+                    <SearchSelect ariaLabel="Поставщик" searchable value={r.production} onChange={v => set(r.key, { production: v, supplierSearch: null })} placeholder="поставщик"
+                      searchPlaceholder="Поиск поставщика" options={prodOptions} openWith={r.supplierSearch}
+                      className={`min-h-11 w-full min-w-0 sm:min-h-9 ${bad(!r.production)}`} panelClassName="w-80 max-w-[calc(100vw-16px)]" />
+                    {pos && (pos.purchases.length > 0 || pos.quotes.length > 0) && <FromBase pos={pos} onPick={(s, inn, p, cash) => onBase(r.key, s, inn, p, cash)} />}
                   </td>
                   <td className="w-[7%] px-1.5 py-1.5">
                     <SearchSelect ariaLabel="Единица" value={r.unit} onChange={v => set(r.key, { unit: v })} placeholder="ед." searchable
-                      options={unitOptions} className="min-h-11 w-full min-w-0 sm:min-h-9" />
+                      options={unitOptions} className={`min-h-11 w-full min-w-0 sm:min-h-9 ${bad(!r.unit)}`} />
                   </td>
                   <td className="w-[7%] px-1.5 py-1.5"><input aria-label="Количество" inputMode="decimal" value={r.qty} onChange={e => set(r.key, { qty: e.target.value })} className={INPUT} /></td>
-                  <td className="w-[9%] px-1.5 py-1.5"><input aria-label="Закупочная цена" inputMode="decimal" value={r.purchase} onChange={e => set(r.key, { purchase: e.target.value })} className={INPUT} placeholder="0" /></td>
+                  <td className="w-[9%] px-1.5 py-1.5"><input aria-label="Закупочная цена" inputMode="decimal" value={r.purchase} onChange={e => set(r.key, { purchase: e.target.value })} className={`${INPUT} ${bad(!((num(r.purchase) ?? 0) > 0))}`} placeholder="0" /></td>
                   <td className="px-1.5 py-1.5"><Toggle value={r.purchaseType} onChange={p => set(r.key, { purchaseType: p })} label="Тип закупки" /></td>
                   <td className="w-[11%] px-1.5 py-1.5">
                     <input aria-label="Цена менеджера" inputMode="decimal" value={r.manual ?? (c.auto ? String(c.auto) : '')}
@@ -381,7 +414,7 @@ function RowsTable({ taskId, rows, calc, set, payForm, productions, units, dictE
 }
 
 /** Поиск номенклатуры по справочнику сервиса ответов (через наш сервер). */
-function NomenclaturePicker({ taskId, value, initial, onPick }: { taskId: number; value: string; initial: string; onPick: (n: AnswerNomenclature) => void }) {
+function NomenclaturePicker({ taskId, value, initial, onPick, invalid = false }: { taskId: number; value: string; initial: string; onPick: (n: AnswerNomenclature) => void; invalid?: boolean }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const [dq, setDq] = useState('');
@@ -393,7 +426,7 @@ function NomenclaturePicker({ taskId, value, initial, onPick }: { taskId: number
   return (
     <Popover open={open} onOpenChange={o => { setOpen(o); if (o && !q) { setQ(initial); setDq(initial.trim()); } }} className="w-[420px] max-w-[calc(100vw-16px)] p-2"
       trigger={(
-        <button type="button" className={`${INPUT} flex items-center gap-1.5 text-left ${value ? '' : 'text-[var(--color-text-muted)]'}`}>
+        <button type="button" className={`${INPUT} flex items-center gap-1.5 text-left ${value ? '' : 'text-[var(--color-text-muted)]'} ${invalid ? BAD : ''}`}>
           <Search size={13} className="shrink-0" aria-hidden /><span className="min-w-0 flex-1 truncate">{value || 'подобрать из справочника'}</span>
         </button>
       )}>
@@ -418,18 +451,18 @@ function NomenclaturePicker({ taskId, value, initial, onPick }: { taskId: number
 }
 
 /** «Из базы»: поставщик и прошлая цена из «Поставщики и закупки» одним нажатием. */
-function FromBase({ pos, onPick }: { pos: LogistSuppliersResponse['positions'][number]; onPick: (supplier: string, price: number | null, cash: boolean | null) => void }) {
+function FromBase({ pos, onPick }: { pos: LogistSuppliersResponse['positions'][number]; onPick: (supplier: string, inn: string | null, price: number | null, cash: boolean | null) => void }) {
   const [open, setOpen] = useState(false);
   const items = [
-    ...pos.quotes.slice(0, 6).map(q => ({ k: `q${q.id}`, supplier: q.supplier, price: q.price, cash: q.cash as boolean | null, note: `котировка ${q.date.slice(0, 10)}${q.cash ? ' · нал' : ''}`, same: q.sameRegion })),
-    ...pos.purchases.slice(0, 8).map(p => ({ k: `p${p.productId}:${p.supplierId}:${p.region}`, supplier: p.supplier, price: p.lastPrice, cash: null, note: `закупка 1С ${p.lastDate ?? ''} · ${p.region}`, same: p.sameRegion })),
+    ...pos.quotes.slice(0, 6).map(q => ({ k: `q${q.id}`, supplier: q.supplier, inn: q.inn, price: q.price, cash: q.cash as boolean | null, note: `котировка ${q.date.slice(0, 10)}${q.cash ? ' · нал' : ''}`, same: q.sameRegion })),
+    ...pos.purchases.slice(0, 8).map(p => ({ k: `p${p.productId}:${p.supplierId}:${p.region}`, supplier: p.supplier, inn: p.inn, price: p.lastPrice, cash: null, note: `закупка 1С ${p.lastDate ?? ''} · ${p.region}`, same: p.sameRegion })),
   ];
   return (
     <Popover open={open} onOpenChange={setOpen} className="w-[360px] max-w-[calc(100vw-16px)] p-1"
       trigger={<button type="button" className="mt-1 inline-flex min-h-11 items-center gap-1 rounded px-1 text-[12px] text-[var(--color-accent)] hover:bg-[var(--color-accent-soft)] sm:min-h-7"><Database size={12} aria-hidden /> Из базы ({items.length})</button>}>
       <div className="flex max-h-80 min-w-0 flex-col overflow-y-auto">
         {items.map(x => (
-          <button key={x.k} type="button" onClick={() => { onPick(x.supplier, x.price, x.cash); setOpen(false); }}
+          <button key={x.k} type="button" onClick={() => { onPick(x.supplier, x.inn, x.price, x.cash); setOpen(false); }}
             className="flex min-h-11 w-full min-w-0 items-center gap-2 rounded px-2 py-1 text-left hover:bg-[var(--color-bg-hover)]">
             <span className="min-w-0 flex-1">
               <span className="block break-words text-[13px]">{x.supplier}</span>

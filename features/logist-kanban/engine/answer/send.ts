@@ -23,7 +23,7 @@ import { answerFlags, sendBlockedReason } from './config';
 import { ANSWER_STEP_LABEL, type AnswerSendBody, type AnswerSendResponse } from './contract';
 import { StepUnsure, runAnswerSteps, type AnswerDeps, type Author, type Via } from './steps';
 import { acquireAnswerLock, lastAnswerAt, markAnswered } from './lock';
-import { canAnswer, dealRowView, readDealProductRows, taskActivity } from './open';
+import { canAnswer, dealRowView, readDealProductRows, resolveSender, taskActivity } from './open';
 import { itemsFromDescription } from './parse';
 import { AnswerServiceError, postLogisti } from './service';
 import { answerText } from './text';
@@ -57,7 +57,7 @@ async function webhookWrite<T>(base: string, method: string, params: Record<stri
 
 /** От имени автора; нет токена / отказ Битрикса — вебхуком (fallback). Сеть при вызове от имени — StepUnsure (не дублируем вебхуком). */
 async function asUserOr<T>(as: Author, method: string, params: Record<string, unknown>, webhook: () => Promise<T>): Promise<Via> {
-  if (as.id) {
+  if (as.id && as.viaToken !== false) {
     const r = await callAsUserDetailed<T>(as.id, method, params).catch(e => {
       throw e instanceof UserCallUnsure ? new StepUnsure(e.message) : e;
     });
@@ -129,7 +129,10 @@ export async function sendAnswer(taskId: number, v: Viewer, senderName: string, 
     const last = await lastAnswerAt(taskId);
     if (last && !body.force) throw new AnswerRecent(last);
 
-    const author: Author = { id: v.viewer.bitrixId, name: senderName };
+    const who = await resolveSender(v, raw, senderName);
+    if (who.source === 'none') throw new LogistActionError(who.note ?? 'Некем подписать ответ', 403, 'forbidden');
+    const author: Author = { id: who.id, name: who.name, viaToken: who.source === 'bitrix' };
+    senderName = who.name;
     const text = (body.text?.trim() || answerText({
       rows: body.rows.map(r => ({ name: r.name, qty: r.qty, unit: r.unit, managerPrice: r.managerPrice, production: r.production })),
       logist: senderName, paymentForm: body.paymentForm, comment: body.comment,
@@ -138,7 +141,7 @@ export async function sendAnswer(taskId: number, v: Viewer, senderName: string, 
     if (!taskProducts.length) taskProducts = (await readDealProductRows(act.dealId).catch(() => [])).map(r => dealRowView(r).name).filter(Boolean);
 
     const calls: NonNullable<AnswerSendResponse['calls']> = [];
-    const d = f.dryRun ? dryDeps(calls, await hasUserToken(author.id)) : deps;
+    const d = f.dryRun ? dryDeps(calls, author.viaToken !== false && await hasUserToken(author.id)) : deps;
     const r = await runAnswerSteps({
       taskId, dealId: act.dealId, text, body, author,
       logisti: {
