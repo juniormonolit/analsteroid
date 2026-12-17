@@ -176,6 +176,8 @@ export interface TaskerDealSnapshot {
   url: string;
   /** ISO — когда снят снимок. */
   at: string;
+  /** Задача логистике (17.12): откуда поставлена — задача БЧ / повторки в Битриксе и её карточка в Монолитике (меню «Ссылки»). */
+  source?: { board: 'big' | 'repeat'; taskId: number; bitrixUrl: string; appPath: string } | null;
 }
 
 /** Состояние синхронизации с Битриксом (outbox). */

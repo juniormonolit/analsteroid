@@ -137,18 +137,34 @@ export function logistTodo(r: Pick<LogistTaskRequest, 'comment' | 'address' | 'p
   return L.join('\n');
 }
 
-export function logistTaskDescription(r: LogistTaskRequest, c: LogistTaskTextCtx): string {
-  const src = r.board === 'big' ? 'задача БЧ' : 'задача повторки';
+/** Строка ссылок (владелец 17.12: «нет ссылки на задачу, на Монолитику, на сделку»): логист в новой задаче Битрикса
+ *  первым видит чат, поэтому она — в конце первого сообщения чата и в начале описания. */
+export function logistLinksLine(r: Pick<LogistTaskRequest, 'dealId' | 'sourceTaskId' | 'board'>, c: Pick<LogistTaskTextCtx, 'dealUrl' | 'sourceUrl' | 'appUrl' | 'taskerUrl'>): string {
+  const src = r.board === 'big' ? 'Задача БЧ' : 'Задача повторки';
   return [
+    `[URL=${c.dealUrl}]Сделка №${r.dealId}[/URL]`,
+    `[URL=${c.sourceUrl}]${src} №${r.sourceTaskId}[/URL]`,
+    `[URL=${c.appUrl}]Монолитика[/URL]`,
+    `[URL=${c.taskerUrl}]Открыть в Задачнике[/URL]`,
+  ].join(' · ');
+}
+
+/** Первое сообщение чата: «что сделать» + строка ссылок (body в Задачнике остаётся без ссылок — там свои). */
+export function logistChatBody(r: LogistTaskRequest, c: LogistTaskTextCtx): string {
+  return `${logistTodo(r)}\n\n[B]Ссылки:[/B] ${logistLinksLine(r, c)}`;
+}
+
+export function logistTaskDescription(r: LogistTaskRequest, c: LogistTaskTextCtx): string {
+  return [
+    `[B]Ссылки:[/B] ${logistLinksLine(r, c)}`,
+    '',
     `[B]Сделка:[/B] [URL=${c.dealUrl}]${bbSafe(c.dealTitle || `#${r.dealId}`)}[/URL] (#${r.dealId})`,
     `[B]Клиент:[/B] ${bbSafe(c.client ?? '—')}`,
     '',
     '[B]Что сделать:[/B]',
     logistTodo(r),
     '',
-    `[B]Откуда:[/B] [URL=${c.sourceUrl}]${src} №${r.sourceTaskId}[/URL] · [URL=${c.appUrl}]карточка в Монолитике[/URL]`,
     `[COLOR=#999999]Сделали — «Завершить»: задача уйдёт на проверку, закрывает её постановщик (или вернёт на доработку).[/COLOR]`,
-    `[url=${c.taskerUrl}]Открыть в Задачнике[/url]`,
     `[COLOR=#999999]Задачник Монолитики · ${c.marker}[/COLOR]`,
   ].join('\n');
 }

@@ -13,7 +13,7 @@ import { systemDb } from '@/lib/db/clients';
 import { hasPerm } from '@/lib/auth/perms';
 import { TASKER_DEAL_TOPIC_ID } from '../types';
 import {
-  LOGIST_TASK_MARKER_PREFIX, LogistTaskInputError, logistTaskDescription, logistTaskTitle, logistTodo, parseLogistTask,
+  LOGIST_TASK_MARKER_PREFIX, LogistTaskInputError, logistChatBody, logistTaskDescription, logistTaskTitle, logistTodo, parseLogistTask,
   type LogistTaskRequest, type LogistTaskResponse,
 } from '../logistTask';
 import { appBaseUrl, bxDate, loadMetricDefs, loadSettings, mskToday, NOT_CONFIGURED_MESSAGE, portalBaseUrl, TaskerError, toMskIso } from './config';
@@ -87,7 +87,11 @@ export async function createLogistTask(session: SessionUser, raw: unknown): Prom
      ON CONFLICT (marker) DO NOTHING
      RETURNING id`,
     [marker, logist.bitrixId, logist.name, creatorBx, session.id, session.displayName, topic.id, mskToday(), JSON.stringify(EMPTY_SNAPSHOT),
-      title, body, deadlineIso, controlDate, r.dealId, JSON.stringify(snap)]);
+      title, body, deadlineIso, controlDate, r.dealId, JSON.stringify(snap ? { ...snap, source: {
+        board: r.board, taskId: r.sourceTaskId,
+        bitrixUrl: `${portalBaseUrl()}/company/personal/user/0/tasks/task/view/${r.sourceTaskId}/`,
+        appPath: `/${r.board === 'big' ? 'big-deals-kanban' : 'repeat-kanban'}?task=${r.sourceTaskId}`,
+      } } : null)]);
   if (!ins.rows[0]) {
     // гонка двух нажатий: вторая вставка уступила первой
     const x = (await systemDb().query<{ id: string; bitrix_task_id: string | null }>(`SELECT id, bitrix_task_id FROM tasker_tasks WHERE marker = $1`, [marker])).rows[0]!;
@@ -97,14 +101,15 @@ export async function createLogistTask(session: SessionUser, raw: unknown): Prom
   await markCreated(taskId, { control: true, deadline: deadlineIso });
 
   const portal = portalBaseUrl(), app = appBaseUrl();
+  const textCtx = {
+    dealTitle: snap?.title ?? null, client: snap?.client ?? null, dealUrl: dealUrl(r.dealId),
+    sourceUrl: `${portal}/company/personal/user/0/tasks/task/view/${r.sourceTaskId}/`,
+    appUrl: `${app}/${r.board === 'big' ? 'big-deals-kanban' : 'repeat-kanban'}?task=${r.sourceTaskId}`,
+    taskerUrl: `${app}/tasker?task=${taskId}`, marker,
+  };
   const fields: Record<string, unknown> = {
     TITLE: title,
-    DESCRIPTION: logistTaskDescription(r, {
-      dealTitle: snap?.title ?? null, client: snap?.client ?? null, dealUrl: dealUrl(r.dealId),
-      sourceUrl: `${portal}/company/personal/user/0/tasks/task/view/${r.sourceTaskId}/`,
-      appUrl: `${app}/${r.board === 'big' ? 'big-deals-kanban' : 'repeat-kanban'}?task=${r.sourceTaskId}`,
-      taskerUrl: `${app}/tasker?task=${taskId}`, marker,
-    }),
+    DESCRIPTION: logistTaskDescription(r, textCtx),
     RESPONSIBLE_ID: Number(logist.bitrixId),
     CREATED_BY: Number(creatorBx),
     TAGS: [topic.tag],
@@ -115,7 +120,7 @@ export async function createLogistTask(session: SessionUser, raw: unknown): Prom
   };
   const ops: BxOp[] = [
     { op: 'create_task', fields, marker, creatorBitrixId: creatorBx },
-    { op: 'comment', text: todoMessage(body, deadlineIso, marker), authorBitrixId: creatorBx, dedupeTag: todoTag(marker) },
+    { op: 'comment', text: todoMessage(logistChatBody(r, textCtx), deadlineIso, marker), authorBitrixId: creatorBx, dedupeTag: todoTag(marker) },
   ];
   const values: string[] = [];
   const params: unknown[] = [taskId];

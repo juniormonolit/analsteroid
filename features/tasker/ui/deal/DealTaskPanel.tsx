@@ -304,7 +304,14 @@ export function DealTaskPanel({ task: t, mock, onClose, onStatus, busy: boardBus
           {t.rop && executor?.person.id !== t.rop.id && <span className="min-w-0 truncate">РОП: {cleanName(t.rop.name)}</span>}
           <span className="min-w-0 truncate">Поставил: {cleanName(t.creator.name)}</span>
         </>}
-        links={dealUrl ? [{ href: dealUrl, label: `Сделка № ${t.dealId} в Битриксе` }] : []}
+        links={[
+          ...(dealUrl ? [{ href: dealUrl, label: `Сделка № ${t.dealId} в Битриксе` }] : []),
+          // Задача логистике (17.12): исходная задача БЧ / повторки и её карточка в Монолитике.
+          ...(t.deal?.source ? [
+            { href: t.deal.source.bitrixUrl, label: `${t.deal.source.board === 'big' ? 'Задача БЧ' : 'Задача повторки'} № ${t.deal.source.taskId} в Битриксе` },
+            { href: t.deal.source.appPath, label: `Карточка ${t.deal.source.board === 'big' ? 'БЧ' : 'повторки'} в Монолитике` },
+          ] : []),
+        ]}
         actions={actions}
         left={left}
         chat={<TaskerChatPane t={t} mock={mock} chat={chat} lastSeenAt={lastSeenAt} emphasizeId={String(t.manager.id)} emphasizeLabel="ответ менеджера" />} />
