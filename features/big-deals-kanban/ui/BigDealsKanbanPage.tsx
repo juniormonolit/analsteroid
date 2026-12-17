@@ -247,16 +247,18 @@ export function BigDealsKanbanPage() {
   // API и правами: «Перенести в колонку…» (POST action move, закрывающая колонка — с подтверждением), «Закрыть задачу…»
   // (массовое закрытие по одной задаче, MassCloseModal). Только у canManage, как ряд действий окна.
   const [moveFor, setMoveFor] = useState<BigTaskCard | null>(null);
-  const copyLink = useCallback(async (c: BigTaskCard) => {
-    const url = `${window.location.origin}/big-deals-kanban?task=${c.id}`;
-    try { await navigator.clipboard.writeText(url); setToast('Ссылка на карточку скопирована', true); }
-    catch { window.prompt('Скопируйте ссылку на карточку', url); }
+  // 17.12 (владелец: «чтобы везде было „Скопировать“»): ссылки на задачу и сделку в Битриксе тоже копируются.
+  const copyLink = useCallback(async (url: string, what: string) => {
+    try { await navigator.clipboard.writeText(url); setToast(`Ссылка ${what} скопирована`, true); }
+    catch { window.prompt(`Скопируйте ссылку ${what}`, url); }
   }, [setToast]);
   const cardMenu = useCallback((c: BigTaskCard): MenuItem[] => [
     { label: 'Открыть', onClick: () => onOpen(c) },
     { label: `Задача № ${c.id} в Битриксе ↗`, onClick: () => window.open(c.url, '_blank', 'noopener') },
     ...(c.deal ? [{ label: `Сделка № ${c.deal.id} в Битриксе ↗`, onClick: () => window.open(c.deal!.url, '_blank', 'noopener') }] : []),
-    { label: 'Скопировать ссылку', onClick: () => { void copyLink(c); } },
+    { label: 'Скопировать ссылку на карточку', onClick: () => { void copyLink(`${window.location.origin}/big-deals-kanban?task=${c.id}`, 'на карточку'); } },
+    { label: `Скопировать ссылку на задачу № ${c.id}`, onClick: () => { void copyLink(c.url, `на задачу № ${c.id}`); } },
+    ...(c.deal ? [{ label: `Скопировать ссылку на сделку № ${c.deal.id}`, onClick: () => { void copyLink(c.deal!.url, `на сделку № ${c.deal!.id}`); } }] : []),
     ...(canManage ? [{ label: 'Перенести в колонку…', onClick: () => setMoveFor(c) }] : []),
     ...(canManage && c.state !== 'done' ? [{ label: 'Закрыть задачу…', danger: true, onClick: () => setMass({ taskIds: [c.id] }) }] : []),
   ], [onOpen, copyLink, canManage]);
