@@ -6,11 +6,29 @@ import { nextActivityAtSql, nextActivityKindSql } from '@/lib/reports/nextActivi
 import { ACTIVITY_TYPE_LABELS } from '@/app/api/reports/deal/activities/route';
 import { bxBatch, crmReadWebhook, taskWebhook, type BatchCmd } from './rest';
 import { bx } from '@/lib/bitrix/notify';
+import { getEmployeeDirectory } from '@/lib/org/employeeDirectory';
+import { displayName, isSlotName } from './slotName';
 
 // ── люди ────────────────────────────────────────────────────────────────────
 const names = new Map<string, string>();
 export function rememberName(id: string | number | null | undefined, name: string | null | undefined): void {
-  if (id && name && String(name).trim()) names.set(String(id), String(name).trim());
+  if (!id || !name || !String(name).trim()) return;
+  const k = String(id), prev = names.get(k);
+  // Слот «manager2919» не затирает уже найденное человеческое имя (fixSlotNames) — иначе каждое чтение задач возвращало бы слот.
+  if (isSlotName(name) && prev && !isSlotName(prev)) return;
+  names.set(k, String(name).trim());
+}
+/** Слоты менеджеров («manager2919», 16.12) — имя из справочника сотрудников (оргструктура продаж). Ошибки глотаются. */
+async function fixSlotNames(): Promise<void> {
+  const slots = [...names].filter(([, n]) => isSlotName(n));
+  if (!slots.length) return;
+  try {
+    const dir = await getEmployeeDirectory();
+    for (const [id, n] of slots) {
+      const better = displayName(n, dir.get(Number(id))?.name);
+      if (better && better !== n) names.set(id, better);
+    }
+  } catch (e) { console.warn('[big-deals] имена слотов', e instanceof Error ? e.message : e); }
 }
 export function personOf(id: string | number | null | undefined): BigPerson | null {
   if (!id || String(id) === '0') return null;
@@ -20,13 +38,14 @@ export function personOf(id: string | number | null | undefined): BigPerson | nu
 /** Догружает имена неизвестных id (user.get, batch). Ошибки глотаются — останется «#id». */
 export async function loadNames(ids: Iterable<string>): Promise<void> {
   const need = [...new Set([...ids].filter(id => id && id !== '0' && !names.has(id)))];
-  if (!need.length) return;
+  if (!need.length) { await fixSlotNames(); return; }
   const cmds: Record<string, BatchCmd> = {};
   for (let i = 0; i < need.length; i += 50) cmds[`u${i}`] = { method: 'user.get', params: { FILTER: { ID: need.slice(i, i + 50) } } };
   try {
     const r = await bxBatch<{ ID: string; NAME?: string; LAST_NAME?: string }[]>(taskWebhook(), cmds);
     for (const list of Object.values(r.result)) for (const u of list ?? []) rememberName(u.ID, [u.NAME, u.LAST_NAME].filter(Boolean).join(' '));
   } catch (e) { console.warn('[big-deals] user.get', e instanceof Error ? e.message : e); }
+  await fixSlotNames();
 }
 
 // ── статус задачи ───────────────────────────────────────────────────────────

@@ -2,27 +2,34 @@
 // Открытая задача канбана — одно правило на большие, Задачник (и повторку в этапе 3) (ТЗ 08.12 «единый канбан», этап 1):
 //  • useOpenTask — ?task=<id> в адресе (push: браузерное «Назад» — к прошлой задаче, ссылкой можно поделиться);
 //    если после фильтра задачи на доске нет — держим её последний снимок, чтобы окно не схлопнулось;
+//    update(свежая) — ответ действия кладём и в этот снимок: закрытая задача уходит с доски, и без этого окно показывало
+//    бы прежнее «ждёт контроля» с кнопкой «Принять» (БЧ 168924, 16.12 — три лишних нажатия «Задача уже завершена»);
 //  • useTaskSeen — отметка «просмотрено» (POST …/seen) при открытии; возвращает прошлую отметку — по ней в ленте
 //    разделитель «новое с прошлого раза».
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { stringParam, useUrlState } from '@/lib/hooks/useUrlState';
+import { pickOpen } from './pickOpen';
 
 /** find — поиск по id в данных доски (обернуть в useCallback от данных). */
 export function useOpenTask<T extends { id: number }>(find: (id: number) => T | null | undefined) {
   const [taskParam, setTaskParam] = useUrlState('task', { ...stringParam(''), mode: 'push' });
   const lastOpened = useRef<T | null>(null);
-  const openTask = useMemo(() => {
-    const id = Number(taskParam);
-    if (!id) return null;
-    const found = find(id);
-    if (found) return found;
-    return lastOpened.current?.id === id ? lastOpened.current : null;
-  }, [find, taskParam]);
+  // Свежий снимок из ответа действия: главнее снимка, пока доска сама не покажет эту карточку (тогда — доска).
+  const [fresh, setFresh] = useState<T | null>(null);
+  useEffect(() => { if (fresh && find(fresh.id)) setFresh(null); }, [find]); // eslint-disable-line react-hooks/exhaustive-deps
+  const openTask = useMemo(() => pickOpen(Number(taskParam), find, lastOpened.current, fresh), [find, taskParam, fresh]);
   useEffect(() => { if (openTask) lastOpened.current = openTask; }, [openTask]);
   const onOpen = useCallback((t: T) => { lastOpened.current = t; setTaskParam(String(t.id)); }, [setTaskParam]);
   const close = useCallback(() => setTaskParam(''), [setTaskParam]);
-  return { taskParam, setTaskParam, openTask, onOpen, close };
+  /** Ответ действия (свежая карточка) — в открытое окно, даже если доска её больше не показывает. */
+  const update = useCallback((t: T | null | undefined) => {
+    if (!t) return;
+    lastOpened.current = t;
+    setFresh(t);
+  }, []);
+  return { taskParam, setTaskParam, openTask, onOpen, close, update };
 }
+
 
 /**
  * Отметить открытую задачу просмотренной — один раз на открытие (смена id), а не на каждое обновление снимка.

@@ -27,6 +27,7 @@ import { BIG_COLUMNS, BIG_DEALS_GROUP_IDS, BIG_DEALS_GROUPS, AUTO_COMPLETE_COLUM
 import type { BigAction, BigTaskCard } from './types';
 import { columnOfStage, stageIdForColumn, stagesOfGroup } from './stages';
 import { cardFromSnapshot, refreshTask } from './load';
+import { staleActionNotice } from './staleAction';
 import { canManageTask, canSeeTask, type TaskPeople } from './visibility';
 import { markColumn } from './stageSince';
 import { bx } from '@/lib/bitrix/notify';
@@ -79,6 +80,8 @@ export interface PlannedCall { as: 'user→webhook' | 'webhook' | 'chat-comment'
 export interface RunOpts { dryRun?: boolean; fileNames?: Map<number, string> }
 export interface RunResult {
   card: BigTaskCard | null; calls: PlannedCall[]; warnings: string[]; viaWebhook: boolean;
+  /** Действие уже неактуально (задача закрыта / не ждёт контроля): ничего не записано, card — свежая (staleAction.ts). */
+  noop?: string;
   /** Для журнала действий (lib/activity/services.ts → «День РОПа», собрание 30.11): колонка до действия, была ли задача
    *  нераспределённой (исполнитель — постановщик или нажавший), кому назначена этим действием. */
   log?: { from: BigColumnKey | null; unassigned: boolean; assignedTo: string | null;
@@ -258,6 +261,12 @@ export async function runBigAction(action: BigAction, actor: BigActor, opts: Run
   const log: NonNullable<RunResult['log']> = {
     from: null, unassigned: respBefore === String(t.createdBy) || respBefore === actor.userId, assignedTo: null,
   };
+  // Окно устарело (задачу уже закрыли/вернули — тут или в Битриксе): не ошибка, а свежая карточка и нейтральный текст.
+  const stale = staleActionNotice(action.type, status);
+  if (stale && !opts.dryRun) {
+    const card = await refreshTask(taskId).catch(() => null);
+    return { card, calls: [], warnings: [], viaWebhook: false, noop: stale };
+  }
 
   const moveTo = async (column: BigColumnKey) => {
     const stageId = Number(await stageIdForColumn(groupId, column));

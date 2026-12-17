@@ -46,6 +46,7 @@
     "test:big-search": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-big-search.ts",
     "test:big-gasbeton": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-big-gasbeton.ts",
     "test:user-tokens": "STUB_REDIS=1 node --experimental-strip-types --import ./scripts/test-stubs/register.mjs scripts/assert-user-tokens.ts",
+    "test:big-window": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-big-window-fresh.ts",
     "test:big-related": "node --experimental-strip-types --import ./scripts/test-stubs/register.mjs scripts/assert-big-related.ts",
     "test:kanban-marks": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-kanban-marks.ts",
     "test:big-analytics": "node --experimental-strip-types --import ./scripts/test-stubs/register.mjs scripts/assert-big-analytics-drill.ts",

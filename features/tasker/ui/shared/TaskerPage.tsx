@@ -9,7 +9,7 @@
 // «Ждёт контроля · Новое · Просрочено · Мои», «Фильтры» в поповере, «Выбрать», «Как работать?»), доска — KanbanBoard,
 // массовые «Принять / На доработку / Перенести срок» — тем же PATCH по одной задаче (board/MassActions.tsx).
 // Поиск и быстрые фильтры — на клиенте по уже загруженным задачам (≤ 2000), их видят и «Неделя», и «Сегодня».
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlarmClock, ChevronLeft, ChevronRight, Eye, Plus, User } from 'lucide-react';
@@ -177,6 +177,8 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
   // doneNote — «Что сделано» (обязательно при завершении, форма в карточке). true — сервер принял.
   // rethrow — вызов из окна задачи: ошибку показывает само окно / его диалог (владелец 09.12: красный текст тоста
   // оказывался ПОД затемнением диалога «Сдать на проверку» и не читался). С доски (перетаскивание) — тост, как было.
+  // Свежая задача из ответа — и в открытое окно (useOpenTask.update): ушла из выдачи фильтра — окно не держит старый снимок.
+  const openUpdate = useRef<(t: TaskerTask) => void>(() => {});
   const move = useCallback(async (t: TaskerTask, status: MoveTarget, doneNote?: string, rethrow = false): Promise<boolean> => {
     if (t.status === status) return true;
     await qc.cancelQueries({ queryKey });
@@ -187,6 +189,7 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
     try {
       const fresh = await patchTask(t.id, { status, ...(doneNote ? { doneNote } : {}) });
       qc.setQueryData<TaskerTasksResponse>(queryKey, d => replaceTask(d, fresh));
+      openUpdate.current(fresh);
       qc.invalidateQueries({ queryKey: [TASKS_KEY] });
       return true;
     } catch (e) {
@@ -207,7 +210,8 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
   const missingId = wantId && data && !data.tasks.some(t => t.id === wantId) ? wantId : null;
   const orphan = useTaskerTaskById(missingId, mock);
   const findOpen = useCallback((id: number) => data?.tasks.find(t => t.id === id) ?? (orphan.data?.id === id ? orphan.data : null), [data, orphan.data]);
-  const { openTask, onOpen, close: closeTask } = useOpenTask(findOpen);
+  const { openTask, onOpen, close: closeTask, update: updateOpen } = useOpenTask(findOpen);
+  openUpdate.current = updateOpen;
   const orphanGone = missingId !== null && orphan.isFetched && !orphan.data && !orphan.isFetching ? (
     <KanbanNotice>
       Задача №{missingId} недоступна: её нет или она вне вашей видимости. <button type="button" onClick={closeTask} className="underline">Скрыть</button>

@@ -52,6 +52,7 @@ export function TaskActions({ card, managers, onChanged, questions, mock = false
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [warn, setWarn] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
   const hasText = !!(tz.trim() || comment.trim() || deadline);
   const [pending, setPending] = useState<PendingClose>(null);
   const [sure, setSure] = useState(false);
@@ -60,9 +61,15 @@ export function TaskActions({ card, managers, onChanged, questions, mock = false
   const canApprove = !closed && (card.state === 'control' || card.deal?.closed === 'won');
 
   const run = async (body: Record<string, unknown>) => {
-    setBusy(true); setErr(null); setWarn(null);
+    setBusy(true); setErr(null); setWarn(null); setNote(null);
     try {
       const r = await postBigAction({ taskId: card.id, ...body });
+      if (r.noop) {
+        // Окно было устаревшим (задачу уже закрыли): модалку закрыть, черновик не трогать, показать актуальное состояние.
+        patch({ mode: null }); setSure(false); setPending(null); setNote(r.noop);
+        onChanged(r.card);
+        return;
+      }
       if (r.warnings?.length) setWarn(r.warnings.join('; '));
       // Выбранного менеджера и ТЗ сбрасывает только само назначение: срок/перенос между делом их не теряют.
       setDraft(d => ({ ...d, mode: null, comment: '', deadline: '', ...(body.type === 'reassign' ? { tz: '', manager: '' } : {}) }));
@@ -115,6 +122,7 @@ export function TaskActions({ card, managers, onChanged, questions, mock = false
       <ActionBar busy={busy} actions={actions} more={more} extra={<DealTaskButton dealId={card.deal?.id} className={btn} />} />
       {!mode && err && <p className="text-[12.5px] text-[var(--color-negative)]">{err}</p>}
       {!mode && warn && <p className="text-[12.5px] text-[var(--color-warning)]">{warn}</p>}
+      {!mode && note && <p role="status" className="text-[12.5px] text-[var(--color-text-secondary)]">{note}</p>}
 
       <Modal open={mode !== null} onOpenChange={o => { if (!o && !busy) { setMode(null); setErr(null); } }} title={mode ? TITLES[mode] : ''} desktopWidth="sm:max-w-xl">
       <div className="flex min-w-0 flex-col gap-3 text-[13px]">

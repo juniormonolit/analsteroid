@@ -144,7 +144,7 @@ export function BigDealsKanbanPage() {
   // Открытая карточка — в URL (?task=, push), чтобы ссылку можно было переслать. Если после фильтра задачи на доске
   // нет — держим последний открытый снимок, чтобы окно не схлопнулось (components/kanban/useOpenTask).
   const findOpen = useCallback((id: number) => findCard(data, id), [data]);
-  const { openTask: openCard, onOpen, close: closeTask, setTaskParam } = useOpenTask(findOpen);
+  const { openTask: openCard, onOpen, close: closeTask, setTaskParam, update: updateOpen } = useOpenTask(findOpen);
 
   // «Недавние и избранное» (16.12): строки — из карточек, которые эта доска уже загрузила для пользователя (его зона).
   const marks = useKanbanMarks('big', mock);
@@ -383,6 +383,8 @@ export function BigDealsKanbanPage() {
             onClose={closeTask}
             onChanged={card => {
               if (card) qc.setQueryData<BigBoardResponse>(queryKey, d => (d ? placeCard(d, card) : d));
+              // и в открытое окно: закрытая задача уходит с доски — без этого окно держало прежний снимок (168924, 16.12)
+              updateOpen(card);
               if (!mock) refreshBoard();
             }} />
         )}
