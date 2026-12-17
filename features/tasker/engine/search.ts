@@ -1,8 +1,8 @@
 // Поиск на доске Задачника, серверная часть (встреча 17.12, чистая — features/tasker/search.ts): для задач по сделке
-// дочитываем то, чего нет в ответе, — товары и товарные группы сделки (sa.deals), адрес (sa.request_addresses), телефоны клиента (номера
+// дочитываем то, чего нет в ответе, — товары и товарные группы сделки (sa.deals), адрес (deal_addresses — кэш адресов сделок Битрикса, system-БД; самовывоз не берём), телефоны клиента (номера
 // звонков по сделке, va.calls) — и фильтруем по ?q= на сервере. В ответ скрытое НЕ уходит: телефоны только для матча.
 // Сбой дочитки не валит доску — ищем по видимому.
-import { analyticsDb } from '@/lib/db/clients';
+import { analyticsDb, systemDb } from '@/lib/db/clients';
 import { phoneKey } from '@/features/big-deals-kanban/engine/search';
 import { matchTaskerQuery, taskerExtraText, type TaskerSearchExtra } from '../search';
 import type { TaskerTask } from '../types';
@@ -27,10 +27,12 @@ async function dealExtras(dealIds: number[]): Promise<Map<number, TaskerSearchEx
                 WHERE nullif(btrim(p->>'name'), '') IS NOT NULL) AS products
          FROM sa.deals d WHERE d.deal_id = ANY($1::bigint[])`, [dealIds]), 8000)
       .catch(e => { console.warn('[tasker] поиск: sa.deals', e instanceof Error ? e.message : e); return { rows: [] }; }),
-    withTimeout(db.query<{ deal_id: string; address: string | null }>(
-      `SELECT bitrix_id::text AS deal_id, string_agg(DISTINCT address, ' \n ') AS address
-         FROM sa.request_addresses WHERE bitrix_id = ANY($1::bigint[]) AND nullif(btrim(address), '') IS NOT NULL
-        GROUP BY bitrix_id`, [dealIds]), 8000)
+    // Отдельный запрос со своим catch: нет таблицы / сбой — товары и телефоны всё равно ищутся.
+    withTimeout(systemDb().query<{ deal_id: string; address: string | null }>(
+      `SELECT deal_id::text AS deal_id, string_agg(DISTINCT address, ' \n ') AS address
+         FROM deal_addresses
+        WHERE deal_id = ANY($1::bigint[]) AND found AND NOT coalesce(is_pickup, false) AND nullif(btrim(address), '') IS NOT NULL
+        GROUP BY deal_id`, [dealIds]), 8000)
       .catch(e => { console.warn('[tasker] поиск: адреса', e instanceof Error ? e.message : e); return { rows: [] }; }),
     // Номера клиента — из звонков по сделке; служебные строки n8n не берём (failed_at_stage IS NULL, CLAUDE.md «va.calls»).
     withTimeout(db.query<{ deal_id: string; phones: string[] | null }>(

@@ -102,7 +102,7 @@ export function RopTaskForm({ metrics, onClose, banner, product }: { metrics: Ta
   const reportFigures = product?.figures && metricId === product.metricId ? product.figures : null;
 
   // Шаблоны — служебная тема «Задачи РОПу» в «Задачник → Шаблоны» (как у задач по сделке); первый — по умолчанию.
-  // «Задача по товару» — свой раздел (миграция 333); пока он пуст — варианты «Задачи РОПу».
+  // «Задача по товару» — свой раздел (миграция 334); пока он пуст — варианты «Задачи РОПу».
   const ropTplQ = useQuery({ queryKey: ['tasker', 'templates', TASKER_ROP_TOPIC_ID], queryFn: () => fetchTemplates(TASKER_ROP_TOPIC_ID), staleTime: 5 * 60_000, retry: false });
   const productTplQ = useQuery({ queryKey: ['tasker', 'templates', TASKER_PRODUCT_TASK_TOPIC_ID], queryFn: () => fetchTemplates(TASKER_PRODUCT_TASK_TOPIC_ID), staleTime: 5 * 60_000, retry: false, enabled: productMode });
   const productTpl = productTplQ.data?.templates ?? [];
