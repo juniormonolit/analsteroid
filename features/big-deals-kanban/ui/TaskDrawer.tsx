@@ -11,8 +11,8 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { TaskWindowShell, useTaskWindowNav } from '@/components/task-window/TaskWindowShell';
 import { PhoneLink } from '@/components/ui/PhoneLink';
-import { LogistRequestButton } from '@/features/logist-kanban/form/LogistRequestForm';
-import type { FormBxTask, RequestDetails } from '@/features/logist-kanban/engine/requests/contract';
+import { LogistTaskButton } from '@/features/tasker/ui/LogistTaskButton';
+import type { LogistTaskResponse } from '@/features/tasker/logistTask';
 import { CustomerCardLoader } from '@/features/customers/ui/CustomerCardLoader';
 import { ClientSummaryPanel } from '@/features/client-module/ui/ClientSummaryPanel';
 import type { ClientCardTab } from '@/features/client-module/ui/ClientModuleWidget';
@@ -95,23 +95,22 @@ export function TaskDrawer(props: { card: BigTaskCard; canManage: boolean; manag
   const related = useMemo(() => mergeRelated(card.related, d?.related), [card.related, d?.related]);
   const rel = active === 'main' ? null : related.find(r => r.id === active) ?? null;
   const [relInject, setRelInject] = useState<{ text: string; key: number } | null>(null);
-  // «Отправить логисту» создал задачу в Битриксе (16.12) — открыть её вкладку, как только она придёт в список задач сделки.
+  // «Задача руководителю логистики» (17.12) создала задачу в Битриксе — открыть её вкладку, как только она придёт в список задач сделки.
   const [pendingRel, setPendingRel] = useState<number | null>(null);
   useEffect(() => {
     if (pendingRel && related.some(r => r.id === pendingRel)) { setActive(pendingRel); setPendingRel(null); }
   }, [pendingRel, related]);
-  const onLogistSent = (r: RequestDetails, t?: FormBxTask) => {
-    if (!t?.taskId) return;
+  const onLogistTask = (t: LogistTaskResponse) => {
+    if (!t.bitrixTaskId) return;
     if (mock) {
       qc.setQueryData<BigTaskDetails>(['big-deals-task', card.id, 'mock'], old => old ? { ...old, related: [{
-        id: t.taskId!, title: `${card.productGroup ?? 'Газобетон'} | запрос логисту №${r.id}`, groupName: r.queue?.name ?? 'Логистика',
-        state: r.logist ? 'pending' : 'unread', responsible: r.logist ? { id: r.logist.bitrixId ?? '', name: r.logist.name ?? '' } : null,
-        changedAt: new Date().toISOString(), url: '#',
+        id: t.bitrixTaskId!, title: `Логистика: сделка #${card.deal?.id ?? ''} — ${card.productGroup ?? 'Газобетон'}`, groupName: 'Задачник',
+        state: 'unread', responsible: { id: '0', name: t.logistName }, changedAt: new Date().toISOString(), url: '#',
       }, ...(old.related ?? [])] } : old);
     } else {
       void details.refetch();
     }
-    setPendingRel(t.taskId);
+    setPendingRel(t.bitrixTaskId);
   };
   const me = d?.viewer?.id ?? null;
   const portal = (() => { try { return new URL(card.url).origin; } catch { return null; } })();
@@ -119,7 +118,7 @@ export function TaskDrawer(props: { card: BigTaskCard; canManage: boolean; manag
 
   const strip = (
     <TaskStrip main={{ label: 'Задача БЧ', person: card.responsible.name, url: card.url }} related={related} active={active} onPick={setActive} lastSeenAt={lastSeenAt}
-      extra={card.deal ? <LogistRequestButton dealId={card.deal.id} mock={mock} onDone={onLogistSent} className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-md px-2.5 text-[12px] text-[var(--color-accent)] hover:bg-[var(--color-accent-soft)] sm:min-h-9" /> : null} />
+      extra={card.deal ? <LogistTaskButton board="big" sourceTaskId={card.id} dealId={card.deal.id} mock={mock} onDone={onLogistTask} className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-md px-2.5 text-[12px] text-[var(--color-accent)] hover:bg-[var(--color-accent-soft)] sm:min-h-9" /> : null} />
   );
   const relUrl = rel ? `/api/big-deals-kanban/task/${card.id}/related?rel=${rel.id}` : '';
   const relMock = mock ? MOCK_REL : undefined;
@@ -167,7 +166,7 @@ export function TaskDrawer(props: { card: BigTaskCard; canManage: boolean; manag
           left={<>
             {rel && (
               <RelatedSide rel={rel} dataUrl={relUrl} mockData={relMock}
-                buttons={card.deal ? <LogistRequestButton dealId={card.deal.id} mock={mock} className={relBtn} /> : null}
+                buttons={card.deal ? <LogistTaskButton board="big" sourceTaskId={card.id} dealId={card.deal.id} mock={mock} onDone={onLogistTask} className={relBtn} /> : null}
                 onMention={() => { if (rel.responsible) { setRelInject({ text: `[USER=${rel.responsible.id}]${rel.responsible.name}[/USER], `, key: Date.now() }); setSeg('chat'); } }} />
             )}
             <div className={rel ? 'hidden' : 'contents'}>

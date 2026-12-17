@@ -330,6 +330,8 @@ export async function checkDealsDue(limit = 50): Promise<{ measured: number; fai
       WHERE t.kind = 'deal' AND t.verdict IS NULL AND t.cancelled_at IS NULL AND t.deadline <= now()
         -- «Укажите адрес объекта» (БЧ газобетон, 15.12): итог — адрес, не движение сделки; без вердикта её вернёт noReportReopen.
         AND t.marker NOT LIKE 'TSK-bga%'
+        -- «Задача руководителю логистики» (17.12, logistTask.ts): итог — ответ логиста, не движение сделки.
+        AND t.marker NOT LIKE 'TSK-lgs%'
         AND t.measure_attempts < $1 AND (t.measured_at IS NULL OR t.measured_at < now() - interval '1 hour')
       ORDER BY t.deadline, t.id LIMIT $2`,
     [MAX_CHECK_ATTEMPTS, limit]).catch(e => {
