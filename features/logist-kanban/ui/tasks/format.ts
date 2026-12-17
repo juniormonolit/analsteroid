@@ -39,12 +39,12 @@ const KIND_HINT = { cheaper: 'В таблице товаров у позиции
 /** Подсказка под заголовком колонки. */
 export function colHint(key: LogistBoardColumnKey | LogistDealOutcome): string {
   switch (key) {
-    case 'sold': return 'Сделка по запросу продана';
-    case 'lost': return 'Сделка по запросу забракована';
-    case 'own': return 'Задачи без проекта, где логист — исполнитель';
-    case 'debt': return 'Долги поставщиков: логист — исполнитель';
-    case 'couriers': return 'Проекты курьеров: логист — постановщик или исполнитель';
-    case 'correction': return 'Коррекция заявок, которые поставил логист';
+    case 'sold': return 'сделка по запросу продана';
+    case 'lost': return 'сделка по запросу забракована';
+    case 'own': return 'без проекта · логист исполнитель';
+    case 'debt': return 'долги поставщиков · логист исполнитель';
+    case 'couriers': return 'курьеры · логист в задаче';
+    case 'correction': return 'заявки · логист постановщик';
   }
   // Тип запроса уже в заголовке колонки — подсказка только про статус (тип — в title колонки).
   const [st] = key.split(':') as [LogistColumnKey];

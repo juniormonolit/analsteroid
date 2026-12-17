@@ -21,7 +21,7 @@ import {
   type LogistBoardColumnKey, type LogistBoardResponse, type LogistColumnData, type LogistDealOutcome, type LogistTask,
 } from '../engine/tasks/contract';
 import { LogistV2Error, V2, qk, v2Fetch } from './tasks/api';
-import { ActiveChips, BTN_IDLE, FiltersButton, useBoardFilters } from './tasks/BoardFilters';
+import { ActiveChips, BTN_IDLE, FiltersButton, LogistPicker, useBoardFilters } from './tasks/BoardFilters';
 import { colHint, colShort, colTone, fmtDT, kindHint } from './tasks/format';
 import { LogistTaskDrawer } from './tasks/LogistTaskDrawer';
 import { MetricTiles } from './tasks/MetricTiles';
@@ -104,6 +104,7 @@ export function LogistKanbanPage({ canManage = false, mock = false }: { canManag
                 className="tap-target absolute right-2 rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><X size={14} /></button>
             )}
           </label>
+          <LogistPicker s={f} options={data?.options} className="w-full min-w-0 sm:w-56" />
           <FiltersButton s={f} options={data?.options} period={data ? { from: data.filters.from, to: data.filters.to } : null} />
           {f.anyActive && (
             <button type="button" onClick={() => { f.resetAll(); setQInput(''); }} className={BTN_IDLE}><X size={14} aria-hidden />Сбросить</button>
@@ -155,20 +156,31 @@ export function LogistKanbanPage({ canManage = false, mock = false }: { canManag
         </div>
       </div>
 
-      {/* Доска: < lg — одна колонка (выбор чипами); lg+ — все колонки фиксированной ширины в горизонтальной прокрутке
-          (12 колонок, как в Битриксе). Родитель — min-w-0 (правило 12), прокрутка — scroll-x. */}
-      <div className={`min-w-0 flex-1 px-4 pb-6 pt-3 sm:px-6 ${wide ? 'scroll-x' : ''}`}>
-        <div className={`flex min-w-0 flex-col gap-2.5 ${wide ? 'lg:w-max lg:flex-row lg:items-start' : 'lg:grid lg:grid-cols-2'}`}>
-        {columns.map(col => (
+      {/* Доска (порядок 17.12, правка владельца «зафиксируй названия, одинаковая высота»):
+          • lg+ — колонки одной ширины (w-64) в горизонтальной прокрутке; доска занимает всю оставшуюся высоту экрана
+            (не меньше 420 px), каждая колонка — на всю высоту и прокручивается ВНУТРИ, шапка стоит на месте;
+          • < lg — одна колонка (выбор чипами), прокручивается страница, шапка колонки липнет к верху (sticky).
+          Шапка — одной высоты у всех: строка названия + строка подписи (тип запроса / правило колонки), без переносов.
+          Горизонтальная прокрутка только на lg (lg:overflow-x-auto): на телефоне overflow-x сломал бы sticky. */}
+      <div className={`flex min-w-0 flex-1 flex-col px-4 pb-4 pt-3 sm:px-6 lg:min-h-[420px] ${wide ? 'lg:overflow-x-auto lg:overscroll-x-contain' : ''}`}>
+        <div className={`flex min-w-0 flex-col gap-2.5 lg:min-h-0 lg:flex-1 ${wide ? 'lg:w-max lg:flex-row' : 'lg:grid lg:grid-cols-2'}`}>
+        {columns.map(col => {
+          const head = colShort(col.key, col.title);
+          const sub = head.sub ?? colHint(col.key);
+          const tone = colTone(col.key);
+          return (
           <section key={col.key} aria-label={col.title}
-            className={`${activeCol === col.key ? 'flex' : 'hidden'} min-w-0 flex-col overflow-hidden rounded-xl bg-[var(--color-bg-surface)] lg:flex ${wide ? 'lg:w-64 lg:shrink-0' : ''}`}>
-            <div className="flex min-w-0 items-start gap-2 border-t-[3px] px-3 pb-1.5 pt-2"
-              style={{ borderTopColor: colTone(col.key), background: `color-mix(in srgb, ${colTone(col.key)} 16%, transparent)` }}>
-              <h2 className="min-w-0 flex-1 text-[13px] font-semibold leading-snug text-[var(--color-text)]" title={kindHint(col.key)}>{col.title}</h2>
-              <span className="shrink-0 text-xs font-medium tabular-nums text-[var(--color-text-secondary)]">({col.count})</span>
+            className={`${activeCol === col.key ? 'flex' : 'hidden'} min-w-0 flex-col rounded-xl bg-[var(--color-bg-surface)] lg:flex lg:min-h-0 ${wide ? 'lg:w-64 lg:shrink-0' : ''}`}>
+            <div className="sticky top-0 z-10 flex h-14 min-w-0 shrink-0 flex-col justify-center rounded-t-xl border-t-[3px] px-3 lg:static"
+              style={{ borderTopColor: tone, background: `color-mix(in srgb, ${tone} 16%, var(--color-bg-surface))` }}
+              title={[col.title, kindHint(col.key), head.sub ? colHint(col.key) : null].filter(Boolean).join('\n')}>
+              <div className="flex min-w-0 items-baseline gap-2">
+                <h2 className="min-w-0 flex-1 truncate text-[14px] font-semibold leading-tight text-[var(--color-text)]">{head.main}</h2>
+                <span className="shrink-0 text-xs font-medium tabular-nums text-[var(--color-text-secondary)]">{col.count}</span>
+              </div>
+              <div className="min-w-0 truncate text-[11.5px] leading-tight text-[var(--color-text-secondary)]">{sub}</div>
             </div>
-            <div className="px-3 pt-1 text-[11px] text-[var(--color-text-muted)]">{colHint(col.key)}</div>
-            <div className="flex min-w-0 flex-col gap-2 p-2">
+            <div className="flex min-w-0 flex-col gap-2 p-2 lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain">
               {col.tasks.map(t => (t.section === 'request'
                 ? <TaskCardView key={t.id} task={t} onOpen={x => setTaskId(x.id)} />
                 : <ExtraCardView key={t.id} task={t} onOpen={x => setTaskId(x.id)} />))}
@@ -178,7 +190,8 @@ export function LogistKanbanPage({ canManage = false, mock = false }: { canManag
               )}
             </div>
           </section>
-        ))}
+          );
+        })}
         </div>
       </div>
 

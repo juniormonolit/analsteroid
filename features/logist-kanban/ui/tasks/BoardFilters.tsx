@@ -1,5 +1,6 @@
 'use client';
-// Фильтры доски запросов логистам v2 — в адресной строке (useUrlState): проект, логист, менеджер, статус (колонка),
+// Фильтры доски запросов логистам v2 — в адресной строке (useUrlState): проект, логист (вынесен в верхнюю строку —
+// LogistPicker), менеджер, статус (колонка),
 // период (для «Завершены за период» и вкладки «Сделки»), поиск. Ключи — те, что разбирает движок (parseBoardFilters):
 // ?project=1,2&logist=&manager=&status=&from=YYYY-MM-DD&to=&q=. Списки — только SearchMultiSelect (CLAUDE.md, правило 14).
 // Панель — как у больших: телефон — нижний лист Modal, компьютер — Popover.
@@ -34,11 +35,12 @@ export function useBoardFilters() {
   if (from) sp.set('from', from);
   if (to) sp.set('to', to);
   if (q) sp.set('q', q);
-  const panelActive = [project.length, logist.length, manager.length, status.length, from || to].filter(Boolean).length;
-  const resetPanel = () => { setProject([]); setLogist([]); setManager([]); setStatus([]); setFrom(''); setTo(''); };
+  // Логист — не в панели, а в верхней строке (владелец 17.12: «самый важный»), в счётчик панели не входит.
+  const panelActive = [project.length, manager.length, status.length, from || to].filter(Boolean).length;
+  const resetPanel = () => { setProject([]); setManager([]); setStatus([]); setFrom(''); setTo(''); };
   return {
     project, setProject, logist, setLogist, manager, setManager, status, setStatus, from, setFrom, to, setTo, q, setQ,
-    panelActive, anyActive: panelActive > 0 || !!q, resetPanel, resetAll: () => { resetPanel(); setQ(''); },
+    panelActive, anyActive: panelActive > 0 || !!q || logist.length > 0, resetPanel, resetAll: () => { resetPanel(); setLogist([]); setQ(''); },
     queryString: sp.toString(),
   };
 }
@@ -61,10 +63,6 @@ function PanelBody({ s, options, period, onDone }: { s: BoardFilterState; option
         <Field label="Статус запроса">
           <SearchMultiSelect ariaLabel="Статус" allLabel="Любой" unitLabel="статусов" className={PICK}
             options={STATUS_OPTIONS} value={s.status} onChange={v => s.setStatus(v as LogistColumnKey[])} />
-        </Field>
-        <Field label="Логист">
-          <SearchMultiSelect ariaLabel="Логист" allLabel="Все логисты" unitLabel="логистов" searchPlaceholder="Поиск логиста" className={PICK}
-            options={(o?.logists ?? []).map(p => ({ value: p.id, label: p.name }))} value={s.logist} onChange={s.setLogist} />
         </Field>
         <Field label="Менеджер (запросы)">
           <SearchMultiSelect ariaLabel="Менеджер" allLabel="Все менеджеры" unitLabel="менеджеров" searchPlaceholder="Поиск менеджера" className={PICK}
@@ -97,7 +95,7 @@ export function FiltersButton({ s, options, period }: { s: BoardFilterState; opt
   const isMobile = useIsMobile();
   const trigger = (
     <button type="button" onClick={isMobile ? () => setOpen(true) : undefined} className={s.panelActive ? BTN_ACTIVE : BTN_IDLE}
-      aria-label="Фильтры" title="Проект, статус, логист, менеджер, период">
+      aria-label="Фильтры" title="Проект, статус, менеджер, период">
       <SlidersHorizontal size={16} aria-hidden /> <span>Фильтры</span>{s.panelActive ? <span className="tabular-nums">{s.panelActive}</span> : null}
     </button>
   );
@@ -118,6 +116,16 @@ export function FiltersButton({ s, options, period }: { s: BoardFilterState; opt
   );
 }
 
+/** Фильтр «Логист» — в верхней строке доски, рядом с поиском (владелец 17.12). По умолчанию — все логисты; ?logist= в URL;
+ *  сервер применяет ко всем колонкам и плиткам (у не-запросов — логист по правилу колонки). */
+export function LogistPicker({ s, options, className = '' }: { s: BoardFilterState; options: Options; className?: string }) {
+  return (
+    <SearchMultiSelect ariaLabel="Логист" allLabel="Все логисты" unitLabel="логистов" searchPlaceholder="Поиск логиста"
+      className={`min-h-11 ${s.logist.length ? 'border-[var(--color-accent)]' : ''} ${className}`}
+      options={(options?.logists ?? []).map(p => ({ value: p.id, label: p.name }))} value={s.logist} onChange={s.setLogist} />
+  );
+}
+
 /** Включённые фильтры чипами — видно, что доска сужена. */
 export function ActiveChips({ s, options }: { s: BoardFilterState; options: Options }) {
   const chips: { key: string; label: string; clear: () => void }[] = [];
@@ -125,7 +133,6 @@ export function ActiveChips({ s, options }: { s: BoardFilterState; options: Opti
   const person = (list: { id: string; name: string }[] | undefined, id: string) => shortName(list?.find(p => p.id === id)?.name ?? `id ${id}`);
   if (s.project.length) chips.push({ key: 'p', label: `Проект: ${many(s.project.map(id => options?.projects.find(p => String(p.id) === id)?.name ?? `#${id}`))}`, clear: () => s.setProject([]) });
   if (s.status.length) chips.push({ key: 's', label: `Статус: ${many(s.status.map(k => LOGIST_COLUMNS.find(c => c.key === k)?.title ?? k))}`, clear: () => s.setStatus([]) });
-  if (s.logist.length) chips.push({ key: 'l', label: `Логист: ${many(s.logist.map(id => person(options?.logists, id)))}`, clear: () => s.setLogist([]) });
   if (s.manager.length) chips.push({ key: 'm', label: `Менеджер: ${many(s.manager.map(id => person(options?.managers, id)))}`, clear: () => s.setManager([]) });
   if (s.from || s.to) chips.push({ key: 'per', label: `Период ${s.from ? `с ${ru(s.from)}` : ''} ${s.to ? `по ${ru(s.to)}` : ''}`.trim(), clear: () => { s.setFrom(''); s.setTo(''); } });
   if (!chips.length) return null;
