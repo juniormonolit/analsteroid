@@ -149,6 +149,27 @@ t('возобновление закрытой — тоже reopenedAt, но н�
   assert.equal(c.reopenedAt, '2026-12-02T10:00:00Z');
   assert.equal(c.returns, 0);
 });
+t('возобновлённые: обычный путь «новая → выполняется → ждёт контроля → закрыта» — не возобновление', () => {
+  const c = cyclesOf([
+    { at: '2026-12-16T13:23:00Z', from: 2, to: 3 },
+    { at: '2026-12-16T13:27:00Z', from: 3, to: 4 },
+    { at: '2026-12-16T13:32:00Z', from: 4, to: 5 },
+    { at: '2026-12-16T13:32:00Z', from: 4, to: 5 }, // повтор события — ничего не меняет
+  ]);
+  assert.equal(c.reopenedAt, null);
+  assert.equal(c.returns, 0);
+});
+t('возобновлённые: реальная история 188469 (принял → возобновил ×3) — последнее возобновление', () => {
+  const c = cyclesOf([
+    { at: '2026-12-16T13:00:00Z', from: 2, to: 3 }, { at: '2026-12-16T13:02:00Z', from: 3, to: 4 },
+    { at: '2026-12-16T13:03:00Z', from: 4, to: 5 }, { at: '2026-12-16T13:03:30Z', from: 5, to: 2 },
+    { at: '2026-12-16T13:29:00Z', from: 2, to: 3 }, { at: '2026-12-16T13:31:00Z', from: 3, to: 4 },
+    { at: '2026-12-16T13:32:00Z', from: 4, to: 5 }, { at: '2026-12-16T14:53:00Z', from: 5, to: 2 },
+    { at: '2026-12-17T07:20:00Z', from: 2, to: 3 }, { at: '2026-12-17T07:42:00Z', from: 4, to: 5 },
+  ]);
+  assert.equal(c.reopenedAt, '2026-12-16T14:53:00Z');
+  assert.equal(c.returns, 0); // цикл Пульта — только 4 → открыта
+});
 t('событий нет / недоступны', () => {
   const none = { firstAnswerAt: null, lastAnswerAt: null, startedAt: null, reopenedAt: null };
   assert.deepEqual(cyclesOf([]), { n: 1, returns: 0, ...none });
