@@ -12,8 +12,9 @@
  * (заголовки в тестах выдуманные — без реальных адресов/телефонов).
  */
 import assert from 'node:assert/strict';
-import { boardColumnOf, canOf, kindOfUf, columnOf, cyclesOf, matchesQuery, median, noopReason, normStatus, parseTitle, waitingManagerOf, type CanViewer } from '../mapper';
+import { boardColumnOf, canOf, kindOfUf, onBoardInPeriod, columnOf, cyclesOf, matchesQuery, median, noopReason, normStatus, parseTitle, waitingManagerOf, type CanViewer } from '../mapper';
 import { requestMetaOf } from '../description';
+import { ruleOf, sectionPersonMatch } from '../sections';
 
 let n = 0;
 const t = (name: string, fn: () => void) => { fn(); n++; void name; };
@@ -204,6 +205,25 @@ t('тип запроса по полю БП главнее описания', ()
   assert.equal(kindOfUf({ ufDealStatusHasBetterPriceTime: '2026-12-07T09:45:00+03:00' }), 'cheaper');
   assert.equal(kindOfUf({ ufDealStatusSentRequestTime: '2026-12-07T09:45:00+03:00' }), 'supply');
   assert.equal(kindOfUf({}), null);
+});
+t('«Сделаны» — только перешедшие в «ждёт контроля» за период (Афанасьева: 7 старых → 0)', () => {
+  const inP = (iso: string | null | undefined) => !!iso && iso >= '2026-12-11' && iso < '2026-12-18';
+  const base = { section: 'request' as const, closedAt: null, changedAt: '2026-11-03T10:00:00Z', cycles: { lastAnswerAt: null } };
+  assert.equal(onBoardInPeriod({ ...base, column: 'control', statusChangedAt: '2026-08-27T09:00:00Z' }, inP), false);
+  assert.equal(onBoardInPeriod({ ...base, column: 'control', statusChangedAt: '2026-12-15T09:00:00Z' }, inP), true);
+  assert.equal(onBoardInPeriod({ ...base, column: 'control', changedAt: '2026-12-16T09:00:00Z' }, inP), true); // нет даты перехода
+  assert.equal(onBoardInPeriod({ ...base, column: 'in_work', statusChangedAt: '2026-08-27T09:00:00Z' }, inP), true);
+  assert.equal(onBoardInPeriod({ ...base, column: 'done', closedAt: '2026-12-01T09:00:00Z' }, inP), false);
+  assert.equal(onBoardInPeriod({ ...base, section: 'correction', column: 'control', statusChangedAt: '2026-06-01T09:00:00Z' }, inP), true);
+});
+t('правила колонок: курьеры и коррекция — логист постановщик, свои и дебиторка — исполнитель (владелец 17.12)', () => {
+  const L = new Set(['2062']);
+  const asCreator = { responsibleId: '900', createdBy: '2062' }, asResp = { responsibleId: '2062', createdBy: '900' };
+  assert.equal(sectionPersonMatch(ruleOf('couriers').role, asCreator, L), true);
+  assert.equal(sectionPersonMatch(ruleOf('couriers').role, asResp, L), false);
+  assert.equal(sectionPersonMatch(ruleOf('correction').role, asCreator, L), true);
+  assert.equal(sectionPersonMatch(ruleOf('own').role, asResp, L), true);
+  assert.equal(sectionPersonMatch(ruleOf('debt').role, asCreator, L), false);
 });
 t('медиана', () => {
   assert.equal(median([]), null);

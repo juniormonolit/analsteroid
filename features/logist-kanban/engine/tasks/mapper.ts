@@ -189,3 +189,18 @@ export function noopReason(type: LogistActionType, t: { bxStatus: BxTaskStatus; 
     default: return null;
   }
 }
+
+// ── период на доске ─────────────────────────────────────────────────────────
+
+/** Попадает ли задача на доску при выбранном периоде. «Завершены» — закрыты в периоде; «Сделаны» (ждут контроля) —
+ *  перешли в этот статус в периоде (STATUS_CHANGED_DATE; нет — последний ответ / изменение), как в Битриксе (владелец
+ *  17.12: старые неподтверждённые менеджером ответы доску не засоряют). Новые и в работе, а также не-запросы — всегда. */
+export function onBoardInPeriod(
+  t: { section: LogistSection; column: LogistColumnKey; closedAt: string | null; changedAt: string | null; statusChangedAt?: string | null; cycles: { lastAnswerAt: string | null } },
+  inPeriod: (iso: string | null | undefined) => boolean,
+): boolean {
+  if (t.section !== 'request') return true;
+  if (t.column === 'done') return inPeriod(t.closedAt);
+  if (t.column === 'control') return inPeriod(t.statusChangedAt ?? t.cycles.lastAnswerAt ?? t.changedAt);
+  return true;
+}

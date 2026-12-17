@@ -7,7 +7,7 @@ import type {
   LogistDealOutcome, LogistDealResponse, LogistMyResponse, LogistPerson, LogistProjectRef, LogistTask, LogistView, LogistViewer,
 } from './contract';
 import { LOGIST_BOARD_COLUMNS, LOGIST_COLUMNS, LOGIST_DEAL_COLUMNS } from './contract';
-import { boardColumnOf, canOf, matchesQuery, median } from './mapper';
+import { boardColumnOf, canOf, matchesQuery, median, onBoardInPeriod } from './mapper';
 import { loadLive, projectMap, type TaskCore } from './load';
 import { loadHistory, mergeLive } from './history';
 import { loadSectionProjects, ruleOf, sectionPersonMatch } from './sections';
@@ -142,7 +142,7 @@ export async function buildBoard(v: Viewer, f: LogistBoardFilters & { view: Logi
   } else {
     const by = new Map<LogistBoardColumnKey, TaskCore[]>();
     for (const t of rows) {
-      if (t.section === 'request' && t.column === 'done' && !inPeriod(t.closedAt)) continue;
+      if (!onBoardInPeriod(t, inPeriod)) continue;
       const k = boardColumnOf(t);
       const list = by.get(k);
       if (list) list.push(t); else by.set(k, [t]);

@@ -203,6 +203,9 @@ export interface LogistTask {
   overdue: boolean;
   createdAt: string;
   changedAt: string | null;
+  /** Переход в текущий статус (STATUS_CHANGED_DATE Битрикса): у «ждут контроля» — когда логист ответил; по нему
+   *  колонки «Сделаны» режутся периодом (решение владельца 17.12). У истории — null. */
+  statusChangedAt?: string | null;
   closedAt: string | null;
   /** Последняя активность (в т.ч. чат) — индикатор «новое». */
   activityAt: string | null;

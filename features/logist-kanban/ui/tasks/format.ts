@@ -31,7 +31,7 @@ export function colTone(key: LogistBoardColumnKey | LogistDealOutcome): string {
 const STATUS_HINT: Record<LogistColumnKey, string> = {
   new: 'поставлена, логист ещё не начал',
   in_work: 'логист ищет цену и срок',
-  control: 'ответ дан — менеджер принимает или возвращает',
+  control: 'ответ дан за период — менеджер принимает или возвращает',
   done: 'приняты и закрыты за выбранный период',
 };
 const KIND_HINT = { cheaper: 'В таблице товаров у позиции указана цена конкурента ниже нашей', supply: 'Цены конкурента ниже нашей нет — нужен расчёт снабженца' } as const;
@@ -43,7 +43,7 @@ export function colHint(key: LogistBoardColumnKey | LogistDealOutcome): string {
     case 'lost': return 'сделка по запросу забракована';
     case 'own': return 'без проекта · логист исполнитель';
     case 'debt': return 'долги поставщиков · логист исполнитель';
-    case 'couriers': return 'курьеры · логист в задаче';
+    case 'couriers': return 'курьеры · логист постановщик';
     case 'correction': return 'заявки · логист постановщик';
   }
   // Тип запроса уже в заголовке колонки — подсказка только про статус (тип — в title колонки).

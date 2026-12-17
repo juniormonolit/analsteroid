@@ -28,7 +28,7 @@ export type TaskCore = Omit<LogistTask, 'can'>;
 
 export const TASK_SELECT = [
   'ID', 'TITLE', 'STATUS', 'REAL_STATUS', 'SUB_STATUS', 'GROUP_ID', 'RESPONSIBLE_ID', 'CREATED_BY', 'AUDITORS', 'ACCOMPLICES',
-  'TASK_CONTROL', 'CREATED_DATE', 'CHANGED_DATE', 'CLOSED_DATE', 'DEADLINE', 'ACTIVITY_DATE', 'UF_CRM_TASK', 'CHAT_ID',
+  'TASK_CONTROL', 'CREATED_DATE', 'CHANGED_DATE', 'STATUS_CHANGED_DATE', 'CLOSED_DATE', 'DEADLINE', 'ACTIVITY_DATE', 'UF_CRM_TASK', 'CHAT_ID',
 ];
 const LIVE_CLOSED_DAYS = 3;
 const FRESH_MS = 150_000;
@@ -46,7 +46,7 @@ export function withTimeout<T>(p: Promise<T | null>, ms: number, label: string):
 export interface RawTask {
   id: string; title?: string; status?: string; realStatus?: string; subStatus?: string; groupId?: string;
   responsibleId?: string; createdBy?: string; auditors?: string[]; accomplices?: string[]; taskControl?: string;
-  createdDate?: string; changedDate?: string | null; closedDate?: string | null; deadline?: string | null;
+  createdDate?: string; changedDate?: string | null; statusChangedDate?: string | null; closedDate?: string | null; deadline?: string | null;
   activityDate?: string | null; ufCrmTask?: string[] | null; chatId?: string | number | null;
   creator?: { id: string; name: string }; responsible?: { id: string; name: string };
   /** Только у запросов (тип и сумма товаров); в снимок не попадает. */
@@ -346,7 +346,7 @@ export async function buildCores(raw: RawTask[], projects: Map<number, LogistPro
       bxStatus: status, column: columnOf(status),
       taskControl: String(t.taskControl ?? '').toUpperCase() === 'Y',
       deadlineAt, overdue: !isClosed(status) && status !== 4 && !!deadlineAt && new Date(deadlineAt).getTime() < now,
-      createdAt: iso(t.createdDate) ?? new Date(0).toISOString(), changedAt: iso(t.changedDate), closedAt: iso(t.closedDate),
+      createdAt: iso(t.createdDate) ?? new Date(0).toISOString(), changedAt: iso(t.changedDate), statusChangedAt: iso(t.statusChangedDate), closedAt: iso(t.closedDate),
       activityAt: iso(t.activityDate),
       cycles: { ...cyc, startedAt: iso(t.dateStart) ?? cyc.startedAt },
       waitingManager: waitingManagerOf(status, resp, creator, chatTails.get(Number(t.chatId)) ?? []),
