@@ -430,7 +430,7 @@ export function RepeatKanbanPage() {
       </>}
       tabs={tabs.length > 1 ? <PageTabs items={tabs} active={tabActive} /> : null}
       toolbar={onBoard ? {
-        search: { value: search.input, onChange: search.setInput, onClear: () => { search.clear(); touch(); }, placeholder: 'Заказчик, ID, группа, тег' },
+        search: { value: search.input, onChange: search.setInput, onClear: () => { search.clear(); touch(); }, placeholder: 'Имя, товар, менеджер, телефон…' },
         quick: [{
           key: 'mine', label: 'Мои задачи', icon: <UserCheck size={16} aria-hidden />, count: null, active: f.mine === '1',
           title: 'Только заказчики с задачами, где вы постановщик, соисполнитель или наблюдатель',
@@ -471,6 +471,13 @@ export function RepeatKanbanPage() {
         )}
         {error && error.status !== 403 && <KanbanNotice tone="error">{error.message}</KanbanNotice>}
         {data?.notice && <KanbanNotice>{data.notice}</KanbanNotice>}
+        {/* Поиск ничего не нашёл (17.12, как у больших): сказать прямо и дать сбросить. */}
+        {data?.searchEmpty && q && !isFetching && (
+          <KanbanNotice>
+            <span className="break-words">Ничего не нашлось по «{q}».{data.searchEmpty.horizon ? ' Ищем среди заказчиков выбранного периода — давних найдёт «Все заказчики».' : ''}</span>
+            <button type="button" onClick={() => { search.clear(); touch(); }} className="tap-target ml-2 underline">Сбросить поиск</button>
+          </KanbanNotice>
+        )}
         {(isLoading || (isFetching && !data && !error)) && <KanbanNotice>Собираю доску — первый раз по команде это до полуминуты…</KanbanNotice>}
       </>}
       fitBoard={onBoard}
