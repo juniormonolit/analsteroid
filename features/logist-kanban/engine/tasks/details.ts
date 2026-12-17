@@ -3,10 +3,11 @@
 import { fetchChat } from '@/features/big-deals-kanban/engine/taskDetails';
 import { fillFileNames } from '@/features/big-deals-kanban/engine/files';
 import type { LogistChatMessage, LogistResult, LogistTaskDetails } from './contract';
-import { buildCores, fetchRawTask, projectMap, refreshLiveTask, type RawTask, type TaskCore } from './load';
+import { buildCores, fetchRawTask, KIND_UF, projectMap, refreshLiveTask, type RawTask, type TaskCore } from './load';
 import { v3Webhook } from './rest';
 import { descriptionText, parseTaskDescription, productRows } from './description';
 import { visible, withCan, type Viewer } from './board';
+import { loadSectionProjects } from './sections';
 
 export class TaskReadError extends Error {
   constructor(message: string, public status: number, public code: 'not_found' | 'forbidden' | 'bitrix' = 'bitrix') { super(message); }
@@ -23,14 +24,16 @@ export async function resultsV3(taskId: number): Promise<V3Result[]> {
 
 /** Задача из проектов снабжения, видимая смотрящему: сырая из Битрикса + TaskCore. */
 export async function loadVisibleTask(taskId: number, v: Viewer, extra: string[] = []): Promise<{ raw: RawTask & { description?: string }; core: TaskCore }> {
-  const [raw, projects] = await Promise.all([
-    fetchRawTask(taskId, extra).catch(e => { throw new TaskReadError(`Битрикс не отдал задачу: ${e instanceof Error ? e.message : e}`, 502); }),
+  const [raw, projects, sections] = await Promise.all([
+    fetchRawTask(taskId, [...new Set([...extra, 'DESCRIPTION', 'DATE_START', ...KIND_UF])]).catch(e => { throw new TaskReadError(`Битрикс не отдал задачу: ${e instanceof Error ? e.message : e}`, 502); }),
     projectMap(),
+    loadSectionProjects(),
   ]);
   if (!raw) throw new TaskReadError('Задача не найдена в Битриксе — возможно, удалена', 404, 'not_found');
-  if (!projects.has(Number(raw.groupId))) throw new TaskReadError('Задача не из проектов снабжения', 403, 'forbidden');
-  const [core] = await buildCores([raw], projects);
-  if (!core || !visible(core, v.scope)) throw new TaskReadError('Задача вам не видна', 403, 'forbidden');
+  // Запросы (проекты снабжения) и задачи колонок «Свои / Дебиторка / Курьеры / Коррекция» (sections.ts).
+  const [core] = await buildCores([raw], projects, sections);
+  if (!core) throw new TaskReadError('Задача не из канбана логиста', 403, 'forbidden');
+  if (!visible(core, v.scope)) throw new TaskReadError('Задача вам не видна', 403, 'forbidden');
   return { raw, core };
 }
 
@@ -60,7 +63,8 @@ export async function buildDetails(taskId: number, v: Viewer): Promise<LogistTas
     task: withCan({ ...core, result: allResults.at(-1) ?? core.result }, v.scope),
     description: descriptionText(desc).slice(0, 8000),
     fields,
-    products: productRows(fields),
+    // Таблица товаров и «Поставщики и закупки» — только у запросов.
+    products: core.section === 'request' ? productRows(fields) : [],
     results: allResults.length ? allResults : core.result ? [core.result] : [],
     chat: out,
     chatId,

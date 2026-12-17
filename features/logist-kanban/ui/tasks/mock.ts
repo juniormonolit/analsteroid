@@ -6,7 +6,8 @@ import type {
   BxTaskStatus, LogistBoardResponse, LogistCan, LogistChatMessage, LogistDealResponse, LogistMyResponse, LogistTask,
   LogistTaskAction, LogistTaskDetailsResponse, LogistViewer,
 } from '../../engine/tasks/contract';
-import { LOGIST_COLUMNS, LOGIST_DEAL_COLUMNS } from '../../engine/tasks/contract';
+import { LOGIST_BOARD_COLUMNS, LOGIST_COLUMNS, LOGIST_DEAL_COLUMNS } from '../../engine/tasks/contract';
+import { boardColumnOf } from '../../engine/tasks/mapper';
 import { parseTaskDescription, productRows } from '../../engine/tasks/description';
 import type { LogistSuppliersResponse } from '../../engine/suppliers/contract';
 
@@ -89,6 +90,7 @@ function mk(o: Partial<LogistTask> & { id: number; bxStatus: BxTaskStatus; title
   const { titleRaw, group, volume, address, ...rest } = o;
   const t: LogistTask = {
     url: `${PORTAL}/workgroups/group/101/tasks/task/view/${o.id}/`,
+    section: 'request', requestKind: o.id % 2 ? 'supply' : 'cheaper', goodsSum: 153_300,
     project: { id: 101 + (seq++ % 3), name: ['мск_Газобетон, кирпич и прочие стеновые', 'Кирпич', 'мск_Кровля, забор и фасад'][seq % 3], region: 'МСК' },
     title: { raw: titleRaw, productGroup: group, volume, address, pickup: /^париж/i.test(address ?? ''), free: false },
     deal: { id: 50_000 + o.id % 1000, url: `${PORTAL}/crm/deal/details/${50_000 + o.id % 1000}/`, title: 'ООО «СтройДом Истра»', amount: 486_300, stageName: 'Сделал запрос снабженцу', outcome: null, outcomeAt: null },
@@ -113,6 +115,24 @@ const tasks: LogistTask[] = [
 tasks[4].title = { raw: tasks[4].title.raw, productGroup: null, volume: null, address: null, pickup: false, free: true };
 tasks[4].deal = { ...tasks[4].deal!, outcome: 'sold', outcomeAt: ago(30) };
 
+// Колонки вне запросов (17.12): свои, дебиторка, коррекция — вымышленные, как на доске Битрикса.
+const BOSS = { id: '6', name: 'Павел Авдейчик' };
+const ACC = { id: '7', name: 'Диана Лобанова' };
+const COR = { id: '8', name: 'Яна Бледных' };
+const extra = (id: number, section: LogistTask['section'], title: string, project: { id: number; name: string }, manager: typeof MGR, logist: typeof LOG, created: number, deadline: number, bxStatus: BxTaskStatus = 2): LogistTask => ({
+  ...mk({ id, bxStatus, titleRaw: title, group: '', volume: null, address: null }),
+  section, requestKind: null, goodsSum: null, url: `${PORTAL}/company/personal/user/0/tasks/task/view/${id}/`,
+  project: { ...project, region: null }, title: { raw: title, productGroup: null, volume: null, address: null, pickup: false, free: true },
+  deal: null, client: null, manager, logist, createdAt: ago(created), deadlineAt: ago(deadline), overdue: deadline > 0,
+});
+tasks.push(
+  extra(180796, 'own', 'Холодный обзвон', { id: 0, name: 'Без проекта' }, BOSS, LOG, 24 * 24, 24 * 7),
+  extra(164330, 'own', 'Разобрать «правки логиста»', { id: 0, name: 'Без проекта' }, COR, LOG, 24 * 70, 24 * 58),
+  extra(170001, 'debt', 'ООО «Пример-ЖБИ» (5000000000), долг 19 400,00 руб', { id: 38, name: 'Поставщики ДЕБИТОРКА' }, ACC, LOG, 24 * 160, 24 * 155, 3),
+  extra(170002, 'correction', 'Коррекция заявки - № 57692', { id: 49, name: 'Коррекция заявок' }, LOG, COR, 24 * 185, 24 * 184, 4),
+  extra(170003, 'correction', 'Коррекция заявки - № 56803', { id: 49, name: 'Коррекция заявок' }, LOG, COR, 24 * 156, 24 * 155, 4),
+);
+
 const chats: Record<number, LogistChatMessage[]> = {};
 const chatOf = (t: LogistTask): LogistChatMessage[] => (chats[t.id] ??= [
   { id: t.id * 10 + 1, authorId: '0', author: null, at: ago(30), text: 'Задача создана бизнес-процессом', bb: 'Задача создана бизнес-процессом', system: true, isResult: false },
@@ -124,20 +144,25 @@ const chatOf = (t: LogistTask): LogistChatMessage[] => (chats[t.id] ??= [
   ] : []),
 ]);
 
-const withCan = (t: LogistTask): LogistTask => ({ ...t, column: COL(t.bxStatus), can: canFor(t) });
+const withCan = (t: LogistTask): LogistTask => {
+  const can = canFor(t);
+  return { ...t, column: COL(t.bxStatus), can: t.section === 'request' ? can : { ...can, take: false, reassign: false } };
+};
 
 function board(url: URL): LogistBoardResponse {
   const view = url.searchParams.get('view') === 'deals' ? 'deals' : 'board';
   const q = (url.searchParams.get('q') ?? '').toLowerCase();
   const list = tasks.map(withCan).filter(t => !q || t.title.raw.toLowerCase().includes(q) || String(t.id) === q);
   const columns = view === 'board'
-    ? LOGIST_COLUMNS.map(c => { const ts = list.filter(t => t.column === c.key); return { key: c.key, title: c.title, count: ts.length, tasks: ts }; })
-    : LOGIST_DEAL_COLUMNS.map(c => { const ts = list.filter(t => t.deal?.outcome === c.key); return { key: c.key, title: c.title, count: ts.length, tasks: ts }; });
+    ? LOGIST_BOARD_COLUMNS.map(c => { const ts = list.filter(t => boardColumnOf(t) === c.key); return { key: c.key, title: c.title, count: ts.length, tasks: ts }; })
+    : LOGIST_DEAL_COLUMNS.map(c => { const ts = list.filter(t => t.section === 'request' && t.deal?.outcome === c.key); return { key: c.key, title: c.title, count: ts.length, tasks: ts }; });
   return {
     view, columns, filters: { from: ago(24 * 7).slice(0, 10), to: ago(0).slice(0, 10) },
-    options: { projects: [{ id: 101, name: 'мск_Газобетон, кирпич и прочие стеновые', region: 'МСК' }, { id: 102, name: 'Кирпич', region: 'МСК' }], logists: [LOG, LOG2], managers: [MGR] },
+    metrics: { created: 3, reopened: 1, takeHours: 0.4, takeN: 3, answerHours: 2.6, answerN: 2, doneHours: 7.2, doneN: 1, salesSum: 486_300, salesDeals: 1 },
+    sections: { own: [{ id: 0, name: 'Без проекта', region: null }], debt: [{ id: 38, name: 'Поставщики ДЕБИТОРКА', region: null }], couriers: [{ id: 39, name: 'Курьеры МСК', region: null }], correction: [{ id: 49, name: 'Коррекция заявок', region: null }] },
+    options: { projects: [{ id: 101, name: 'мск_Газобетон, кирпич и прочие стеновые', region: 'МСК' }, { id: 102, name: 'Кирпич', region: 'МСК' }, { id: 38, name: 'Поставщики ДЕБИТОРКА', region: null, section: 'debt' }], logists: [LOG, LOG2], managers: [MGR] },
     viewer: viewer(), snapshotAt: ago(0.03), stale: false,
-  } as LogistBoardResponse;
+  } satisfies LogistBoardResponse;
 }
 
 let answerTries = 0;
@@ -195,8 +220,8 @@ export function installLogistV2Mock() {
       if (!t) return json({ error: 'Задача не найдена', code: 'not_found' }, 404);
       return json({
         task: withCan(t), viewer: viewer(), chatId: 1, chat: chatOf(t),
-        description: MOCK_DESC.replace(/\[[^\]]*\]/g, ' '),
-        fields: MOCK_FIELDS, products: productRows(MOCK_FIELDS),
+        description: t.section === 'request' ? MOCK_DESC.replace(/\[[^\]]*\]/g, ' ') : 'Описание задачи из Битрикса.',
+        fields: t.section === 'request' ? MOCK_FIELDS : [], products: t.section === 'request' ? productRows(MOCK_FIELDS) : [],
         results: t.result ? [t.result] : [],
       } satisfies LogistTaskDetailsResponse);
     }

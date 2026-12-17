@@ -1,6 +1,6 @@
 // Чистые функции движка задач-запросов логистам (без БД и сети — их проверяет __tests__/assert-tasks.ts):
 // разбор заголовка БП, статус → колонка, что доступно смотрящему (can), «ждёт ответа менеджера», циклы.
-import type { BxTaskStatus, LogistActionType, LogistCan, LogistColumnKey, LogistTitle } from './contract';
+import type { BxTaskStatus, LogistActionType, LogistBoardColumnKey, LogistCan, LogistColumnKey, LogistRequestKind, LogistSection, LogistTitle } from './contract';
 import { LOGIST_COLUMNS } from './contract';
 
 // ── заголовок ───────────────────────────────────────────────────────────────
@@ -55,6 +55,21 @@ export function columnOf(status: BxTaskStatus): LogistColumnKey {
   return 'new';
 }
 
+/** Колонка доски: запрос — «статус:тип» (тип неизвестен — «запрос снабженцу»), остальное — свой раздел. */
+export function boardColumnOf(t: { section: LogistSection; column: LogistColumnKey; requestKind: LogistRequestKind | null }): LogistBoardColumnKey {
+  return t.section === 'request' ? `${t.column}:${t.requestKind ?? 'supply'}` : t.section;
+}
+
+/** Поля типа запроса: БП ставит РОВНО одно из них (сверено 17.12: 1628 из 1638 задач месяца, у 10 ручных — ни одного). */
+export const KIND_UF = ['UF_DEAL_STATUS_HAS_BETTER_PRICE_TIME', 'UF_DEAL_STATUS_SENT_REQUEST_TIME'];
+
+/** Тип запроса по полям БП; null — полей нет (задача поставлена руками) → решает описание (description.ts requestMetaOf). */
+export function kindOfUf(t: { ufDealStatusHasBetterPriceTime?: string | null; ufDealStatusSentRequestTime?: string | null }): LogistRequestKind | null {
+  if (t.ufDealStatusHasBetterPriceTime) return 'cheaper';
+  if (t.ufDealStatusSentRequestTime) return 'supply';
+  return null;
+}
+
 export const isClosed = (s: BxTaskStatus) => s === 5 || s === 7;
 /** Открыта и логист может работать (не «ждёт контроля», не закрыта). */
 export const isWorkable = (s: BxTaskStatus) => s === 1 || s === 2 || s === 3 || s === 6;
@@ -75,6 +90,9 @@ export interface CanTask {
   status: BxTaskStatus;
   responsibleId: string | null;
   createdBy: string | null;
+  /** Не запрос (свои/дебиторка/курьеры/коррекция): «взять» и «переназначить» — только в Битриксе (там своя логика
+   *  исполнителей, логист руководителя не назначает); ответ/вопрос — исполнитель, принять/вернуть — постановщик. */
+  section?: LogistSection;
 }
 
 /**
@@ -88,14 +106,15 @@ export function canOf(t: CanTask, v: CanViewer): LogistCan {
   const creator = !!me && t.createdBy === me;
   const lead = v.isLogistLead || v.all;
   const logistHere = v.isLogist && v.groupIds.has(t.groupId);
+  const request = (t.section ?? 'request') === 'request';
   return {
-    take: !!me && !mine && isWorkable(t.status) && (logistHere || lead),
+    take: request && !!me && !mine && isWorkable(t.status) && (logistHere || lead),
     message: true,
     answer: mine && isWorkable(t.status),
     ask: mine && isWorkable(t.status),
     return: creator && t.status === 4,
     accept: creator && t.status === 4,
-    reassign: lead && !isClosed(t.status),
+    reassign: request && lead && !isClosed(t.status),
   };
 }
 
@@ -117,12 +136,29 @@ export interface StatusMove { at: string; from: number; to: number }
 const OPEN = new Set([1, 2, 3, 6, -1, -2, -3]);
 
 /** Циклы как у Панели снабжения: ответ = переход в 4, возврат = 4 → открыта. n = 1 + возвраты. */
-export function cyclesOf(moves: readonly StatusMove[] | null): { n: number; returns: number | null; firstAnswerAt: string | null; lastAnswerAt: string | null } {
-  if (!moves) return { n: 1, returns: null, firstAnswerAt: null, lastAnswerAt: null };
+export function cyclesOf(moves: readonly StatusMove[] | null): {
+  n: number; returns: number | null; firstAnswerAt: string | null; lastAnswerAt: string | null; startedAt: string | null; reopenedAt: string | null;
+} {
+  if (!moves) return { n: 1, returns: null, firstAnswerAt: null, lastAnswerAt: null, startedAt: null, reopenedAt: null };
   const s = [...moves].sort((a, b) => a.at.localeCompare(b.at));
   const answers = s.filter(m => m.to === 4 && m.from !== 4);
   const returns = s.filter(m => m.from === 4 && OPEN.has(m.to)).length;
-  return { n: 1 + returns, returns, firstAnswerAt: answers[0]?.at ?? null, lastAnswerAt: answers.at(-1)?.at ?? null };
+  // Возобновление (плитка «Возобновлённые»): из «ждёт контроля» или закрытой — обратно в открытую.
+  const reopened = s.filter(m => (m.from === 4 || m.from === 5 || m.from === 7) && OPEN.has(m.to));
+  return {
+    n: 1 + returns, returns, firstAnswerAt: answers[0]?.at ?? null, lastAnswerAt: answers.at(-1)?.at ?? null,
+    startedAt: s.find(m => m.to === 3 && m.from !== 3)?.at ?? null, reopenedAt: reopened.at(-1)?.at ?? null,
+  };
+}
+
+// ── плитки-метрики ──────────────────────────────────────────────────────────
+
+/** Медиана (null — пусто). */
+export function median(xs: readonly number[]): number | null {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  const m = s.length >> 1;
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 }
 
 // ── поиск ───────────────────────────────────────────────────────────────────

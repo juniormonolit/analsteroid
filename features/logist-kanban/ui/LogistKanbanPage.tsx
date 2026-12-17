@@ -1,31 +1,38 @@
 'use client';
 // «Канбан логиста» v2 — запросы менеджеров = задачи Битрикса из 29 проектов снабжения (LOGIST_REQUESTS_SPEC.md, «v2 (04.12)»).
-// Битрикс — источник правды; данные — GET /api/logist-kanban/v2/board (контракт engine/tasks/contract.ts). Колонки — статусы
-// задачи: Новые / В работе / Ждут контроля / Завершены за период; вкладка «Сделки» — исход сделок (проданы / забракованы).
+// Битрикс — источник правды; данные — GET /api/logist-kanban/v2/board (контракт engine/tasks/contract.ts).
+// С 17.12 — вид как «[MLT] Канбан логиста» в Битриксе: сверху плитки-метрики (MetricTiles), колонки запросов — статус ×
+// тип («Новые (Есть цена дешевле)», «Новые (запрос снабженцу)», … «Завершены» за период), за ними «Свои задачи»,
+// «Дебиторка», «Курьеры», «Коррекция» (engine/tasks/sections.ts). Вкладка «Сделки» — исход сделок (проданы / забракованы).
+// Десктоп (lg+) — колонки фиксированной ширины в горизонтальной прокрутке (scroll-x), как в Битриксе.
 // Видимость режет сервер (logistScope): логист — свои задачи, руководитель логистов — подчинённых и свои проекты.
 // Фильтры — в URL (useBoardFilters), открытая задача — ?task=<id> (LogistTaskDrawer — та же карточка у менеджера),
 // настройки — ?modal=settings (оргструктура + шаблоны, только canManage). Черновик 19.11 (своя сущность «запрос»,
 // engine/requests) этим экраном больше не используется.
-// Телефон/планшет (< lg): одна колонка за раз, переключатель — чипы с переносом строки (правило 12 — без ленты).
+// Телефон/планшет (< lg): одна колонка за раз, переключатель — чипы с переносом строки (правило 12 — без ленты);
+// пустые колонки «не запросов» в чипах не показываются, чтобы не раздувать переключатель.
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { FileText, HelpCircle, RefreshCw, Search, Settings, X } from 'lucide-react';
 import { enumParam, intParam, stringParam, useUrlModal, useUrlState } from '@/lib/hooks/useUrlState';
 import {
-  LOGIST_COLUMNS, LOGIST_DEAL_COLUMNS,
-  type LogistBoardResponse, type LogistColumnData, type LogistTask,
+  LOGIST_BOARD_COLUMNS, LOGIST_DEAL_COLUMNS,
+  type LogistBoardColumnKey, type LogistBoardResponse, type LogistColumnData, type LogistDealOutcome, type LogistTask,
 } from '../engine/tasks/contract';
 import { LogistV2Error, V2, qk, v2Fetch } from './tasks/api';
 import { ActiveChips, BTN_IDLE, FiltersButton, useBoardFilters } from './tasks/BoardFilters';
-import { COL_HINT, COL_TONE, fmtDT } from './tasks/format';
+import { colHint, colShort, colTone, fmtDT, kindHint } from './tasks/format';
 import { LogistTaskDrawer } from './tasks/LogistTaskDrawer';
+import { MetricTiles } from './tasks/MetricTiles';
 import { SettingsPanel } from './tasks/SettingsPanel';
-import { TaskCardView } from './tasks/TaskCardView';
+import { ExtraCardView, TaskCardView } from './tasks/TaskCardView';
 import { installLogistV2Mock } from './tasks/mock';
 
 const VIEWS = ['board', 'deals'] as const;
-type Col = LogistColumnData<string>;
+type ColKey = LogistBoardColumnKey | LogistDealOutcome;
+type Col = LogistColumnData<ColKey>;
+const EXTRA_KEYS = new Set<string>(['own', 'debt', 'couriers', 'correction']);
 
 export function LogistKanbanPage({ canManage = false, mock = false }: { canManage?: boolean; mock?: boolean }) {
   // Превью вёрстки без входа и БД (/bx/logist-kanban?mock=1 — только dev-сборка).
@@ -55,14 +62,17 @@ export function LogistKanbanPage({ canManage = false, mock = false }: { canManag
     refetchOnWindowFocus: true,
   });
 
-  const skeleton: Col[] = (view === 'board' ? LOGIST_COLUMNS : LOGIST_DEAL_COLUMNS).map(c => ({ key: c.key, title: c.title, count: 0, tasks: [] }));
+  const skeleton: Col[] = (view === 'board' ? LOGIST_BOARD_COLUMNS : LOGIST_DEAL_COLUMNS).map(c => ({ key: c.key, title: c.title, count: 0, tasks: [] }));
   const columns: Col[] = (data?.columns as Col[] | undefined) ?? skeleton;
   const activeCol = columns.find(c => c.key === colParam)?.key ?? columns[0]?.key;
+  // Чипы на телефоне: пустые «не запросы» прячем (кроме выбранной).
+  const chipCols = columns.filter(c => !EXTRA_KEYS.has(c.key) || c.count > 0 || c.key === activeCol);
+  const wide = view === 'board';
   const v = data?.viewer;
   const hint = taskId ? findTask(columns, taskId) : null;
-  const chip = (on: boolean) => `inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 text-sm ${on ? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] font-medium text-[var(--color-accent)]' : 'border-[var(--color-border)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`;
+  const chip = (on: boolean) => `inline-flex min-h-11 min-w-0 items-center gap-1.5 rounded-2xl border px-3 py-1 text-left text-sm ${on ? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] font-medium text-[var(--color-accent)]' : 'border-[var(--color-border)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`;
   const tabCls = (on: boolean) => `inline-flex min-h-11 items-center gap-1 rounded-md px-3 text-sm ${on ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`;
-  const who = !v ? null : v.all ? 'весь поток запросов' : v.isLogistLead ? 'руководитель логистов — задачи подчинённых и ваших проектов' : v.isLogist ? 'ваши задачи' : 'ваши запросы';
+  const who = !v ? null : v.all ? 'все логисты' : v.isLogistLead ? 'руководитель логистов — задачи подчинённых и ваших проектов' : v.isLogist ? 'ваши задачи' : 'ваши запросы';
 
   return (
     <div className="flex h-full min-w-0 flex-col overflow-y-auto overflow-x-hidden">
@@ -117,6 +127,8 @@ export function LogistKanbanPage({ canManage = false, mock = false }: { canManag
 
         <ActiveChips s={f} options={data?.options} />
 
+        <MetricTiles m={data?.metrics ?? null} from={data?.filters.from ?? null} to={data?.filters.to ?? null} />
+
         {error && (
           <div className="rounded-lg bg-[var(--color-bg-surface)] p-4 text-sm text-[var(--color-negative)]">
             {error.status === 403 ? 'Недостаточно прав для канбана логиста.' : error.message}
@@ -128,29 +140,38 @@ export function LogistKanbanPage({ canManage = false, mock = false }: { canManag
         )}
 
         {/* Телефон/планшет: какая колонка видна. */}
-        <div className="flex min-w-0 flex-wrap gap-1.5 lg:hidden" role="tablist" aria-label="Колонка">
-          {columns.map(col => (
+        <div className="grid min-w-0 grid-cols-2 gap-1.5 sm:flex sm:flex-wrap lg:hidden" role="tablist" aria-label="Колонка">
+          {chipCols.map(col => (
             <button key={col.key} type="button" role="tab" aria-selected={activeCol === col.key} onClick={() => setColParam(col.key === columns[0].key ? '' : col.key)}
-              className={chip(activeCol === col.key)}>
-              <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: COL_TONE[col.key as keyof typeof COL_TONE] }} aria-hidden />
-              {col.title}<span className="tabular-nums opacity-70">{col.count}</span>
+              className={chip(activeCol === col.key)} title={col.title}>
+              <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: colTone(col.key) }} aria-hidden />
+              <span className="flex min-w-0 flex-col leading-tight">
+                <span className="truncate">{colShort(col.key, col.title).main}</span>
+                {colShort(col.key, col.title).sub && <span className="truncate text-[11px] opacity-75">{colShort(col.key, col.title).sub}</span>}
+              </span>
+              <span className="ml-auto shrink-0 tabular-nums opacity-70 sm:ml-0">{col.count}</span>
             </button>
           ))}
         </div>
       </div>
 
-      <div className={`grid min-w-0 flex-1 content-start gap-2.5 px-4 pb-6 pt-3 sm:px-6 ${view === 'board' ? 'lg:grid-cols-4' : 'lg:grid-cols-2'}`}>
+      {/* Доска: < lg — одна колонка (выбор чипами); lg+ — все колонки фиксированной ширины в горизонтальной прокрутке
+          (12 колонок, как в Битриксе). Родитель — min-w-0 (правило 12), прокрутка — scroll-x. */}
+      <div className={`min-w-0 flex-1 px-4 pb-6 pt-3 sm:px-6 ${wide ? 'scroll-x' : ''}`}>
+        <div className={`flex min-w-0 flex-col gap-2.5 ${wide ? 'lg:w-max lg:flex-row lg:items-start' : 'lg:grid lg:grid-cols-2'}`}>
         {columns.map(col => (
           <section key={col.key} aria-label={col.title}
-            className={`${activeCol === col.key ? 'flex' : 'hidden'} min-w-0 flex-col rounded-xl bg-[var(--color-bg-surface)] lg:flex`}>
-            <div className="flex min-w-0 items-baseline gap-2 px-3 pt-2.5">
-              <span className="h-2.5 w-2.5 shrink-0 self-center rounded-full" style={{ background: COL_TONE[col.key as keyof typeof COL_TONE] }} aria-hidden />
-              <h2 className="min-w-0 truncate text-sm font-semibold text-[var(--color-text)]">{col.title}</h2>
-              <span className="text-xs tabular-nums text-[var(--color-text-muted)]">{col.count}</span>
+            className={`${activeCol === col.key ? 'flex' : 'hidden'} min-w-0 flex-col overflow-hidden rounded-xl bg-[var(--color-bg-surface)] lg:flex ${wide ? 'lg:w-64 lg:shrink-0' : ''}`}>
+            <div className="flex min-w-0 items-start gap-2 border-t-[3px] px-3 pb-1.5 pt-2"
+              style={{ borderTopColor: colTone(col.key), background: `color-mix(in srgb, ${colTone(col.key)} 16%, transparent)` }}>
+              <h2 className="min-w-0 flex-1 text-[13px] font-semibold leading-snug text-[var(--color-text)]" title={kindHint(col.key)}>{col.title}</h2>
+              <span className="shrink-0 text-xs font-medium tabular-nums text-[var(--color-text-secondary)]">({col.count})</span>
             </div>
-            <div className="px-3 text-[11px] text-[var(--color-text-muted)]">{COL_HINT[col.key as keyof typeof COL_HINT]}</div>
+            <div className="px-3 pt-1 text-[11px] text-[var(--color-text-muted)]">{colHint(col.key)}</div>
             <div className="flex min-w-0 flex-col gap-2 p-2">
-              {col.tasks.map(t => <TaskCardView key={t.id} task={t} onOpen={x => setTaskId(x.id)} />)}
+              {col.tasks.map(t => (t.section === 'request'
+                ? <TaskCardView key={t.id} task={t} onOpen={x => setTaskId(x.id)} />
+                : <ExtraCardView key={t.id} task={t} onOpen={x => setTaskId(x.id)} />))}
               {data && col.tasks.length === 0 && <div className="px-1 py-3 text-center text-xs text-[var(--color-text-muted)]">пусто</div>}
               {col.count > col.tasks.length && (
                 <div className="px-1 text-center text-xs text-[var(--color-text-muted)]">ещё {col.count - col.tasks.length} — уточните фильтр</div>
@@ -158,6 +179,7 @@ export function LogistKanbanPage({ canManage = false, mock = false }: { canManag
             </div>
           </section>
         ))}
+        </div>
       </div>
 
       {taskId > 0 && (

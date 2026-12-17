@@ -19,7 +19,7 @@ import { postToTaskChat, taskWebhook, writeOnce, DealCreateError } from '@/featu
 import { read } from '@/features/repeat-kanban/engine/createDeal';
 import type { LogistActionResponse, LogistActionType, LogistErrorCode, LogistTaskAction } from './contract';
 export { noopReason };
-import { canOf, noopReason } from './mapper';
+import { noopReason } from './mapper';
 import { refreshLiveTask } from './load';
 import { loadVisibleTask, TaskReadError } from './details';
 import { withCan, type Viewer } from './board';
@@ -166,10 +166,7 @@ export async function runAction(taskId: number, action: LogistTaskAction, actor:
   };
   const noop = noopReason(action.type, { bxStatus: core.bxStatus, logistId: core.logist?.id ?? null }, me);
   if (noop) return done(noop);
-  const can = canOf(
-    { groupId: core.project.id, status: core.bxStatus, responsibleId: core.logist?.id ?? null, createdBy: core.manager?.id ?? null },
-    { me, all: actor.scope.all, isLogist: actor.scope.isLogist, isLogistLead: actor.scope.isLogistLead, groupIds: actor.scope.groupIds },
-  );
+  const can = withCan(core, actor.scope).can; // та же функция прав, что у доски (у не-запросов — без «взять»/«переназначить»)
   const deny = (m: string) => { throw new LogistActionError(m, 403, 'forbidden'); };
   const text = 'text' in action ? String(action.text ?? '').trim().slice(0, 6000) : '';
   const run = new Runner(taskId, actor, Number(raw.chatId) || null, files);

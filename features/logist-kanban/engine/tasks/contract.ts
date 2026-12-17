@@ -3,7 +3,8 @@
 //
 // Запрос = задача Битрикса, которую создаёт бизнес-процесс в одном из проектов снабжения (logist_queues.group_id).
 // Статус храним НЕ у себя — читаем из Битрикса: открытые живьём (REST, снимок 2–3 мин), закрытые — копия
-// sa.bitrix_task_current. Колонки доски = статусы Битрикса.
+// sa.bitrix_task_current. Колонки доски (17.12, как «[MLT] Канбан логиста» в Битриксе) — статус × тип запроса, затем
+// «Свои задачи», «Дебиторка», «Курьеры», «Коррекция» (открытые задачи логистов вне проектов снабжения, sections.ts).
 //
 // Роуты (app/api/logist-kanban/v2/*):
 //   GET  /board?project=&logist=&manager=&status=&from=&to=&q=&view=board|deals  → LogistBoardResponse
@@ -41,6 +42,64 @@ export const LOGIST_DEAL_COLUMNS: readonly { key: LogistDealOutcome; title: stri
 
 export type LogistView = 'board' | 'deals';
 
+// ── разделы доски (17.12: «как [MLT] Канбан логиста» в Битриксе) ────────────
+
+/** Откуда задача на доске: запрос (проекты снабжения) или одна из колонок «не запросов». */
+export type LogistSection = 'request' | 'own' | 'debt' | 'couriers' | 'correction';
+export type LogistExtraSection = Exclude<LogistSection, 'request'>;
+
+/** Тип запроса = стадия сделки, с которой БП поставил задачу. Признак — поле задачи БП: UF_DEAL_STATUS_HAS_BETTER_PRICE_TIME
+ *  («Есть цена дешевле») / UF_DEAL_STATUS_SENT_REQUEST_TIME («запрос снабженцу»), ровно одно из двух (17.12: 326 / 1302 из
+ *  1638 задач месяца). Нет ни одного (задача руками, 10 из 1638) — по таблице товаров описания: «Цена конкурента» > 0 и
+ *  ниже «Нашей цены» → «Есть цена дешевле» (engine/tasks/description.ts requestMetaOf). */
+export type LogistRequestKind = 'cheaper' | 'supply';
+
+export const REQUEST_KIND_LABEL: Record<LogistRequestKind, string> = { cheaper: 'Есть цена дешевле', supply: 'запрос снабженцу' };
+
+/** Колонки «не запросов»: открытые задачи логистов вне проектов снабжения. Правило отбора — engine/tasks/sections.ts. */
+export const LOGIST_EXTRA_COLUMNS: readonly { key: LogistExtraSection; title: string }[] = [
+  { key: 'own', title: 'Свои задачи' },
+  { key: 'debt', title: 'Дебиторка' },
+  { key: 'couriers', title: 'Курьеры' },
+  { key: 'correction', title: 'Коррекция' },
+] as const;
+
+/** Колонка доски: запросы — «статус:тип», остальное — раздел. */
+export type LogistBoardColumnKey = `${LogistColumnKey}:${LogistRequestKind}` | LogistExtraSection;
+
+const STATUS_TITLE: Record<LogistColumnKey, string> = { new: 'Новые', in_work: 'Выполняются', control: 'Сделаны', done: 'Завершены' };
+
+/** Порядок колонок как в Битриксе: статус × тип запроса, затем «не запросы». */
+export const LOGIST_BOARD_COLUMNS: readonly { key: LogistBoardColumnKey; title: string; status?: LogistColumnKey; kind?: LogistRequestKind; section: LogistSection }[] = [
+  ...LOGIST_COLUMNS.flatMap(c => (['cheaper', 'supply'] as const).map(k => ({
+    key: `${c.key}:${k}` as LogistBoardColumnKey, title: `${STATUS_TITLE[c.key]} (${REQUEST_KIND_LABEL[k]})`, status: c.key, kind: k, section: 'request' as const,
+  }))),
+  ...LOGIST_EXTRA_COLUMNS.map(c => ({ key: c.key as LogistBoardColumnKey, title: c.title, section: c.key as LogistSection })),
+];
+
+// ── плитки-метрики над доской ───────────────────────────────────────────────
+
+/** Метрики по ЗАПРОСАМ текущего среза фильтров (логист, проект, менеджер, поиск) за период. Длительности — медиана
+ *  в рабочих часах (будни 09–18 МСК, методика Пульта снабжения), null — нет ни одной задачи с таким событием. */
+export interface LogistBoardMetrics {
+  /** Поставлены в периоде. */
+  created: number;
+  /** Возобновлены в периоде: после ответа («ждёт контроля») или закрытия вернулись в работу. */
+  reopened: number;
+  /** Скорость взятия: постановка → первый переход «в работу» (начал выполнение). */
+  takeHours: number | null;
+  takeN: number;
+  /** Скорость ответа: постановка → первый ответ-результат (переход в «ждёт контроля»). */
+  answerHours: number | null;
+  answerN: number;
+  /** Скорость выполнения: постановка → закрытие (ответ принят). */
+  doneHours: number | null;
+  doneN: number;
+  /** Сумма продаж: сделки запросов, проданные в периоде (sa.deals.amount, сделка считается один раз). */
+  salesSum: number | null;
+  salesDeals: number;
+}
+
 // ── люди, сделка ────────────────────────────────────────────────────────────
 
 export interface LogistPerson { id: string; name: string }
@@ -51,6 +110,8 @@ export interface LogistDealRef {
   /** Название сделки в Битриксе (обычно — имя заказчика). */
   title: string | null;
   amount: number | null;
+  /** Сумма сделки по sa.deals (для «Суммы продаж»); null — нет в копии. */
+  soldAmount?: number | null;
   stageName: string | null;
   /** Исход по sa.deals; null — сделка открыта (или sa.deals недоступна). */
   outcome: LogistDealOutcome | null;
@@ -101,6 +162,10 @@ export interface LogistCycles {
   /** Первый переход в «ждёт контроля» (первый ответ) и последний. */
   firstAnswerAt: string | null;
   lastAnswerAt: string | null;
+  /** Первый переход «в работу» (3) — для «скорости взятия». У живых задач — ещё и DATE_START Битрикса. */
+  startedAt?: string | null;
+  /** Последнее возобновление: из «ждёт контроля»/закрытой обратно в открытую. */
+  reopenedAt?: string | null;
 }
 
 export interface LogistResult {
@@ -112,7 +177,13 @@ export interface LogistResult {
 export interface LogistTask {
   id: number;
   url: string;
-  /** Проект Битрикса (= очередь снабжения). */
+  /** Раздел доски: запрос или задача логиста вне проектов снабжения (свои, дебиторка, курьеры, коррекция). */
+  section: LogistSection;
+  /** Тип запроса (только у запросов). null — описание недоступно. */
+  requestKind: LogistRequestKind | null;
+  /** «Сумма товаров» из описания БП (Общая сумма по всем товарам). */
+  goodsSum: number | null;
+  /** Проект Битрикса (у запроса — очередь снабжения; у своих задач id 0 — «Без проекта»). */
   project: { id: number; name: string; region: string | null };
   title: LogistTitle;
   deal: LogistDealRef | null;
@@ -177,15 +248,19 @@ export interface LogistViewer {
   all: boolean;
 }
 
-export interface LogistProjectRef { id: number; name: string; region: string | null }
+export interface LogistProjectRef { id: number; name: string; region: string | null; section?: LogistSection }
 
 export interface LogistBoardResponse {
   view: LogistView;
-  columns: LogistColumnData<LogistColumnKey>[] | LogistColumnData<LogistDealOutcome>[];
+  columns: LogistColumnData<LogistBoardColumnKey>[] | LogistColumnData<LogistDealOutcome>[];
+  /** Плитки над доской (по запросам среза). */
+  metrics: LogistBoardMetrics;
   filters: Required<Pick<LogistBoardFilters, 'from' | 'to'>> & LogistBoardFilters;
   /** Варианты для фильтров: только то, что видно смотрящему. */
   options: { projects: LogistProjectRef[]; logists: LogistPerson[]; managers: LogistPerson[] };
   viewer: LogistViewer;
+  /** Проекты колонок «не запросов», найденные в Битриксе по названию (пусто — не нашлись / Битрикс не ответил). */
+  sections: Record<LogistExtraSection, LogistProjectRef[]>;
   /** Время снимка открытых задач и признак, что он старше 3 мин (идёт фоновая пересборка). */
   snapshotAt: string;
   stale: boolean;

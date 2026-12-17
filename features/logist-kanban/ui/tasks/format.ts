@@ -1,23 +1,97 @@
 // Подписи и форматирование задач-запросов логистам v2 (общие для доски, карточки, вкладки сделки и ЛК).
-import type { BxTaskStatus, LogistColumnKey, LogistDealOutcome, LogistTask } from '../../engine/tasks/contract';
+import type { BxTaskStatus, LogistBoardColumnKey, LogistColumnKey, LogistDealOutcome, LogistSection, LogistTask } from '../../engine/tasks/contract';
 
 export const BX_STATUS_LABEL: Record<BxTaskStatus, string> = {
   1: 'Новая', 2: 'Ждёт выполнения', 3: 'В работе', 4: 'Ждёт контроля', 5: 'Завершена', 6: 'Отложена', 7: 'Отклонена',
 };
 
-export const COL_TONE: Record<LogistColumnKey | LogistDealOutcome, string> = {
-  new: 'var(--color-accent)', in_work: 'var(--color-warning)', control: 'var(--color-positive)', done: 'var(--color-text-muted)',
-  sold: 'var(--color-positive)', lost: 'var(--color-negative)',
+export const SECTION_LABEL: Record<LogistSection, string> = {
+  request: 'Запрос', own: 'Свои задачи', debt: 'Дебиторка', couriers: 'Курьеры', correction: 'Коррекция',
 };
 
-export const COL_HINT: Record<LogistColumnKey | LogistDealOutcome, string> = {
-  new: 'Задача поставлена, логист ещё не начал',
-  in_work: 'Логист ищет цену и срок',
-  control: 'Ответ дан — менеджер принимает или возвращает',
-  done: 'Принятые и закрытые за выбранный период',
-  sold: 'Сделка по запросу продана',
-  lost: 'Сделка по запросу забракована',
+// Цвета колонок — как шапки на доске Битрикса (17.12): новые — жёлтые, выполняются — голубые, сделаны — зелёные,
+// завершены — серые, свои задачи — фиолетовые, остальные — серо-синие. Токены темы, не hex.
+const STATUS_TONE: Record<LogistColumnKey, string> = {
+  new: 'var(--color-warning)', in_work: 'var(--color-accent)', control: 'var(--color-positive)', done: 'var(--color-text-muted)',
 };
+const SECTION_TONE: Record<Exclude<LogistSection, 'request'>, string> = {
+  own: '#8e7cc3', // «светло-фиолетовый 1» основной палитры: у темы такого токена нет
+  debt: 'var(--color-text-secondary)', couriers: 'var(--color-text-secondary)', correction: 'var(--color-text-secondary)',
+};
+
+/** Цвет колонки доски / вкладки «Сделки». */
+export function colTone(key: LogistBoardColumnKey | LogistDealOutcome): string {
+  if (key === 'sold') return 'var(--color-positive)';
+  if (key === 'lost') return 'var(--color-negative)';
+  const [st] = key.split(':') as [string];
+  if (st in STATUS_TONE) return STATUS_TONE[st as LogistColumnKey];
+  return SECTION_TONE[key as keyof typeof SECTION_TONE] ?? 'var(--color-text-muted)';
+}
+
+const STATUS_HINT: Record<LogistColumnKey, string> = {
+  new: 'поставлена, логист ещё не начал',
+  in_work: 'логист ищет цену и срок',
+  control: 'ответ дан — менеджер принимает или возвращает',
+  done: 'приняты и закрыты за выбранный период',
+};
+const KIND_HINT = { cheaper: 'В таблице товаров у позиции указана цена конкурента ниже нашей', supply: 'Цены конкурента ниже нашей нет — нужен расчёт снабженца' } as const;
+
+/** Подсказка под заголовком колонки. */
+export function colHint(key: LogistBoardColumnKey | LogistDealOutcome): string {
+  switch (key) {
+    case 'sold': return 'Сделка по запросу продана';
+    case 'lost': return 'Сделка по запросу забракована';
+    case 'own': return 'Задачи без проекта, где логист — исполнитель';
+    case 'debt': return 'Долги поставщиков: логист — исполнитель';
+    case 'couriers': return 'Проекты курьеров: логист — постановщик или исполнитель';
+    case 'correction': return 'Коррекция заявок, которые поставил логист';
+  }
+  // Тип запроса уже в заголовке колонки — подсказка только про статус (тип — в title колонки).
+  const [st] = key.split(':') as [LogistColumnKey];
+  return (STATUS_HINT[st] ?? '').replace(/^./, c => c.toUpperCase());
+}
+
+/** Что значит тип запроса — для title заголовка колонки. */
+export function kindHint(key: LogistBoardColumnKey | LogistDealOutcome): string | undefined {
+  const kind = key.split(':')[1] as keyof typeof KIND_HINT | undefined;
+  return kind ? KIND_HINT[kind] : undefined;
+}
+
+/** Короткая подпись для чипа колонки на телефоне. */
+const STATUS_SHORT: Record<LogistColumnKey, string> = { new: 'Новые', in_work: 'Выполняются', control: 'Сделаны', done: 'Завершены' };
+/** Чип колонки на телефоне: статус и (у запросов) тип второй строкой. */
+export function colShort(key: LogistBoardColumnKey | LogistDealOutcome, title: string): { main: string; sub: string | null } {
+  const [st, kind] = key.split(':') as [LogistColumnKey, string | undefined];
+  if (!kind) return { main: title, sub: null };
+  return { main: STATUS_SHORT[st] ?? st, sub: kind === 'cheaper' ? 'есть цена дешевле' : 'запрос снабженцу' };
+}
+
+/** Просрочка «как в Битриксе»: «21 час», «6 месяцев»; null — срок не прошёл / нет / задача закрыта. */
+export function overdueOf(t: Pick<LogistTask, 'deadlineAt' | 'bxStatus'>, now = Date.now()): string | null {
+  if (!t.deadlineAt || t.bxStatus === 5 || t.bxStatus === 7) return null;
+  const ms = now - Date.parse(t.deadlineAt);
+  if (!(ms > 0)) return null;
+  const min = ms / 60_000, h = min / 60, d = h / 24;
+  if (min < 60) return plural(Math.max(1, Math.round(min)), 'минута', 'минуты', 'минут');
+  if (h < 24) return plural(Math.round(h), 'час', 'часа', 'часов');
+  if (d < 30) return plural(Math.round(d), 'день', 'дня', 'дней');
+  if (d < 365) return plural(Math.round(d / 30), 'месяц', 'месяца', 'месяцев');
+  return plural(Math.round(d / 365), 'год', 'года', 'лет');
+}
+
+export function plural(n: number, one: string, few: string, many: string): string {
+  const a = n % 100, b = n % 10;
+  const w = a >= 11 && a <= 14 ? many : b === 1 ? one : b >= 2 && b <= 4 ? few : many;
+  return `${n} ${w}`;
+}
+
+/** Рабочие часы → «~12 мин» / «3,5 ч» / «2,1 раб. дн.» (рабочий день — 9 ч). */
+export function workSpan(h: number | null): string {
+  if (h == null) return '—';
+  if (h < 1) return `~${Math.round(h * 60)} мин`;
+  if (h < 18) return `${(Math.round(h * 10) / 10).toLocaleString('ru-RU')} ч`;
+  return `${(Math.round((h / 9) * 10) / 10).toLocaleString('ru-RU')} раб. дн.`;
+}
 
 /** Бейдж статуса для списков без колонок (вкладка сделки, ЛК). */
 export function statusBadge(t: Pick<LogistTask, 'bxStatus' | 'waitingManager' | 'can'>, forManager = false): { text: string; cls: string } {

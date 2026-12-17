@@ -12,7 +12,8 @@
  * (заголовки в тестах выдуманные — без реальных адресов/телефонов).
  */
 import assert from 'node:assert/strict';
-import { canOf, columnOf, cyclesOf, matchesQuery, noopReason, normStatus, parseTitle, waitingManagerOf, type CanViewer } from '../mapper';
+import { boardColumnOf, canOf, kindOfUf, columnOf, cyclesOf, matchesQuery, median, noopReason, normStatus, parseTitle, waitingManagerOf, type CanViewer } from '../mapper';
+import { requestMetaOf } from '../description';
 
 let n = 0;
 const t = (name: string, fn: () => void) => { fn(); n++; void name; };
@@ -138,11 +139,55 @@ t('циклы: ответ, возврат, ответ, приёмка', () => {
     { at: '2026-12-01T13:00:00Z', from: 2, to: 4 },
     { at: '2026-12-01T14:00:00Z', from: 4, to: 5 },
   ]);
-  assert.deepEqual(c, { n: 2, returns: 1, firstAnswerAt: '2026-12-01T11:00:00Z', lastAnswerAt: '2026-12-01T13:00:00Z' });
+  assert.deepEqual(c, {
+    n: 2, returns: 1, firstAnswerAt: '2026-12-01T11:00:00Z', lastAnswerAt: '2026-12-01T13:00:00Z',
+    startedAt: '2026-12-01T10:00:00Z', reopenedAt: '2026-12-01T12:00:00Z',
+  });
+});
+t('возобновление закрытой — тоже reopenedAt, но не цикл', () => {
+  const c = cyclesOf([{ at: '2026-12-02T10:00:00Z', from: 5, to: 2 }]);
+  assert.equal(c.reopenedAt, '2026-12-02T10:00:00Z');
+  assert.equal(c.returns, 0);
 });
 t('событий нет / недоступны', () => {
-  assert.deepEqual(cyclesOf([]), { n: 1, returns: 0, firstAnswerAt: null, lastAnswerAt: null });
-  assert.deepEqual(cyclesOf(null), { n: 1, returns: null, firstAnswerAt: null, lastAnswerAt: null });
+  const none = { firstAnswerAt: null, lastAnswerAt: null, startedAt: null, reopenedAt: null };
+  assert.deepEqual(cyclesOf([]), { n: 1, returns: 0, ...none });
+  assert.deepEqual(cyclesOf(null), { n: 1, returns: null, ...none });
+});
+
+// 5б. доска «как в Битриксе» (17.12): колонки, тип запроса, права у не-запросов, медиана
+t('колонка доски: запрос — статус × тип, остальное — раздел', () => {
+  assert.equal(boardColumnOf({ section: 'request', column: 'new', requestKind: 'cheaper' }), 'new:cheaper');
+  assert.equal(boardColumnOf({ section: 'request', column: 'done', requestKind: null }), 'done:supply');
+  assert.equal(boardColumnOf({ section: 'correction', column: 'control', requestKind: null }), 'correction');
+});
+t('тип запроса по таблице товаров', () => {
+  const desc = (comp: string, ours = '20000 руб') => `[B]Менеджер:[/B] X\n[B]Продукция из товаров:[/B]\n[TABLE][TR][TD][B]Товар[/B][/TD][TD][B]Кол-во[/B][/TD][TD][B]Наша цена[/B][/TD][TD][B]Сумма[/B][/TD][TD][B]Цена конкурента[/B][/TD][/TR][TR][TD]ФЛ 10-24[/TD][TD]1 шт[/TD][TD]${ours}[/TD][TD]20 000.00 руб[/TD][TD]${comp}[/TD][/TR][/TABLE]\n[B]Общая сумма по всем товарам:[/B] 0.00 руб`;
+  assert.deepEqual(requestMetaOf(desc('не указана')), { kind: 'supply', goodsSum: 20000 });
+  assert.equal(requestMetaOf(desc('18000 руб')).kind, 'cheaper');
+  assert.equal(requestMetaOf(desc('21000 руб')).kind, 'supply');
+  assert.equal(requestMetaOf(desc('0 руб')).kind, 'supply');
+  assert.equal(requestMetaOf(desc('Нет цены')).kind, 'supply');
+  assert.deepEqual(requestMetaOf(''), { kind: null, goodsSum: null });
+});
+t('не запрос: взять и переназначить нельзя, ответить — исполнитель', () => {
+  const lead: CanViewer = { me: '1', all: true, isLogist: true, isLogistLead: true, groupIds: new Set([38]) };
+  const c = canOf({ groupId: 38, status: 2, responsibleId: '1', createdBy: '5', section: 'debt' }, lead);
+  assert.equal(c.take, false);
+  assert.equal(c.reassign, false);
+  assert.equal(c.answer, true);
+  const c2 = canOf({ groupId: 49, status: 4, responsibleId: '7', createdBy: '1', section: 'correction' }, lead);
+  assert.equal(c2.accept, true);
+});
+t('тип запроса по полю БП главнее описания', () => {
+  assert.equal(kindOfUf({ ufDealStatusHasBetterPriceTime: '2026-12-07T09:45:00+03:00' }), 'cheaper');
+  assert.equal(kindOfUf({ ufDealStatusSentRequestTime: '2026-12-07T09:45:00+03:00' }), 'supply');
+  assert.equal(kindOfUf({}), null);
+});
+t('медиана', () => {
+  assert.equal(median([]), null);
+  assert.equal(median([3, 1, 2]), 2);
+  assert.equal(median([4, 1, 2, 3]), 2.5);
 });
 
 // 6. noop на свежем статусе

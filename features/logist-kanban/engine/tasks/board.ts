@@ -3,13 +3,15 @@
 import type { SessionUser } from '@/lib/auth/session';
 import { canSeeTask, logistScope, type LogistScope } from '../org/scope';
 import type {
-  LogistBoardFilters, LogistBoardResponse, LogistColumnData, LogistColumnKey, LogistDealOutcome, LogistDealResponse,
-  LogistMyResponse, LogistPerson, LogistTask, LogistView, LogistViewer,
+  LogistBoardColumnKey, LogistBoardFilters, LogistBoardMetrics, LogistBoardResponse, LogistColumnData, LogistColumnKey,
+  LogistDealOutcome, LogistDealResponse, LogistMyResponse, LogistPerson, LogistProjectRef, LogistTask, LogistView, LogistViewer,
 } from './contract';
-import { LOGIST_COLUMNS, LOGIST_DEAL_COLUMNS } from './contract';
-import { canOf, matchesQuery } from './mapper';
+import { LOGIST_BOARD_COLUMNS, LOGIST_COLUMNS, LOGIST_DEAL_COLUMNS } from './contract';
+import { boardColumnOf, canOf, matchesQuery, median } from './mapper';
 import { loadLive, projectMap, type TaskCore } from './load';
 import { loadHistory, mergeLive } from './history';
+import { loadSectionProjects, ruleOf, sectionPersonMatch } from './sections';
+import { workHoursBetween } from '../events/worktime';
 
 export interface Viewer { scope: LogistScope; viewer: LogistViewer }
 
@@ -18,7 +20,16 @@ export async function viewerOf(session: SessionUser): Promise<Viewer> {
   return { scope, viewer: { bitrixId: scope.me, isLogist: scope.isLogist, isLogistLead: scope.isLogistLead, all: scope.all } };
 }
 
+/** Видимость. Запросы — canSeeTask (единая функция спеки). Задачи вне запросов — участник сам, «видит всё», или
+ *  логист раздела (исполнитель у своих/дебиторки, постановщик у коррекции) — сам смотрящий или его подчинённый;
+ *  зона продаж (менеджеры РОПа) их НЕ открывает: это не запросы менеджеров. */
 export function visible(t: TaskCore, s: LogistScope): boolean {
+  if (t.section !== 'request') {
+    const me = s.me;
+    if (s.all) return true;
+    if (me && (t.logist?.id === me || t.manager?.id === me || t.accomplices.includes(me) || t.auditors.includes(me))) return true;
+    return sectionPersonMatch(ruleOf(t.section).role, { responsibleId: t.logist?.id ?? null, createdBy: t.manager?.id ?? null }, s.logistIds);
+  }
   return canSeeTask(s, {
     groupId: t.project.id || null, responsibleId: t.logist?.id ?? null, createdBy: t.manager?.id ?? null,
     accomplices: t.accomplices, auditors: t.auditors,
@@ -29,7 +40,7 @@ export function withCan(t: TaskCore, s: LogistScope): LogistTask {
   return {
     ...t,
     can: canOf(
-      { groupId: t.project.id, status: t.bxStatus, responsibleId: t.logist?.id ?? null, createdBy: t.manager?.id ?? null },
+      { groupId: t.project.id, status: t.bxStatus, responsibleId: t.logist?.id ?? null, createdBy: t.manager?.id ?? null, section: t.section },
       { me: s.me, all: s.all, isLogist: s.isLogist, isLogistLead: s.isLogistLead, groupIds: s.groupIds },
     ),
   };
@@ -73,16 +84,26 @@ export function parseBoardFilters(sp: URLSearchParams): LogistBoardFilters & { v
   return f;
 }
 
+/** Фильтры доски. Проект, логист и поиск — ко всем колонкам (логист у не-запросов — тот, по чьему правилу задача на
+ *  доске: исполнитель, а у коррекции — постановщик); менеджер и статус — только к запросам (у остальных колонок нет
+ *  менеджера-постановщика и колонок по статусу). */
 function passes(t: TaskCore, f: LogistBoardFilters): boolean {
+  const req = t.section === 'request';
   if (f.projects?.length && !f.projects.includes(t.project.id)) return false;
-  if (f.logists?.length && !(t.logist && f.logists.includes(t.logist.id))) return false;
-  if (f.managers?.length && !(t.manager && f.managers.includes(t.manager.id))) return false;
-  if (f.statuses?.length && !f.statuses.includes(t.column)) return false;
+  if (f.logists?.length && !logistsOf(t).some(p => f.logists!.includes(p.id))) return false;
+  if (req && f.managers?.length && !(t.manager && f.managers.includes(t.manager.id))) return false;
+  if (req && f.statuses?.length && !f.statuses.includes(t.column)) return false;
   if (f.q && !matchesQuery(f.q, {
     id: t.id, dealId: t.deal?.id ?? null,
     haystack: [t.title.raw, t.client ?? '', t.logist?.name ?? '', t.manager?.name ?? '', t.deal?.title ?? ''],
   })) return false;
   return true;
+}
+
+/** Логист задачи для фильтра и вариантов: у запроса — исполнитель, у остальных — по правилу раздела. */
+function logistsOf(t: TaskCore): LogistPerson[] {
+  const role = t.section === 'request' ? 'responsible' : ruleOf(t.section).role;
+  return [...(role !== 'creator' ? [t.logist] : []), ...(role !== 'responsible' ? [t.manager] : [])].filter((x): x is LogistPerson => !!x);
 }
 
 const byNewest = (a: TaskCore, b: TaskCore) => b.createdAt.localeCompare(a.createdAt);
@@ -93,35 +114,84 @@ const peopleOf = (xs: (LogistPerson | null)[]) => [...new Map(xs.filter((x): x i
 
 export async function buildBoard(v: Viewer, f: LogistBoardFilters & { view: LogistView }): Promise<LogistBoardResponse> {
   const period = normPeriod(f.from, f.to);
-  const [live, projects] = await Promise.all([loadLive(), projectMap()]);
+  const [live, projects, sections] = await Promise.all([loadLive(), projectMap(), loadSectionProjects()]);
   const groupIds = [...projects.keys()];
-  const hist = await loadHistory(f.view === 'deals'
-    ? { groupIds, outcomeFrom: period.fromIso, outcomeTo: period.toIso, closedOnly: false }
-    : { groupIds, closedFrom: period.fromIso, closedTo: period.toIso }, projects)
+  // История: закрытые запросы, которые попадают в период хоть чем-то (закрыты / поставлены / исход сделки) —
+  // колонки «Завершены» и вкладка «Сделки» берут своё, плитки — всё.
+  const hist = await loadHistory({ groupIds, touchedFrom: period.fromIso, touchedTo: period.toIso }, projects)
     .catch(e => { console.warn('[logist-v2] история недоступна:', e instanceof Error ? e.message : e); return [] as TaskCore[]; });
   const all = mergeLive(live.tasks, hist).filter(t => visible(t, v.scope));
-  const inPeriod = (iso: string | null) => !!iso && iso >= period.fromIso && iso < period.toIso;
+  const inPeriod = (iso: string | null | undefined) => !!iso && iso >= period.fromIso && iso < period.toIso;
+  const extraProjects: LogistProjectRef[] = (['own', 'debt', 'couriers', 'correction'] as const).flatMap(k => sections[k]);
   const options = {
-    projects: [...projects.values()].filter(p => all.some(t => t.project.id === p.id) || v.scope.all || v.scope.groupIds.has(p.id)),
-    logists: peopleOf(all.map(t => t.logist)),
-    managers: peopleOf(all.map(t => t.manager)),
+    projects: [
+      ...[...projects.values()].filter(p => all.some(t => t.project.id === p.id) || v.scope.all || v.scope.groupIds.has(p.id)).map(p => ({ ...p, section: 'request' as const })),
+      ...extraProjects.filter(p => all.some(t => t.project.id === p.id && t.section !== 'request')),
+    ],
+    logists: peopleOf(all.flatMap(logistsOf)),
+    managers: peopleOf(all.filter(t => t.section === 'request').map(t => t.manager)),
   };
   const rows = all.filter(t => passes(t, f));
-  let columns: LogistColumnData<LogistColumnKey>[] | LogistColumnData<LogistDealOutcome>[];
+  const requests = rows.filter(t => t.section === 'request');
+  let columns: LogistColumnData<LogistBoardColumnKey>[] | LogistColumnData<LogistDealOutcome>[];
   if (f.view === 'deals') {
     columns = LOGIST_DEAL_COLUMNS.map(c => {
-      const ts = rows.filter(t => t.deal?.outcome === c.key && inPeriod(t.deal.outcomeAt)).sort(byNewest);
+      const ts = requests.filter(t => t.deal?.outcome === c.key && inPeriod(t.deal.outcomeAt)).sort(byNewest);
       return { key: c.key, title: c.title, count: ts.length, tasks: ts.map(t => withCan(t, v.scope)) };
     });
   } else {
-    columns = LOGIST_COLUMNS.map(c => {
-      const ts = rows.filter(t => t.column === c.key && (c.key !== 'done' || inPeriod(t.closedAt))).sort(byNewest);
+    const by = new Map<LogistBoardColumnKey, TaskCore[]>();
+    for (const t of rows) {
+      if (t.section === 'request' && t.column === 'done' && !inPeriod(t.closedAt)) continue;
+      const k = boardColumnOf(t);
+      const list = by.get(k);
+      if (list) list.push(t); else by.set(k, [t]);
+    }
+    columns = LOGIST_BOARD_COLUMNS.map(c => {
+      const ts = (by.get(c.key) ?? []).sort(byNewest);
       return { key: c.key, title: c.title, count: ts.length, tasks: ts.map(t => withCan(t, v.scope)) };
     });
   }
   return {
-    view: f.view, columns, filters: { ...f, from: period.from, to: period.to }, options, viewer: v.viewer,
+    view: f.view, columns, metrics: boardMetrics(requests, period.fromIso, period.toIso),
+    filters: { ...f, from: period.from, to: period.to }, options, viewer: v.viewer, sections,
     snapshotAt: new Date(live.at).toISOString(), stale: live.stale,
+  };
+}
+
+// ── плитки ──────────────────────────────────────────────────────────────────
+
+/** Плитки над доской — по ЗАПРОСАМ среза (фильтры уже применены), период — [fromIso, toIso).
+ *  Определения (они же в подсказках плиток и в спеке):
+ *   • Новые задачи — поставлены в периоде;
+ *   • Возобновлённые — в периоде вернулись в работу после ответа («ждёт контроля» → открыта) или после закрытия;
+ *   • Скорость взятия — медиана рабочих часов от постановки до начала выполнения (DATE_START / первый переход «в работу»),
+ *     по задачам, поставленным в периоде;
+ *   • Скорость ответа — медиана рабочих часов от постановки до первого ответа-результата (первый переход «ждёт контроля»),
+ *     по задачам, поставленным в периоде;
+ *   • Скорость выполнения — медиана рабочих часов от постановки до закрытия, по задачам, закрытым в периоде;
+ *   • Сумма продаж — сумма sa.deals.amount сделок запросов, проданных в периоде (каждая сделка один раз). */
+export function boardMetrics(requests: readonly TaskCore[], fromIso: string, toIso: string): LogistBoardMetrics {
+  const inP = (iso: string | null | undefined) => !!iso && iso >= fromIso && iso < toIso;
+  const created = requests.filter(t => inP(t.createdAt));
+  const hours = (xs: readonly TaskCore[], end: (t: TaskCore) => string | null | undefined) =>
+    xs.flatMap(t => { const e = end(t); return e && e >= t.createdAt ? [workHoursBetween(t.createdAt, e)] : []; });
+  const take = hours(created, t => t.cycles.startedAt);
+  const answer = hours(created, t => t.cycles.firstAnswerAt);
+  const done = hours(requests.filter(t => t.bxStatus === 5 && inP(t.closedAt)), t => t.closedAt);
+  const sold = new Map<number, number | null>();
+  for (const t of requests) {
+    if (t.deal?.outcome === 'sold' && inP(t.deal.outcomeAt)) sold.set(t.deal.id, t.deal.soldAmount ?? t.deal.amount ?? null);
+  }
+  const amounts = [...sold.values()].filter((x): x is number => x != null);
+  return {
+    created: created.length,
+    reopened: requests.filter(t => inP(t.cycles.reopenedAt)).length,
+    takeHours: median(take), takeN: take.length,
+    answerHours: median(answer), answerN: answer.length,
+    doneHours: median(done), doneN: done.length,
+    salesSum: amounts.length ? amounts.reduce((a, b) => a + b, 0) : sold.size ? null : 0,
+    salesDeals: sold.size,
   };
 }
 
@@ -136,7 +206,7 @@ export async function buildMy(v: Viewer, days: number): Promise<LogistMyResponse
   const since = new Date(Date.now() - d * DAY).toISOString();
   const hist = await loadHistory({ groupIds: [...projects.keys()], createdBy: me, closedFrom: since }, projects)
     .catch(e => { console.warn('[logist-v2] история недоступна:', e instanceof Error ? e.message : e); return [] as TaskCore[]; });
-  const tasks = mergeLive(live.tasks.filter(t => t.manager?.id === me), hist)
+  const tasks = mergeLive(live.tasks.filter(t => t.section === 'request' && t.manager?.id === me), hist)
     .filter(t => visible(t, v.scope))
     .filter(t => t.column !== 'done' || (t.closedAt ?? '') >= since)
     .sort(byNewest);
@@ -154,7 +224,7 @@ export async function buildDeal(v: Viewer, dealId: number): Promise<LogistDealRe
   const [live, projects] = await Promise.all([loadLive(), projectMap()]);
   const hist = await loadHistory({ groupIds: [...projects.keys()], dealId }, projects)
     .catch(e => { console.warn('[logist-v2] история недоступна:', e instanceof Error ? e.message : e); return [] as TaskCore[]; });
-  const all = mergeLive(live.tasks.filter(t => t.deal?.id === dealId), hist);
+  const all = mergeLive(live.tasks.filter(t => t.section === 'request' && t.deal?.id === dealId), hist);
   const shown = all.filter(t => visible(t, v.scope)).sort(byNewest);
   return { dealId, tasks: shown.map(t => withCan(t, v.scope)), hidden: all.length - shown.length, viewer: v.viewer };
 }

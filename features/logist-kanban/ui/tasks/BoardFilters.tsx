@@ -46,18 +46,19 @@ export type BoardFilterState = ReturnType<typeof useBoardFilters>;
 
 type Options = LogistBoardResponse['options'] | undefined;
 const STATUS_OPTIONS = LOGIST_COLUMNS.map(c => ({ value: c.key, label: c.title }));
+const SECTION_HINT: Record<string, string> = { own: 'свои задачи', debt: 'дебиторка', couriers: 'курьеры', correction: 'коррекция' };
 
 function PanelBody({ s, options, period, onDone }: { s: BoardFilterState; options: Options; period: { from: string; to: string } | null; onDone?: () => void }) {
   const o = options;
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
-        <Field label="Проект снабжения">
+        <Field label="Проект">
           <SearchMultiSelect ariaLabel="Проект" allLabel="Все проекты" unitLabel="проектов" searchPlaceholder="Поиск проекта" className={PICK}
-            options={(o?.projects ?? []).map(p => ({ value: String(p.id), label: p.name, hint: p.region }))}
+            options={(o?.projects ?? []).map(p => ({ value: String(p.id), label: p.name, hint: p.section && p.section !== 'request' ? SECTION_HINT[p.section] : p.region }))}
             value={s.project} onChange={s.setProject} />
         </Field>
-        <Field label="Статус">
+        <Field label="Статус запроса">
           <SearchMultiSelect ariaLabel="Статус" allLabel="Любой" unitLabel="статусов" className={PICK}
             options={STATUS_OPTIONS} value={s.status} onChange={v => s.setStatus(v as LogistColumnKey[])} />
         </Field>
@@ -65,12 +66,12 @@ function PanelBody({ s, options, period, onDone }: { s: BoardFilterState; option
           <SearchMultiSelect ariaLabel="Логист" allLabel="Все логисты" unitLabel="логистов" searchPlaceholder="Поиск логиста" className={PICK}
             options={(o?.logists ?? []).map(p => ({ value: p.id, label: p.name }))} value={s.logist} onChange={s.setLogist} />
         </Field>
-        <Field label="Менеджер">
+        <Field label="Менеджер (запросы)">
           <SearchMultiSelect ariaLabel="Менеджер" allLabel="Все менеджеры" unitLabel="менеджеров" searchPlaceholder="Поиск менеджера" className={PICK}
             options={(o?.managers ?? []).map(p => ({ value: p.id, label: p.name }))} value={s.manager} onChange={s.setManager} />
         </Field>
       </div>
-      <Field label="Период — для «Завершены за период» и вкладки «Сделки»">
+      <Field label="Период — для плиток, «Завершены» и вкладки «Сделки»">
         <div className="grid min-w-0 grid-cols-2 gap-2">
           <input type="date" value={s.from} max={s.to || undefined} onChange={e => s.setFrom(e.target.value)} aria-label="Период с"
             className={`${FIELD} ${s.from ? 'border-[var(--color-accent)]' : ''}`} />

@@ -33,6 +33,8 @@ async function dealPositions(dealId: number): Promise<PositionInput[]> {
 export async function buildTaskSuppliers(taskId: number, v: Viewer): Promise<LogistSuppliersResponse> {
   if (!canSeeSuppliers(v)) throw new TaskReadError('Поставщики и закупки видны только логистам', 403, 'forbidden');
   const { raw, core } = await loadVisibleTask(taskId, v, ['DESCRIPTION']);
+  // Колонки «Свои / Дебиторка / Курьеры / Коррекция» (17.12) — не запросы на товар: блок только у запросов.
+  if (core.section !== 'request') throw new TaskReadError('Поставщики и закупки — только у запросов на товар', 403, 'forbidden');
   const fromTask: PositionInput[] = productRows(parseTaskDescription(String(raw.description ?? '')))
     .map(p => ({ name: p.name, source: 'task', kind: p.kind, qtyText: p.qtyText || null }));
   // Заголовок свободным текстом («штуцер хуюцер 10 шт») — тоже позиция, если таблицы нет.

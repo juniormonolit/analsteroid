@@ -34,7 +34,8 @@ import type {
 } from '../../engine/tasks/contract';
 import { TemplatePicker } from '../templates/TemplatePicker';
 import { LogistV2Error, UPLOAD_URL, V2, postTaskAction, qk, useRefreshLogist, v2Fetch } from './api';
-import { BX_STATUS_LABEL, fmtDT, fmtDate, headline, money, portalOf, templateContext } from './format';
+import { BX_STATUS_LABEL, SECTION_LABEL, fmtDT, fmtDate, headline, money, overdueOf, portalOf, templateContext } from './format';
+import { REQUEST_KIND_LABEL } from '../../engine/tasks/contract';
 import { SuppliersSlot } from './SuppliersSlot';
 import type { DescTable } from '../../engine/tasks/description';
 
@@ -122,7 +123,9 @@ export function LogistTaskDrawer({ taskId, hint = null, logists = [], navSection
     finally { setBusy(false); }
   };
 
-  const panelTitle = task ? `Запрос логисту № ${task.id} · ${headline(task)}` : `Запрос логисту № ${taskId}`;
+  // Колонки «Свои / Дебиторка / Курьеры / Коррекция» (17.12) — не запросы: без сделки-товаров, поставщиков и циклов.
+  const isReq = (task?.section ?? 'request') === 'request';
+  const panelTitle = task ? `${isReq ? 'Запрос логисту' : `${SECTION_LABEL[task.section]} · задача`} № ${task.id} · ${headline(task)}` : `Задача № ${taskId}`;
 
   if (!task) {
     // Нет ни подсказки с доски, ни ответа сервера (прямая ссылка, задача не видна) — то же окно, без шапки.
@@ -159,8 +162,8 @@ export function LogistTaskDrawer({ taskId, hint = null, logists = [], navSection
       title: t.logist ? `Сейчас на: ${t.logist.name}. Задача перейдёт на вас` : 'Стать исполнителем и начать работу' },
     { key: 'answer', label: <><CheckCircle2 size={15} aria-hidden /> Ответить результатом</>, primary: !c.take && !c.accept, hidden: !c.answer,
       onClick: () => toChat('answer'), title: 'Ответ уйдёт в чат результатом, задача завершится — менеджер примет или вернёт' },
-    { key: 'ask', label: 'Вопрос менеджеру', hidden: !c.ask, onClick: () => toChat('ask'),
-      title: 'Уточнить у менеджера в чате — статус и срок не меняются' },
+    { key: 'ask', label: isReq ? 'Вопрос менеджеру' : 'Вопрос постановщику', hidden: !c.ask, onClick: () => toChat('ask'),
+      title: `Уточнить у ${isReq ? 'менеджера' : 'постановщика'} в чате — статус и срок не меняются` },
     { key: 'reassign', label: 'Переназначить', hidden: !canReassign, onClick: () => setDialog('reassign'),
       title: t.logist ? `Сейчас: ${t.logist.name}. Выбрать другого логиста` : 'Назначить логиста' },
   ];
@@ -196,10 +199,10 @@ export function LogistTaskDrawer({ taskId, hint = null, logists = [], navSection
         </>}
         deadline={t.deadlineAt && !closed ? { text: fmtDT(t.deadlineAt), overdue: t.overdue } : null}
         meta={<span className="text-[12.5px] font-medium text-[var(--color-text)]" title={`Задача поставлена ${fmtDT(t.createdAt)}`}>· с {fmtDate(t.createdAt)} · {days} дн.</span>}
-        clientLine={<span className="min-w-0 truncate">Заказчик: <b className="font-medium text-[var(--color-text)]">{t.client ?? t.deal?.title ?? '—'}</b></span>}
-        executor={{ name: t.logist?.name ?? 'логист не назначен', role: 'логист' }}
+        clientLine={isReq || t.client ? <span className="min-w-0 truncate">Заказчик: <b className="font-medium text-[var(--color-text)]">{t.client ?? t.deal?.title ?? '—'}</b></span> : null}
+        executor={isReq ? { name: t.logist?.name ?? 'логист не назначен', role: 'логист' } : { name: t.logist?.name ?? 'не назначен', role: null }}
         people={<>
-          <span className="min-w-0 truncate">Менеджер: <b className="font-medium text-[var(--color-text)]">{t.manager?.name ?? '—'}</b></span>
+          <span className="min-w-0 truncate">{isReq ? 'Менеджер' : 'Постановщик'}: <b className="font-medium text-[var(--color-text)]">{t.manager?.name ?? '—'}</b></span>
           <span className="min-w-0 truncate">{t.project.name}{t.project.region ? ` · ${t.project.region}` : ''}</span>
         </>}
         links={{ copyUrl, links }}
@@ -216,7 +219,7 @@ export function LogistTaskDrawer({ taskId, hint = null, logists = [], navSection
           </div>
         ) : null}
         actions={actions}
-        left={<Context task={t} d={d} loading={details.isLoading} slot={<SuppliersSlot task={t} viewer={d?.viewer ?? null} />} />}
+        left={<Context task={t} d={d} loading={details.isLoading} slot={isReq ? <SuppliersSlot task={t} viewer={d?.viewer ?? null} /> : null} />}
         chat={<ChatPane task={t} d={d} me={me} loading={details.isLoading} mode={mode} modes={modes} setMode={setMode}
           askConfirm={() => new Promise<boolean>(res => { confirmRes.current = res; setConfirmOpen(true); })}
           onSent={after} onFail={fail} />} />
@@ -330,8 +333,26 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 function Context({ task: t, d, loading, slot }: { task: LogistTask; d: LogistTaskDetailsResponse | undefined; loading: boolean; slot?: React.ReactNode }) {
   const [full, setFull] = useState(false);
   const deal = t.deal;
+  const isReq = t.section === 'request';
   return (
     <>
+      {!isReq && (
+        <Section title="Задача" extra={<BxLink href={t.url}>Задача № {t.id}</BxLink>}>
+          <dl className="flex min-w-0 flex-col">
+            <Row label="Название">{t.title.raw || '—'}</Row>
+            <Row label="Колонка">{SECTION_LABEL[t.section]}</Row>
+            <Row label="Проект">{t.project.name}</Row>
+            <Row label="Постановщик">{t.manager?.name ?? '—'}</Row>
+            <Row label="Исполнитель">{t.logist?.name ?? '—'}</Row>
+            <Row label="Статус">{BX_STATUS_LABEL[t.bxStatus]}</Row>
+            <Row label="Создана">{fmtDT(t.createdAt)}</Row>
+            <Row label="Крайний срок">{t.deadlineAt ? <span className={overdueOf(t) ? 'font-semibold text-[var(--color-negative)]' : ''}>{fmtDT(t.deadlineAt)}{overdueOf(t) ? ` — просрочена (${overdueOf(t)})` : ''}</span> : 'не задан'}</Row>
+            {t.closedAt && <Row label="Закрыта">{fmtDT(t.closedAt)}</Row>}
+            {deal && <Row label="Сделка"><BxLink href={deal.url}>№ {deal.id}{deal.title ? ` · ${deal.title}` : ''}</BxLink></Row>}
+          </dl>
+        </Section>
+      )}
+      {isReq && <>
       <Section title="Сделка" extra={deal ? <BxLink href={deal.url}>№ {deal.id}</BxLink> : undefined}>
         {deal ? (
           <dl className="flex min-w-0 flex-col">
@@ -358,6 +379,8 @@ function Context({ task: t, d, loading, slot }: { task: LogistTask; d: LogistTas
           )}
           <Row label="Проект">{t.project.name}{t.project.region ? ` · ${t.project.region}` : ''}</Row>
           <Row label="Логист">{t.logist?.name ?? 'не назначен'}</Row>
+          {t.requestKind && <Row label="Тип запроса">{REQUEST_KIND_LABEL[t.requestKind]}</Row>}
+          {t.goodsSum != null && <Row label="Сумма товаров">{money(t.goodsSum)}</Row>}
           <Row label="Поставлена">{fmtDT(t.createdAt)}</Row>
           <Row label="Срок">{t.deadlineAt ? <span className={t.overdue ? 'font-semibold text-[var(--color-negative)]' : ''}>{fmtDT(t.deadlineAt)}{t.overdue ? ' — просрочена' : ''}</span> : 'не задан'}</Row>
           {t.closedAt && <Row label="Закрыта">{fmtDT(t.closedAt)}</Row>}
@@ -381,6 +404,7 @@ function Context({ task: t, d, loading, slot }: { task: LogistTask; d: LogistTas
         </dl>
         {t.cycles.returns == null && <p className="mt-1 text-[11.5px] text-[var(--color-text-muted)]">История переходов ещё не собрана — возвраты появятся, когда подключится журнал событий.</p>}
       </Section>
+      </>}
 
       {(d?.results.length ?? 0) > 0 && (
         <Section title={`Результаты · ${d!.results.length}`}>
@@ -487,7 +511,7 @@ function ChatPane({ task: t, d, me, loading, mode, modes, setMode, askConfirm, o
             className={`inline-flex min-h-11 items-center rounded-full border px-3 text-[12.5px] sm:min-h-9 ${mode === m
               ? m === 'answer' ? 'border-[var(--color-positive)] bg-[var(--color-positive)] font-semibold text-[var(--color-text-inverse)]' : 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] font-semibold text-[var(--color-accent)]'
               : 'border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'}`}>
-            {m === 'answer' && <CheckCircle2 size={13} className="mr-1" aria-hidden />}{MODE_LABEL[m]}
+            {m === 'answer' && <CheckCircle2 size={13} className="mr-1" aria-hidden />}{m === 'ask' && t.section !== 'request' ? 'Вопрос постановщику' : MODE_LABEL[m]}
           </button>
         ))}
       </div>

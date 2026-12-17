@@ -129,3 +129,21 @@ export function productRows(fields: DescField[]): DescProductRow[] {
   }
   return out;
 }
+
+/** Тип запроса и «Сумма товаров» по описанию БП (доска, 17.12). Тип отсюда — ЗАПАСНОЙ: главный признак — поле задачи
+ *  БП (load.ts kindOfUf), по описанию — только задачи без него (поставлены руками). «Есть цена дешевле» — хотя бы у одного ТОВАРА
+ *  «Цена конкурента» > 0 и ниже «Нашей цены»; иначе (не указана / «Нет цены» / 0 / не ниже) — «запрос снабженцу».
+ *  Сверено по 1638 задачам 17.11–17.12: 258 дешевле, 28 с ценой конкурента не ниже нашей, 1352 без цены.
+ *  Описания нет (пустое) — kind null. Сумма — поле «Общая сумма по всем товарам», нет или 0 — сумма строк товаров. */
+export function requestMetaOf(raw: string | null | undefined): { kind: 'cheaper' | 'supply' | null; goodsSum: number | null } {
+  const src = String(raw ?? '');
+  if (!src.trim()) return { kind: null, goodsSum: null };
+  const fields = parseTaskDescription(src);
+  const rows = productRows(fields).filter(r => r.kind === 'product');
+  const cheaper = rows.some(r => r.competitorPrice != null && r.competitorPrice > 0 && r.price != null && r.price > 0 && r.competitorPrice < r.price);
+  const total = fields.find(f => /^общая сумма по всем товарам/i.test(f.label));
+  // БП бывает пишет «Общая сумма… 0.00 руб» при заполненных строках — тогда считаем по строкам.
+  let goodsSum = total ? parseMoney(total.value) : null;
+  if (!goodsSum && rows.some(r => r.sum)) goodsSum = rows.reduce((s, r) => s + (r.sum ?? 0), 0);
+  return { kind: fields.length ? (cheaper ? 'cheaper' : 'supply') : null, goodsSum };
+}

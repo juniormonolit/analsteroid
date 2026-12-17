@@ -1,5 +1,6 @@
 // Закрытые задачи и история — из копии sa.bitrix_task_current (Roan, лаг ≤5 мин). Только то, чего нет в живом
 // снимке (load.ts держит открытые + закрытые за 3 дня): при слиянии живая строка главнее.
+// Только запросы (проекты снабжения): колонки «не запросов» — открытые задачи, их история не нужна.
 // В копии нет наблюдателей/соисполнителей и чата — у таких строк видимость по исполнителю/постановщику/проекту,
 // waitingManager = false (задача закрыта). Результаты — колонка results ([{ text, createdAt }]).
 import { analyticsDb } from '@/lib/db/clients';
@@ -7,7 +8,8 @@ import { fetchDeals, loadNames, personOf } from '@/features/big-deals-kanban/eng
 import type { BigDealInfo } from '@/features/big-deals-kanban/engine/types';
 import type { LogistProjectRef, LogistResult } from './contract';
 import { columnOf, cyclesOf, normStatus, parseTitle } from './mapper';
-import { dealUrl, fetchOutcomes, fetchStatusMoves, taskUrl, type TaskCore } from './load';
+import { requestMetaOf } from './description';
+import { dealUrl, fetchOutcomes, fetchStatusMoves, fetchUfKinds, taskUrl, type TaskCore } from './load';
 
 const LIMIT = 2000;
 
@@ -15,6 +17,7 @@ interface Row {
   task_id: string; deal_id: string | null; title: string | null; status: number | null; group_id: number | null;
   responsible_id: string | null; created_by: string | null; created_at: Date; changed_at: Date | null;
   deadline_at: Date | null; closed_at: Date | null; results: { text?: string; createdAt?: string; createdBy?: string | number }[] | null;
+  description: string | null;
 }
 
 export interface HistoryQuery {
@@ -29,6 +32,8 @@ export interface HistoryQuery {
   outcomeFrom?: string; outcomeTo?: string;
   /** Только закрытые (по умолчанию да, кроме dealId). */
   closedOnly?: boolean;
+  /** Плитки доски (17.12): закрыта, поставлена ИЛИ сделка получила исход в [from, to) — OR к остальным условиям периода. */
+  touchedFrom?: string; touchedTo?: string;
 }
 
 const iso = (d: Date | string | null | undefined) => (d ? new Date(d).toISOString() : null);
@@ -43,6 +48,13 @@ export async function loadHistory(q: HistoryQuery, projects: Map<number, LogistP
   if (q.closedTo) where.push(`t.closed_at < ${p(q.closedTo)}::timestamptz`);
   if (q.createdBy) where.push(`t.created_by::text = ${p(String(q.createdBy))}`);
   if (q.dealId) where.push(`t.deal_id = ${p(q.dealId)}`);
+  if (q.touchedFrom && q.touchedTo) {
+    const f = p(q.touchedFrom), to = p(q.touchedTo);
+    where.push(`(t.closed_at >= ${f}::timestamptz AND t.closed_at < ${to}::timestamptz
+      OR t.created_at >= ${f}::timestamptz AND t.created_at < ${to}::timestamptz
+      OR EXISTS (SELECT 1 FROM sa.deals d WHERE d.deal_id = t.deal_id
+                  AND coalesce(d.sold_at, d.lost_at) >= ${f}::timestamptz AND coalesce(d.sold_at, d.lost_at) < ${to}::timestamptz))`);
+  }
   if (q.outcomeFrom || q.outcomeTo) {
     const c = ['d.deal_id = t.deal_id'];
     if (q.outcomeFrom) c.push(`coalesce(d.sold_at, d.lost_at) >= ${p(q.outcomeFrom)}::timestamptz`);
@@ -51,7 +63,7 @@ export async function loadHistory(q: HistoryQuery, projects: Map<number, LogistP
   }
   const r = await analyticsDb().query<Row>(
     `SELECT t.task_id::text, t.deal_id::text, t.title, t.status, t.group_id, t.responsible_id::text, t.created_by::text,
-            t.created_at, t.changed_at, t.deadline_at, t.closed_at, t.results
+            t.created_at, t.changed_at, t.deadline_at, t.closed_at, t.results, t.description
        FROM sa.bitrix_task_current t
       WHERE ${where.join(' AND ')}
       ORDER BY t.created_at DESC LIMIT ${LIMIT}`, params);
@@ -63,13 +75,14 @@ async function mapRows(rows: Row[], projects: Map<number, LogistProjectRef>): Pr
   const dealIds = rows.map(x => Number(x.deal_id)).filter(x => x > 0);
   const ids = rows.map(x => Number(x.task_id));
   const minCreated = rows.reduce((m, x) => Math.min(m, new Date(x.created_at).getTime()), Date.now());
-  const [deals, outcomes, moves] = await Promise.all([
+  const [deals, outcomes, moves, ufKinds] = await Promise.all([
     // Сделки из Битрикса — только для небольших выборок (вкладка сделки, ЛК): на доске периода хватает sa.deals.
     dealIds.length <= 200 ? fetchDeals(dealIds).catch(() => new Map<number, BigDealInfo>()) : Promise.resolve(new Map<number, BigDealInfo>()),
     fetchOutcomes(dealIds),
     fetchStatusMoves(ids, new Date(minCreated - 86400_000).toISOString()),
     loadNames(rows.flatMap(x => [x.responsible_id, x.created_by]).filter((v): v is string => !!v)),
-  ]);
+    fetchUfKinds(ids),
+  ]).then(([d, o, m, , k]) => [d, o, m, k] as const);
   return rows.map(x => {
     const id = Number(x.task_id);
     const groupId = Number(x.group_id) || 0;
@@ -83,12 +96,14 @@ async function mapRows(rows: Row[], projects: Map<number, LogistProjectRef>): Pr
       .sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? '')));
     const proj = projects.get(groupId);
     const deadlineAt = iso(x.deadline_at);
+    const meta = requestMetaOf(x.description);
     return {
       id, url: taskUrl(groupId, id),
+      section: 'request' as const, requestKind: ufKinds.get(id) ?? meta.kind, goodsSum: meta.goodsSum,
       project: { id: groupId, name: proj?.name ?? `Проект ${groupId}`, region: proj?.region ?? null },
       title: parseTitle(x.title),
       deal: dealId ? {
-        id: dealId, url: dealUrl(dealId), title: d?.title ?? null, amount: d ? d.amount : null, stageName: d?.stageName ?? null,
+        id: dealId, url: dealUrl(dealId), title: d?.title ?? null, amount: d ? d.amount : null, soldAmount: o?.amount ?? null, stageName: d?.stageName ?? null,
         outcome: o?.outcome ?? null, outcomeAt: o?.at ?? null,
       } : null,
       client: d?.title || null,
