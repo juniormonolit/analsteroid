@@ -195,7 +195,55 @@ export const REPEAT_QUALIFIED_STAGE_IDS: readonly string[] = [
 ];
 const QUAL_STAGES_SQL = REPEAT_QUALIFIED_STAGE_IDS.map(s => `'${s}'`).join(', ');
 
-const VIRTUAL_DATE_FIELDS: Record<string, { expr: (a: string) => string; scope: (a: string) => string; candidates: () => string }> = {
+// _taken_at — «взято в работу» (решение владельца 17.12, вариант A; жалоба Небоги: «поставила около 40
+// задач, а по отчёту всего 8»). Канбан повторных при задаче по «1 отгрузка» не создаёт сделку, а
+// возвращает в работу прошлую повторную сделку заказчика из отказа (стадия → C2:NEW/C3:NEW, created_at
+// старый) — и «Кол-во сделок (повт.)» по created_at её не видело. Теперь у сделки НЕСКОЛЬКО моментов
+// «взята в работу»: создание + каждый возврат в «Новую» повторной воронки позже часа после создания
+// (возврат = вход в C2:NEW/C3:NEW по sa.deal_events; замер 17.12: 603 из 604 возвратов канбана там видны,
+// плюс ~100 возвратов руками в Битриксе, которых журнал канбана не знает). Сделка попадает в период, если
+// хоть один момент в нём — созданная и возвращённая в одном периоде считается один раз (count distinct).
+// Создание по deal_events не определить (9 % новых повторных начинаются не с NEW или без события) — оно
+// по created_at. Первичные воронки возвратов не имеют: для них _taken_at ≡ created_at.
+// Ограничения: deal_events — с 03.04.2026 (раньше возвраты не видны); «По периодам»/график кладут сделку
+// в КАЖДЫЙ бакет, где у неё был момент (dateBucket ниже), поэтому сумма бакетов может быть больше
+// счётчика за всё окно — как и должно быть у «взято в работу».
+export const TAKEN_RETURN_STAGE_IDS: readonly string[] = ['C2:NEW', 'C3:NEW'];
+const TAKEN_STAGES_SQL = TAKEN_RETURN_STAGE_IDS.map(s => `'${s}'`).join(', ');
+/** Моменты «взята в работу» сделки `a`: (at). */
+const takenStarts = (a: string) =>
+  `SELECT ${a}.created_at AS at UNION ALL SELECT _tr.event_at FROM deal_events _tr WHERE _tr.deal_id = ${a}.deal_id AND _tr.stage_id IN (${TAKEN_STAGES_SQL}) AND _tr.event_at > ${a}.created_at + interval '1 hour'`;
+// _taken_called_at — числитель «Доли прозвона повторных» на той же базе: моменты «взята в работу», после
+// которых по ЭТОЙ сделке был звонок (va.calls, failed_at_stage IS NULL — правило #10823). Раньше хватало
+// любого звонка по сделке; для возвращённой старой сделки это засчитывало бы звонки до возврата.
+const takenCalledStarts = (a: string) =>
+  `SELECT _ts.at FROM (${takenStarts(a)}) _ts WHERE EXISTS (SELECT 1 FROM va.calls _tc WHERE _tc.failed_at_stage IS NULL AND _tc.deal_id = ${a}.deal_id AND _tc.called_at >= _ts.at)`;
+
+/** Виртуальная дата с НЕСКОЛЬКИМИ моментами на сделку (starts): expr — первый момент внутри $1..$2. */
+const multiDate = (starts: (a: string) => string): VirtualDate => ({
+  expr: a => `(SELECT MIN(_m.at) FROM (${starts(a)}) _m WHERE _m.at >= $1 AND _m.at < $2)`,
+  scope: a => `(${a}.created_at >= $1 AND ${a}.created_at < $2 OR ${a}.deal_id IN (SELECT _ms.deal_id FROM deal_events _ms WHERE _ms.stage_id IN (${TAKEN_STAGES_SQL}) AND _ms.event_at >= $1 AND _ms.event_at < $2))`,
+  candidates: () => `SELECT _c.deal_id FROM deals _c WHERE _c.created_at >= $1 AND _c.created_at < $2
+  UNION
+  SELECT _ms.deal_id FROM deal_events _ms WHERE _ms.stage_id IN (${TAKEN_STAGES_SQL}) AND _ms.event_at >= $1 AND _ms.event_at < $2`,
+  // Пачки: периода нет ($1 — список сделок) — «момент вообще был».
+  batchCond: a => `EXISTS (${starts(a)})`,
+  bucketJoin: a => `JOIN LATERAL (SELECT _b.at FROM (${starts(a)}) _b WHERE _b.at >= $1 AND _b.at < $2) _bk ON true`,
+});
+
+interface VirtualDate {
+  expr: (a: string) => string;
+  scope: (a: string) => string;
+  candidates: () => string;
+  /** Условие для режима пачек (без $1/$2). Нет — `expr IS NOT NULL` (expr без параметров периода). */
+  batchCond?: (a: string) => string;
+  /** Несколько моментов на сделку: строка на каждый момент окна, бакет — по `_bk.at`. */
+  bucketJoin?: (a: string) => string;
+}
+
+const VIRTUAL_DATE_FIELDS: Record<string, VirtualDate> = {
+  _taken_at: multiDate(takenStarts),
+  _taken_called_at: multiDate(takenCalledStarts),
   _repeat_qualified_at: {
     expr: a => `(SELECT MIN(_q.event_at) FROM deal_events _q WHERE _q.deal_id = ${a}.deal_id AND _q.stage_id IN (${QUAL_STAGES_SQL}))`,
     scope: a => `${a}.deal_id IN (SELECT _qs.deal_id FROM deal_events _qs WHERE _qs.stage_id IN (${QUAL_STAGES_SQL}) AND _qs.event_at >= $1 AND _qs.event_at < $2)`,
@@ -217,6 +265,32 @@ export function dateFieldExpr(field: string | null | undefined, alias = 'd'): st
   const v = field ? VIRTUAL_DATE_FIELDS[field] : undefined;
   if (v) return v.expr(alias);
   return `${alias}.${sqlIdent(field, 'date_field')}`;
+}
+
+/** «Дата метрики сделки `alias` лежит в $1..$2» целиком (охват + точная проверка). У дат с несколькими
+ *  моментами expr уже ограничен периодом — достаточно IS NOT NULL (подзапрос считается один раз, не два). */
+export function dateFieldInPeriod(field: string, alias = 'd'): string {
+  const v = VIRTUAL_DATE_FIELDS[field];
+  const dt = dateFieldExpr(field, alias);
+  if (v?.bucketJoin) return `${v.scope(alias)} AND ${dt} IS NOT NULL`;
+  if (v) return `${v.scope(alias)} AND ${dt} >= $1 AND ${dt} < $2`;
+  return `${dt} >= $1 AND ${dt} < $2`;
+}
+
+/** Режим пачек (периода нет, $1 — список сделок): «дата метрики у сделки вообще есть». */
+export function dateFieldBatchCond(field: string | null | undefined, alias = 'd'): string {
+  const v = field ? VIRTUAL_DATE_FIELDS[field] : undefined;
+  return v?.batchCond ? v.batchCond(alias) : `${dateFieldExpr(field, alias)} IS NOT NULL`;
+}
+
+/** Бакетирование по дате метрики («По периодам», график, квесты, дашборд): выражение даты для
+ *  date_trunc и JOIN, который его даёт. Для дат с несколькими моментами (_taken_at) сделка даёт строку
+ *  на каждый момент окна $1..$2 — иначе возвращённая в декабре сделка, созданная в октябре, попала бы
+ *  только в октябрьский бакет. Остальные даты — как раньше, без JOIN. */
+export function dateBucket(field: string | null | undefined, alias = 'd'): { expr: string; join: string } {
+  const v = field ? VIRTUAL_DATE_FIELDS[field] : undefined;
+  if (v?.bucketJoin) return { expr: '_bk.at', join: v.bucketJoin(alias) };
+  return { expr: dateFieldExpr(field, alias), join: '' };
 }
 
 /** Условие охвата «дата сделки может лежать в $1..$2» (для WHERE движков). */
@@ -374,14 +448,10 @@ export function resolveFilterClause(f: MetricFilter, tableAlias: string): string
  * (features/metric-map/engine), чтобы считать по ТЕМ ЖЕ определениям, что и отчёты.
  */
 export function dealsMetricCond(m: Metric, batch = false): string {
-  const dt = dateFieldExpr(m.dateField, 'd');
   const when: string[] = [
     // Виртуальная дата: сперва дешёвый хэшированный охват, коррелированный MIN — только
     // для сделок, у которых квал-событие в периоде вообще было.
-    ...(batch ? [`${dt} IS NOT NULL`]
-      : m.dateField && VIRTUAL_DATE_FIELDS[m.dateField]
-        ? [dateFieldScope(m.dateField, 'd'), `${dt} >= $1`, `${dt} < $2`]
-        : [`${dt} >= $1`, `${dt} < $2`]),
+    batch ? dateFieldBatchCond(m.dateField, 'd') : dateFieldInPeriod(m.dateField!, 'd'),
     ...m.filters.map(f => resolveFilterClause(f, 'd')).filter(Boolean),
   ];
   return when.join(' AND ');
@@ -463,7 +533,8 @@ export function buildCollectedSQL(
   const dateFields = [...new Set(dealsM.map(m => m.dateField!))];
   const dateConds  = batch ? [] : dateFields.map(f => dateFieldScope(f, 'd'));
   // Те же условия как источники кандидатов — каждое по своему индексу (см. FROM ниже).
-  const candidates = batch ? [] : dateFields.map(f => dateFieldCandidates(f));
+  // Ветки UNION без повторов: у _taken_at/_taken_called_at и created_at общие ветки (созданные в периоде).
+  const candidates = batch ? [] : [...new Set(dateFields.flatMap(f => dateFieldCandidates(f).split(/\n\s*UNION\n\s*/)))];
   if (!batch && eventsM.length > 0) {
     const evtDateField = eventsM[0].dateField!;
     dateConds.push(

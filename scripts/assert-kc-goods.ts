@@ -87,8 +87,8 @@ check(JSON.stringify(kcGoodsParts('primary_kc_goods_pct')) === JSON.stringify({
   match: 'primary_kc_goods_match_count', base: 'primary_kc_goods_base_count', empty: 'primary_kc_goods_empty_count' }), 'части перв.');
 check(kcGoodsParts('kc_goods_pct')?.base === 'kc_goods_base_count', 'части «все»');
 check(kcGoodsParts('primary_deals_count') === null, 'чужая метрика — без частей');
-check(kcGoodsDrillBaseMetricId('repeat_kc_goods_pct') === 'repeat_created_count', 'разбивка повт. → Кол-во сделок (повт.)');
-check(kcGoodsDrillBaseMetricId('kc_goods_match_count') === 'deals_count', 'разбивка все → Кол-во сделок (все)');
+check(kcGoodsDrillBaseMetricId('repeat_kc_goods_pct') === 'repeat_deals_created_count', 'разбивка повт. → сделки (повт.) по созданию');
+check(kcGoodsDrillBaseMetricId('kc_goods_match_count') === 'deals_created_count', 'разбивка все → сделки (все) по созданию');
 check(kcGoodsDrillBaseMetricId('sales_count') === null && !isKcGoodsMetric('sales_count'), 'чужая метрика — без подмены');
 {
   const sql = resolveFilterClause({ field: '_kc_goods_match', op: 'eq', value: '' }, 'd');

@@ -15,7 +15,7 @@
 import { analyticsDb, systemDb } from '@/lib/db/clients';
 import { getMonthWorkingDays } from '@/lib/plans/dailyPlan';
 import { loadMetrics } from '@/lib/metrics/catalog';
-import { dealsMetricCond } from '@/lib/metrics/sqlGen';
+import { dealsMetricCond, dateFieldScope } from '@/lib/metrics/sqlGen';
 import type { Metric } from '@/lib/metrics/types';
 import { accountTypeAllows, loadAccountLogins } from '@/features/reports/engine/byManagers';
 import { mskBounds } from '@/features/metric-map/engine/data';
@@ -250,7 +250,10 @@ export async function buildPresentation(opts: PresentationOptions): Promise<Pres
         AND ((d.sold_at IS NOT NULL AND (d.sold_at AT TIME ZONE 'Europe/Moscow')::date BETWEEN $1::date AND $2::date)
           OR (d.delivered_at IS NOT NULL AND (d.delivered_at AT TIME ZONE 'Europe/Moscow')::date BETWEEN $1::date AND $2::date)
           OR ((d.created_at AT TIME ZONE 'Europe/Moscow')::date BETWEEN $1::date AND $2::date)
-          OR (d.created_at >= $4 AND d.created_at < $5))
+          OR (d.created_at >= $4 AND d.created_at < $5)
+          -- «Кол-во сделок (повт.)» = «взято в работу» (sqlGen.ts _taken_at, 17.12): возвращённая из отказа
+          -- старая сделка попадает в окно по возврату в «Новую».
+          OR ${dateFieldScope('_taken_at').replace(/\$1\b/g, () => '$4').replace(/\$2\b/g, () => '$5')})
       GROUP BY 1`,
     [opts.periodFrom, opts.periodTo, managerIds, ...mskBounds(opts.periodFrom, opts.periodTo)]);
 

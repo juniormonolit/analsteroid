@@ -151,13 +151,15 @@ export function isKcGoodsMetric(metricId: string | null | undefined): boolean {
 }
 
 /** Разбивка по ячейке «Товары КЦ в сделке» — ВСЕ сделки охвата (с товарами и без), а не только
- *  числитель: иначе фильтр «только несовпадения» показывал бы пустоту. id — «Кол-во сделок» той же
- *  воронки (тот же created_at и фильтр воронки). */
+ *  числитель: иначе фильтр «только несовпадения» показывал бы пустоту. id — счётчик сделок той же
+ *  воронки ПО ДАТЕ СОЗДАНИЯ (тот же created_at, что у счётчиков «Товары КЦ»). С 17.12 «Кол-во сделок
+ *  (повт./все)» считают «взято в работу» (с возвратами, sqlGen.ts: _taken_at) — для охвата КЦ берём
+ *  служебные счётчики по созданию (миграция 330). */
 export function kcGoodsDrillBaseMetricId(metricId: string): string | null {
   if (!isKcGoodsMetric(metricId)) return null;
   if (metricId.startsWith('primary_')) return 'primary_deals_count';
-  if (metricId.startsWith('repeat_')) return 'repeat_created_count';
-  return 'deals_count';
+  if (metricId.startsWith('repeat_')) return 'repeat_deals_created_count';
+  return 'deals_created_count';
 }
 
 /** «312 тыс.» / «1,2 млн» / «850 ₽» — коротко для чипа. */
