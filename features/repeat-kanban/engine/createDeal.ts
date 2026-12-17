@@ -285,8 +285,10 @@ export async function createRepeatTask(input: {
   newResponsibleId?: string | null;
   /** Соисполнители и наблюдатели задачи (ROP_TOKEN — РОП ответственного менеджера). */
   participants?: TaskParticipants | null;
-  /** Файлы Диска к первому сообщению в чате задачи (attachments.ts). */
-  attachments?: number[];
+  /** Файлы Диска к первому сообщению в чате задачи (attachments.ts) — с именами для подписи в чате. */
+  attachments?: { id: number; name: string }[];
+  /** Имя нажавшего — подпись к файлам «Файл «имя» от …». */
+  commentAuthorName?: string | null;
 }): Promise<RepeatTaskResult> {
   const t = dealTargetOf(input.clientKey);
   if (!Number.isInteger(t.id) || t.id <= 0) throw new DealCreateError('Некорректный заказчик');
@@ -435,13 +437,18 @@ export async function createRepeatTask(input: {
   });
   // Комментарий РОПа — ещё и первым сообщением в чате задачи (владелец 20.10). Не роняет
   // постановку: задача уже есть, комментарий в любом случае лежит в её описании.
+  // Файлы — прямо в IM-чат задачи (taskChatMessage.ts): commentitem в задачах с чатом доносил только слово «Файлы» (17.12).
   let chatPosted = false;
   const chatText = [memoBb, parts.rop].filter(Boolean).join('\n\n');
   if (chatText.trim() || input.attachments?.length) {
-    chatPosted = await postToTaskChat(taskId, input.commentAuthorId ?? input.creatorBitrixId, chatText, input.attachments ?? []).catch(e => {
+    const { postTaskMessage } = await import('./taskChatMessage'); // динамически: taskChatMessage сам импортирует этот модуль
+    const r = await postTaskMessage({ taskId, authorId: input.commentAuthorId ?? input.creatorBitrixId, authorLabel: input.commentAuthorName || 'РОП',
+      text: chatText, files: input.attachments ?? [] }).catch(e => {
       console.warn(`[repeat-kanban] комментарий в чат задачи ${taskId} не ушёл:`, e instanceof Error ? e.message : e);
-      return false;
+      return null;
     });
+    chatPosted = !!r && r.text !== 'failed' && r.files !== 'failed';
+    if (r && (r.text === 'failed' || r.files === 'failed')) console.warn(`[repeat-kanban] чат задачи ${taskId}: текст ${r.text}, файлы ${r.files}`);
   }
   // Журнал рекомендаций (миграция 250, самообучение): что советовали предложить и есть ли это в тексте задачи. Фоном.
   void logRecommendations({ clientKey: input.clientKey, managerId: input.fallbackManagerId, taskId, dealId, text: input.comment, createdBy: input.commentAuthorId ?? input.creatorBitrixId });
@@ -480,9 +487,12 @@ export async function ropOfManager(managerBitrixId: string): Promise<string | nu
  * участник задачи); от вебхука нельзя — автором был бы его владелец (Сергей Афанасьев).
  */
 export async function postToTaskChat(taskId: number, authorId: string, comment: string, files: number[] = []): Promise<boolean> {
-  // files — id файлов Диска (attachments.ts), прикрепляются к сообщению.
+  // files — id файлов Диска (attachments.ts), прикрепляются к сообщению. В задачах с чатом Битрикс их отбрасывает —
+  // файлы с текстом или без шлите через taskChatMessage.ts postTaskMessage. Пустой текст не шлём: раньше уходило
+  // «Файлы» без самого файла (17.12, Коваленко).
+  if (!comment.trim()) throw new DealCreateError('Пустое сообщение в чат задачи');
   const res = await bx(taskWebhook(), 'task.commentitem.add', {
-    TASKID: taskId, FIELDS: { AUTHOR_ID: Number(authorId), POST_MESSAGE: comment || 'Файлы', ...(files.length ? { UF_FORUM_MESSAGE_DOC: files.map(id => `n${id}`) } : {}) },
+    TASKID: taskId, FIELDS: { AUTHOR_ID: Number(authorId), POST_MESSAGE: comment, ...(files.length ? { UF_FORUM_MESSAGE_DOC: files.map(id => `n${id}`) } : {}) },
   }) as { result?: number };
   return Number(res?.result) > 0;
 }

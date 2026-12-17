@@ -8,7 +8,8 @@
 // решение и комментарий РОПа всегда пишутся комментарием задачи ОТ ИМЕНИ нажавшего (как первый
 // комментарий при постановке, postToTaskChat). «Закрыть сделку» — тот же путь, что «Сразу в брак»
 // (route.ts: markBrakNow + closeDealAsLost).
-import { DealCreateError, postToTaskChat, read, taskWebhook, writeOnce } from './createDeal';
+import { DealCreateError, read, taskWebhook, writeOnce } from './createDeal';
+import { CHAT_FILES_ERROR, CHAT_FILES_WARNING, postTaskMessage, type ChatFile } from './taskChatMessage';
 import { REPEAT_PROJECT_GROUP_ID } from './config';
 import { callAsUser } from '@/lib/bitrix/userTokens';
 
@@ -38,7 +39,7 @@ export async function rescheduleTask(input: { taskId: number; dealId: number; de
   await rememberTaskStatus(input.taskId, Number(t.status), null, input.deadline);
   const when = new Date(input.deadline).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' });
   const text = `Срок перенесён на ${when} (канбан повторных, Монолитика).${input.comment.trim() ? `\n${input.comment.trim()}` : ''}`;
-  return { commented: await note(input.taskId, input.authorId, text) };
+  return { commented: (await note(input.taskId, input.authorId, text)).commented };
 }
 
 interface BxTask { id?: string; status?: string; /** Задачу удалили в Битриксе (checkTask с allowDone). */ deleted?: boolean; groupId?: string; ufCrmTask?: string[] | null; title?: string; closedBy?: string | null; closedDate?: string | null; deadline?: string | null }
@@ -117,12 +118,16 @@ export async function checkTask(taskId: number, dealId: number, opts: { allowDon
   return t;
 }
 
-const note = async (taskId: number, authorId: string | null, text: string, files: number[] = []) => {
-  if (!authorId) return false;
-  return postToTaskChat(taskId, authorId, text, files).catch(e => {
+/** Системная строка приёмки/возврата (+ комментарий РОПа) и файлы — в чат задачи (taskChatMessage.ts: файлы прямо в
+ *  IM-чат, commentitem их в задачах с чатом теряет). commented — ушёл текст; warnings — что с файлами пошло не так. */
+const note = async (taskId: number, authorId: string | null, text: string, files: ChatFile[] = [], authorName?: string | null): Promise<{ commented: boolean; warnings: string[] }> => {
+  if (!authorId) return { commented: false, warnings: files.length ? ['Аккаунт не привязан к Битриксу — файлы в задачу не ушли'] : [] };
+  const r = await postTaskMessage({ taskId, authorId, authorLabel: authorName || 'РОП', text, files }).catch(e => {
     console.warn(`[repeat-kanban] комментарий приёмки в задачу ${taskId} не ушёл:`, e instanceof Error ? e.message : e);
-    return false;
+    return null;
   });
+  if (!r) return { commented: false, warnings: files.length ? [CHAT_FILES_WARNING] : [] };
+  return { commented: r.text === 'posted', warnings: r.warnings };
 };
 
 const wrap = async <T,>(fn: () => Promise<T>) => {
@@ -133,7 +138,7 @@ const wrap = async <T,>(fn: () => Promise<T>) => {
 };
 
 /** Принять задачу. Комментарий РОПа (если есть) — в задачу от его имени. */
-export async function acceptTask(input: { taskId: number; dealId: number; comment: string | null; authorId: string | null; closing?: string | null; files?: number[] }): Promise<{ commented: boolean }> {
+export async function acceptTask(input: { taskId: number; dealId: number; comment: string | null; authorId: string | null; closing?: string | null; files?: ChatFile[]; authorName?: string | null }): Promise<{ commented: boolean; warnings?: string[] }> {
   // Уже закрыта (09.11, Леонид: первое нажатие прошло, доска не узнала — копия задач стоит с 08.10 —
   // и повторная приёмка падала «задача уже закрыта»). Цель «принять» достигнута: approve пропускаем,
   // остальное (закрыть сделку, брак, отложить) делаем как обычно. Комментарий второй раз не пишем.
@@ -144,7 +149,7 @@ export async function acceptTask(input: { taskId: number; dealId: number; commen
   const parts = ['Задача принята в канбане повторных (Монолитика)'];
   if (input.closing) parts.push(`сделка закрыта: ${input.closing}`);
   const text = `${parts.join('; ')}${input.comment?.trim() ? `.\n${input.comment.trim()}` : ''}`;
-  return { commented: await note(input.taskId, input.authorId, text, input.files) };
+  return note(input.taskId, input.authorId, text, input.files, input.authorName);
 }
 
 /** На доработку: комментарий обязателен (что доделать); новый срок — если старый прошёл или РОП задал. */
@@ -152,7 +157,7 @@ export async function acceptTask(input: { taskId: number; dealId: number; commen
  *  сразу становится просроченной. Битрикс такой DEADLINE не принял — ставим «сейчас + 1 минута» (тоже почти сразу просрочка). */
 // Комментарий необязателен (собрание 07.12, Осипов: «при возвращении задачи в работу не надо обязательно писать
 // комментарий», как в больших с 23.11): пустой — в чат уходит только системная строка.
-export async function returnTask(input: { taskId: number; dealId: number; comment: string; authorId: string | null; deadline: string | null; files?: number[] }): Promise<{ commented: boolean; deadline: string | null }> {
+export async function returnTask(input: { taskId: number; dealId: number; comment: string; authorId: string | null; deadline: string | null; files?: ChatFile[]; authorName?: string | null }): Promise<{ commented: boolean; deadline: string | null; warnings?: string[] }> {
   const comment = input.comment.trim();
   await checkTask(input.taskId, input.dealId);
   await wrap(() => taskAction(input.authorId, 'tasks.task.disapprove', { taskId: input.taskId }));
@@ -167,7 +172,8 @@ export async function returnTask(input: { taskId: number; dealId: number; commen
   }
   await rememberTaskStatus(input.taskId, 3, null, deadline ?? undefined); // доска сразу видит «в работе» и новый срок
   const late = !!deadline && new Date(deadline).getTime() <= Date.now() + 60_000;
-  return { deadline, commented: await note(input.taskId, input.authorId, `Возвращено на доработку из канбана повторных (Монолитика)${late ? ' — срок уже вышел, задача просрочена' : ''}${comment ? `:\n${comment}` : ''}`, input.files) };
+  const n = await note(input.taskId, input.authorId, `Возвращено на доработку из канбана повторных (Монолитика)${late ? ' — срок уже вышел, задача просрочена' : ''}${comment ? `:\n${comment}` : ''}`, input.files, input.authorName);
+  return { deadline, ...n };
 }
 
 /** Сообщение в чат задачи без смены статуса (ТЗ 03.12, п. 1 — аналог action `comment` больших). От имени нажавшего.
@@ -175,7 +181,7 @@ export async function returnTask(input: { taskId: number; dealId: number; commen
  *  может РОП задачи, остальным — предупреждение. */
 /** Задачу (проект, доступ) проверяет вызывающий — repeatTaskForViewer (engine/taskWindow.ts): checkTask здесь не годится,
  *  он пускает только «ждёт контроля», а писать надо и в задачу в работе. */
-export async function commentTask(input: { taskId: number; authorId: string | null; text: string; files?: number[];
+export async function commentTask(input: { taskId: number; authorId: string | null; text: string; files?: ChatFile[]; authorName?: string | null;
   addAuditors?: string[]; current: { responsibleId: string | null; createdById: string | null; auditors: string[]; accomplices: string[] }; canManage: boolean;
 }): Promise<{ posted: boolean; warnings: string[] }> {
   if (!input.authorId) throw new TaskReviewError('Аккаунт не привязан к Битриксу — писать в задачу нельзя');
@@ -190,9 +196,16 @@ export async function commentTask(input: { taskId: number; authorId: string | nu
         .catch(e => warnings.push(`Наблюдателем не добавили: ${e instanceof Error ? e.message : e}`));
     } else warnings.push('Отмеченный не участник задачи — Битрикс может не прислать ему уведомление. Добавить наблюдателем может РОП задачи.');
   }
-  const posted = await postToTaskChat(input.taskId, input.authorId, text, input.files ?? []).catch(e => { throw new TaskReviewError(`Битрикс не принял сообщение: ${e instanceof Error ? e.message : e}`); });
-  if (!posted) throw new TaskReviewError('Битрикс не принял сообщение — попробуйте ещё раз');
-  return { posted, warnings };
+  // Текст — от нажавшего; файлы — прямо в IM-чат задачи (taskChatMessage.ts). Пустой текст + файлы — только файлы с
+  // подписью «Файл «имя» от …», без отдельного сообщения «Файлы» (17.12, Коваленко: в чат приходило слово вместо файла).
+  const r = await postTaskMessage({ taskId: input.taskId, authorId: input.authorId, authorLabel: input.authorName || 'Сотрудник', text, files: input.files ?? [] });
+  if (r.text === 'failed') {
+    const why = r.textError ? `: ${r.textError instanceof Error ? r.textError.message : r.textError}` : ' — попробуйте ещё раз';
+    throw new TaskReviewError(`Битрикс не принял сообщение${why}`);
+  }
+  if (r.files === 'failed' && !text) throw new TaskReviewError(CHAT_FILES_ERROR);
+  warnings.push(...r.warnings);
+  return { posted: true, warnings };
 }
 
 /** Наблюдатели открытой задачи (ТЗ 03.12, п. 10 — как ParticipantsField больших): tasks.task.update AUDITORS от имени РОПа. */

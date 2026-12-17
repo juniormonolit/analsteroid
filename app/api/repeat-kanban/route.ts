@@ -29,7 +29,7 @@ import { setCustomerTags, TagError } from '@/features/repeat-kanban/engine/tags'
 import { normalizeParticipants } from '@/features/repeat-kanban/engine/participants';
 import { acceptTask, checkTask, closeReplacedTask, closeTasksOnBrak, commentTask, rescheduleTask, returnTask, setTaskAuditors, taskDealState, TaskReviewError } from '@/features/repeat-kanban/engine/taskReview';
 import { relatedForViewer, repeatTaskForViewer, TaskWindowError } from '@/features/repeat-kanban/engine/taskWindow';
-import { takeAttachments } from '@/features/repeat-kanban/engine/attachments';
+import { takeAttachmentsNamed } from '@/features/repeat-kanban/engine/attachments';
 import { NO_TAG } from '@/features/repeat-kanban/engine/tagColors';
 
 // Канбан повторных продаж (решения владельца 20.10, REPEAT_KANBAN_SPEC.md).
@@ -375,8 +375,9 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
     if (!(await ownsClient(managerId, clientKey))) return NextResponse.json({ error: 'Заказчик не в списке менеджера' }, { status: 403 });
 
     // Постановка задачи (кнопка и «Вернуть менеджеру» на разборе) — один путь (createDeal.ts).
-    // Вложения (attachments.ts): токены загруженных перед действием файлов → id Диска.
-    const files = takeAttachments(session.login, body.attachments);
+    // Вложения (attachments.ts): токены загруженных перед действием файлов → id Диска с именами (подпись в чате задачи).
+    const files = takeAttachmentsNamed(session.login, body.attachments).map(f => ({ id: f.diskId, name: f.name }));
+    const authorName = session.displayName || session.login;
     const runTask = async (comment: string, logType?: KanbanEventType) => {
       // Постановщик — тот, кто нажал (владелец 21.10, Коваленко: «от того, кто ставит»; раньше у
       // полного доступа подставлялся РОП менеджера по структуре — все задачи шли от Осипова).
@@ -393,7 +394,7 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
         newResponsibleId = body.newManagerId;
       }
       const res = await createRepeatTask({ clientKey, fallbackManagerId: managerId, creatorBitrixId: creator, comment, commentAuthorId: session.bitrixUserId, deadlineDate, deadlineTime, newResponsibleId,
-        participants: normalizeParticipants(body.participants), attachments: files });
+        participants: normalizeParticipants(body.participants), attachments: files, commentAuthorName: authorName });
       // Поставили «Сразу» — позиция этого заказчика в очереди больше не нужна.
       await removeByClient(clientKey, 'manual', session.bitrixUserId).catch(() => {});
       // Синк может не донести клиента новой сделки (21.10: так карточки оставались в пуле).
@@ -418,14 +419,14 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
         const relId = Number(body.relatedTaskId);
         await relatedForViewer(session, taskId, relId);
         const text = typeof body.text === 'string' ? body.text : '';
-        const res = await commentTask({ taskId: relId, authorId: session.bitrixUserId, text, files, current: { responsibleId: null, createdById: null, auditors: [], accomplices: [] }, canManage: false });
+        const res = await commentTask({ taskId: relId, authorId: session.bitrixUserId, authorName, text, files, current: { responsibleId: null, createdById: null, auditors: [], accomplices: [] }, canManage: false });
         await logEvent(session, { type: 'task_chat_message', requestId: rid, clientKey, managerId, columnBefore, dealId: a.dealId || null, taskId, payload: { chars: text.length, files: files.length, relatedTaskId: relId } });
         return NextResponse.json({ ok: true, ...res });
       }
       if (body.action === 'task_comment') {
         const text = typeof body.text === 'string' ? body.text : '';
         const addAuditors = Array.isArray(body.addAuditors) ? body.addAuditors.map(String) : [];
-        const res = await commentTask({ taskId, authorId: session.bitrixUserId, text, files, addAuditors, current: a, canManage: a.canManage });
+        const res = await commentTask({ taskId, authorId: session.bitrixUserId, authorName, text, files, addAuditors, current: a, canManage: a.canManage });
         await logEvent(session, { type: 'task_chat_message', requestId: rid, clientKey, managerId, columnBefore, dealId: a.dealId || null, taskId, payload: { chars: text.length, files: files.length, addAuditors } });
         return NextResponse.json({ ok: true, ...res });
       }
@@ -488,7 +489,7 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
             payload: { state, newTaskId: res.taskId, newDealId: res.dealId, dealMode: res.dealMode, oldClosed: closed } });
           return NextResponse.json({ ok: true, rolledBack: true, ...res, oldClosed: closed });
         }
-        const res = await returnTask({ taskId, dealId, comment, authorId: session.bitrixUserId, deadline: d ? `${d}T${t}:00+03:00` : null, files });
+        const res = await returnTask({ taskId, dealId, comment, authorId: session.bitrixUserId, authorName, deadline: d ? `${d}T${t}:00+03:00` : null, files });
         await logEvent(session, { type: 'task_returned', requestId: rid, clientKey, managerId, columnBefore, dealId, taskId, payload: { comment, deadline: d ? `${d} ${t}` : null, deadlineSet: res.deadline, commented: res.commented } });
         return NextResponse.json({ ok: true, ...res });
       }
@@ -500,7 +501,7 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
         if (comment.length < 3) return NextResponse.json({ error: 'Напишите, почему откладываем' }, { status: 400 });
         const today = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
         if (postponeUntil <= today) return NextResponse.json({ error: 'Дата должна быть в будущем' }, { status: 400 });
-        const res = await acceptTask({ taskId, dealId, comment, authorId: session.bitrixUserId, closing: `заказчик отложен до ${postponeUntil.split('-').reverse().join('.')}`, files });
+        const res = await acceptTask({ taskId, dealId, comment, authorId: session.bitrixUserId, closing: `заказчик отложен до ${postponeUntil.split('-').reverse().join('.')}`, files, authorName });
         const dealClosed = await postponeCustomer({ clientKey, dealId, until: postponeUntil, comment, session });
         await logEvent(session, { type: 'task_accepted_postponed', requestId: rid, clientKey, managerId, columnBefore, dealId, taskId,
           payload: { comment, until: postponeUntil, dealClosed, commented: res.commented } });
@@ -509,7 +510,7 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
       const reason = typeof body.closeReason === 'string' && body.closeReason ? body.closeReason : null;
       const reasonLabel = reason ? BRAK_REASONS.find(r => r.value === reason)?.label ?? null : null;
       if (reason && !reasonLabel) return NextResponse.json({ error: 'Выберите стадию закрытия' }, { status: 400 });
-      const res = await acceptTask({ taskId, dealId, comment: comment || null, authorId: session.bitrixUserId, closing: reasonLabel, files });
+      const res = await acceptTask({ taskId, dealId, comment: comment || null, authorId: session.bitrixUserId, closing: reasonLabel, files, authorName });
       let dealClosed: string | null = null;
       if (reason) {
         await markBrakNow({ clientKey, reason, comment: comment || null, session });

@@ -32,11 +32,11 @@ import { canManageTask, canSeeTask, type TaskPeople } from './visibility';
 import { markColumn } from './stageSince';
 import { bx } from '@/lib/bitrix/notify';
 import { crmReadWebhook } from './rest';
-import { DealCreateError, postToTaskChat, read, ropOfManager, taskWebhook, writeOnce } from '@/features/repeat-kanban/engine/createDeal';
+import { DealCreateError, read, ropOfManager, taskWebhook, writeOnce } from '@/features/repeat-kanban/engine/createDeal';
 import { callAsUser, callAsUserDetailed, UserCallUnsure } from '@/lib/bitrix/userTokens';
 import { dealFunnelStages, dealIsClosed, freshDeal, stageBlockReason } from './dealStage';
 import { updateImMessageAsAuthor } from '@/lib/bitrix/editAsAuthor';
-import { uploadLink } from './files';
+import { CHAT_FILES_ERROR, postTaskMessage } from '@/features/repeat-kanban/engine/taskChatMessage';
 import { fetchChat } from './taskDetails';
 
 export class BigActionError extends Error {
@@ -147,56 +147,24 @@ class Runner {
     }
   }
 
-  /** Комментарий в чат задачи от имени нажавшего. Не роняет действие: не ушёл — предупреждение. */
+  /** Комментарий в чат задачи от имени нажавшего. Не роняет действие: не ушёл — предупреждение.
+   *  Текст и файлы — общим путём с повторкой (repeat-kanban/engine/taskChatMessage.ts): текст от нажавшего, файлы прямо
+   *  в IM-чат задачи (im.disk.file.commit), не взял — ссылка через Монолитику. Осипов 23.10: «фотки так и не добавить,
+   *  и надо писать 123» — текст к картинке необязателен. */
   async comment(taskId: number, text: string, files: number[] = [], must = false): Promise<void> {
-    // Задача нового вида (с чатом): task.commentitem.add кладёт в чат только текст, UF_FORUM_MESSAGE_DOC Битрикс
-    // молча отбрасывает (18.11, задача 176566). Осипов 23.10: «фотки так и не добавить, и надо писать 123» —
-    // картинка требовала текст и всё равно не доходила. Теперь: текст (если есть) — как раньше, от имени нажавшего;
-    // файлы — прямо в IM-чат задачи (im.disk.file.commit с DISK_ID, вебхук владельца: у РОПов без OAuth-токена
-    // от их имени файл не отправить), с подписью, от кого. Текст к картинке необязателен.
-    let chatFiles: number[] = [];
-    let chatId = 0;
-    if (files.length && !this.dry) {
-      chatId = await taskChatId(taskId);
-      if (chatId) { chatFiles = files; files = []; }
+    const r = await postTaskMessage({
+      taskId, authorId: this.actor.userId, authorLabel: actorLabel(this.actor), text,
+      // Имена — в подписи (30.11: «вложения подписывать настоящим именем, а не „Файл 1“»).
+      files: files.map(id => ({ id, name: this.fileNames.get(id) ?? 'файл' })),
+      dry: this.dry, record: c => this.calls.push(c),
+    });
+    if (r.viaWebhook) this.viaWebhook = true;
+    if (r.text === 'failed') {
+      if (must) throw new BigActionError(r.textError ? `Комментарий не ушёл: ${humanBx(r.textError)}` : 'Битрикс не принял комментарий', 502);
+      this.warnings.push('Комментарий в задачу не ушёл');
     }
-    const author = this.actor.userId;
-    if (text.trim() || files.length || !chatFiles.length) {
-      // Аккаунт не привязан к Битриксу — комментарий уходит от владельца вебхука, имя нажавшего — в тексте.
-      const body = author ? text : `[b]${actorLabel(this.actor)}[/b] (из Монолитики):\n${text}`;
-      this.calls.push({ as: 'chat-comment', method: 'task.commentitem.add', params: { TASKID: taskId, FIELDS: { AUTHOR_ID: author ?? '(вебхук)', POST_MESSAGE: body, files } } });
-      if (!this.dry) {
-        if (!author) this.viaWebhook = true;
-        const ok = await (author ? postToTaskChat(taskId, author, body, files) : postAsWebhook(taskId, body, files)).catch(e => {
-          if (must) throw new BigActionError(`Комментарий не ушёл: ${humanBx(e)}`, 502);
-          return false;
-        });
-        if (!ok) { if (must) throw new BigActionError('Битрикс не принял комментарий', 502); this.warnings.push('Комментарий в задачу не ушёл'); }
-      }
-    }
-    if (chatFiles.length) {
-      // Имена — в подписи (30.11: «вложения подписывать настоящим именем, а не „Файл 1“»; лента читает их из подписи,
-      // engine/files.ts namesFromCaption, — вебхуку Битрикс имена файлов чата не отдаёт).
-      const names = chatFiles.map(id => (this.fileNames.get(id) ?? 'файл').replace(/[«»\n]/g, ''));
-      const from = author ? `[USER=${author}]${actorLabel(this.actor)}[/USER]` : actorLabel(this.actor);
-      const caption = `${names.length > 1 ? 'Файлы' : 'Файл'} ${names.map(n => `«${n}»`).join(', ')} от ${from} (из Монолитики)`;
-      this.calls.push({ as: 'webhook', method: 'im.disk.file.commit', params: { CHAT_ID: chatId, DISK_ID: chatFiles, MESSAGE: caption } });
-      this.viaWebhook = true;
-      const ok = await writeOnce<unknown>(taskWebhook(), 'im.disk.file.commit', { CHAT_ID: chatId, DISK_ID: chatFiles, MESSAGE: caption })
-        .then(r => !!r).catch(e => { console.warn(`[big-deals] im.disk.file.commit task=${taskId} chat=${chatId}:`, humanBx(e)); return false; });
-      if (!ok) {
-        // Собрание 30.11: «файл, вставленный в поле внизу, не загрузился — выдал ошибку». Файл на Диске уже есть, но в чат
-        // задачи Битрикс его не взял (вебхук — не участник чата). Не теряем: ссылка на файл через Монолитику — сообщением
-        // от имени нажавшего (task.commentitem.add, им можно).
-        const links = chatFiles.map((id, i) => `[URL=${uploadLink(id)}]${names[i]}[/URL]`).join('\n');
-        const body = `${names.length > 1 ? 'Файлы' : 'Файл'} (открыть через Монолитику):\n${links}`;
-        this.calls.push({ as: 'chat-comment', method: 'task.commentitem.add', params: { TASKID: taskId, FIELDS: { AUTHOR_ID: author ?? '(вебхук)', POST_MESSAGE: body } } });
-        const sent = await (author ? postToTaskChat(taskId, author, body) : postAsWebhook(taskId, body, [])).catch(e => { console.warn('[big-deals] ссылка на файл', humanBx(e)); return false; });
-        if (sent) this.warnings.push(CHAT_FILES_LINK_WARNING);
-        else if (must && !text.trim()) throw new BigActionError(CHAT_FILES_ERROR, 502);
-        else this.warnings.push(CHAT_FILES_WARNING);
-      }
-    }
+    if (r.files === 'failed' && must && !text.trim()) throw new BigActionError(CHAT_FILES_ERROR, 502);
+    this.warnings.push(...r.warnings);
   }
 
   /** Довести задачу до «завершена»: complete → (контроль постановщика) approve. */
@@ -213,21 +181,10 @@ class Runner {
   }
 }
 
-const CHAT_FILES_ERROR = 'Битрикс не принял картинку в чат задачи — попробуйте ещё раз или отправьте её в чате задачи в Битриксе.';
-const CHAT_FILES_LINK_WARNING = 'Битрикс не принял файл в чат задачи напрямую — в чат ушла ссылка на него (откроется через Монолитику).';
-const CHAT_FILES_WARNING = 'Текст ушёл, а картинку Битрикс в чат задачи не принял — отправьте её в чате задачи в Битриксе.';
-
 /** Чат задачи (задачи нового вида): комментарии — сообщения IM-чата, файлы через commentitem не доходят. 0 — чата нет. */
 async function taskChatId(taskId: number): Promise<number> {
   const t = await fetchBigTask<BxBigTask & { chatId?: number | string | null }>(taskId, ['CHAT_ID']).catch(() => null);
   return Number(t?.chatId) || 0;
-}
-
-async function postAsWebhook(taskId: number, text: string, files: number[]): Promise<boolean> {
-  const r = await writeOnce<number>(taskWebhook(), 'task.commentitem.add', {
-    TASKID: taskId, FIELDS: { POST_MESSAGE: text, ...(files.length ? { UF_FORUM_MESSAGE_DOC: files.map(id => `n${id}`) } : {}) },
-  });
-  return Number(r) > 0;
 }
 
 const fmtDeadline = (d: Date) => d.toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
