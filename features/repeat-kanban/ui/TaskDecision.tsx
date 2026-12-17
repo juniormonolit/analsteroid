@@ -185,6 +185,8 @@ export function TaskDecision({ card, note, renderReassign, onDone, initialMode }
       }
       if (j.rolledBack && j.oldClosed === false) info = `Новая задача #${String(j.taskId)} поставлена, но старую #${task.id} закрыть не удалось — примите её в Битриксе.`;
       if (mode === 'return' && pastDeadline && j.deadline === null) info = 'Задача вернулась менеджеру, но Битрикс не принял срок — поставьте его в задаче.';
+      // Файлы — в чат задачи напрямую; не взял — ссылка через Монолитику или просьба приложить в Битриксе (taskChatMessage.ts).
+      if (Array.isArray(j.warnings) && j.warnings.length) info = [info, ...(j.warnings as string[])].filter(Boolean).join(' ');
       clearDraft();
       onDone(info);
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
