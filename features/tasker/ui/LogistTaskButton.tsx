@@ -193,25 +193,27 @@ function Editor(p: LogistTaskButtonProps & {
         </ul>
       </div>
 
-      <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-[1fr_auto_auto]">
+      {/* Адрес — своей строкой на всю ширину, 2 строки (владелец 17.12: «важно, чтобы его было видно сразу»);
+          ниже Оплата | Срок — одна высота 44px, одна линия, один шрифт («А вот нельзя поля ровненькие делать?»). */}
+      <div className="min-w-0">
+        <label className={labelCls} htmlFor="lt-addr">Населённый пункт / адрес</label>
+        <textarea id="lt-addr" rows={2} className={`${input} block resize-y leading-snug`} value={address} onChange={e => setAddress(e.target.value)} maxLength={500} />
+      </div>
+      <div className="grid min-w-0 grid-cols-1 items-end gap-3 sm:grid-cols-2">
         <div className="min-w-0">
-          <label className={labelCls} htmlFor="lt-addr">Населённый пункт / адрес</label>
-          <input id="lt-addr" className={input} value={address} onChange={e => setAddress(e.target.value)} maxLength={500} />
-        </div>
-        <div>
           <span className={labelCls}>Оплата</span>
-          <div className="flex gap-1.5" role="group" aria-label="Оплата">
-            {(['cash', 'cashless'] as const).map(k => (
+          <div className="flex h-11 min-w-0 overflow-hidden rounded-md border border-[var(--color-border)]" role="group" aria-label="Оплата">
+            {(['cash', 'cashless'] as const).map((k, n) => (
               <button key={k} type="button" aria-pressed={payment === k} onClick={() => setPayment(x => (x === k ? null : k))}
-                className={`min-h-11 rounded-md border px-3 text-sm ${payment === k ? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] text-[var(--color-accent)]' : 'border-[var(--color-border)] hover:bg-[var(--color-bg-hover)]'}`}>
+                className={`h-full flex-1 px-3 text-[16px] sm:text-sm ${n ? 'border-l border-[var(--color-border)]' : ''} ${payment === k ? 'bg-[var(--color-accent-soft)] font-medium text-[var(--color-accent)]' : 'bg-[var(--color-bg-surface)] hover:bg-[var(--color-bg-hover)]'}`}>
                 {PAYMENT_LABEL[k]}
               </button>
             ))}
           </div>
         </div>
-        <div>
+        <div className="min-w-0">
           <label className={labelCls} htmlFor="lt-deadline">Срок</label>
-          <input id="lt-deadline" type="date" className={`${input} min-h-11`} value={deadline} onChange={e => setDeadline(e.target.value)} />
+          <input id="lt-deadline" type="date" className={`${input} block h-11 py-0`} value={deadline} onChange={e => setDeadline(e.target.value)} />
         </div>
       </div>
 
