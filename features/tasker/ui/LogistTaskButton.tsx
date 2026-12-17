@@ -32,7 +32,8 @@ const MOCK_LOGISTS: LogistsResponse = { logists: [
 async function getJson<T>(url: string): Promise<T> {
   const r = await fetch(url);
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error((j as { error?: string }).error ?? `Ошибка ${r.status}`);
+  // Нет текста ошибки в ответе — ответил не сервер приложения, а прокси (502/504: сервер или Битрикс не успел, 17.12).
+  if (!r.ok) throw new Error((j as { error?: string }).error ?? (r.status >= 500 ? `сервер не ответил (${r.status}) — обычно разовый сбой, повторите` : `ошибка ${r.status}`));
   return j as T;
 }
 const newKey = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `k${Date.now()}${Math.random().toString(36).slice(2)}`);
@@ -83,15 +84,17 @@ function LogistTaskForm(p: LogistTaskButtonProps & { close: () => void }) {
   const snap = useQuery<DealSnapshotResponse>({
     queryKey: ['logist-deal-snapshot', p.dealId, mock],
     queryFn: () => (mock ? Promise.resolve(mockSnapshot(p.dealId)) : getJson(`/api/logist-requests/deal/${p.dealId}`)), staleTime: 30_000,
+    retry: 1, // разовый сбой Битрикса/прокси (502) — ещё одна попытка сама
   });
   if (snap.isLoading) return <p className="py-6 text-center text-sm text-[var(--color-text-muted)]">Читаю сделку и товары из Битрикса…</p>;
   return <Editor {...p} logists={logists.data?.logists ?? null} logistsLoading={logists.isLoading} logistsError={logists.error ? (logists.error as Error).message : null}
-    snap={snap.data ?? null} snapError={snap.error ? (snap.error as Error).message : null} />;
+    snap={snap.data ?? null} snapError={snap.error ? (snap.error as Error).message : null}
+    snapRetry={() => void snap.refetch()} snapRetrying={snap.isFetching} />;
 }
 
 function Editor(p: LogistTaskButtonProps & {
   close: () => void; logists: LogistsResponse['logists'] | null; logistsLoading: boolean; logistsError: string | null;
-  snap: DealSnapshotResponse | null; snapError: string | null;
+  snap: DealSnapshotResponse | null; snapError: string | null; snapRetry: () => void; snapRetrying: boolean;
 }) {
   const [logistId, setLogistId] = useState('');
   const [comment, setComment] = useState('');
@@ -162,6 +165,21 @@ function Editor(p: LogistTaskButtonProps & {
         {p.logistsError && <p className="mt-1 text-[12px] text-[var(--color-negative)]">{p.logistsError}</p>}
       </div>
 
+      {/* Оплата — сразу под логистом (владелец 17.12: «нал/безнал передвинь наверх»). */}
+      <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="min-w-0">
+          <span className={labelCls}>Оплата</span>
+          <div className="flex h-11 min-w-0 overflow-hidden rounded-md border border-[var(--color-border)]" role="group" aria-label="Оплата">
+            {(['cash', 'cashless'] as const).map((k, n) => (
+              <button key={k} type="button" aria-pressed={payment === k} onClick={() => setPayment(x => (x === k ? null : k))}
+                className={`h-full flex-1 px-3 text-[16px] sm:text-sm ${n ? 'border-l border-[var(--color-border)]' : ''} ${payment === k ? 'bg-[var(--color-accent-soft)] font-medium text-[var(--color-accent)]' : 'bg-[var(--color-bg-surface)] hover:bg-[var(--color-bg-hover)]'}`}>
+                {PAYMENT_LABEL[k]}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
       <div>
         <label className={labelCls} htmlFor="lt-comment">Что сделать *</label>
         <textarea id="lt-comment" className={`${input} min-h-24`} value={comment} onChange={e => setComment(e.target.value)} maxLength={4000}
@@ -170,7 +188,12 @@ function Editor(p: LogistTaskButtonProps & {
 
       <div className="min-w-0">
         <span className={labelCls}>Позиции — отметьте, о чём задача (цена конкурента — если есть)</span>
-        {p.snapError && <p className="mb-1 text-[12px] text-[var(--color-negative)]">Сделку не прочитали: {p.snapError}</p>}
+        {p.snapError && (
+          <p className="mb-1 text-[12px] text-[var(--color-negative)]">
+            {p.snap ? 'Сделку не обновили (позиции — с прошлого чтения)' : 'Сделку не прочитали'}: {p.snapError}
+            <button type="button" onClick={p.snapRetry} disabled={p.snapRetrying} className="tap-target ml-2 font-medium underline">{p.snapRetrying ? 'Читаю…' : 'Повторить'}</button>
+          </p>
+        )}
         {rows.length === 0 && !p.snapError && <p className="text-[12.5px] text-[var(--color-text-muted)]">В сделке нет товаров.</p>}
         <ul className="flex min-w-0 flex-col divide-y divide-[var(--color-border)] rounded-md border border-[var(--color-border)]">
           {rows.map(r => (
@@ -193,24 +216,13 @@ function Editor(p: LogistTaskButtonProps & {
         </ul>
       </div>
 
-      {/* Адрес — своей строкой на всю ширину, 2 строки (владелец 17.12: «важно, чтобы его было видно сразу»);
-          ниже Оплата | Срок — одна высота 44px, одна линия, один шрифт («А вот нельзя поля ровненькие делать?»). */}
+      {/* Адрес — своей строкой на всю ширину, 2 строки (владелец 17.12: «важно, чтобы его было видно сразу»). */}
       <div className="min-w-0">
         <label className={labelCls} htmlFor="lt-addr">Населённый пункт / адрес</label>
         <textarea id="lt-addr" rows={2} className={`${input} block resize-y leading-snug`} value={address} onChange={e => setAddress(e.target.value)} maxLength={500} />
       </div>
-      <div className="grid min-w-0 grid-cols-1 items-end gap-3 sm:grid-cols-2">
-        <div className="min-w-0">
-          <span className={labelCls}>Оплата</span>
-          <div className="flex h-11 min-w-0 overflow-hidden rounded-md border border-[var(--color-border)]" role="group" aria-label="Оплата">
-            {(['cash', 'cashless'] as const).map((k, n) => (
-              <button key={k} type="button" aria-pressed={payment === k} onClick={() => setPayment(x => (x === k ? null : k))}
-                className={`h-full flex-1 px-3 text-[16px] sm:text-sm ${n ? 'border-l border-[var(--color-border)]' : ''} ${payment === k ? 'bg-[var(--color-accent-soft)] font-medium text-[var(--color-accent)]' : 'bg-[var(--color-bg-surface)] hover:bg-[var(--color-bg-hover)]'}`}>
-                {PAYMENT_LABEL[k]}
-              </button>
-            ))}
-          </div>
-        </div>
+      {/* Срок — внизу, полполя на sm+ (та же высота 44px, что у «Оплаты»). */}
+      <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="min-w-0">
           <label className={labelCls} htmlFor="lt-deadline">Срок</label>
           <input id="lt-deadline" type="date" className={`${input} block h-11 py-0`} value={deadline} onChange={e => setDeadline(e.target.value)} />
