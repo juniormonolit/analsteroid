@@ -1,10 +1,10 @@
 // Поиск на доске повторки (владелец 17.12: «что угодно, чтобы туда можно было хуйнуть») — данные для строки поиска.
 // Объём: у РОПа ~12 тыс. заказчиков, поэтому тяжёлое собирается ОДИН раз на всю компанию в снимок (кэш 10 мин, протухший
 // отдаётся сразу и обновляется в фоне — как shippedGroups.ts), а не на каждый запрос доски:
-//   * сделки заказчика (воронки 0–3, последние 40): №, название, товары и товарные группы — sa.deals;
+//   * сделки заказчика (только заказчики повторки; воронки 0–3, последние 20): название, товары и группы, адрес доставки
+//     из заявок 1С (sa.request_addresses); номера — всех сделок;
 //   * тексты задач, которые ставили из канбана (комментарий РОПа) — журнал repeat_kanban_events;
 //   * отчёт менеджера по задаче (repeat_task_notes) — по № задачи;
-//   * адреса объектов — sa.client_module_objects;
 //   * РОП и отдел менеджера — sa.org_resolved_hierarchy;
 //   * телефоны (только цифры) и ИНН — client_search_keys (миграция 333), докачиваются из Битрикса фоном (warmSearchKeys).
 // Остальное (имя, теги, менеджер, № и название задачи) — уже есть на доске, board.ts дописывает при сравнении.
@@ -30,6 +30,8 @@ export interface SearchIndex {
 }
 
 const TTL = 10 * 60_000;
+/** Предел строки поиска заказчика в снимке (как SEARCH_MAX у БЧ): ~60 тыс. заказчиков × ≤ 2000 символов. */
+export const SNAPSHOT_MAX = 2000;
 const STALE_OK = 6 * 3600_000;
 const g = globalThis as unknown as { __repeatSearch?: { hit: SearchIndex | null; inflight: Promise<SearchIndex> | null } };
 const state = (g.__repeatSearch ??= { hit: null, inflight: null });
@@ -45,24 +47,38 @@ export async function fetchSearchIndex(): Promise<SearchIndex> {
   return state.inflight;
 }
 
-/** «c»/«x» — контакт, «k» — компания: ключ объектов и телефонов (x-ключ — тот же контакт). */
+/** «c»/«x» — контакт, «k» — компания: ключ телефонов/ИНН (x-ключ — тот же контакт). */
 const refOf = (k: string) => (k.startsWith('x') ? `c${k.slice(1)}` : k);
 
 async function loadSearchIndex(): Promise<SearchIndex> {
   const t0 = Date.now();
   const empty = <T,>() => ({ rows: [] as T[] });
-  const [deals, tasks, notes, objects, org, keys] = await Promise.all([
+  const [deals, tasks, notes, org, keys] = await Promise.all([
+    // Только заказчики повторки (была повторная сделка или отгрузка; прод 17.12: без отбора — 247 тыс., max 61 тыс.
+    // символов). Товары и адреса — только по последним 20 сделкам (их считают уже после ранжирования), текст ≤ 2000.
+    // Номера сделок — все (до 300): номер ищется точно, это дёшево.
     analyticsDb().query<{ client_key: string; ids: string[]; contacts: string[] | null; text: string | null }>(
-      `SELECT client_key, array_agg(deal_id::text) AS ids, string_agg(t, ' | ') AS text,
-              array_remove(array_agg(DISTINCT CASE WHEN client_key LIKE 'k%' AND contact_id > 0 THEN contact_id::text END), NULL) AS contacts FROM (
-         SELECT client_key, deal_id, t, contact_id, row_number() OVER (PARTITION BY client_key ORDER BY deal_id DESC) AS rn FROM (
+      `WITH r AS (
+         SELECT client_key, deal_id, contact_id, rep, row_number() OVER (PARTITION BY client_key ORDER BY deal_id DESC) AS rn FROM (
            SELECT (${CLIENT_KEY_SQL}) AS client_key, d.deal_id, coalesce(d.contact_id, 0) AS contact_id,
-                  concat_ws(' ', d.deal_name, d.head_group_name,
-                    (SELECT string_agg(DISTINCT concat_ws(' ', p->>'name', p->>'head_group_name'), ' ')
-                       FROM jsonb_array_elements(coalesce(d.products, '[]'::jsonb)) p)) AS t
+                  (d.delivered_at IS NOT NULL OR d.funnel_id IN (2, 3)) AS rep
              FROM sa.deals d WHERE d.funnel_id IN (0, 1, 2, 3)
          ) a WHERE client_key IS NOT NULL
-       ) b WHERE rn <= 40 GROUP BY client_key`,
+       ), keep AS (
+         SELECT client_key, (array_agg(deal_id::text ORDER BY deal_id DESC))[1:300] AS ids FROM r GROUP BY client_key HAVING bool_or(rep)
+       )
+       SELECT k.client_key, k.ids,
+              left(string_agg(concat_ws(' ', d.deal_name, d.head_group_name, pr.t, ad.a), ' | ' ORDER BY r.deal_id DESC), ${SNAPSHOT_MAX}) AS text,
+              array_remove(array_agg(DISTINCT CASE WHEN k.client_key LIKE 'k%' AND r.contact_id > 0 THEN r.contact_id::text END), NULL) AS contacts
+         FROM keep k
+         JOIN r ON r.client_key = k.client_key AND r.rn <= 20
+         JOIN sa.deals d ON d.deal_id = r.deal_id
+         LEFT JOIN LATERAL (SELECT string_agg(DISTINCT concat_ws(' ', p->>'name', p->>'head_group_name'), ' ') AS t
+                              FROM jsonb_array_elements(coalesce(d.products, '[]'::jsonb)) p) pr ON true
+         -- Адрес доставки из заявок 1С (как карточка клиента, clientModule.ts). «Париж» — самовывоз, не адрес.
+         LEFT JOIN LATERAL (SELECT string_agg(DISTINCT ra.address, ' ') AS a FROM sa.request_addresses ra
+                             WHERE ra.bitrix_id = r.deal_id AND coalesce(ra.address, '') <> '' AND ra.address NOT ILIKE '%париж%') ad ON true
+        GROUP BY k.client_key, k.ids`,
     ).catch(e => { console.warn('[repeat-search] сделки:', e instanceof Error ? e.message : e); return empty<{ client_key: string; ids: string[]; contacts: string[] | null; text: string | null }>(); }),
     systemDb().query<{ client_key: string; text: string | null }>(
       `SELECT client_key, string_agg(c, ' | ') AS text FROM (
@@ -75,10 +91,6 @@ async function loadSearchIndex(): Promise<SearchIndex> {
     systemDb().query<{ task_id: string; text: string | null }>(
       `SELECT task_id::text, left(note->>'text', 600) AS text FROM repeat_task_notes WHERE coalesce(note->>'text', '') <> ''`,
     ).catch(() => empty<{ task_id: string; text: string | null }>()),
-    analyticsDb().query<{ client_ref: string; text: string | null }>(
-      `SELECT client_ref, string_agg(address, ' | ') AS text FROM sa.client_module_objects
-        WHERE NOT is_deleted AND coalesce(address, '') <> '' GROUP BY client_ref`,
-    ).catch(() => empty<{ client_ref: string; text: string | null }>()),
     analyticsDb().query<{ id: string; rop: string | null; dept: string | null }>(
       `SELECT DISTINCT ON (manager_bitrix_user_id) manager_bitrix_user_id::text AS id, rop_name AS rop, department_name AS dept
          FROM sa.org_resolved_hierarchy WHERE is_active AND manager_bitrix_user_id IS NOT NULL ORDER BY manager_bitrix_user_id`,
@@ -87,7 +99,6 @@ async function loadSearchIndex(): Promise<SearchIndex> {
       'SELECT client_ref, phones, inn FROM client_search_keys',
     ).catch(() => empty<{ client_ref: string; phones: string[] | null; inn: string[] | null }>()), // до миграции 333 — без телефонов
   ]);
-  const addr = new Map(objects.rows.map(r => [r.client_ref, r.text ?? '']));
   // «Контактное имя» у компании (владелец 17.12): имена контактов её сделок — из кэша имён (lib/bitrix/clientNames.ts).
   const contactKeys = [...new Set(deals.rows.flatMap(r => (r.contacts ?? []).slice(0, 10).map(id => `c${id}`)))];
   const names = contactKeys.length ? await systemDb().query<{ client_key: string; name: string | null }>(
@@ -106,8 +117,10 @@ async function loadSearchIndex(): Promise<SearchIndex> {
     if (d) dealIds.set(k, d.ids.map(Number).filter(n => n > 0));
     if (kr?.phones?.length) phones.set(k, kr.phones);
     const people = (d?.contacts ?? []).slice(0, 10).map(id => names.get(`c${id}`));
-    text.set(k, hayOf([...people, d?.text, taskText.get(k), addr.get(refOf(k)), ...(kr?.inn ?? [])]));
+    // Старые сделки — в конце: обрезка по SNAPSHOT_MAX съедает их хвост, а не имена/ИНН/свежие задачи.
+    text.set(k, hayOf([...people, ...(kr?.inn ?? []), taskText.get(k), d?.text]).slice(0, SNAPSHOT_MAX));
   }
+  // Две копии снимка живут только пока собирается новый (старый отдаётся поиску); присвоение state.hit отпускает старый.
   const ix: SearchIndex = {
     text, dealIds, phones,
     notes: new Map(notes.rows.map(r => [Number(r.task_id), r.text ?? ''])),
