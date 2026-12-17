@@ -2,8 +2,10 @@
 // «форма заставляет делать руками то, что можно подставить самой»). Чистые функции без сети — их зовут и сервер
 // (open.ts: номенклатура и единица при открытии), и форма (поставщик из «Из базы»). Тесты — __tests__/assert-answer.ts.
 //
-//   • номенклатура: позиция запроса → поиск по справочнику сервиса ответов → лучший кандидат по совпадению слов.
-//     PRODUCT_ID товара сделки = bitrix_id кандидата — главнее всего. Один уверенный — «sure», иначе лучший + «проверьте»;
+//   • номенклатура: позиция запроса → поиск по справочнику сервиса ответов. Подставляется САМА только при точном
+//     совпадении: PRODUCT_ID товара сделки = bitrix_id или полное совпадение нормализованного названия. Похожие — только
+//     список вариантов, поле пустое, логист выбирает сам (правка владельца 17.12 после задачи 188861: «ПБ 42 15 8»
+//     подставилось как «ПБ 82 15 8» и заменило 6 строк сделки);
 //   • единица: из позиции запроса (650,88 м3 → «м3»), иначе measure номенклатуры, — приведённая к справочнику единиц;
 //   • поставщик «Из базы» → справочник производств: по ИНН, иначе по нормализованному названию (без ООО/ИНН/кавычек).
 import type { AnswerNomenclature, AnswerProduction } from './contract';
@@ -13,6 +15,7 @@ import type { AnswerNomenclature, AnswerProduction } from './contract';
 export function normGoods(s: string | null | undefined): string {
   return String(s ?? '').toLowerCase().replace(/ё/g, 'е')
     .replace(/(\d)\s*[x×*]\s*(?=\d)/g, '$1х')
+    .replace(/(\d),(?=\d)/g, '$1.')
     .replace(/[«»"'`()[\],;:]/g, ' ')
     .replace(/\s+/g, ' ').trim();
 }
@@ -24,44 +27,52 @@ export function searchQueryOf(name: string): string {
 
 const tokens = (s: string) => new Set(normGoods(s).split(' ').filter(t => t && t !== 'мм'));
 
-/** Похожесть 0..1: доля общих слов (Жаккар) с поправками — «2-й сорт», которого нет в запросе, штрафуется. */
+/** Числа названия (размеры, марки): «ПБ 42 15 8» → 42, 15, 8; «400х250х600» → 400, 250, 600. */
+const numbersOf = (s: string): string[] => normGoods(s).match(/\d+(?:\.\d+)?/g) ?? [];
+
+/** Похожесть 0..1 — только для порядка вариантов, НЕ для подстановки. Доля общих слов (Жаккар); любое число запроса,
+ *  которого нет у кандидата (другой размер/марка), режет похожесть втрое: ПБ 42 15 8 и ПБ 82 15 8 — разные товары. */
 export function goodsSimilarity(source: string, candidate: string): number {
   const a = tokens(source), b = tokens(candidate);
   if (!a.size || !b.size) return 0;
-  if (normGoods(source).replace(/ мм\b/g, '') === normGoods(candidate).replace(/ мм\b/g, '')) return 1;
+  if (sameGoods(source, candidate)) return 1;
   let inter = 0;
   for (const t of a) if (b.has(t)) inter++;
   let score = inter / (a.size + b.size - inter);
+  const cn = numbersOf(candidate);
+  if (numbersOf(source).some(n => !cn.includes(n))) score *= 0.3;
   const grade = (s: string) => /\d-?й сорт|сорт 2|2 сорт/.test(normGoods(s));
   if (grade(candidate) && !grade(source)) score -= 0.15;
   return Math.max(0, Math.min(1, score));
 }
 
+/** Тот же товар по названию: полное совпадение после нормализации (регистр, ё, x/х в размерах, «мм», знаки). */
+export function sameGoods(a: string | null | undefined, b: string | null | undefined): boolean {
+  const k = (s: string | null | undefined) => normGoods(s).replace(/(^| )мм( |$)/g, ' ').replace(/\s+/g, ' ').trim();
+  return !!k(a) && k(a) === k(b);
+}
+
 export interface NomenclaturePick {
-  pick: AnswerNomenclature;
-  /** sure — подставить молча; check — подставить и показать «проверьте». */
-  confidence: 'sure' | 'check';
-  score: number;
+  /** Подставить: только точное совпадение. null — логист выбирает сам из alternatives. */
+  pick: AnswerNomenclature | null;
+  by: 'product_id' | 'name' | null;
+  /** Похожие (для списка под пустым полем), по убыванию похожести. */
   alternatives: AnswerNomenclature[];
 }
 
-/** Лучший кандидат для позиции запроса. null — ничего похожего (поле остаётся пустым и подсвечено). */
-export function pickNomenclature(sourceName: string, candidates: AnswerNomenclature[], productId: number | null = null): NomenclaturePick | null {
+/** Номенклатура для позиции запроса: точное совпадение (ID товара сделки или название) — подставляется; иначе варианты. */
+export function pickNomenclature(sourceName: string, candidates: AnswerNomenclature[], productId: number | null = null): NomenclaturePick {
   const list = candidates.filter(c => c.name);
-  if (!list.length) return null;
   if (productId) {
     const byId = list.find(c => Number(c.bitrix_id) === productId);
-    if (byId) return { pick: byId, confidence: 'sure', score: 1, alternatives: [] };
+    if (byId) return { pick: byId, by: 'product_id', alternatives: [] };
   }
-  const scored = list.map(c => ({ c, s: goodsSimilarity(sourceName, c.name) })).sort((x, y) => y.s - x.s);
-  const [best, second] = scored;
-  if (best.s < 0.5) return null;
-  const gap = best.s - (second?.s ?? 0);
-  const sure = best.s === 1 || (best.s >= 0.85 && gap >= 0.15);
-  return {
-    pick: best.c, confidence: sure ? 'sure' : 'check', score: Math.round(best.s * 100) / 100,
-    alternatives: sure ? [] : scored.slice(1, 4).filter(x => x.s >= 0.4).map(x => x.c),
-  };
+  const exact = list.filter(c => sameGoods(sourceName, c.name));
+  const ids = new Set(exact.map(c => c.bitrix_id ?? c.name));
+  if (exact.length && ids.size === 1) return { pick: exact[0], by: 'name', alternatives: [] };
+  const alternatives = list.map(c => ({ c, s: goodsSimilarity(sourceName, c.name) }))
+    .filter(x => x.s >= 0.15).sort((x, y) => y.s - x.s).slice(0, 5).map(x => x.c);
+  return { pick: null, by: null, alternatives };
 }
 
 /** Сырые позиции поиска: у сервиса ДВЕ формы ответа. Обычная — { bitrix_id, name, category, measure }; нечёткая (TF-IDF,

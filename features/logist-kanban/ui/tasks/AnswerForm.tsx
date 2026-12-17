@@ -18,12 +18,13 @@ import { Popover } from '@/components/ui/Popover';
 import { SearchSelect } from '@/components/ui/SearchSelect';
 import { primaryBtn, secondaryBtn } from '@/components/task-window/ActionBar';
 import {
-  ANSWER_STEP_LABEL, type AnswerCategory, type AnswerMargins, type AnswerNomenclature, type AnswerOpenResponse,
+  ANSWER_STEP_LABEL, type AnswerCategory, type AnswerDealChange, type AnswerMargins, type AnswerNomenclature, type AnswerOpenResponse,
   type AnswerProduction, type AnswerRowInput, type AnswerSendBody, type AnswerSendResponse, type AnswerStep, type PayForm,
 } from '../../engine/answer/contract';
 import { managerPrice, multipliersFor, type Level } from '../../engine/answer/managerPrice';
 import { answerText, rub } from '../../engine/answer/text';
 import { matchProduction, normalizeUnit } from '../../engine/answer/match';
+import { dealChanges } from '../../engine/answer/build';
 import type { LogistSuppliersResponse } from '../../engine/suppliers/contract';
 import { LogistV2Error, V2, qk, useRefreshLogist, v2Fetch } from './api';
 import { fmtDT } from './format';
@@ -51,7 +52,7 @@ interface Row {
   manual: string | null;
   characteristic: string;
   skipCalc: boolean;
-  /** Номенклатура подобрана автоматически из нескольких похожих — «проверьте» + другие варианты. */
+  /** Точной номенклатуры в справочнике нет — похожие варианты под пустым полем; логист выбирает сам (задача 188861). */
   check: AnswerNomenclature[] | null;
   /** Открыть поиск поставщика с этой строкой (не нашёлся однозначно в справочнике). */
   supplierSearch: { query: string; key: number } | null;
@@ -109,8 +110,8 @@ export function AnswerForm({ taskId, open, onClose }: { taskId: number; open: bo
         return emptyRow({
           sourceName: i.name, competitor: i.competitorPrice ?? null, sourceQty: i.qty != null ? `${rub(i.qty)}${i.unit ? ` ${i.unit}` : ''}` : null,
           qty: i.qty != null ? String(i.qty) : '', unit: i.unitSuggested ?? '',
-          ...(s ? { name: s.nomenclature.name, bitrixId: s.nomenclature.bitrix_id, category: s.category, calculator: s.calculator,
-            check: s.confidence === 'check' ? [s.nomenclature, ...s.alternatives] : null } : {}),
+          ...(s ? { name: s.nomenclature.name, bitrixId: s.nomenclature.bitrix_id, category: s.category, calculator: s.calculator }
+            : { check: i.candidates?.length ? i.candidates : [] }),
         });
       })
       : [emptyRow()]);
@@ -149,11 +150,12 @@ export function AnswerForm({ taskId, open, onClose }: { taskId: number; open: bo
     setHint(m.production ? null : `«${supplier}» в справочнике производств однозначно не нашёлся — цена подставлена, выберите поставщика в открывшемся поиске.`);
   };
 
-  const filled = rows.filter(r => r.name || r.production || r.purchase);
+  // Позиция запроса без выбранной номенклатуры НЕ пропускается молча: выберите её или уберите строку корзиной.
+  const filled = rows.filter(r => r.sourceName || r.name || r.production || r.purchase);
   const problems: string[] = [];
   filled.forEach((r, i) => {
     const n = `Строка ${i + 1}`;
-    if (!r.name) problems.push(`${n}: выберите номенклатуру`);
+    if (!r.name) problems.push(r.sourceName ? `${n}: выберите номенклатуру сами (точной «${r.sourceName}» в справочнике нет) или уберите строку` : `${n}: выберите номенклатуру`);
     if (!r.production) problems.push(`${n}: выберите поставщика`);
     if (!r.unit) problems.push(`${n}: выберите единицу`);
     if (!((num(r.purchase) ?? 0) > 0)) problems.push(`${n}: закупочная цена больше 0`);
@@ -170,6 +172,14 @@ export function AnswerForm({ taskId, open, onClose }: { taskId: number; open: bo
       characteristic: r.characteristic.trim(), skipCalculator: r.skipCalc,
     };
   });
+  // Что станет с товарами сделки — той же функцией, что проверяет сервер перед записью.
+  const changes = d?.dealRows ? dealChanges(d.dealRows, sendRows.filter(r => r.name)) : [];
+  const renamed = changes.filter(c => c.kind === 'replace' && c.renamed);
+  const renamedKey = renamed.map(c => `${c.before?.name}→${c.after?.name}`).join('|');
+  const [confirmReplace, setConfirmReplace] = useState(false);
+  useEffect(() => { setConfirmReplace(false); }, [renamedKey]);
+  if (renamed.length && !confirmReplace) problems.push('подтвердите замену строк сделки другими позициями («понимаю, заменить»)');
+
   const autoText = answerText({
     rows: sendRows.map(r => ({ name: r.name || '—', qty: r.qty, unit: r.unit, managerPrice: r.managerPrice, production: r.production || '—' })),
     logist: d?.sender.name ?? '', paymentForm: payForm, comment,
@@ -179,7 +189,7 @@ export function AnswerForm({ taskId, open, onClose }: { taskId: number; open: bo
   const send = async (force = false) => {
     if (sending || !d) return;
     setSending(true); setError(null); setRecentAt(null);
-    const body: AnswerSendBody = { rows: sendRows, paymentForm: payForm, comment, text: textEdit != null ? textEdit : null, region, force };
+    const body: AnswerSendBody = { rows: sendRows, paymentForm: payForm, comment, text: textEdit != null ? textEdit : null, region, force, confirmReplace };
     try {
       const r = await fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
       if (!r) throw new Error('Нет связи с сервером. Не повторяйте вслепую: сначала проверьте задачу — ответ мог уйти.');
@@ -223,7 +233,7 @@ export function AnswerForm({ taskId, open, onClose }: { taskId: number; open: bo
                   <span className="text-[12px] text-[var(--color-text-muted)]">Доп. информация (в текст ответа; пусто — «Нет»)</span>
                   <textarea value={comment} onChange={e => setComment(e.target.value)} rows={2} className={`${INPUT} min-h-16 py-2`} placeholder="Срок поставки, условия, наличие…" />
                 </label>
-                <DealRowsPreview d={d} rows={sendRows} />
+                <DealRowsPreview d={d} rows={sendRows} changes={changes} confirm={confirmReplace} setConfirm={setConfirmReplace} />
                 <div className="flex min-w-0 flex-col gap-1">
                   <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
                     <span className="text-[12px] text-[var(--color-text-muted)]">Текст ответа — уйдёт в задачу, в сделку и в дело менеджеру{textEdit != null ? ' (правлен вручную)' : ''}</span>
@@ -363,13 +373,12 @@ function RowsTable({ taskId, rows, calc, set, payForm, productions, units, dictE
                     {r.sourceName && <div className="mb-1 text-[11.5px] text-[var(--color-text-muted)]">в запросе: <span className="text-[var(--color-text)]">{r.sourceName}</span>{r.sourceQty ? ` · ${r.sourceQty}` : ''}{r.competitor ? <> · конкурент <b className="font-medium text-[var(--color-text)]">{rub(r.competitor)} ₽</b></> : null}</div>}
                     <NomenclaturePicker taskId={taskId} value={r.name} initial={r.sourceName ?? ''} onPick={n => onPick(r.key, n)} invalid={!!bad(!r.name)} />
                     {r.bitrixId && <div className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">ID {r.bitrixId}{r.category ? ` · ${r.category}` : ''}</div>}
-                    {r.check && (
-                      <div className="mt-1 flex min-w-0 flex-col gap-0.5 rounded border border-[var(--color-warning)] px-1.5 py-1 text-[11.5px]">
-                        <span className="text-[var(--color-warning)]">Подобрано по похожему названию — проверьте.</span>
-                        {r.check.filter(a => a.name !== r.name).slice(0, 3).map((a, i) => (
-                          <button key={i} type="button" onClick={() => onPick(r.key, a)} className="min-h-11 text-left text-[var(--color-accent)] hover:underline sm:min-h-6">или: {a.name}</button>
+                    {r.check && !r.name && (
+                      <div className="mt-1 flex min-w-0 flex-col gap-0.5 rounded border border-[var(--color-negative)] px-1.5 py-1 text-[11.5px]">
+                        <span className="text-[var(--color-negative)]">Точной позиции в справочнике нет — выберите сами{r.check.length ? ' (похожие ниже: проверьте размеры и марку)' : ' через поиск'}.</span>
+                        {r.check.slice(0, 5).map((a, i) => (
+                          <button key={i} type="button" onClick={() => onPick(r.key, a)} className="min-h-11 text-left text-[var(--color-accent)] hover:underline sm:min-h-6">{a.name}</button>
                         ))}
-                        <button type="button" onClick={() => set(r.key, { check: null })} className="min-h-11 self-start text-[var(--color-text-muted)] hover:underline sm:min-h-6">верно</button>
                       </div>
                     )}
                   </td>
@@ -478,22 +487,40 @@ function FromBase({ pos, onPick }: { pos: LogistSuppliersResponse['positions'][n
 
 // ── товары сделки: как станет ───────────────────────────────────────────────
 
-function DealRowsPreview({ d, rows }: { d: AnswerOpenResponse; rows: AnswerRowInput[] }) {
+function DealRowsPreview({ d, rows, changes, confirm, setConfirm }: {
+  d: AnswerOpenResponse; rows: AnswerRowInput[]; changes: AnswerDealChange[]; confirm: boolean; setConfirm: (v: boolean) => void;
+}) {
   const ready = rows.filter(r => r.name);
-  const lc = (s: string | null | undefined) => normName(s ?? '');
-  const kept = (d.dealRows ?? []).filter(e => !ready.some(r => (Number(r.bitrixId) > 0 && e.productId === Number(r.bitrixId)) || lc(e.name) === lc(r.name) || (r.sourceName && lc(e.name) === lc(r.sourceName))));
+  const repl = changes.filter(c => c.kind === 'replace'), add = changes.filter(c => c.kind === 'add'), keep = changes.filter(c => c.kind === 'keep');
+  const renamed = repl.filter(c => c.renamed);
+  const after = (c: AnswerDealChange) => {
+    const r = ready.find(x => x.name === c.after?.name);
+    return r ? ` · ${r.qty ?? 1} ${r.unit} × ${rub(r.managerPrice)} ₽` : '';
+  };
   return (
-    <details className="min-w-0 rounded-md border border-[var(--color-border)]">
-      <summary className="flex min-h-11 cursor-pointer list-none items-center px-3 text-[12.5px] [&::-webkit-details-marker]:hidden">
-        Товары сделки после ответа: {d.dealRows == null ? 'текущие не прочитались — при отправке перечитаем; не прочитаются — не тронем' : `${ready.length} из ответа + ${kept.length} без изменений`}
-      </summary>
-      {d.dealRows != null && (
-        <ul className="flex min-w-0 flex-col gap-0.5 px-3 pb-2 text-[12.5px]">
-          {ready.map((r, i) => <li key={`a${i}`} className="min-w-0 break-words"><b className="font-medium text-[var(--color-positive)]">{r.sourceName && d.dealRows!.some(e => lc(e.name) === lc(r.sourceName) || lc(e.name) === lc(r.name)) ? 'обновится' : 'добавится'}</b> · {r.name} · {r.qty ?? 1} {r.unit} × {rub(r.managerPrice)} ₽</li>)}
-          {kept.map((e, i) => <li key={`k${i}`} className="min-w-0 break-words text-[var(--color-text-muted)]">останется · {e.name} · {rub(e.quantity)} {e.measure ?? ''} × {rub(e.price)} ₽</li>)}
+    <div className={`flex min-w-0 flex-col gap-1 rounded-md border px-3 py-2 text-[12.5px] ${renamed.length ? 'border-[var(--color-negative)]' : 'border-[var(--color-border)]'}`}>
+      <span className="font-medium">Товары сделки после ответа</span>
+      {d.dealRows == null ? (
+        <span className="text-[var(--color-text-muted)]">Текущие не прочитались — при отправке перечитаем; не прочитаются — ничего не отправится.</span>
+      ) : (
+        <ul className="flex min-w-0 flex-col gap-0.5">
+          {repl.map((c, i) => (
+            <li key={`r${i}`} className={`min-w-0 break-words ${c.renamed ? 'text-[var(--color-negative)]' : ''}`}>
+              <b className="font-medium">будет заменено</b> · {c.before?.name} → {c.renamed ? <b className="font-medium">{c.after?.name}</b> : c.after?.name}{after(c)}
+            </li>
+          ))}
+          {add.map((c, i) => <li key={`a${i}`} className="min-w-0 break-words"><b className="font-medium text-[var(--color-positive)]">будет добавлено</b> · {c.after?.name}{after(c)}</li>)}
+          {keep.map((c, i) => <li key={`k${i}`} className="min-w-0 break-words text-[var(--color-text-muted)]">останется · {c.before?.name}</li>)}
+          {!changes.length && <li className="text-[var(--color-text-muted)]">ничего не изменится</li>}
         </ul>
       )}
-    </details>
+      {renamed.length > 0 && (
+        <label className="mt-1 flex min-h-11 min-w-0 items-start gap-2 text-[var(--color-negative)]">
+          <input type="checkbox" checked={confirm} onChange={e => setConfirm(e.target.checked)} className="tap-target mt-0.5 h-4 w-4 shrink-0 accent-[var(--color-negative)]" />
+          <span className="min-w-0">Строк{renamed.length === 1 ? 'а' : 'и'} сделки ({renamed.length}) заменя{renamed.length === 1 ? 'е' : 'ю'}тся позицией с другим названием. Понимаю, заменить.</span>
+        </label>
+      )}
+    </div>
   );
 }
 

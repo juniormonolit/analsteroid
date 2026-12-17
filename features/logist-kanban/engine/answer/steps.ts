@@ -1,7 +1,8 @@
 // Шаги отправки «Ответить на запрос» (MONOLITIKA_BUTTON.md, п. 5) — порядок, стоп на первой ошибке, честный отчёт.
 // Без сети: живые вызовы приходят зависимостями (send.ts liveDeps / dryDeps), тесты — моками (__tests__/assert-answer.ts).
 import type { BxProductRow, BxRowInput } from '../bitrix/format';
-import { activityFields, logistiPayload, mergeDealRows, type DealForActivity, type LogistiCtx } from './build';
+import { activityFields, logistiPayload, mergeDealRows, renamedReplacements, renameText, type DealForActivity, type LogistiCtx } from './build';
+import type { DealRowsBackup } from './backup';
 import type { AnswerSendBody, AnswerStep, AnswerStepKey } from './contract';
 
 /** viaToken: false — писать только вебхуком (с AUTHOR_ID = id), токен сотрудника id не трогать: так подписываем ответ
@@ -17,6 +18,8 @@ export interface AnswerDeps {
   dealComment(dealId: number, text: string, as: Author): Promise<Via>;
   readDealRows(dealId: number): Promise<BxProductRow[]>;
   writeDealRows(dealId: number, rows: BxRowInput[], as: Author): Promise<Via>;
+  /** Журнал «до» перед записью товаров; бросает — товары не пишем. Возвращает ссылку на запись. */
+  backupDealRows(b: DealRowsBackup): Promise<string>;
   getDeal(dealId: number): Promise<DealForActivity>;
   addActivity(fields: Record<string, unknown>, as: Author): Promise<Via>;
   postLogisti(payload: unknown): Promise<void>;
@@ -50,8 +53,14 @@ export async function runAnswerSteps(i: StepsInput, deps: AnswerDeps): Promise<{
       try { existing = await deps.readDealRows(i.dealId); }
       catch (e) { throw new Error(`не прочитались товары сделки — запись не делали, чтобы не стереть их: ${msg(e)}`); }
       const plan = mergeDealRows(existing, i.body.rows);
+      // Сделка могла измениться после предпросмотра: замена на другое название без отметки логиста — не пишем.
+      const renamed = renamedReplacements(plan.changes);
+      if (renamed.length && !i.body.confirmReplace) throw new Error(`замена строк сделки на другие позиции не подтверждена — товары не тронуты: ${renamed.map(renameText).join('; ')}`);
+      let ref: string;
+      try { ref = await deps.backupDealRows({ taskId: i.taskId, dealId: i.dealId, author: { id: i.author.id, name: i.author.name }, before: existing, after: plan.rows }); }
+      catch (e) { throw new Error(msg(e)); }
       via(await deps.writeDealRows(i.dealId, plan.rows, i.author));
-      return { status: 'ok', detail: `строк ответа: ${i.body.rows.length}, оставлено как было: ${plan.kept}${plan.replaced ? `, заменено: ${plan.replaced}` : ''}` };
+      return { status: 'ok', detail: `строк ответа: ${i.body.rows.length}, оставлено как было: ${plan.kept}${plan.replaced ? `, заменено: ${plan.replaced}` : ''}; прежние строки сохранены (${ref})` };
     },
     activity: async () => {
       const deal = await deps.getDeal(i.dealId);

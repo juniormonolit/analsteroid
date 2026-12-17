@@ -9,12 +9,12 @@ import assert from 'node:assert/strict';
 import { coefOf, managerPrice, multiplierOf, multipliersFor } from '../managerPrice';
 import { itemsFromDescription, normalizePayForm, parseActivityDescription } from '../parse';
 import { answerText, rub } from '../text';
-import { activityFields, logistiPayload, mergeDealRows, todayNineMsk, validateSend } from '../build';
+import { activityFields, dealChanges, logistiPayload, mergeDealRows, renamedReplacements, todayNineMsk, validateSend } from '../build';
 import { answerFlags, sendBlockedReason } from '../config';
 import { runAnswerSteps, StepUnsure, type AnswerDeps } from '../steps';
 import type { AnswerMargins, AnswerRowInput, AnswerSendBody } from '../contract';
 import type { BxProductRow } from '../../bitrix/format';
-import { innOf, matchProduction, nomenclatureOf, normalizeUnit, normSupplier, pickNomenclature, searchQueryOf } from '../match';
+import { goodsSimilarity, innOf, matchProduction, nomenclatureOf, normalizeUnit, normSupplier, pickNomenclature, sameGoods, searchQueryOf } from '../match';
 
 let n = 0;
 const eq = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} ≠ ${b}`);
@@ -173,19 +173,23 @@ const row = (o: Partial<AnswerRowInput> = {}): AnswerRowInput => ({
 });
 const body = (o: Partial<AnswerSendBody> = {}): AnswerSendBody => ({ rows: [row()], paymentForm: 'Безнал', comment: '', region: 'СПБ', ...o });
 
-t('товары сделки: ответ + нетронутые; сравнение по ID и по названию', () => {
+t('товары сделки: один к одному — строка ответа заменяет строку своей позиции запроса, остальные остаются', () => {
   const existing: BxProductRow[] = [
     { ID: 1, PRODUCT_ID: 555, PRODUCT_NAME: 'Газобетон старое имя', PRICE: 900, QUANTITY: 10, TAX_RATE: 20, TAX_INCLUDED: 'Y' },
     { ID: 2, PRODUCT_ID: 0, PRODUCT_NAME: 'Доставка', PRICE: 5000, QUANTITY: 1, MEASURE_NAME: 'рейс' },
     { ID: 3, PRODUCT_ID: 0, PRODUCT_NAME: 'газоблок', PRICE: 1, QUANTITY: 1 },
   ];
   const m = mergeDealRows(existing, [row(), row({ name: 'Клей', bitrixId: null, sourceName: null, qty: null, managerPrice: 300, unit: 'мешок' })]);
-  assert.deepEqual(m.rows, [
-    { PRODUCT_ID: 555, PRODUCT_NAME: 'Газобетон D400', PRICE: 1428.57, QUANTITY: 10, CUSTOMIZED: 'Y', MEASURE_CODE: 796, MEASURE_NAME: 'шт', TAX_RATE: 20, TAX_INCLUDED: 'Y' },
-    { PRODUCT_ID: 0, PRODUCT_NAME: 'Клей', PRICE: 300, QUANTITY: 1, MEASURE_NAME: 'мешок' },
-    { PRODUCT_ID: 0, PRODUCT_NAME: 'Доставка', PRICE: 5000, QUANTITY: 1, MEASURE_NAME: 'рейс' },
-  ]);
-  assert.deepEqual([m.kept, m.replaced], [1, 2]);
+  // «Газоблок» (позиция запроса) → «Газобетон D400»; строка с тем же ID 555 под другим именем НЕ сносится заодно
+  assert.deepEqual(m.rows.map(r => r.PRODUCT_NAME), ['Газобетон D400', 'Клей', 'Газобетон старое имя', 'Доставка']);
+  assert.deepEqual(m.rows[0], { PRODUCT_ID: 555, PRODUCT_NAME: 'Газобетон D400', PRICE: 1428.57, QUANTITY: 10, CUSTOMIZED: 'Y', MEASURE_CODE: 796, MEASURE_NAME: 'шт' });
+  assert.deepEqual([m.kept, m.replaced], [2, 1]);
+  assert.deepEqual(m.changes.map(c => [c.kind, c.before?.name ?? null, c.after?.name ?? null, c.renamed]), [
+    ['replace', 'газоблок', 'Газобетон D400', true], ['add', null, 'Клей', false],
+    ['keep', 'Газобетон старое имя', null, false], ['keep', 'Доставка', null, false]]);
+  // без позиции запроса — по ID товара; тот же товар — не «переименование»
+  const k = mergeDealRows([{ ID: 1, PRODUCT_ID: 555, PRODUCT_NAME: 'Газобетон  d400', PRICE: 1, QUANTITY: 3 }], [row({ sourceName: null, qty: null })]);
+  assert.deepEqual([k.replaced, k.rows[0].QUANTITY, k.changes[0].renamed], [1, 3, false]);
 });
 t('дело менеджеру: контакт → компания → нет дела', () => {
   assert.equal(todayNineMsk(new Date('2026-12-17T20:00:00Z')), '2026-12-17T09:00:00+03:00'); // 23:00 МСК — ещё 17-е
@@ -245,6 +249,7 @@ function mocks(over: Partial<AnswerDeps> = {}) {
     taskComment: async () => { log.push('task'); return 'user'; },
     dealComment: async () => { log.push('deal'); return 'user'; },
     readDealRows: async () => { log.push('read'); return [{ ID: 9, PRODUCT_ID: 0, PRODUCT_NAME: 'Второй товар', PRICE: 50, QUANTITY: 2 }]; },
+    backupDealRows: async b => { log.push(`backup:${b.before.length}`); return 'db:1'; },
     writeDealRows: async (_d, rows) => { log.push(`write:${rows.length}`); return 'user'; },
     getDeal: async () => { log.push('getDeal'); return { ASSIGNED_BY_ID: '7', CONTACT_ID: '11' }; },
     addActivity: async () => { log.push('activity'); return 'user'; },
@@ -258,7 +263,8 @@ const input = { taskId: 12345, dealId: 67890, text: 'txt', body: body(), author:
 t('шаги: порядок п. 5, второй товар сделки остаётся', async () => {
   const { log, deps } = mocks();
   const r = await runAnswerSteps(input, deps);
-  assert.deepEqual(log, ['task', 'deal', 'read', 'write:2', 'getDeal', 'activity', 'logisti']);
+  assert.deepEqual(log, ['task', 'deal', 'read', 'backup:1', 'write:2', 'getDeal', 'activity', 'logisti']);
+  assert.match(r.steps[2].detail!, /сохранены \(db:1\)/);
   assert.ok(r.steps.every(s => s.status === 'ok')); assert.equal(r.viaWebhook, false);
 });
 t('стоп на первой ошибке: остальные not_run', async () => {
@@ -292,26 +298,68 @@ t('вебхук без токена — viaWebhook', async () => {
   assert.equal(r.viaWebhook, true); assert.match(r.steps[0].detail!, /подписью/);
 });
 
+t('журнал «до» не записался — товары сделки не пишем', async () => {
+  const { log, deps } = mocks({ backupDealRows: async () => { throw new Error('не сохранились прежние товары сделки (журнал «до»)'); } });
+  const r = await runAnswerSteps(input, deps);
+  assert.ok(!log.some(x => x.startsWith('write'))); assert.equal(r.steps[2].status, 'error'); assert.match(r.steps[2].detail!, /журнал/);
+});
+t('замена строки сделки другим названием без «понимаю, заменить» — товары не тронуты', async () => {
+  const rd = async () => [{ ID: 9, PRODUCT_ID: 0, PRODUCT_NAME: 'Газоблок', PRICE: 50, QUANTITY: 2 }];
+  const a = mocks({ readDealRows: rd });
+  const r = await runAnswerSteps(input, a.deps);
+  assert.ok(!a.log.some(x => x.startsWith('write') || x.startsWith('backup'))); assert.match(r.steps[2].detail!, /«Газоблок» → «Газобетон D400»/);
+  const b = mocks({ readDealRows: rd });
+  const ok = await runAnswerSteps({ ...input, body: body({ confirmReplace: true }) }, b.deps);
+  assert.equal(ok.steps[2].status, 'ok'); assert.ok(b.log.includes('write:1'));
+});
+
+// ── задача 188861 (17.12): «ПБ 42 15 8» подставилось как «ПБ 82 15 8» и заменило строки сделки ──
+const PB = () => ['Плита перекрытия ЖБИ ПБ 82 15 8', 'Плита перекрытия ЖБИ 2,2 ПБ 45 10 8', 'Плита перекрытия ЖБИ 2,2 ПБ 48 12 8', 'Плита перекрытия ЖБИ ПБ 2,2 - 45 12 8']
+  .map((n, i) => nom(String(4547 + i), n, 'шт'));
+t('188861: ни одна похожая плита не подставляется сама — только варианты', () => {
+  for (const q of ['Плита перекрытия ЖБИ 2,2 ПБ 42 15 8', 'Плита перекрытия ЖБИ 2,2 ПБ 45 15 8', 'Плита перекрытия ЖБИ 2,2 ПБ 37 15 8',
+    'Плита перекрытия ЖБИ 2,2 ПБ 24 10 8', 'Плита перекрытия ЖБИ 2,2 ПБ 20 10 8']) {
+    const r = pickNomenclature(q, PB());
+    assert.equal(r.pick, null, q); assert.ok(r.alternatives.length > 0, q);
+  }
+  // точная — подставляется (и с другим написанием: регистр, пробелы, «2.2»)
+  assert.equal(pickNomenclature('плита перекрытия жби 2.2 пб 45  10 8', PB()).pick?.name, 'Плита перекрытия ЖБИ 2,2 ПБ 45 10 8');
+});
+t('188861: разные числа размеров режут похожесть, а не «3 общих слова из 5»', () => {
+  assert.ok(goodsSimilarity('ПБ 42 15 8', 'ПБ 82 15 8') < 0.25);
+  assert.ok(goodsSimilarity('ПБ 42 15 8', 'ПБ 42 15 8 усиленная') > 0.5);
+  assert.equal(sameGoods('Плита ПБ 42 15 8', 'Плита ПБ 82 15 8'), false);
+});
+t('188861: строка сделки «ПБ 42 15 8» не заменяется молча на «ПБ 82 15 8»', () => {
+  const ch = dealChanges([{ productId: 1, name: 'Плита перекрытия ЖБИ 2,2 ПБ 42 15 8' }, { productId: 2, name: 'Плита перекрытия ЖБИ 2,2 ПБ 45 15 8' }],
+    [{ sourceName: 'Плита перекрытия ЖБИ 2,2 ПБ 42 15 8', name: 'Плита перекрытия ЖБИ ПБ 82 15 8', bitrixId: '4547' }]);
+  assert.deepEqual(ch.map(c => [c.kind, c.renamed]), [['replace', true], ['keep', false]]);
+  assert.equal(renamedReplacements(ch).length, 1);
+});
+
 // ── автоподстановки (правка 17.12, задача 188814) ──
 const nom = (bitrix_id: string, name: string, measure: string | null = 'м3') => ({ bitrix_id, name, category: 'Газобетон', measure });
 t('поиск: латинская x в размерах → кириллическая х', () => {
   assert.equal(searchQueryOf('Газобетон Istkult D400 400x250x600 мм'), 'Газобетон Istkult D400 400х250х600 мм');
   assert.equal(searchQueryOf('Блок 600 X 300'), 'Блок 600х300');
 });
-t('номенклатура: точное совпадение — sure', () => {
+t('номенклатура: точное название — подставляется (латинская x = кириллическая х, «мм»)', () => {
   const r = pickNomenclature('Газобетон Istkult D400 400x250x600 мм', [nom('1', 'Газобетон Istkult D500 400х250х600 мм'), nom('95772', 'Газобетон Istkult D400 400х250х600 мм')]);
-  assert.equal(r?.pick.bitrix_id, '95772'); assert.equal(r?.confidence, 'sure');
+  assert.deepEqual([r.pick?.bitrix_id, r.by], ['95772', 'name']);
+  assert.equal(pickNomenclature('Газобетон Istkult D400 400x250x600', [nom('95772', 'Газобетон Istkult D400 400х250х600 мм')]).pick?.bitrix_id, '95772');
 });
 t('номенклатура: PRODUCT_ID товара сделки главнее названия', () => {
   const r = pickNomenclature('Газобетон Istkult D400 400x250x600', [nom('95772', 'Газобетон Istkult D400 400х250х600 мм'), nom('777', 'Совсем другое')], 777);
-  assert.equal(r?.pick.bitrix_id, '777'); assert.equal(r?.confidence, 'sure');
+  assert.deepEqual([r.pick?.bitrix_id, r.by], ['777', 'product_id']);
 });
-t('номенклатура: несколько похожих — лучший + проверьте + варианты', () => {
+t('номенклатура: похожие без точной — НЕ подставляются, только варианты', () => {
   const r = pickNomenclature('Газобетон D400 600х300х250', [nom('1', 'Газобетон Istkult D400 600х300х250 мм'), nom('2', 'Газобетон Bonolit D400 600х300х250 мм')]);
-  assert.equal(r?.confidence, 'check'); assert.ok(r!.alternatives.length >= 1);
+  assert.equal(r.pick, null); assert.equal(r.alternatives.length, 2);
+  // две точные с разными ID — тоже не угадываем
+  assert.equal(pickNomenclature('Блок', [nom('1', 'Блок'), nom('2', 'блок')]).pick, null);
 });
-t('номенклатура: ничего похожего — пусто', () => {
-  assert.equal(pickNomenclature('Кирпич облицовочный красный', [nom('1', 'Газобетон Istkult D400')]), null);
+t('номенклатура: ничего похожего — пусто и без вариантов', () => {
+  assert.deepEqual(pickNomenclature('Кирпич облицовочный красный', [nom('1', 'Газобетон Istkult D400')]), { pick: null, by: null, alternatives: [] });
 });
 t('нечёткий ответ поиска (label/bitrixId) читается так же', () => {
   assert.deepEqual(nomenclatureOf({ value: 'X', label: 'Газобетон', bitrixId: 95772, measure: 'м3', category: 'Газобетон' }),

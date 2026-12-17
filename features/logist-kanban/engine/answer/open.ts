@@ -10,7 +10,7 @@ import type { Viewer } from '../tasks/board';
 import type { BxProductRow } from '../bitrix/format';
 import { answerFlags, sendBlockedReason } from './config';
 import type { AnswerDealRow, AnswerOpenResponse, AnswerSourceItem, AnswerSuggestion } from './contract';
-import { goodsSimilarity, normalizeUnit, normGoods, pickNomenclature } from './match';
+import { normalizeUnit, normGoods, pickNomenclature, sameGoods } from './match';
 import { itemsFromDescription, parseActivityDescription } from './parse';
 import { getCategories, getUnits, normRegion, searchNomenclature, userRegion } from './service';
 import { lastAnswerAt } from './lock';
@@ -83,25 +83,26 @@ export async function suggestItems(items: AnswerSourceItem[], dealRows: BxProduc
   const units = await getUnits().catch(() => [] as string[]);
   const picks = await Promise.all(items.slice(0, 15).map(async it => {
     // ID товара: свой у позиции из сделки; у позиции из описания — у строки сделки с тем же/похожим названием.
-    const row = it.productId ? null : dealRows.find(r => goodsSimilarity(it.name, String(r.PRODUCT_NAME ?? '')) >= 0.8);
+    // Только строка с ТЕМ ЖЕ названием: похожая («ПБ 82 15 8» для «ПБ 42 15 8») дала бы чужой ID — задача 188861.
+    const row = it.productId ? null : dealRows.find(r => sameGoods(it.name, String(r.PRODUCT_NAME ?? '')));
     const productId = it.productId ?? (Number(row?.PRODUCT_ID) > 0 ? Number(row!.PRODUCT_ID) : null);
     const queries = [it.name, ...(row?.PRODUCT_NAME && normGoods(row.PRODUCT_NAME) !== normGoods(it.name) ? [String(row.PRODUCT_NAME)] : [])];
     const found = (await Promise.all(queries.map(q => searchNomenclature(q, 20).catch(() => [])))).flat();
-    const p = pickNomenclature(it.name, found, productId);
-    return p ? { p, productId } : null;
+    return pickNomenclature(it.name, found, productId);
   }));
   const chosen = items.map((_, i) => picks[i] ?? null);
-  const cats = await getCategories(chosen.filter(Boolean).map(x => ({ name: x!.p.pick.name, bitrixId: x!.p.pick.bitrix_id }))).catch(() => []);
+  const cats = await getCategories(chosen.filter(x => x?.pick).map(x => ({ name: x!.pick!.name, bitrixId: x!.pick!.bitrix_id }))).catch(() => []);
   let ci = 0;
   return items.map((it, i) => {
     const x = chosen[i] ?? null;
-    const cat = x ? cats[ci++] ?? null : null;
-    const suggestion: AnswerSuggestion | null = x ? {
-      nomenclature: x.p.pick, category: cat?.category ?? x.p.pick.category, calculator: cat?.calculator ?? null,
-      confidence: x.p.confidence, by: x.productId && Number(x.p.pick.bitrix_id) === x.productId ? 'product_id' : 'name', alternatives: x.p.alternatives,
+    const pick = x?.pick ?? null;
+    const cat = pick ? cats[ci++] ?? null : null;
+    const suggestion: AnswerSuggestion | null = pick ? {
+      nomenclature: pick, category: cat?.category ?? pick.category, calculator: cat?.calculator ?? null, by: x!.by ?? 'name',
     } : null;
+    const candidates = pick ? [] : x?.alternatives ?? [];
     const unitSuggested = normalizeUnit(it.unit, units) ?? normalizeUnit(suggestion?.nomenclature.measure, units);
-    return { ...it, suggestion, unitSuggested };
+    return { ...it, suggestion, candidates, unitSuggested };
   });
 }
 

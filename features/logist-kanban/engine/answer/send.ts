@@ -14,6 +14,8 @@
 import { callAsUserDetailed, UserCallUnsure } from '@/lib/bitrix/userTokens';
 import { read, taskWebhook } from '@/features/repeat-kanban/engine/createDeal';
 import { bbSafe } from '../bitrix/format';
+import { backupDealRows } from './backup';
+import { mergeDealRows, renamedReplacements, renameText } from './build';
 import { LogistActionError } from '../tasks/actions';
 import { loadVisibleTask } from '../tasks/details';
 import { hasUserToken } from '../tasks/rest';
@@ -78,6 +80,7 @@ export const liveDeps: AnswerDeps = {
     return asUserOr(as, 'crm.timeline.comment.add', { fields }, () => webhookWrite(crmWebhook(), 'crm.timeline.comment.add', { fields }));
   },
   readDealRows: readDealProductRows,
+  backupDealRows,
   writeDealRows: (dealId, rows, as) => asUserOr(as, 'crm.deal.productrows.set', { id: dealId, rows },
     () => webhookWrite(crmWebhook(), 'crm.deal.productrows.set', { id: dealId, rows })),
   getDeal: async dealId => (await read<DealForActivity>('crm.deal.get', { id: dealId })) ?? {},
@@ -87,12 +90,13 @@ export const liveDeps: AnswerDeps = {
 
 /** Режим проверки: чтения настоящие, записи — только в журнал calls. */
 export function dryDeps(calls: NonNullable<AnswerSendResponse['calls']>, hasToken: boolean): AnswerDeps {
-  const rec = (target: 'bitrix' | 'answers', method: string, params: unknown) => { calls.push({ target, method, params }); };
+  const rec = (target: 'bitrix' | 'answers' | 'db', method: string, params: unknown) => { calls.push({ target, method, params }); };
   const v: Via = hasToken ? 'user' : 'webhook';
   return {
     taskComment: async (taskId, text, as) => { rec('bitrix', 'task.commentitem.add', { TASKID: taskId, FIELDS: { POST_MESSAGE: hasToken ? text : signed(as, text) } }); return v; },
     dealComment: async (dealId, text, as) => { rec('bitrix', 'crm.timeline.comment.add', { fields: { ENTITY_ID: dealId, ENTITY_TYPE: 'deal', COMMENT: text, AUTHOR_ID: as.id ? Number(as.id) : undefined } }); return v; },
     readDealRows: readDealProductRows,
+    backupDealRows: async b => { rec('db', 'logist_answer_rows_backup', { dealId: b.dealId, before: b.before.length, after: b.after.length }); return 'dry-run'; },
     writeDealRows: async (dealId, rows) => { rec('bitrix', 'crm.deal.productrows.set', { id: dealId, rows }); return v; },
     getDeal: liveDeps.getDeal,
     addActivity: async fields => { rec('bitrix', 'crm.activity.add', { fields }); return v; },
@@ -137,8 +141,17 @@ export async function sendAnswer(taskId: number, v: Viewer, senderName: string, 
       rows: body.rows.map(r => ({ name: r.name, qty: r.qty, unit: r.unit, managerPrice: r.managerPrice, production: r.production })),
       logist: senderName, paymentForm: body.paymentForm, comment: body.comment,
     })).slice(0, 20_000);
+    // До ПЕРВОЙ записи: товары сделки прочитались, и замены строк на другие названия логист подтвердил (задача 188861:
+    // комментарии уже ушли, а на шаге товаров выяснилось бы, что заменять нельзя).
+    const dealRowsNow = await readDealProductRows(act.dealId).catch(e => {
+      throw new LogistActionError(`Товары сделки не прочитались — ничего не отправлено, повторите: ${e instanceof Error ? e.message : e}`, 502, 'invalid');
+    });
+    const renamed = renamedReplacements(mergeDealRows(dealRowsNow, body.rows).changes);
+    if (renamed.length && !body.confirmReplace) {
+      throw new LogistActionError(`Ответ заменит строки сделки другими позициями: ${renamed.map(renameText).join('; ')}. Отметьте «понимаю, заменить» или выберите точные позиции — ничего не отправлено.`, 409, 'invalid');
+    }
     let taskProducts = itemsFromDescription(raw.description).map(x => x.name);
-    if (!taskProducts.length) taskProducts = (await readDealProductRows(act.dealId).catch(() => [])).map(r => dealRowView(r).name).filter(Boolean);
+    if (!taskProducts.length) taskProducts = dealRowsNow.map(r => dealRowView(r).name).filter(Boolean);
 
     const calls: NonNullable<AnswerSendResponse['calls']> = [];
     const d = f.dryRun ? dryDeps(calls, author.viaToken !== false && await hasUserToken(author.id)) : deps;

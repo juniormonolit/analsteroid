@@ -30,6 +30,8 @@ export interface AnswerSourceItem {
   competitorPrice?: number | null;
   /** Подобранная номенклатура (open.ts → match.ts). null — ничего похожего: логист выбирает сам. */
   suggestion?: AnswerSuggestion | null;
+  /** Точного совпадения нет — похожие номенклатуры: поле пустое, логист выбирает сам из этого списка или поиском. */
+  candidates?: AnswerNomenclature[];
   /** Единица, приведённая к справочнику (из позиции, иначе из номенклатуры). */
   unitSuggested?: string | null;
 }
@@ -38,11 +40,8 @@ export interface AnswerSuggestion {
   nomenclature: AnswerNomenclature;
   category: string | null;
   calculator: string | null;
-  /** sure — подставлено уверенно; check — лучший из нескольких, форма просит проверить. */
-  confidence: 'sure' | 'check';
-  /** Как нашли: по ID товара сделки или по названию. */
+  /** Как нашли (только точное совпадение): по ID товара сделки или по полному названию. */
   by: 'product_id' | 'name';
-  alternatives: AnswerNomenclature[];
 }
 
 /** Строка товаров сделки, как сейчас в Битриксе (для «было/станет»). */
@@ -141,6 +140,20 @@ export interface AnswerSendBody {
   region: string;
   /** «Отправить ещё»: ответ по задаче уже был недавно — логист подтвердил повтор. */
   force?: boolean;
+  /** Логист отметил «понимаю, заменить»: строка сделки заменяется позицией с ДРУГИМ названием. Без отметки такая
+   *  отправка отклоняется до первой записи (правка 17.12, задача 188861). */
+  confirmReplace?: boolean;
+}
+
+/** Изменение товаров сделки при ответе (предпросмотр в форме и проверка на сервере считаются одной функцией). */
+export interface AnswerDealChange {
+  kind: 'replace' | 'add' | 'keep';
+  /** Строка сделки до ответа (replace/keep). */
+  before: { productId: number | null; name: string } | null;
+  /** Строка ответа (replace/add). */
+  after: { name: string; bitrixId: string | null } | null;
+  /** replace, а название другое (не точное совпадение) — красное предупреждение, нужна отметка «понимаю, заменить». */
+  renamed: boolean;
 }
 
 export type AnswerStepKey = 'task_comment' | 'deal_comment' | 'deal_rows' | 'activity' | 'logisti';
@@ -167,6 +180,6 @@ export interface AnswerSendResponse {
   viaWebhook: boolean;
   dryRun: boolean;
   /** В режиме проверки — какие вызовы ушли бы (метод + тело без текстов? — с текстами: смотрит логист/оркестратор). */
-  calls?: { target: 'bitrix' | 'answers'; method: string; params: unknown }[];
+  calls?: { target: 'bitrix' | 'answers' | 'db'; method: string; params: unknown }[];
   text: string;
 }
