@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { SIDEBAR_COOKIE } from '@/lib/sidebar-cookie';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   BarChart3,
   ChevronDown, ChevronRight, ChevronLeft, LogOut, Settings,
@@ -27,6 +27,7 @@ import { useChangelogQuery } from '@/features/changelog/ui/useChangelogQuery';
 import { IdeasPanel } from '@/features/ideas/ui/IdeasPanel';
 import { useTheme } from '@/lib/hooks/useTheme';
 import { CreateReportButton } from '@/features/reports/ui/CreateReportButton';
+import { useSavedReports, groupSalesReports, type SalesReportGroupKey } from '@/features/reports/lib/salesReportGroups';
 import { canViewRealizations } from '@/lib/realizations/access';
 import { canUseDismissal } from '@/features/dismissal/access';
 import { canViewBigBrother } from '@/lib/activity/access';
@@ -116,15 +117,10 @@ function SalesSidebarSection({ collapsed, pathname, user }: { collapsed: boolean
   const [openRepeat, setOpenRepeat] = useState(false);
   const qc = useQueryClient();
 
-  const { data: savedReports = [] } = useQuery<SavedReport[]>({
-    queryKey: ['saved-reports'],
-    queryFn: async () => {
-      const res = await fetch('/api/saved-reports');
-      if (!res.ok) return [];
-      return res.json();
-    },
-    staleTime: 30_000,
-  });
+  // Источник и раскладка по витринам — общие со страницей /sales (features/reports/lib/salesReportGroups.ts).
+  const { data: savedReports = [] } = useSavedReports();
+  const reportGroups = groupSalesReports(savedReports, user.login);
+  const groupOf = (k: SalesReportGroupKey) => reportGroups.find(g => g.key === k)!.reports;
 
   // Корзина отчётов переехала в ЛК (ReportsTrashCard, задача Иосифа 16.07 —
   // оптимизация меню): здесь остался только список живых отчётов.
@@ -193,13 +189,13 @@ function SalesSidebarSection({ collapsed, pathname, user }: { collapsed: boolean
   // разные разделы (shared_section). Перемещение в корзину — admin
   // (action.shared_reports.manage); раньше требовался супер-админ — операция стала
   // обратимой (корзина), планку снизили (см. app/api/saved-reports/[id]/route.ts).
-  const ropMonitorShared = savedReports.filter(r => r.isShared && r.sharedSection === 'rop_monitor');
-  const smekalochnayaShared = savedReports.filter(r => r.isShared && r.sharedSection === 'smekalochnaya');
+  const ropMonitorShared = groupOf('rop_monitor');
+  const smekalochnayaShared = groupOf('smekalochnaya');
   // «Повторные продажи» (задача 10.08): третья витрина. Секция 'repeat' в БД
   // существовала с 13.07 (ТЗ #1725), но сайдбар её не рендерил — отчёты были
   // невидимы. Миграция 176 пересобрала их на живых метриках раздела «Клиенты».
-  const repeatShared = savedReports.filter(r => r.isShared && r.sharedSection === 'repeat');
-  const ownReports = savedReports.filter(r => !r.isShared && r.userLogin === user.login);
+  const repeatShared = groupOf('repeat');
+  const ownReports = groupOf('own');
   const canDeleteShared = isReportAdmin(user);
 
   // Открыт отчёт из свёрнутой группы — раскрыть её, чтобы активная строка была видна.
@@ -703,20 +699,23 @@ function SidebarBody({
                           </div>
                         </Popover>
                       ) : (
-                      <RailTooltip collapsed={collapsed} label={item.label}>
+                      // Встреча владельца 17.12: «Продажи» открывает страницу со списком отчётов (/sales) одним
+                      // нажатием; раскрытие списка в меню — только шевроном (отдельная кнопка вне ссылки).
+                      <div className={`flex-1 min-w-0 !items-center !py-0 !pl-0 ${navItemBase(false)} ${salesActive ? NAV_ITEM_ACTIVE : NAV_ITEM_INACTIVE}`}>
                         <button
+                          type="button"
                           onClick={() => setExpanded(v => v === item.label ? '' : item.label)}
-                          className={`${collapsed ? 'w-full' : 'flex-1 min-w-0'} ${navItemBase(collapsed)} ${salesActive ? NAV_ITEM_ACTIVE : NAV_ITEM_INACTIVE}`}
+                          aria-label={expanded === item.label ? 'Свернуть список отчётов' : 'Развернуть список отчётов'}
+                          aria-expanded={expanded === item.label}
+                          className="tap-target shrink-0 self-stretch -mr-2 pl-2.5 pr-1 flex items-center text-[var(--color-sidebar-text-muted)] hover:text-[var(--color-sidebar-active)]"
                         >
-                          {/* -mr-1: зазор шеврон→иконка чуть уже базового gap-3 —
-                              шеврон и иконка читаются одним блоком заголовка. */}
-                          {!collapsed && (expanded === item.label
-                            ? <ChevronDown size={14} className="text-[var(--color-sidebar-text-muted)] mt-[3px] shrink-0 -mr-1" />
-                            : <ChevronRight size={14} className="text-[var(--color-sidebar-text-muted)] mt-[3px] shrink-0 -mr-1" />)}
-                          <span className={navIconCls(salesActive)}>{item.icon}</span>
-                          {!collapsed && <span className="flex-1 min-w-0 break-words line-clamp-2 text-left">{item.label}</span>}
+                          {expanded === item.label ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                         </button>
-                      </RailTooltip>
+                        <Link href="/sales" className="flex-1 min-w-0 flex items-start gap-3 py-2">
+                          <span className={navIconCls(salesActive)}>{item.icon}</span>
+                          <span className="flex-1 min-w-0 break-words line-clamp-2 text-left">{item.label}</span>
+                        </Link>
+                      </div>
                       )}
                       {!collapsed && (
                         <CreateReportButton
