@@ -11,7 +11,7 @@
 //  • LinksMenu — «Ссылки»: скопировать ссылку на окно, задача и сделка в Битриксе.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Check, ChevronDown, ExternalLink, Link2 } from 'lucide-react';
+import { Check, ChevronDown, Copy, ExternalLink, Link2 } from 'lucide-react';
 import { Popover } from '@/components/ui/Popover';
 import { TabsRibbon } from '@/features/client-module/ui/CardHeader';
 import { AiAnalysisTab, useAiAnalysisAccess } from '@/features/ai-analysis/ui/AiAnalysisTab';
@@ -254,21 +254,35 @@ export function RelatedList({ main, related, onPick }: { main: StripMain & { sta
   );
 }
 
-/** «Ссылки» (Fable 25.11): ссылка на окно, задача и сделка в Битриксе. */
+/** «Ссылки» (Fable 25.11): ссылка на окно, задача и сделка в Битриксе.
+ *  17.12 (владелец: «хотелось бы копировать, а не переходить… чтобы везде было „Скопировать“»): у каждой ссылки на
+ *  Битрикс справа — кнопка «Скопировать»; клик по самой строке по-прежнему открывает Битрикс. */
 export function LinksMenu({ copyUrl, links }: { copyUrl: string; links: { href: string; label: string }[] }) {
-  const [copied, setCopied] = useState(false);
-  const copy = async () => {
-    const url = `${window.location.origin}${copyUrl}`;
-    try { await navigator.clipboard.writeText(url); } catch { window.prompt('Скопируйте ссылку на карточку', url); return; }
-    setCopied(true); setTimeout(() => setCopied(false), 1500);
+  const [copied, setCopied] = useState<string | null>(null);
+  const copy = async (key: string, url: string, what: string) => {
+    try { await navigator.clipboard.writeText(url); } catch { window.prompt(`Скопируйте ссылку: ${what}`, url); return; }
+    setCopied(key); setTimeout(() => setCopied(c => (c === key ? null : c)), 1500);
   };
   const item = 'flex min-h-11 w-full items-center gap-2 rounded px-2.5 text-left text-[13px] hover:bg-[var(--color-bg-hover)] sm:min-h-9';
+  const copyBtn = 'tap-target flex min-h-11 shrink-0 items-center gap-1 rounded px-2 text-[12px] text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text)] sm:min-h-9';
   return (
-    <Popover align="end" className="w-64 max-w-[calc(100vw-16px)] p-1"
+    <Popover align="end" className="w-[23rem] max-w-[calc(100vw-16px)] p-1"
       trigger={<button type="button" className={`${linkBtn} gap-1`} title="Ссылки"><Link2 size={13} /> Ссылки <ChevronDown size={12} /></button>}>
       <div className="flex flex-col">
-        <button type="button" onClick={copy} className={item}>{copied ? <Check size={14} className="text-[var(--color-positive)]" /> : <Link2 size={14} />} {copied ? 'Скопировано' : 'Скопировать ссылку на карточку'}</button>
-        {links.map(l => <a key={l.href} href={l.href} target="_blank" rel="noreferrer" className={item}><ExternalLink size={14} /> {l.label}</a>)}
+        <button type="button" onClick={() => copy('card', `${window.location.origin}${copyUrl}`, 'карточка')} className={item}>
+          {copied === 'card' ? <Check size={14} className="text-[var(--color-positive)]" /> : <Link2 size={14} />} {copied === 'card' ? 'Скопировано' : 'Скопировать ссылку на карточку'}
+        </button>
+        {links.map(l => (
+          <div key={l.href} className="flex items-center gap-1">
+            <a href={l.href} target="_blank" rel="noreferrer" className={`${item} min-w-0 flex-1`} title="Открыть в Битриксе">
+              <ExternalLink size={14} className="shrink-0" /> <span className="truncate">{l.label}</span>
+            </a>
+            <button type="button" className={copyBtn} title={`Скопировать ссылку: ${l.label}`} aria-label={`Скопировать ссылку: ${l.label}`}
+              onClick={() => copy(l.href, l.href, l.label)}>
+              {copied === l.href ? <><Check size={14} className="text-[var(--color-positive)]" /> Скопировано</> : <><Copy size={14} /> Скопировать</>}
+            </button>
+          </div>
+        ))}
       </div>
     </Popover>
   );
