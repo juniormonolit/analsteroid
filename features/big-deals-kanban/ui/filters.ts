@@ -35,6 +35,7 @@ export function filtersToParams(f: BigFilters, sort?: BigSort, p = new URLSearch
   put('dmin', num(f.daysMin)); put('idle', num(f.idleDaysMin));
   put('stuck', f.stuck ? '1' : null); put('nocalls', f.noCalls ? '1' : null); put('nolost', f.hideLost ? '1' : null); put('unas', f.unassigned ? '1' : null); put('fresh', f.fresh ? '1' : null);
   put('deal', f.deal || null);
+  put('client', f.client || null);
   if (sort && sort !== 'default') p.set('sort', sort);
   return p;
 }

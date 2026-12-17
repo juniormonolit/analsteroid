@@ -6,6 +6,8 @@ import { nextActivityAtSql, nextActivityKindSql } from '@/lib/reports/nextActivi
 import { ACTIVITY_TYPE_LABELS } from '@/app/api/reports/deal/activities/route';
 import { bxBatch, crmReadWebhook, taskWebhook, type BatchCmd } from './rest';
 import { bx } from '@/lib/bitrix/notify';
+import { parseAddressCoords } from '@/lib/bitrix/addressUtils';
+import { phoneKey } from './search';
 import { getEmployeeDirectory } from '@/lib/org/employeeDirectory';
 import { displayName, isSlotName } from './slotName';
 
@@ -76,9 +78,13 @@ export async function dealStageNames(): Promise<Map<string, { name: string; colo
 interface BxDealRow {
   ID: string; TITLE?: string; OPPORTUNITY?: string; STAGE_ID?: string; CATEGORY_ID?: string; ASSIGNED_BY_ID?: string;
   CONTACT_ID?: string | null; COMPANY_ID?: string | null; CLOSED?: string; STAGE_SEMANTIC_ID?: string; DATE_CREATE?: string; MOVED_TIME?: string;
+  UF_ADDRESS_COORDS_INPUT?: string | null; UF_ADDRESS_COORDS?: string | null; UF_CRM_1789046051?: string | null; COMMENTS?: string | null;
 }
+/** Поля сделки только для поиска (17.12) — на карточку не кладутся, идут в searchExtra. */
+export interface DealSearchFields { address: string | null; purpose: string | null; comment: string | null }
 
-export async function fetchDeals(ids: number[]): Promise<Map<number, BigDealInfo>> {
+/** search — сюда же поля сделки для поиска (адрес, цели, комментарий), если передан. */
+export async function fetchDeals(ids: number[], search?: Map<number, DealSearchFields>): Promise<Map<number, BigDealInfo>> {
   const out = new Map<number, BigDealInfo>();
   const uniq = [...new Set(ids.filter(x => x > 0))];
   if (!uniq.length) return out;
@@ -86,7 +92,8 @@ export async function fetchDeals(ids: number[]): Promise<Map<number, BigDealInfo
   for (let i = 0; i < uniq.length; i += 50) {
     cmds[`d${i}`] = { method: 'crm.deal.list', params: {
       filter: { '@ID': uniq.slice(i, i + 50) },
-      select: ['ID', 'TITLE', 'OPPORTUNITY', 'STAGE_ID', 'CATEGORY_ID', 'ASSIGNED_BY_ID', 'CONTACT_ID', 'COMPANY_ID', 'CLOSED', 'STAGE_SEMANTIC_ID', 'DATE_CREATE', 'MOVED_TIME'],
+      select: ['ID', 'TITLE', 'OPPORTUNITY', 'STAGE_ID', 'CATEGORY_ID', 'ASSIGNED_BY_ID', 'CONTACT_ID', 'COMPANY_ID', 'CLOSED', 'STAGE_SEMANTIC_ID', 'DATE_CREATE', 'MOVED_TIME',
+        ...(search ? ['UF_ADDRESS_COORDS_INPUT', 'UF_ADDRESS_COORDS', 'UF_CRM_1789046051', 'COMMENTS'] : [])],
     } };
   }
   const [r, stNames] = await Promise.all([bxBatch<BxDealRow[]>(crmReadWebhook(), cmds), dealStageNames().catch(() => new Map<string, { name: string; color: string | null }>())]);
@@ -109,8 +116,60 @@ export async function fetchDeals(ids: number[]): Promise<Map<number, BigDealInfo
       contactId: Number(d.CONTACT_ID) || null, companyId: Number(d.COMPANY_ID) || null,
       url: dealUrl(id),
     });
+    if (search) {
+      const s = (v: unknown) => (v == null ? '' : String(v)).trim() || null;
+      search.set(id, {
+        address: parseAddressCoords(s(d.UF_ADDRESS_COORDS_INPUT) ?? s(d.UF_ADDRESS_COORDS)).address,
+        purpose: s(d.UF_CRM_1789046051),
+        comment: s(d.COMMENTS)?.slice(0, 1000) ?? null,
+      });
+    }
   }
   return out;
+}
+
+/** Телефоны клиентов сделок для поиска (17.12) — ТОЛЬКО нормализованные цифры (phoneKey), сами номера не хранятся.
+ *  deal → [цифры] по контакту и компании. Ошибки глотаются: поиск по телефону просто не найдёт. */
+export async function fetchDealPhones(deals: Iterable<BigDealInfo>): Promise<Map<number, string[]>> {
+  const out = new Map<number, string[]>();
+  const list = [...deals];
+  const contacts = [...new Set(list.map(d => d.contactId).filter((x): x is number => !!x))];
+  const companies = [...new Set(list.map(d => d.companyId).filter((x): x is number => !!x))];
+  if (!contacts.length && !companies.length) return out;
+  const cmds: Record<string, BatchCmd> = {};
+  for (let i = 0; i < contacts.length; i += 50) cmds[`c${i}`] = { method: 'crm.contact.list', params: { filter: { '@ID': contacts.slice(i, i + 50) }, select: ['ID', 'PHONE'] } };
+  for (let i = 0; i < companies.length; i += 50) cmds[`k${i}`] = { method: 'crm.company.list', params: { filter: { '@ID': companies.slice(i, i + 50) }, select: ['ID', 'PHONE'] } };
+  try {
+    const r = await bxBatch<{ ID: string; PHONE?: { VALUE?: string }[] }[]>(crmReadWebhook(), cmds);
+    const byKey = new Map<string, string[]>();
+    for (const [k, rows] of Object.entries(r.result)) for (const e of rows ?? []) {
+      const keys = (e.PHONE ?? []).map(p => phoneKey(p.VALUE)).filter((x): x is string => !!x);
+      if (keys.length) byKey.set(`${k[0]}${e.ID}`, keys);
+    }
+    for (const d of list) {
+      const keys = [...(d.contactId ? byKey.get(`c${d.contactId}`) ?? [] : []), ...(d.companyId ? byKey.get(`k${d.companyId}`) ?? [] : [])];
+      if (keys.length) out.set(d.id, [...new Set(keys)].slice(0, 6));
+    }
+  } catch (e) { console.warn('[big-deals] телефоны для поиска', e instanceof Error ? e.message : e); }
+  return out;
+}
+
+/** РОП менеджера по оргструктуре (manager id → имя РОПа) — для поиска (17.12). Кэш 10 мин; БД недоступна — пусто. */
+let ropMemo: { at: number; map: Map<string, string> } | null = null;
+export async function fetchRopNames(): Promise<Map<string, string>> {
+  if (ropMemo && Date.now() - ropMemo.at < 10 * 60_000) return ropMemo.map;
+  try {
+    const q = analyticsDb().query<{ id: string; rop: string }>(
+      `SELECT DISTINCT ON (manager_bitrix_user_id) manager_bitrix_user_id::text AS id, rop_name AS rop FROM sa.org_resolved_hierarchy
+        WHERE is_active AND rop_name IS NOT NULL AND rop_bitrix_user_id <> manager_bitrix_user_id`);
+    q.catch(() => {});
+    const res = await Promise.race([q, new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout 8s')), 8000))]);
+    ropMemo = { at: Date.now(), map: new Map(res.rows.map(r => [String(r.id), String(r.rop)])) };
+    return ropMemo.map;
+  } catch (e) {
+    console.warn('[big-deals] РОПы для поиска недоступны:', e instanceof Error ? e.message : e);
+    return ropMemo?.map ?? new Map();
+  }
 }
 
 // ── товарные группы сделок (sa.deals: head-группа + группы товаров, как фильтр повторки shippedGroups.ts) ──

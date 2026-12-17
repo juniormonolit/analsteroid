@@ -16,7 +16,7 @@ import { enumParam, stringParam, useUrlState } from '@/lib/hooks/useUrlState';
 import { useDebouncedSearch } from '@/components/kanban/useDebouncedSearch';
 import { useOpenTask, useTaskSeen } from '@/components/kanban/useOpenTask';
 import { useSelection } from '@/components/kanban/useSelection';
-import { useIsTouch } from '@/lib/hooks/useMediaQuery';
+import { useIsMobile, useIsTouch } from '@/lib/hooks/useMediaQuery';
 import { SearchSelect } from '@/components/ui/SearchSelect';
 import { SearchMultiSelect } from '@/components/ui/SearchMultiSelect';
 import { BIG_COLUMNS, type BigColumnKey } from '../engine/config';
@@ -86,6 +86,8 @@ export function BigDealsKanbanPage() {
   // Поиск: печатаем локально, в URL и запрос — с паузой (не дёргать API каждой буквой).
   const { q, setQ } = f;
   const search = useDebouncedSearch(q, setQ, { syncFromUrl: true });
+  // Ищет по всему, что видно на карточке и в окне (17.12); на телефоне поле узкое — короткая подсказка.
+  const narrow = useIsMobile();
 
   const qs = useMemo(() => filtersToParams(filters, sort).toString(), [filters, sort]);
   const queryKey = useMemo(() => ['big-deals-kanban', mock ? 'mock' : '', qs], [mock, qs]);
@@ -195,6 +197,10 @@ export function BigDealsKanbanPage() {
   }, [data]);
   const dragEnabled = canManage && !isTouch;
   const activeView = view === 'analytics' && data && !canManage ? 'board' : view;
+  // Поиск дал пустую доску / пустое «Сегодня» — подсказка «Ничего не нашлось» (колонки при этом на месте, просто пустые).
+  const searchEmpty = !!q.trim() && !!data && !isFetching && (activeView === 'board'
+    ? data.columns.every(c => c.cards.length === 0)
+    : activeView === 'today' ? data.today.every(s => s.cards.length === 0) : false);
 
   // ── Режим выделения и массовое закрытие (только canManage) ──
   const selection = useSelection<BigTaskCard>(selKey, canManage);
@@ -306,6 +312,21 @@ export function BigDealsKanbanPage() {
   ) : null;
 
   // Проектов шесть — переносом строки, без горизонтальной ленты (CLAUDE.md, правило 12, вариант flex-wrap).
+  // «ЧЛ» / «ЮЛ» (владелец 17.12): переключатель по воронке сделки; повторное нажатие — снова все.
+  const clientChips = (
+    <div className="flex shrink-0 items-center gap-1.5" role="group" aria-label="Клиент сделки">
+      {([['chl', 'ЧЛ', 'Сделки частных лиц'], ['ul', 'ЮЛ', 'Сделки юрлиц']] as const).map(([k, label, title]) => {
+        const on = f.client === k;
+        return (
+          <button key={k} type="button" aria-pressed={on} title={on ? 'Показать все сделки' : title} onClick={() => f.setClient(on ? '' : k)}
+            className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border px-3 text-sm ${on ? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] font-medium text-[var(--color-accent)]' : 'border-[var(--color-border)] text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
+            {label}
+          </button>
+        );
+      })}
+    </div>
+  );
+
   const projectChips = groupOptions.length > 0 ? (
     <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5" role="group" aria-label="Проекты">
       <button type="button" onClick={() => f.setGroupSel([])} aria-pressed={f.groupSel.length === 0}
@@ -342,7 +363,7 @@ export function BigDealsKanbanPage() {
       mock={mock}
       tabs={tabs}
       toolbar={{
-        search: { value: search.input, onChange: search.setInput, onClear: search.clear, placeholder: 'Поиск: задача, сделка, клиент' },
+        search: { value: search.input, onChange: search.setInput, onClear: search.clear, placeholder: narrow ? 'Клиент, менеджер, телефон…' : 'Поиск: клиент, менеджер, адрес, телефон…' },
         quick,
         filters: onBoardViews ? {
           // На компьютере — поповер, поля длинные: прокрутка внутри, а не за край экрана.
@@ -354,8 +375,8 @@ export function BigDealsKanbanPage() {
         guideHref: '/big-deals-kanban/guide',
         marks: marksPanel.button,
         reset: { visible: f.anyActive, onReset: () => { f.resetAll(); search.setInput(''); } },
-        below: (pickers || projectChips) ? <div className="flex min-w-0 flex-wrap items-center gap-1.5">{pickers}{projectChips}</div> : null,
-        extraCount: (f.manager ? 1 : 0) + (f.products.length ? 1 : 0) + (f.groupSel.length ? 1 : 0),
+        below: <div className="flex min-w-0 flex-wrap items-center gap-1.5">{pickers}{clientChips}{projectChips}</div>,
+        extraCount: (f.manager ? 1 : 0) + (f.products.length ? 1 : 0) + (f.groupSel.length ? 1 : 0) + (f.client ? 1 : 0),
       }}
       notices={<>
         {error && (
@@ -365,6 +386,13 @@ export function BigDealsKanbanPage() {
           </KanbanNotice>
         )}
         {isLoading && !data && !error && <KanbanNotice>Собираю доску — задачи, сделки и звонки…</KanbanNotice>}
+        {/* Поиск ничего не нашёл (владелец 17.12: «все колонки пустые» — это не баг, а пустой результат): сказать прямо. */}
+        {searchEmpty && (
+          <KanbanNotice>
+            Ничего не нашлось по «{q}».
+            <button type="button" onClick={search.clear} className="tap-target ml-2 underline">Сбросить поиск</button>
+          </KanbanNotice>
+        )}
       </>}
       side={marksPanel.side}
       overlays={<>

@@ -6,6 +6,7 @@ import { BigActionError, runBigAction } from '@/features/big-deals-kanban/engine
 import { takeAttachmentsNamed } from '@/features/repeat-kanban/engine/attachments';
 import type { BigAction } from '@/features/big-deals-kanban/engine/types';
 import { withNote } from '@/features/big-deals-kanban/engine/taskNotes';
+import { publicCard } from '@/features/big-deals-kanban/engine/filters';
 import { markSeen } from '@/features/big-deals-kanban/engine/fresh';
 import { logBigAction } from '@/lib/activity/services';
 
@@ -38,7 +39,7 @@ export async function POST(req: NextRequest) {
     if (!dryRun) await markSeen(String(session.id), Number(body.taskId)).catch(() => null);
     if (!dryRun && !r.noop) void logBigAction(session, body, r.card?.deal?.id ?? null, r.log);
     console.info(`[big-deals action] ${session.login} ${body.type} task=${body.taskId}${r.noop ? ' NOOP(уже)' : ''}${dryRun ? ' DRY' : ''}${r.viaWebhook ? ' VIA-WEBHOOK' : ''} calls=${r.calls.map(c => c.method).join(',')}`);
-    return NextResponse.json({ ok: true, card: (await withNote(r.card ?? null)) ?? undefined, warnings: r.warnings.length ? r.warnings : undefined, ...(r.noop ? { noop: r.noop } : {}), ...(dryRun ? { calls: r.calls } : {}) });
+    return NextResponse.json({ ok: true, card: (await withNote(r.card ? publicCard(r.card) : null)) ?? undefined, warnings: r.warnings.length ? r.warnings : undefined, ...(r.noop ? { noop: r.noop } : {}), ...(dryRun ? { calls: r.calls } : {}) });
   } catch (e) {
     if (e instanceof BigActionError) {
       // Отказы тоже в лог: 23.11 «не ставится менеджер» — в логе не было ни попытки, ни причины.

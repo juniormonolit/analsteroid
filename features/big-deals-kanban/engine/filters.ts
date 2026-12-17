@@ -1,6 +1,7 @@
 // Фильтры и сортировка карточек «Канбана больших чеков». Одни и те же условия (BigFilters) у доски, «Сегодня»,
 // своих колонок, аналитики и массового закрытия — matchFilters здесь, реэкспорт из board.ts.
-import { BIG_COLUMNS, BIG_DEALS_GROUP_IDS, type BigColumnKey } from './config';
+import { BIG_COLUMNS, BIG_DEALS_GROUPS, BIG_DEALS_GROUP_IDS, type BigColumnKey } from './config';
+import { compactDigits, phoneKey } from './search';
 import type { BigFilters, BigSort, BigTaskCard, BigTaskState } from './types';
 
 export const cardAmount = (c: BigTaskCard) => c.deal?.amount || c.taskAmount || 0;
@@ -14,11 +15,65 @@ const SORTS: readonly BigSort[] = ['default', 'sum', 'days', 'created', 'idle'];
 export const mskDate = (iso: string | number) => new Date(new Date(iso).getTime() + 3 * 3600_000).toISOString().slice(0, 10);
 const lower = (s: string) => s.toLowerCase().replace(/ё/g, 'е');
 
-/** Карточка для ответа клиенту — без серверной строки поиска (до 3 КБ на карточку). */
+/** Карточка для ответа клиенту — без серверных полей поиска (строки до 3,5 КБ и цифры телефонов клиента). */
 export function publicCard(c: BigTaskCard): BigTaskCard {
-  if (c.search === undefined) return c;
-  const { search: _s, ...rest } = c;
+  if (c.search === undefined && c.searchExtra === undefined && c.phones === undefined) return c;
+  const { search: _s, searchExtra: _x, phones: _p, ...rest } = c;
   return rest;
+}
+
+const COLUMN_TITLE = new Map<string, string>(BIG_COLUMNS.map(c => [c.key, c.title]));
+const GROUP_NAME = new Map<number, string>(BIG_DEALS_GROUPS.map(g => [g.id, `${g.name} ${g.short}`]));
+
+/** Всё, что видно на карточке и в окне, — одной строкой для поиска (владелец 17.12: «хочу искать по всем параметрам»):
+ *  задача, сделка, клиент, заметка РОПа, люди (исполнитель, постановщик, ответственный по сделке, РОП), стадия сделки,
+ *  колонка, стадия и проект, товарные группы, ближайшее дело, сумма; c.search (товары, описание) и c.searchExtra
+ *  (адрес, цели, комментарий сделки, РОП). Чистая — тест scripts/assert-big-search.ts. */
+export function searchHay(c: BigTaskCard): string {
+  const d = c.deal;
+  const amount = cardAmount(c);
+  return lower([
+    c.title, d?.title, c.client, c.note?.text,
+    c.responsible?.name, c.creator?.name, d?.assigned?.name,
+    d?.stageName, COLUMN_TITLE.get(c.column), c.stageTitle, GROUP_NAME.get(c.groupId) ?? c.groupShort,
+    c.productGroup, ...(c.productGroups ?? []),
+    d?.nextActivity?.type, d?.nextActivity?.name,
+    amount ? String(Math.round(amount)) : '',
+    c.searchExtra, c.search,
+  ].filter(Boolean).join('\n'));
+}
+
+/** Подходит ли карточка под строку поиска: номер задачи/сделки; телефон клиента по цифрам (любой формат ввода);
+ *  сумма «287 000»; иначе каждое слово — где угодно в searchHay (порядок не важен, ё→е, регистр не важен). */
+export function matchQuery(c: BigTaskCard, raw: string): boolean {
+  const q = lower(raw.trim());
+  if (!q) return true;
+  const id = /^#?\d+$/.test(q) ? q.replace('#', '') : null;
+  if (id && (String(c.id) === id || String(c.deal?.id ?? '') === id)) return true;
+  const digits = compactDigits(q);
+  if (digits && digits.length >= 5) {
+    const key = phoneKey(digits);
+    if (key && c.phones?.some(p => p.includes(key))) return true;
+  }
+  const hay = searchHay(c);
+  // «287 000» — сумма с пробелами: цифры подряд.
+  if (digits && /\s/.test(q) && hay.includes(digits)) return true;
+  return q.split(/\s+/).every(w => hay.includes(w));
+}
+
+/** Воронки кнопок «ЧЛ»/«ЮЛ» (прод 17.12): 0 — частные, 2 — повторные частные; 1 — юрлица, 3 — повторные юрлица. */
+export const clientFunnels = (client: 'chl' | 'ul'): readonly number[] => (client === 'chl' ? [0, 2] : [1, 3]);
+
+/** Воронка сделки карточки: CATEGORY_ID сделки, а если его нет в снимке — по префиксу стадии («C1:…» → 1, без
+ *  префикса → 0). Не по названию стадии. Сделки нет — null. Чистая — тест scripts/assert-big-search.ts. */
+export function dealFunnel(c: Pick<BigTaskCard, 'deal'>): number | null {
+  const d = c.deal;
+  if (!d) return null;
+  if (d.categoryId != null && Number.isFinite(Number(d.categoryId))) return Number(d.categoryId);
+  const st = String(d.stageId ?? '');
+  if (!st) return null;
+  const m = /^C(\d+):/.exec(st);
+  return m ? Number(m[1]) : 0;
 }
 
 /** Дней без изменений (changedAt, иначе createdAt). */
@@ -53,18 +108,8 @@ export function matchFilters(c: BigTaskCard, f: BigFilters, now = Date.now()): b
     const st = c.deal?.closed ?? null;
     if (f.deal === 'open' ? st !== null : st !== f.deal) return false;
   }
-  if (f.q) {
-    const q = lower(f.q.trim());
-    if (q) {
-      const digits = /^#?\d+$/.test(q) ? q.replace('#', '') : null;
-      // Поиск «по слову» (14.12): каждое слово запроса — где угодно в названии задачи и сделки, клиенте, комментарии
-      // РОПа и c.search (товары сделки, товарные группы, описание задачи — уже в нижнем регистре). Порядок слов не важен.
-      const hay = `${lower(c.title)}\n${lower(c.deal?.title ?? '')}\n${lower(c.client ?? '')}\n${lower(c.note?.text ?? '')}\n${c.search ?? ''}`;
-      const hit = (digits && (String(c.id) === digits || String(c.deal?.id ?? '') === digits))
-        || q.split(/\s+/).every(w => hay.includes(w));
-      if (!hit) return false;
-    }
-  }
+  if (f.client && !clientFunnels(f.client).includes(dealFunnel(c) ?? -1)) return false;
+  if (f.q && !matchQuery(c, f.q)) return false;
   return true;
 }
 
@@ -127,6 +172,7 @@ export function normalizeFilters(raw: unknown): BigFilters {
   if (r.unassigned === true) f.unassigned = true;
   if (r.fresh === true) f.fresh = true;
   if (r.deal === 'won' || r.deal === 'lost' || r.deal === 'open') f.deal = r.deal;
+  if (r.client === 'chl' || r.client === 'ul') f.client = r.client;
   return f;
 }
 
@@ -140,6 +186,6 @@ export function filtersFromQuery(sp: URLSearchParams): BigFilters {
     groups: list('group', ','), manager: sp.get('manager'), products: list('product', '|'), q: sp.get('q'),
     sumMin: sp.get('smin'), sumMax: sp.get('smax'), createdFrom: sp.get('cfrom'), createdTo: sp.get('cto'),
     states: list('states', ','), columns: list('cols', ','), daysMin: sp.get('dmin'), idleDaysMin: sp.get('idle'),
-    stuck: sp.get('stuck') === '1', noCalls: sp.get('nocalls') === '1', hideLost: sp.get('nolost') === '1', unassigned: sp.get('unas') === '1', fresh: sp.get('fresh') === '1', deal: sp.get('deal'),
+    stuck: sp.get('stuck') === '1', noCalls: sp.get('nocalls') === '1', hideLost: sp.get('nolost') === '1', unassigned: sp.get('unas') === '1', fresh: sp.get('fresh') === '1', deal: sp.get('deal'), client: sp.get('client'),
   });
 }

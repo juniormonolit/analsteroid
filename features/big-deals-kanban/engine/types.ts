@@ -114,6 +114,11 @@ export interface BigTaskCard {
    *  регистре, ё→е, без BB-кодов (searchTextOf, собирается при сборке снимка). Только на сервере: в ответ доски
    *  не уходит (publicCard). */
   search?: string;
+  /** Поиск по полям сделки, которых нет на карточке (17.12): адрес, «для каких целей», комментарий сделки, РОП
+   *  исполнителя — searchExtraOf. Только на сервере (publicCard). */
+  searchExtra?: string;
+  /** Телефоны клиента сделки — ТОЛЬКО нормализованные цифры (phoneKey) для поиска; в ответ не уходят (publicCard). */
+  phones?: string[];
 }
 
 export type BigFreshKind = 'chat' | 'related' | 'control' | 'stage';
@@ -185,6 +190,9 @@ export interface BigFilters {
   unassigned?: boolean;
   /** Сделка: won | lost | open. */
   deal?: 'won' | 'lost' | 'open' | null;
+  /** Клиент сделки по воронке (владелец 17.12, кнопки «ЧЛ»/«ЮЛ»): chl — воронки 0 и 2 (частные, повторные частные), ul — 1 и 3
+   *  (юрлица, повторные юрлица; C1:/C3:). Сделка в другой воронке или без сделки — только без этого фильтра. Query client=chl|ul. */
+  client?: 'chl' | 'ul' | null;
 }
 export type BigSort = 'default' | 'sum' | 'days' | 'created' | 'idle';
 
