@@ -97,6 +97,7 @@ export function buildHier(people: Record<string, CPerson>, managerIds: string[],
     branches.set(p.branch, b);
   }
   const teamIds: string[] = [];
+  const branchIds: string[] = [];
   const rows: RowDeltas[] = [...branches].sort((a, b) => a[0].localeCompare(b[0], 'ru')).map(([branch, teams]) => {
     const teamRows = [...teams].map(([teamId, members]) => {
       const p = people[members[0].dimensionId.slice(2)];
@@ -104,10 +105,11 @@ export function buildHier(people: Record<string, CPerson>, managerIds: string[],
       teamIds.push(id);
       return group(id, p.teamName, members, members.sort((a, b) => a.dimensionName.localeCompare(b.dimensionName, 'ru')), p.ropName);
     }).sort((a, b) => a.dimensionName.localeCompare(b.dimensionName, 'ru'));
+    branchIds.push(`b:${branch}`);
     return group(`b:${branch}`, branch, [...teams.values()].flat(), teamRows);
   });
   for (const c of cols) index.set(`__total__|${c.id}`, merge(leaves.map(l => l._cells[c.id])));
   const totals = withPct(aggregateGroupDeltas(leaves, metrics), cols);
-  return { rows, totals, metrics, index, teamIds };
+  return { rows, totals, metrics, index, teamIds, branchIds };
 }
 

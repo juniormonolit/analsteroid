@@ -1,7 +1,8 @@
 'use client';
 // «Висяки по РОПам», итерация 3: каждый блок — таблица основных отчётов (ReportTable) с иерархией
 // Филиал → Отдел (РОП) → Менеджер (как «По менеджерам»: отдел = department из оргструктуры, филиал = branch).
-// Филиалы раскрыты, отделы свёрнуты (initialCollapsedIds). Ячейка → дрилл-даун: сделки (DealsListBody + /control/deals,
+// При открытии всё свёрнуто до филиалов (встреча владельца 17.12: «сразу давал свёрнутые»); раскрытый филиал
+// показывает отделы свёрнутыми — менеджеры по клику на отдел (initialCollapsedIds = филиалы + отделы). Ячейка → дрилл-даун: сделки (DealsListBody + /control/deals,
 // как в отчётах) или «не-сделочные» записи (обучения, тесты, задачи) — списком в модалке.
 import { useMemo } from 'react';
 import { ReportTable } from '@/features/reports/ui/ReportTable';
@@ -16,12 +17,13 @@ export function HierTable({ people, managerIds, cols, cells, onDrill, label = '�
   cells: (mid: string) => Record<string, Cell>; onDrill: (t: DrillTarget) => void; label?: string;
 }) {
   const h = useMemo(() => buildHier(people, managerIds, cols, cells), [people, managerIds, cols, cells]);
+  const collapsedIds = useMemo(() => [...h.branchIds, ...h.teamIds], [h]);
   if (!h.rows.length) return <p className="text-sm text-[var(--color-text-muted)]">Пусто ✅</p>;
   return (
     <div className="scroll-x">
       <ReportTable
         rows={h.rows} totals={h.totals} metrics={h.metrics} comparisonDisplay="current" isLoading={false}
-        dimensionLabel={label} initialCollapsedIds={h.teamIds} density="compact"
+        dimensionLabel={label} initialCollapsedIds={collapsedIds} density="compact"
         onCellClick={(rowId, rowName, metricId) => {
           const cell = h.index.get(`${rowId}|${metricId}`);
           const col = cols.find(c => c.id === metricId);
