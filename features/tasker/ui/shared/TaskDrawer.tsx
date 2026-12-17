@@ -19,7 +19,7 @@ import {
   type Snapshot, type TaskerSnapshotResponse, type TaskerTask,
 } from '../../types';
 import { DealTaskPanel } from '../deal/DealTaskPanel';
-import { BOARD_COLUMN_LABELS, VERDICT_CLS, cleanName, executorOf, fmtD, fmtDT, fmtValue, isOverdue, moveTargets, mskDay, statusLockReason, TASK_KIND_LABELS, todayMsk, type MoveTarget } from './format';
+import { BOARD_COLUMN_LABELS, VERDICT_CLS, cleanName, executorOf, fmtD, fmtDT, fmtValue, isOverdue, isProductTask, moveTargets, mskDay, statusLockReason, taskKindLabel, todayMsk, type MoveTarget } from './format';
 import { ManagerTrainingHistory, TrainerFeedbackBlock, useTrainerFeedback } from '@/features/tasker/trainings/ui/ManagerTrainingHistory';
 import { copiedTrainerFeedback } from '@/features/tasker/reportCopy';
 import { TaskTestAnswers } from '@/features/tasker/tests/ui/TaskTestAnswers';
@@ -441,7 +441,8 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy, lastSeenAt =
       <DeadlineHistory t={t} mock={mock} />
 
       <section aria-label="Кто и когда" className="min-w-0 divide-y divide-[var(--color-border)] text-xs">
-        <Row label={isRop ? 'РОП' : 'Менеджер'}>{cleanName(t.manager.name)}</Row>
+        {/* «Задача по товару» (17.12): исполнитель — РОП, логист или директор; по вкладке видно, кто. */}
+        <Row label={!isRop ? 'Менеджер' : !isProductTask(t) ? 'РОП' : t.group === 'logistics' ? 'Логист' : 'Исполнитель'}>{cleanName(t.manager.name)}</Row>
         {/* Тот же исполнитель и та же роль, что на карточке доски (executorOf). */}
         {executor && !isRop && (
           <Row label={executor.role ? `Ведёт · ${executor.role}` : 'Ведёт'}>
@@ -464,11 +465,11 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy, lastSeenAt =
   return (
     <>
       <TaskerWindow t={t} onClose={onClose} blockEsc={completing || reporting}
-        panelTitle={isRop ? `Задача РОПу · ${cleanName(t.manager.name)}` : `${t.metricLabel} · ${cleanName(t.manager.name)}`}
-        stripLabel={kind ? TASK_KIND_LABELS[kind] : 'Задача'}
-        lead={<span className="min-w-0 break-words text-[15px] font-semibold" title="Тема задачи">{isRop ? t.title.replace(/^Задача РОПу: /, '') : t.metricLabel}</span>}
+        panelTitle={isRop ? `${taskKindLabel(t)} · ${cleanName(t.manager.name)}` : `${t.metricLabel} · ${cleanName(t.manager.name)}`}
+        stripLabel={kind ? taskKindLabel(t) : 'Задача'}
+        lead={<span className="min-w-0 break-words text-[15px] font-semibold" title="Тема задачи">{isRop ? t.title.replace(/^Задача (РОПу|по товару): /, '') : t.metricLabel}</span>}
         chips={<>
-          {kind && <Chip cls={chip}>{TASK_KIND_LABELS[kind]}</Chip>}
+          {kind && <Chip cls={chip}>{taskKindLabel(t)}</Chip>}
           {!isRop && <Chip cls="text-[var(--color-text-muted)]">{TASKER_METRIC_GROUP_LABELS[t.metricGroup]}</Chip>}
           {t.noReport && <Chip cls={neg}>закрыта без отчёта</Chip>}
           {t.trainingMissedAt && <Chip cls={neg} title="Задача не закрыта: менеджер снова в очереди тренера на следующее занятие">не был на обучении</Chip>}

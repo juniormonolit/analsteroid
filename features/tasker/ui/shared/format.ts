@@ -1,6 +1,6 @@
 // Форматтеры и даты Задачника (общие для доски, недели, «Сегодня» и карточки). Время — МСК.
 import type { TaskerMetric, TaskerPerson, TaskerTask, TaskerVerdict } from '../../types';
-import { TASKER_POSTPONE_PLATE_WORKDAYS } from '../../types';
+import { TASKER_KIND_LABELS, TASKER_POSTPONE_PLATE_WORKDAYS } from '../../types';
 
 const TZ = 'Europe/Moscow';
 const MSK_OFFSET_MS = 3 * 3600_000;
@@ -149,6 +149,11 @@ export { TASKER_KIND_LABELS as TASK_KIND_LABELS } from '../../types';
 /** @deprecated поля kind/assignee/doneNote/doneAt есть в TaskerTask — читайте напрямую. */
 export const taskExtras = (t: TaskerTask) => t;
 
+/** «Задача по товару» (встреча 17.12): вид 'rop' с темой товарной группы — исполнитель РОП, логист или директор. */
+export const isProductTask = (t: Pick<TaskerTask, 'kind' | 'metricGroup'>) => t.kind === 'rop' && t.metricGroup === 'product';
+/** Подпись вида задачи: «Задача по товару» вместо «Задача РОПу», остальные — как в TASK_KIND_LABELS. */
+export const taskKindLabel = (t: Pick<TaskerTask, 'kind' | 'metricGroup'>) => (isProductTask(t) ? 'Задача по товару' : TASKER_KIND_LABELS[t.kind]);
+
 export type ExecutorRole = 'тренер' | 'РОП' | 'менеджер' | 'постановщик' | 'директор';
 
 /** Кто ведёт задачу (одно поле для карточки и дровера): исполнитель из Битрикса с ролью относительно задачи.
@@ -158,7 +163,7 @@ export function executorOf(t: TaskerTask): { person: TaskerPerson; role: Executo
   if (!p) return null;
   // «Задача РОПу» (331): РОП — и «человек задачи», и исполнитель; роль — «РОП», не «сам менеджер».
   const role: ExecutorRole | null = t.kind === 'theory' && t.assignee ? 'тренер'
-    : t.kind === 'rop' ? 'РОП'
+    : t.kind === 'rop' ? (isProductTask(t) ? null : 'РОП')
     : p.id === t.manager.id ? 'менеджер'
     : t.rop && p.id === t.rop.id ? 'РОП'
     : t.director && p.id === t.director.id ? 'директор'
@@ -171,7 +176,7 @@ export function executorOf(t: TaskerTask): { person: TaskerPerson; role: Executo
 export function statusLockReason(t: TaskerTask): string | null {
   if (verdictLocks(t)) return 'По задаче есть итог замера — она закрыта. Нужен новый подход — поставьте новую задачу.';
   if (t.status === 'review') {
-    const who = t.kind === 'deal' ? 'Менеджер' : t.kind === 'rop' ? 'РОП' : 'Исполнитель';
+    const who = t.kind === 'deal' ? 'Менеджер' : t.kind === 'rop' && !isProductTask(t) ? 'РОП' : 'Исполнитель';
     return t.canReview ? `${who} завершил задачу — примите работу или верните на доработку.` : `${who} завершил задачу — ждёт контроля постановщиком${t.kind === 'deal' ? ' или РОПом' : t.kind === 'rop' ? '' : ' или директором'}.`;
   }
   if (t.bitrixTaskId == null) return 'Задача ещё не создана в Битриксе — статус можно будет менять после отправки.';

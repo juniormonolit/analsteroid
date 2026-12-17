@@ -53,6 +53,8 @@ export const TASKER_ROP_TOPIC_ID = 'rop';
 
 /** id служебной темы задач по сделке (tasker_metrics, миграция 289). */
 export const TASKER_DEAL_TOPIC_ID = 'deal';
+/** Шаблоны «Задачи по товару» (миграция 332): служебная тема kind 'rop', свой раздел в «Шаблонах». */
+export const TASKER_PRODUCT_TASK_TOPIC_ID = 'product_task';
 export type TaskerPgMeasure = 'amount' | 'share';
 
 /** Шаблон рекомендаций по метрике (tasker_templates). */

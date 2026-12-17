@@ -6,16 +6,19 @@
 // и в snapshot (value = «Итого» отдела на момент постановки).
 // Права: только «широкий постановщик» (canOverrideLimits: админ / роль «Директор» / директор из настроек) с правом
 // «ставить задачи» — те же, кто и сейчас выбирает РОПов постановщиком/исполнителем; не расширяем.
+// «Задача по товару» (встреча 17.12): тот же kind='rop' с темой товарной группы и выбором «Кому» — РОП / логист (вкладка
+// «Логистика» по оргструктуре логистов) / директор по продажам (вкладка «РОПы»); цифры — из строки отчёта. Права те же.
 // В боевой Битрикс пишет только очередь tasker_bx_outbox.
 import type { SessionUser } from '@/lib/auth/session';
 import { hasPerm } from '@/lib/auth/perms';
 import { analyticsDb, systemDb } from '@/lib/db/clients';
 import type { SessionScope } from '@/lib/org/sessionScope';
 import { getEmployeeDirectory } from '@/lib/org/employeeDirectory';
-import { isServiceTopicKind, TASKER_ROP_TOPIC_ID, type Snapshot } from '../types';
+import { listPickableLogists } from '@/features/logist-kanban/engine/org/pick';
+import { TASKER_PRODUCT_TASK_TOPIC_ID, TASKER_ROP_TOPIC_ID, type Snapshot } from '../types';
 import {
   parseRopTask, ROP_TASK_MARKER_PREFIX, ropDeadlineIso, RopTaskInputError, ropTaskDescription, ropTaskTitle,
-  type RopDeptFigures, type RopTaskOption, type RopTaskOptionsResponse, type RopTaskRequest, type RopTaskResponse,
+  ROP_RECIPIENT_LABELS, type RopDeptFigures, type RopTaskOption, type RopTaskOptionsResponse, type RopTaskRequest, type RopTaskResponse,
 } from '../ropTask';
 import { appBaseUrl, bxDate, fmtValue, loadMetricDefs, loadSettings, NOT_CONFIGURED_MESSAGE, TaskerError, type TaskerMetricDef, type TaskerSettings } from './config';
 import { canOverrideLimits } from './create';
@@ -25,6 +28,7 @@ import { drainTask, type BxOp } from './bitrix';
 import { todoMessage, todoTag } from './dealTasks';
 import { invalidateLive } from './live';
 import { markCreated } from './deadlines';
+import { resolveTopic } from './topics';
 
 const EMPTY_SNAPSHOT: Snapshot = { value: null, deptAvg: null, ownAvg6m: null, deptName: null, enoughData: false };
 
@@ -45,11 +49,43 @@ async function orgRows(scope: SessionScope): Promise<OrgRow[]> {
   return r.rows;
 }
 
-/** Кому можно поставить: РОПы и директора отделов среза; РОПы отделов, где нажавший — директор, первыми. */
+/** Логисты для «Задачи по товару»: оргструктура логистов, руководители логистики первыми (как форма «Задача
+ *  руководителю логистики»). Сбой — пусто (РОПу поставить всё равно можно). */
+async function logistOptions(self: string | null): Promise<RopTaskOption[]> {
+  const hint = { head: 'руководитель логистики', lead: 'руководитель логистов', logist: 'логист' } as const;
+  return (await listPickableLogists(null, 'heads').catch(e => { console.warn('[tasker] задача по товару: логисты:', e instanceof Error ? e.message : e); return []; }))
+    .filter(l => l.bitrixId !== self)
+    .map(l => ({ id: l.bitrixId, name: l.name, hint: hint[l.role], role: 'logist' as const, mine: false }));
+}
+
+/** Директора по продажам: роль «Директор» (с привязкой к Битриксу) и директора из настроек Задачника — те же, кого
+ *  canOverrideLimits считает директорами. Сбой — пусто. */
+async function salesDirectorOptions(settings: TaskerSettings, self: string | null): Promise<RopTaskOption[]> {
+  const [users, dir] = await Promise.all([
+    systemDb().query<{ bx: string; name: string | null }>(
+      `SELECT u.bitrix_user_id::text AS bx, u.display_name AS name FROM users u JOIN roles r ON r.id = u.role_id
+        WHERE r.name = 'Директор' AND u.is_active AND u.bitrix_user_id IS NOT NULL`)
+      .catch(e => { console.warn('[tasker] задача по товару: директора:', e instanceof Error ? e.message : e); return { rows: [] as { bx: string; name: string | null }[] }; }),
+    getEmployeeDirectory(),
+  ]);
+  const acc = new Map<string, string | null>();
+  for (const u of users.rows) acc.set(u.bx, u.name);
+  for (const id of Object.values(settings.directors)) if (/^\d+$/.test(id) && !acc.has(id)) acc.set(id, null);
+  const out: RopTaskOption[] = [];
+  for (const [id, name] of acc) {
+    if (id === self || dir.get(Number(id))?.isActive === false) continue;
+    out.push({ id, name: dir.get(Number(id))?.name ?? name ?? `#${id}`, hint: 'Директор по продажам', role: 'sales_director', mine: false });
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+}
+
+/** Кому можно поставить: РОПы и директора отделов среза; РОПы отделов, где нажавший — директор, первыми.
+ *  Для «Задачи по товару» — ещё логисты и директора по продажам. */
 export async function ropTaskOptions(session: SessionUser, scope: SessionScope): Promise<RopTaskOptionsResponse> {
   const settings = await loadSettings();
   if (!canAssignRops(session, settings)) return { allowed: false, options: [] };
-  const [rows, dir] = await Promise.all([orgRows(scope), getEmployeeDirectory()]);
+  const selfId = session.bitrixUserId ? String(session.bitrixUserId) : null;
+  const [rows, dir, logists, salesDirectors] = await Promise.all([orgRows(scope), getEmployeeDirectory(), logistOptions(selfId), salesDirectorOptions(settings, selfId)]);
   const self = session.bitrixUserId ? String(session.bitrixUserId) : null;
   const acc = new Map<string, { role: 'rop' | 'director'; depts: Set<string>; mine: boolean }>();
   const add = (id: string | null, role: 'rop' | 'director', dept: string | null, mine: boolean) => {
@@ -70,7 +106,7 @@ export async function ropTaskOptions(session: SessionUser, scope: SessionScope):
     hint: [v.role === 'director' ? 'Директор отдела' : null, [...v.depts].sort().join(', ') || null].filter(Boolean).join(' · ') || null,
   }));
   options.sort((a, b) => Number(b.mine) - Number(a.mine) || Number(a.role === 'director') - Number(b.role === 'director') || a.name.localeCompare(b.name, 'ru'));
-  return { allowed: true, options };
+  return { allowed: true, options, logists, salesDirectors };
 }
 
 const fmtYmd = (s: string) => s.split('-').reverse().join('.');
@@ -125,23 +161,25 @@ export async function createRopTask(
   const existing = await dupe();
   if (existing) return existing;
 
-  const rop = (await ropTaskOptions(session, scope)).options.find(o => o.id === r.ropBitrixId);
-  if (!rop) throw new TaskerError('Этого сотрудника нет среди РОПов вашей зоны — выберите из списка');
+  const opts = await ropTaskOptions(session, scope);
+  const pool = r.recipient === 'logist' ? opts.logists ?? [] : r.recipient === 'director' ? opts.salesDirectors ?? [] : opts.options;
+  const rop = pool.find(o => o.id === r.ropBitrixId);
+  if (!rop) throw new TaskerError(`Этого сотрудника нет в списке «${ROP_RECIPIENT_LABELS[r.recipient]}» — выберите из списка`);
   if (!settings.groupId) throw new TaskerError(NOT_CONFIGURED_MESSAGE, 'not_configured', 409);
   const defs = await loadMetricDefs();
-  const topic = defs.find(m => m.id === TASKER_ROP_TOPIC_ID);
+  // Товарная группа без темы (pg_<id>_amount из отчёта) заводится сама — как у «Теории» (topics.ts).
+  const metric: TaskerMetricDef | null = r.metricId ? await resolveTopic(r.metricId, { ensureBy: session.login }) : null;
+  const product = metric?.kind === 'product_group';
+  if (r.recipient !== 'rop' && !product) throw new TaskerError('Логисту и директору по продажам — только «Задача по товару»: выберите товарную группу');
+  const topic = (product ? defs.find(m => m.id === TASKER_PRODUCT_TASK_TOPIC_ID) : null) ?? defs.find(m => m.id === TASKER_ROP_TOPIC_ID);
   if (!topic) throw new TaskerError('«Задача РОПу» ещё не включена: не накачена миграция 331', 'not_configured', 409);
-  let metric: TaskerMetricDef | null = null;
-  if (r.metricId) {
-    metric = defs.find(m => m.id === r.metricId) ?? null;
-    if (!metric || isServiceTopicKind(metric.kind) || metric.active === false) throw new TaskerError('Этого показателя нет в списке — выберите другой');
-  }
   const deadlineIso = ropDeadlineIso(r.deadline);
-  const fig = metric && r.period ? await deptFigures(run, session, scope, rop.id, metric, r.period) : null;
+  // Цифры: из строки отчёта, откуда открыли; иначе (только РОПу) — по отделу РОПа за период.
+  const fig = metric && r.period && r.recipient === 'rop' && !r.reportFigures ? await deptFigures(run, session, scope, rop.id, metric, r.period) : null;
 
   const today = new Date().toLocaleString('sv-SE', { timeZone: 'Europe/Moscow' }).slice(0, 10);
   const controlDate = new Date(deadlineIso).toLocaleString('sv-SE', { timeZone: 'Europe/Moscow' }).slice(0, 10);
-  const title = ropTaskTitle(r.body, metric?.label ?? null);
+  const title = ropTaskTitle(r.body, metric?.label ?? null, product ? 'Задача по товару' : 'Задача РОПу');
   const ins = await systemDb().query<{ id: string }>(
     `INSERT INTO tasker_tasks (marker, manager_bitrix_id, manager_name, rop_bitrix_id, rop_name, director_bitrix_id, director_name,
         creator_bitrix_id, creator_user_id, creator_name, dept_name, metric_id, period_from, period_to, snapshot, target, template_id,
@@ -158,7 +196,7 @@ export async function createRopTask(
 
   const fields: Record<string, unknown> = {
     TITLE: title,
-    DESCRIPTION: ropTaskDescription({ body: r.body, figures: fig?.figures ?? null, taskerUrl: `${appBaseUrl()}/tasker?task=${taskId}`, marker, creatorName: session.displayName }),
+    DESCRIPTION: ropTaskDescription({ body: r.body, figures: fig?.figures ?? null, report: r.reportFigures, taskerUrl: `${appBaseUrl()}/tasker?task=${taskId}`, marker, creatorName: session.displayName }),
     RESPONSIBLE_ID: Number(rop.id),
     CREATED_BY: Number(creatorBx),
     TAGS: [topic.tag, ...(metric ? [metric.tag] : [])],

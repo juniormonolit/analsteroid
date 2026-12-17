@@ -5,7 +5,8 @@ import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { enumParam, stringParam, useUrlState } from '@/lib/hooks/useUrlState';
 import type { TaskerMetricsResponse, TaskerPatchRequest, TaskerPatchResponse, TaskerTask, TaskerTasksResponse, TaskerView } from '../../types';
-import { MOCK_METRICS, mockTasks } from './mock';
+import { matchTaskerQuery } from '../../search';
+import { MOCK_METRICS, MOCK_SEARCH_EXTRA, mockTasks } from './mock';
 
 export class ApiError extends Error { constructor(public status: number, message: string) { super(message); } }
 
@@ -36,8 +37,10 @@ export function useTaskerFilters() {
 }
 export type TaskerFilterState = ReturnType<typeof useTaskerFilters>;
 
-export function tasksQueryString(view: TaskerView, range: { from: string; to: string } | null, f: Pick<TaskerFilterState, 'rop' | 'manager' | 'metric' | 'mine'>) {
+export function tasksQueryString(view: TaskerView, range: { from: string; to: string } | null, f: Pick<TaskerFilterState, 'rop' | 'manager' | 'metric' | 'mine'>, q = '') {
   const p = new URLSearchParams({ view });
+  // Поиск — на сервере (встреча 17.12): там же товары, адрес и телефоны клиента, которых в ответе нет.
+  if (q.trim()) p.set('q', q.trim());
   if (range) { p.set('from', range.from); p.set('to', range.to); }
   if (f.manager) p.set('managerId', f.manager);
   if (f.rop) p.set('ropId', f.rop);
@@ -47,8 +50,9 @@ export function tasksQueryString(view: TaskerView, range: { from: string; to: st
 }
 
 /** Моки фильтруем на клиенте — чтобы фильтр в dev вёл себя как настоящий. */
-function filterMock(d: TaskerTasksResponse, f: Pick<TaskerFilterState, 'rop' | 'manager' | 'metric'>): TaskerTasksResponse {
-  const ok = (t: TaskerTask) => (!f.manager || String(t.manager.id) === f.manager) && (!f.rop || String(t.rop?.id) === f.rop) && (!f.metric || t.metricId === f.metric);
+function filterMock(d: TaskerTasksResponse, f: Pick<TaskerFilterState, 'rop' | 'manager' | 'metric'>, q = ''): TaskerTasksResponse {
+  const ok = (t: TaskerTask) => (!f.manager || String(t.manager.id) === f.manager) && (!f.rop || String(t.rop?.id) === f.rop) && (!f.metric || t.metricId === f.metric)
+    && matchTaskerQuery(t, q, MOCK_SEARCH_EXTRA[t.id] ?? null);
   const tasks = d.tasks.filter(ok);
   const ids = new Set(tasks.map(t => t.id));
   return {
@@ -60,12 +64,12 @@ function filterMock(d: TaskerTasksResponse, f: Pick<TaskerFilterState, 'rop' | '
 
 export const TASKS_KEY = 'tasker-tasks';
 
-export function useTaskerTasks(view: TaskerView, range: { from: string; to: string } | null, f: TaskerFilterState, mock: boolean) {
-  const qs = tasksQueryString(view, range, f);
+export function useTaskerTasks(view: TaskerView, range: { from: string; to: string } | null, f: TaskerFilterState, mock: boolean, search = '') {
+  const qs = tasksQueryString(view, range, f, search);
   const queryKey = useMemo(() => [TASKS_KEY, mock ? 'mock' : '', qs], [mock, qs]);
   const q = useQuery<TaskerTasksResponse, ApiError>({
     queryKey,
-    queryFn: () => (mock ? Promise.resolve(filterMock(mockTasks(), f)) : getJson<TaskerTasksResponse>(`/api/tasker/tasks?${qs}`)),
+    queryFn: () => (mock ? Promise.resolve(filterMock(mockTasks(), f, search)) : getJson<TaskerTasksResponse>(`/api/tasker/tasks?${qs}`)),
     refetchInterval: mock ? false : 60_000,
     staleTime: mock ? Infinity : 30_000,
     placeholderData: prev => prev,

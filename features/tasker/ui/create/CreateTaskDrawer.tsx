@@ -22,7 +22,7 @@ import { CLOSURES_KEY, fetchClosures } from '@/features/tasker/trainings/ui/api'
 import { closuresAt, closureWhen } from '@/features/tasker/trainings/ui/Closures';
 import { mskDateKey } from '@/features/tasker/trainings/ui/format';
 import { SlotTimePicker } from '@/features/tasker/trainings/ui/SlotTimePicker';
-import { fetchRopTaskOptions, ROP_OPTIONS_KEY, RopTaskForm } from './RopTaskForm';
+import { fetchRopTaskOptions, ROP_OPTIONS_KEY, RopTaskForm, type RopProductContext } from './RopTaskForm';
 
 /**
  * Форма постановки задачи «подтянуть показатель» (Задачник, сессия C; ТЗ —
@@ -54,6 +54,8 @@ export interface CreateTaskDrawerProps {
   theorySlot?: string;
   /** Длительность слота сетки, мин. */
   theoryDurationMin?: number;
+  /** Открыли из товарного отчёта (встреча 17.12): сразу «Задача по товару» с группой и цифрами строки. */
+  product?: RopProductContext | null;
 }
 
 export function CreateTaskDrawer(props: CreateTaskDrawerProps) {
@@ -118,7 +120,7 @@ const DURATIONS = [15, 30, 45, 60, 90];
 
 // ── форма ───────────────────────────────────────────────────────────────────
 
-function CreateTaskForm({ onClose, managerIds: initialManagers, metricId: initialMetric, period, onCreated, managerOptions: extraManagers, metricCandidates, kind: initialKind, theorySlot, theoryDurationMin }: CreateTaskDrawerProps) {
+function CreateTaskForm({ onClose, managerIds: initialManagers, metricId: initialMetric, period, onCreated, managerOptions: extraManagers, metricCandidates, kind: initialKind, theorySlot, theoryDurationMin, product }: CreateTaskDrawerProps) {
   const today = ymd(new Date());
 
   const metricsQ = useQuery({ queryKey: ['tasker', 'metrics'], queryFn: fetchMetrics, staleTime: 5 * 60_000 });
@@ -162,7 +164,9 @@ function CreateTaskForm({ onClose, managerIds: initialManagers, metricId: initia
   const [pSlots, setPSlots] = useState<string[]>(['']);
   const [noTime, setNoTime] = useState(false);
   // Теория / Практика (сессия A, правка 23.11): исполнитель — тренер из настроек или постановщик (РОП).
-  const [kind, setKind] = useState<TaskerTaskKind>(initialKind ?? 'practice');
+  const [kind, setKind] = useState<TaskerTaskKind>(initialKind ?? (product ? 'rop' : 'practice'));
+  // Из товарного отчёта открыл тот, кому «Задача по товару» недоступна (не директор) — обычная «Практика».
+  useEffect(() => { if (kind === 'rop' && ropQ.isFetched && !canRop) setKind('practice'); }, [kind, ropQ.isFetched, canRop]);
 
   // «Теория» — можно отправить на продуктовое обучение: к темам добавляются товарные группы, у которых темы ещё нет
   // (id pg_<id>_amount — замер по сумме продаж группы; тема заводится сервером при постановке, engine/topics.ts).
@@ -444,9 +448,10 @@ function CreateTaskForm({ onClose, managerIds: initialManagers, metricId: initia
       onOverride={ids => mutation.mutate(buildRequest(ids, true))} />;
   }
 
+  if (kind === 'rop' && !ropQ.isFetched) return <p className="p-4 text-sm text-[var(--color-text-muted)]">Загрузка…</p>;
   if (kind === 'rop' && canRop) {
-    return <RopTaskForm metrics={metricsQ.data?.metrics ?? []} onClose={onClose}
-      banner={<KindSwitch kind={kind} onKind={setKind} trainerName={trainer?.name ?? null} withRop />} />;
+    return <RopTaskForm metrics={metricsQ.data?.metrics ?? []} onClose={onClose} product={product}
+      banner={<KindSwitch kind={kind} onKind={setKind} trainerName={trainer?.name ?? null} withRop product={!!product} />} />;
   }
 
   return (
@@ -457,7 +462,7 @@ function CreateTaskForm({ onClose, managerIds: initialManagers, metricId: initia
         )}
         {metricsQ.error && <Banner tone="error">Не загрузился список тем: {(metricsQ.error as Error).message}</Banner>}
 
-        <KindSwitch kind={kind} onKind={setKind} trainerName={trainer?.name ?? null} withRop={canRop} />
+        <KindSwitch kind={kind} onKind={setKind} trainerName={trainer?.name ?? null} withRop={canRop} product={!!product} />
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Менеджеры" hint="Несколько — у каждого своя задача и свой снимок">
@@ -786,12 +791,15 @@ function CustomersBlock({ enabled, onToggle, groups, managerName, multi, uncheck
 /** Проверка наложения для слота (предупреждение, не запрет): менеджеры + постановщик; выбранная сессия — её время,
  *  сама сессия не конфликтует сама с собой. */
 /** Две кнопки вверху формы вместо поля исполнителя (собрание 23.11: «не надо никого выбирать»). */
-function KindSwitch({ kind, onKind, trainerName, withRop = false }: { kind: TaskerTaskKind; onKind: (k: TaskerTaskKind) => void; trainerName: string | null; withRop?: boolean }) {
+function KindSwitch({ kind, onKind, trainerName, withRop = false, product = false }: { kind: TaskerTaskKind; onKind: (k: TaskerTaskKind) => void; trainerName: string | null; withRop?: boolean; product?: boolean }) {
   const opts: { k: TaskerTaskKind; title: string; sub: string }[] = [
     { k: 'theory', title: `Теория — ${trainerName && !trainerName.startsWith('#') ? trainerName.split(' ')[0] : 'тренер'}`, sub: 'Исполнитель — тренер, он соберёт менеджеров на занятие' },
     { k: 'practice', title: 'Практика — разбор с РОПом', sub: 'Исполнитель — РОП менеджера (можно выбрать), разбор с менеджером' },
     // Отзыв руководителей 17.12: «ставить задачу чисто на РОПа… не надо даже выбора менеджеров».
-    ...(withRop ? [{ k: 'rop' as const, title: 'Задача РОПу', sub: 'Исполнитель — РОП, без менеджеров: что сделать и срок' }] : []),
+    // Встреча 17.12: из товарного отчёта — «Задача по товару» (РОПу / логисту / директору по продажам).
+    ...(withRop ? [product
+      ? { k: 'rop' as const, title: 'Задача по товару', sub: 'РОПу, логисту или директору по продажам: что сделать и срок' }
+      : { k: 'rop' as const, title: 'Задача РОПу', sub: 'Исполнитель — РОП, без менеджеров: что сделать и срок' }] : []),
   ];
   return (
     <div className={`grid grid-cols-1 gap-2 ${withRop ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`} role="radiogroup" aria-label="Кто исполняет задачу">

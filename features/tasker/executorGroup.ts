@@ -3,7 +3,7 @@
 //
 // Кто «на задаче»:
 //   • задача по сделке (kind 'deal' и будущие виды на исполнителя) — её исполнитель (нет — менеджер);
-//   • «Задача РОПу» (kind 'rop') — всегда «РОПы»;
+//   • «Задача РОПу» / «по товару» (kind 'rop') — «РОПы», исполнитель-логист — «Логистика»;
 //   • «Практика»/«Теория» — менеджер, чей показатель подтягиваем. Исполнитель там помощник: РОП разбирает с менеджером,
 //     тренер ведёт занятие, — задача всё равно «про менеджера» и остаётся во вкладке «Менеджеры»;
 // Куда:
@@ -18,8 +18,9 @@ export const TASKER_GROUP_LABELS: Record<TaskerGroup, string> = { managers: 'М�
 export interface GroupSets { logistics: ReadonlySet<string>; rops: ReadonlySet<string> }
 
 export function taskGroup(t: { kind: TaskerTaskKind | string | null; managerId: string; executorId: string | null }, sets: GroupSets): TaskerGroup {
-  // «Задача РОПу» (331) — всегда «РОПы»: исполнителя выбирали из РОПов и директоров отделов.
-  if (t.kind === 'rop') return 'rops';
+  // «Задача РОПу» (331) — «РОПы»: исполнитель РОП / директор отдела / директор по продажам. «Задача по товару» (17.12)
+  // на логиста — «Логистика».
+  if (t.kind === 'rop') return t.executorId && sets.logistics.has(t.executorId) ? 'logistics' : 'rops';
   const metricKind = t.kind === 'practice' || t.kind === 'theory' || t.kind == null;
   const subject = metricKind ? t.managerId : (t.executorId ?? t.managerId);
   if ((t.executorId && sets.logistics.has(t.executorId)) || sets.logistics.has(subject)) return 'logistics';
@@ -34,7 +35,7 @@ export function taskGroup(t: { kind: TaskerTaskKind | string | null; managerId: 
  *   • «РОПы» — РОП на задаче: «Задача РОПу» и «Практика/Теория» — менеджер (сам РОП), по сделке — исполнитель.
  */
 export function groupPersonId(t: { kind: TaskerTaskKind | string | null; managerId: string; executorId: string | null }, group: TaskerGroup): string {
-  if (group === 'managers' || t.kind === 'rop') return t.managerId;
+  if (group === 'managers' || (t.kind === 'rop' && group === 'rops')) return t.managerId;
   if (group === 'logistics') return t.executorId ?? t.managerId;
   const metricKind = t.kind === 'practice' || t.kind === 'theory' || t.kind == null;
   return metricKind ? t.managerId : (t.executorId ?? t.managerId);

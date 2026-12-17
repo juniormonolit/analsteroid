@@ -6,6 +6,7 @@ import { listSessions, listTasks } from '@/features/tasker/engine/repo';
 import { createTasks } from '@/features/tasker/engine/create';
 import { withBoardExtras } from '@/features/tasker/engine/board';
 import { errorResponse } from '@/features/tasker/engine/config';
+import { filterTasksByQuery } from '@/features/tasker/engine/search';
 import { getTrainingActor, listEnrollments } from '@/features/tasker/trainings/engine';
 import { listMeetings } from '@/features/tasker/meetings/engine/store';
 import type { TaskerTasksQuery, TaskerTasksResponse, TaskerView } from '@/features/tasker/types';
@@ -63,7 +64,9 @@ export async function GET(req: NextRequest) {
       : [];
     // Общий канбан (ТЗ 08.12, этап 2): «новое», заметки, сделки «сейчас» — сбой не ломает список.
     await withBoardExtras(tasks, String(auth.session.id), auth.session.bitrixUserId ? String(auth.session.bitrixUserId) : null);
-    const body: TaskerTasksResponse = { tasks, sessions, trainings, meetings };
+    // Поиск (встреча 17.12): ?q= — на сервере, по видимому и скрытому (товары, адрес, телефоны клиента — в ответ не уходят).
+    const text = ids.length ? '' : (sp.get('q') ?? '').trim().slice(0, 200);
+    const body: TaskerTasksResponse = { tasks: text ? await filterTasksByQuery(tasks, text) : tasks, sessions, trainings, meetings };
     return NextResponse.json(body);
   } catch (e) {
     return errorResponse(e);
