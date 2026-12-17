@@ -7,9 +7,9 @@ import type { BigDealInfo, BigRelatedTask, BigTaskCard } from './types';
 import { bxBatch, taskWebhook, type BatchCmd } from './rest';
 import { columnOfStage, stagesOfGroup, type BigStage } from './stages';
 import {
-  callStats, clientOf, dealIdOf, fetchCalls, fetchDealGroups, fetchNextActivities, fetchPlainManagers, fetchDeals, fetchRelated, relatedIndex, loadNames, personOf, productGroupOf, rememberName, taskAmountOf, taskState,
+  callStats, clientOf, dealIdOf, fetchCalls, fetchDealGroups, fetchNextActivities, fetchPlainManagers, fetchDeals, fetchDealPhones, fetchRopNames, type DealSearchFields, fetchRelated, relatedIndex, loadNames, personOf, productGroupOf, rememberName, taskAmountOf, taskState,
 } from './enrich';
-import { searchTextOf } from './search';
+import { searchExtraOf, searchTextOf } from './search';
 import { resolveSince } from './stageSince';
 
 export const TASK_SELECT = [
@@ -102,14 +102,17 @@ export async function buildCards(raw: RawTask[]): Promise<BigTaskCard[]> {
   const dealIds = raw.map(t => dealIdOf(t.ufCrmTask)).filter((x): x is number => !!x);
   const minCreated = raw.reduce((m, t) => Math.min(m, new Date(t.createdDate).getTime() || m), Date.now());
   const dbg = process.env.BIGDEALS_DEBUG ? (l: string) => (p: Promise<unknown>) => { const t = Date.now(); p.then(() => console.log(`[big-deals] ${l} ${Date.now() - t} мс`), () => {}); } : null;
-  const pDeals = fetchDeals(dealIds).catch(e => { console.warn('[big-deals] deals', e instanceof Error ? e.message : e); return new Map<number, BigDealInfo>(); });
+  const dealSearch = new Map<number, DealSearchFields>();
+  const pDeals = fetchDeals(dealIds, dealSearch).catch(e => { console.warn('[big-deals] deals', e instanceof Error ? e.message : e); return new Map<number, BigDealInfo>(); });
   const pCalls = fetchCalls([...new Set(dealIds)], new Date(minCreated).toISOString());
   const pGroups = fetchDealGroups([...new Set(dealIds)]);
   const pNext = fetchNextActivities([...new Set(dealIds)]);
   // Одна карточка (refreshTask) — прямой запрос по сделке; вся доска — фоновый индекс.
   const pRel = (raw.length <= 5 ? fetchRelated(dealIds.map(id => `D_${id}`)) : Promise.resolve(relatedIndex())).catch(e => { console.warn('[big-deals] related', e instanceof Error ? e.message : e); return new Map<string, BigRelatedTask[]>(); });
   if (dbg) { dbg('deals')(pDeals); dbg('calls')(pCalls); dbg('related')(pRel); }
-  const [deals, calls, related, dealGroups, plain, nextActs] = await Promise.all([pDeals, pCalls, pRel, pGroups, fetchPlainManagers(), pNext]);
+  // Телефоны клиентов — после сделок (нужны contact/company id); только цифры для поиска (17.12).
+  const pPhones = pDeals.then(d => fetchDealPhones(d.values())).catch(() => new Map<number, string[]>());
+  const [deals, calls, related, dealGroups, plain, nextActs, phones, rops] = await Promise.all([pDeals, pCalls, pRel, pGroups, fetchPlainManagers(), pNext, pPhones, fetchRopNames()]);
   // «Постановщики» — кто ставит задачи другим. Считаем по полному набору (пересборка снимка); точечное
   // обновление одной задачи берёт множество с прошлой пересборки.
   if (raw.length > 5) {
@@ -174,6 +177,9 @@ export async function buildCards(raw: RawTask[]): Promise<BigTaskCard[]> {
         const g = dealId ? dealGroups?.get(dealId) : undefined;
         return g ? g.all : [productGroupOf(t.title)].filter((x): x is string => !!x);
       })() }),
+      // Поиск «по всем параметрам» (17.12): поля сделки, которых нет на карточке, и РОП исполнителя; телефоны — цифрами.
+      searchExtra: searchExtraOf({ ...(dealId ? dealSearch.get(dealId) : undefined), rop: rops.get(String(t.responsibleId)) ?? null }) || undefined,
+      phones: dealId ? phones.get(dealId) : undefined,
       deal: (() => {
         const deal = dealId ? deals.get(dealId) ?? null : null;
         // «Дело на» — из БД отдельно от crm.deal.list; сделки ещё нет в sa.deals / БД недоступна — null (неизвестно, не «нет дела»).

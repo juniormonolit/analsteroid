@@ -114,6 +114,11 @@ export interface BigTaskCard {
    *  регистре, ё→е, без BB-кодов (searchTextOf, собирается при сборке снимка). Только на сервере: в ответ доски
    *  не уходит (publicCard). */
   search?: string;
+  /** Поиск по полям сделки, которых нет на карточке (17.12): адрес, «для каких целей», комментарий сделки, РОП
+   *  исполнителя — searchExtraOf. Только на сервере (publicCard). */
+  searchExtra?: string;
+  /** Телефоны клиента сделки — ТОЛЬКО нормализованные цифры (phoneKey) для поиска; в ответ не уходят (publicCard). */
+  phones?: string[];
 }
 
 export type BigFreshKind = 'chat' | 'related' | 'control' | 'stage';

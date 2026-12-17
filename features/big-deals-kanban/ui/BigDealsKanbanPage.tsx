@@ -16,7 +16,7 @@ import { enumParam, stringParam, useUrlState } from '@/lib/hooks/useUrlState';
 import { useDebouncedSearch } from '@/components/kanban/useDebouncedSearch';
 import { useOpenTask, useTaskSeen } from '@/components/kanban/useOpenTask';
 import { useSelection } from '@/components/kanban/useSelection';
-import { useIsTouch } from '@/lib/hooks/useMediaQuery';
+import { useIsMobile, useIsTouch } from '@/lib/hooks/useMediaQuery';
 import { SearchSelect } from '@/components/ui/SearchSelect';
 import { SearchMultiSelect } from '@/components/ui/SearchMultiSelect';
 import { BIG_COLUMNS, type BigColumnKey } from '../engine/config';
@@ -86,6 +86,8 @@ export function BigDealsKanbanPage() {
   // Поиск: печатаем локально, в URL и запрос — с паузой (не дёргать API каждой буквой).
   const { q, setQ } = f;
   const search = useDebouncedSearch(q, setQ, { syncFromUrl: true });
+  // Ищет по всему, что видно на карточке и в окне (17.12); на телефоне поле узкое — короткая подсказка.
+  const narrow = useIsMobile();
 
   const qs = useMemo(() => filtersToParams(filters, sort).toString(), [filters, sort]);
   const queryKey = useMemo(() => ['big-deals-kanban', mock ? 'mock' : '', qs], [mock, qs]);
@@ -195,6 +197,10 @@ export function BigDealsKanbanPage() {
   }, [data]);
   const dragEnabled = canManage && !isTouch;
   const activeView = view === 'analytics' && data && !canManage ? 'board' : view;
+  // Поиск дал пустую доску / пустое «Сегодня» — подсказка «Ничего не нашлось» (колонки при этом на месте, просто пустые).
+  const searchEmpty = !!q.trim() && !!data && !isFetching && (activeView === 'board'
+    ? data.columns.every(c => c.cards.length === 0)
+    : activeView === 'today' ? data.today.every(s => s.cards.length === 0) : false);
 
   // ── Режим выделения и массовое закрытие (только canManage) ──
   const selection = useSelection<BigTaskCard>(selKey, canManage);
@@ -342,7 +348,7 @@ export function BigDealsKanbanPage() {
       mock={mock}
       tabs={tabs}
       toolbar={{
-        search: { value: search.input, onChange: search.setInput, onClear: search.clear, placeholder: 'Поиск: задача, сделка, клиент' },
+        search: { value: search.input, onChange: search.setInput, onClear: search.clear, placeholder: narrow ? 'Найти…' : 'Поиск: клиент, менеджер, адрес, телефон…' },
         quick,
         filters: onBoardViews ? {
           // На компьютере — поповер, поля длинные: прокрутка внутри, а не за край экрана.
@@ -365,6 +371,13 @@ export function BigDealsKanbanPage() {
           </KanbanNotice>
         )}
         {isLoading && !data && !error && <KanbanNotice>Собираю доску — задачи, сделки и звонки…</KanbanNotice>}
+        {/* Поиск ничего не нашёл (владелец 17.12: «все колонки пустые» — это не баг, а пустой результат): сказать прямо. */}
+        {searchEmpty && (
+          <KanbanNotice>
+            Ничего не нашлось по «{q}».
+            <button type="button" onClick={search.clear} className="tap-target ml-2 underline">Сбросить поиск</button>
+          </KanbanNotice>
+        )}
       </>}
       side={marksPanel.side}
       overlays={<>

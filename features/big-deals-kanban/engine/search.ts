@@ -10,3 +10,27 @@ export function searchTextOf(parts: { description?: string | null; products?: st
     .replace(/[ \t\r\f\v\u00a0]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
   return text.toLowerCase().replace(/ё/g, 'е').slice(0, SEARCH_MAX);
 }
+
+// ── «Хочу искать по всем параметрам» (владелец 17.12) ──────────────────────────────────────────────
+/** Предел второй строки поиска (поля сделки, которых нет на карточке): адрес, цели, комментарий сделки, РОП. */
+export const SEARCH_EXTRA_MAX = 1500;
+const norm = (s: string | null | undefined) => String(s ?? '').toLowerCase().replace(/ё/g, 'е');
+
+/** Поля сделки и оргструктуры, которых нет на карточке, — строкой для поиска (нижний регистр, ё→е, без BB). */
+export function searchExtraOf(p: { address?: string | null; purpose?: string | null; comment?: string | null; rop?: string | null }): string {
+  const comment = (p.comment ?? '').replace(/\[\/?[a-z]+(?:=[^\]]*)?\]/gi, ' ');
+  return norm([p.address, p.purpose, p.rop, comment].filter(Boolean).join(' \n '))
+    .replace(/[ \t\r\f\v ]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim().slice(0, SEARCH_EXTRA_MAX);
+}
+
+/** Телефон → только цифры для сравнения: российский 11-значный (+7/8…) — последние 10 цифр. Короче 5 цифр — null. */
+export function phoneKey(raw: string | null | undefined): string | null {
+  const d = String(raw ?? '').replace(/\D/g, '');
+  if (d.length < 5) return null;
+  return d.length === 11 && (d[0] === '7' || d[0] === '8') ? d.slice(1) : d;
+}
+
+/** Запрос похож на телефон / число с разделителями: «+7 (916) 123-45-67», «8 916 123», «287 000» → цифры подряд. */
+export function compactDigits(q: string): string | null {
+  return /^[+\d\s()\-.]+$/.test(q.trim()) && /\d/.test(q) ? q.replace(/\D/g, '') : null;
+}
