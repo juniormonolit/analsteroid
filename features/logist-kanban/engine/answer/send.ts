@@ -15,7 +15,6 @@ import { callAsUserDetailed, UserCallUnsure } from '@/lib/bitrix/userTokens';
 import { read, taskWebhook } from '@/features/repeat-kanban/engine/createDeal';
 import { bbSafe } from '../bitrix/format';
 import { backupDealRows } from './backup';
-import { mergeDealRows, renamedReplacements, renameText } from './build';
 import { LogistActionError } from '../tasks/actions';
 import { loadVisibleTask } from '../tasks/details';
 import { hasUserToken } from '../tasks/rest';
@@ -141,15 +140,10 @@ export async function sendAnswer(taskId: number, v: Viewer, senderName: string, 
       rows: body.rows.map(r => ({ name: r.name, qty: r.qty, unit: r.unit, managerPrice: r.managerPrice, production: r.production })),
       logist: senderName, paymentForm: body.paymentForm, comment: body.comment,
     })).slice(0, 20_000);
-    // До ПЕРВОЙ записи: товары сделки прочитались, и замены строк на другие названия логист подтвердил (задача 188861:
-    // комментарии уже ушли, а на шаге товаров выяснилось бы, что заменять нельзя).
+    // До ПЕРВОЙ записи: товары сделки прочитались (иначе комментарии уйдут, а шаг товаров упадёт).
     const dealRowsNow = await readDealProductRows(act.dealId).catch(e => {
       throw new LogistActionError(`Товары сделки не прочитались — ничего не отправлено, повторите: ${e instanceof Error ? e.message : e}`, 502, 'invalid');
     });
-    const renamed = renamedReplacements(mergeDealRows(dealRowsNow, body.rows).changes);
-    if (renamed.length && !body.confirmReplace) {
-      throw new LogistActionError(`Ответ заменит строки сделки другими позициями: ${renamed.map(renameText).join('; ')}. Отметьте «понимаю, заменить» или выберите точные позиции — ничего не отправлено.`, 409, 'invalid');
-    }
     let taskProducts = itemsFromDescription(raw.description).map(x => x.name);
     if (!taskProducts.length) taskProducts = dealRowsNow.map(r => dealRowView(r).name).filter(Boolean);
 

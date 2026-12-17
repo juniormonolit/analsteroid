@@ -140,20 +140,16 @@ export interface AnswerSendBody {
   region: string;
   /** «Отправить ещё»: ответ по задаче уже был недавно — логист подтвердил повтор. */
   force?: boolean;
-  /** Логист отметил «понимаю, заменить»: строка сделки заменяется позицией с ДРУГИМ названием. Без отметки такая
-   *  отправка отклоняется до первой записи (правка 17.12, задача 188861). */
-  confirmReplace?: boolean;
 }
 
 /** Изменение товаров сделки при ответе (предпросмотр в форме и проверка на сервере считаются одной функцией). */
 export interface AnswerDealChange {
-  kind: 'replace' | 'add' | 'keep';
-  /** Строка сделки до ответа (replace/keep). */
+  /** price — у строки сделки меняется только цена (товар остаётся); add — строки нет, добавится; keep — не тронута. */
+  kind: 'price' | 'add' | 'keep';
+  /** Строка сделки до ответа (price/keep). */
   before: { productId: number | null; name: string } | null;
-  /** Строка ответа (replace/add). */
+  /** Строка ответа (price/add): для price — откуда цена, в сделку это название не пишется. */
   after: { name: string; bitrixId: string | null } | null;
-  /** replace, а название другое (не точное совпадение) — красное предупреждение, нужна отметка «понимаю, заменить». */
-  renamed: boolean;
 }
 
 export type AnswerStepKey = 'task_comment' | 'deal_comment' | 'deal_rows' | 'activity' | 'logisti';

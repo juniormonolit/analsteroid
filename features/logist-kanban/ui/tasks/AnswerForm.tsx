@@ -174,11 +174,6 @@ export function AnswerForm({ taskId, open, onClose }: { taskId: number; open: bo
   });
   // Что станет с товарами сделки — той же функцией, что проверяет сервер перед записью.
   const changes = d?.dealRows ? dealChanges(d.dealRows, sendRows.filter(r => r.name)) : [];
-  const renamed = changes.filter(c => c.kind === 'replace' && c.renamed);
-  const renamedKey = renamed.map(c => `${c.before?.name}→${c.after?.name}`).join('|');
-  const [confirmReplace, setConfirmReplace] = useState(false);
-  useEffect(() => { setConfirmReplace(false); }, [renamedKey]);
-  if (renamed.length && !confirmReplace) problems.push('подтвердите замену строк сделки другими позициями («понимаю, заменить»)');
 
   const autoText = answerText({
     rows: sendRows.map(r => ({ name: r.name || '—', qty: r.qty, unit: r.unit, managerPrice: r.managerPrice, production: r.production || '—' })),
@@ -189,7 +184,7 @@ export function AnswerForm({ taskId, open, onClose }: { taskId: number; open: bo
   const send = async (force = false) => {
     if (sending || !d) return;
     setSending(true); setError(null); setRecentAt(null);
-    const body: AnswerSendBody = { rows: sendRows, paymentForm: payForm, comment, text: textEdit != null ? textEdit : null, region, force, confirmReplace };
+    const body: AnswerSendBody = { rows: sendRows, paymentForm: payForm, comment, text: textEdit != null ? textEdit : null, region, force };
     try {
       const r = await fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
       if (!r) throw new Error('Нет связи с сервером. Не повторяйте вслепую: сначала проверьте задачу — ответ мог уйти.');
@@ -233,7 +228,7 @@ export function AnswerForm({ taskId, open, onClose }: { taskId: number; open: bo
                   <span className="text-[12px] text-[var(--color-text-muted)]">Доп. информация (в текст ответа; пусто — «Нет»)</span>
                   <textarea value={comment} onChange={e => setComment(e.target.value)} rows={2} className={`${INPUT} min-h-16 py-2`} placeholder="Срок поставки, условия, наличие…" />
                 </label>
-                <DealRowsPreview d={d} rows={sendRows} changes={changes} confirm={confirmReplace} setConfirm={setConfirmReplace} />
+                <DealRowsPreview d={d} rows={sendRows} changes={changes} />
                 <div className="flex min-w-0 flex-col gap-1">
                   <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
                     <span className="text-[12px] text-[var(--color-text-muted)]">Текст ответа — уйдёт в задачу, в сделку и в дело менеджеру{textEdit != null ? ' (правлен вручную)' : ''}</span>
@@ -487,38 +482,30 @@ function FromBase({ pos, onPick }: { pos: LogistSuppliersResponse['positions'][n
 
 // ── товары сделки: как станет ───────────────────────────────────────────────
 
-function DealRowsPreview({ d, rows, changes, confirm, setConfirm }: {
-  d: AnswerOpenResponse; rows: AnswerRowInput[]; changes: AnswerDealChange[]; confirm: boolean; setConfirm: (v: boolean) => void;
-}) {
+function DealRowsPreview({ d, rows, changes }: { d: AnswerOpenResponse; rows: AnswerRowInput[]; changes: AnswerDealChange[] }) {
   const ready = rows.filter(r => r.name);
-  const repl = changes.filter(c => c.kind === 'replace'), add = changes.filter(c => c.kind === 'add'), keep = changes.filter(c => c.kind === 'keep');
-  const renamed = repl.filter(c => c.renamed);
-  const after = (c: AnswerDealChange) => {
-    const r = ready.find(x => x.name === c.after?.name);
-    return r ? ` · ${r.qty ?? 1} ${r.unit} × ${rub(r.managerPrice)} ₽` : '';
-  };
+  const priced = changes.filter(c => c.kind === 'price'), add = changes.filter(c => c.kind === 'add'), keep = changes.filter(c => c.kind === 'keep');
+  const row = (c: AnswerDealChange) => ready.find(x => x.name === c.after?.name);
+  const after = (c: AnswerDealChange) => { const r = row(c); return r ? ` · ${r.qty ?? 1} ${r.unit} × ${rub(r.managerPrice)} ₽` : ''; };
   return (
-    <div className={`flex min-w-0 flex-col gap-1 rounded-md border px-3 py-2 text-[12.5px] ${renamed.length ? 'border-[var(--color-negative)]' : 'border-[var(--color-border)]'}`}>
-      <span className="font-medium">Товары сделки после ответа</span>
+    <div className="flex min-w-0 flex-col gap-1 rounded-md border border-[var(--color-border)] px-3 py-2 text-[12.5px]">
+      <span className="font-medium">Товары сделки после ответа <span className="font-normal text-[var(--color-text-muted)]">— товары не меняются, только цена</span></span>
       {d.dealRows == null ? (
         <span className="text-[var(--color-text-muted)]">Текущие не прочитались — при отправке перечитаем; не прочитаются — ничего не отправится.</span>
       ) : (
         <ul className="flex min-w-0 flex-col gap-0.5">
-          {repl.map((c, i) => (
-            <li key={`r${i}`} className={`min-w-0 break-words ${c.renamed ? 'text-[var(--color-negative)]' : ''}`}>
-              <b className="font-medium">будет заменено</b> · {c.before?.name} → {c.renamed ? <b className="font-medium">{c.after?.name}</b> : c.after?.name}{after(c)}
-            </li>
-          ))}
+          {priced.map((c, i) => {
+            const r = row(c);
+            return (
+              <li key={`p${i}`} className="min-w-0 break-words">
+                <b className="font-medium">цена обновится</b> · {c.before?.name}{r ? ` → ${rub(r.managerPrice)} ₽` : ''}
+              </li>
+            );
+          })}
           {add.map((c, i) => <li key={`a${i}`} className="min-w-0 break-words"><b className="font-medium text-[var(--color-positive)]">будет добавлено</b> · {c.after?.name}{after(c)}</li>)}
           {keep.map((c, i) => <li key={`k${i}`} className="min-w-0 break-words text-[var(--color-text-muted)]">останется · {c.before?.name}</li>)}
           {!changes.length && <li className="text-[var(--color-text-muted)]">ничего не изменится</li>}
         </ul>
-      )}
-      {renamed.length > 0 && (
-        <label className="mt-1 flex min-h-11 min-w-0 items-start gap-2 text-[var(--color-negative)]">
-          <input type="checkbox" checked={confirm} onChange={e => setConfirm(e.target.checked)} className="tap-target mt-0.5 h-4 w-4 shrink-0 accent-[var(--color-negative)]" />
-          <span className="min-w-0">Строк{renamed.length === 1 ? 'а' : 'и'} сделки ({renamed.length}) заменя{renamed.length === 1 ? 'е' : 'ю'}тся позицией с другим названием. Понимаю, заменить.</span>
-        </label>
       )}
     </div>
   );

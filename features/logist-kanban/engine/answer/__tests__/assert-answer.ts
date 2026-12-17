@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { coefOf, managerPrice, multiplierOf, multipliersFor } from '../managerPrice';
 import { itemsFromDescription, normalizePayForm, parseActivityDescription } from '../parse';
 import { answerText, rub } from '../text';
-import { activityFields, dealChanges, logistiPayload, mergeDealRows, renamedReplacements, todayNineMsk, validateSend } from '../build';
+import { activityFields, dealChanges, logistiPayload, mergeDealRows, todayNineMsk, validateSend } from '../build';
 import { answerFlags, sendBlockedReason } from '../config';
 import { runAnswerSteps, StepUnsure, type AnswerDeps } from '../steps';
 import type { AnswerMargins, AnswerRowInput, AnswerSendBody } from '../contract';
@@ -173,23 +173,25 @@ const row = (o: Partial<AnswerRowInput> = {}): AnswerRowInput => ({
 });
 const body = (o: Partial<AnswerSendBody> = {}): AnswerSendBody => ({ rows: [row()], paymentForm: 'Безнал', comment: '', region: 'СПБ', ...o });
 
-t('товары сделки: один к одному — строка ответа заменяет строку своей позиции запроса, остальные остаются', () => {
+t('товары сделки: строке своей позиции запроса меняется ТОЛЬКО цена, товар/кол-во/налог как были; нет в сделке — добавляется', () => {
   const existing: BxProductRow[] = [
     { ID: 1, PRODUCT_ID: 555, PRODUCT_NAME: 'Газобетон старое имя', PRICE: 900, QUANTITY: 10, TAX_RATE: 20, TAX_INCLUDED: 'Y' },
     { ID: 2, PRODUCT_ID: 0, PRODUCT_NAME: 'Доставка', PRICE: 5000, QUANTITY: 1, MEASURE_NAME: 'рейс' },
     { ID: 3, PRODUCT_ID: 0, PRODUCT_NAME: 'газоблок', PRICE: 1, QUANTITY: 1 },
   ];
   const m = mergeDealRows(existing, [row(), row({ name: 'Клей', bitrixId: null, sourceName: null, qty: null, managerPrice: 300, unit: 'мешок' })]);
-  // «Газоблок» (позиция запроса) → «Газобетон D400»; строка с тем же ID 555 под другим именем НЕ сносится заодно
-  assert.deepEqual(m.rows.map(r => r.PRODUCT_NAME), ['Газобетон D400', 'Клей', 'Газобетон старое имя', 'Доставка']);
-  assert.deepEqual(m.rows[0], { PRODUCT_ID: 555, PRODUCT_NAME: 'Газобетон D400', PRICE: 1428.57, QUANTITY: 10, CUSTOMIZED: 'Y', MEASURE_CODE: 796, MEASURE_NAME: 'шт' });
-  assert.deepEqual([m.kept, m.replaced], [2, 1]);
-  assert.deepEqual(m.changes.map(c => [c.kind, c.before?.name ?? null, c.after?.name ?? null, c.renamed]), [
-    ['replace', 'газоблок', 'Газобетон D400', true], ['add', null, 'Клей', false],
-    ['keep', 'Газобетон старое имя', null, false], ['keep', 'Доставка', null, false]]);
-  // без позиции запроса — по ID товара; тот же товар — не «переименование»
-  const k = mergeDealRows([{ ID: 1, PRODUCT_ID: 555, PRODUCT_NAME: 'Газобетон  d400', PRICE: 1, QUANTITY: 3 }], [row({ sourceName: null, qty: null })]);
-  assert.deepEqual([k.replaced, k.rows[0].QUANTITY, k.changes[0].renamed], [1, 3, false]);
+  // «газоблок» (позиция запроса) остаётся «газоблоком» с ID 0 и кол-вом 1 — только цена 1428.57; порядок строк сделки прежний
+  assert.deepEqual(m.rows.map(r => r.PRODUCT_NAME), ['Газобетон старое имя', 'Доставка', 'газоблок', 'Клей']);
+  assert.deepEqual(m.rows[2], { PRODUCT_ID: 0, PRODUCT_NAME: 'газоблок', PRICE: 1428.57, QUANTITY: 1 });
+  assert.deepEqual(m.rows[0], { PRODUCT_ID: 555, PRODUCT_NAME: 'Газобетон старое имя', PRICE: 900, QUANTITY: 10, TAX_RATE: 20, TAX_INCLUDED: 'Y' });
+  assert.deepEqual([m.rows[3].PRODUCT_ID, m.rows[3].PRICE, m.rows[3].QUANTITY, m.rows[3].MEASURE_NAME], [0, 300, 1, 'мешок']);
+  assert.deepEqual([m.kept, m.priced, m.added], [2, 1, 1]);
+  assert.deepEqual(m.changes.map(c => [c.kind, c.before?.name ?? null, c.after?.name ?? null]), [
+    ['price', 'газоблок', 'Газобетон D400'], ['add', null, 'Клей'],
+    ['keep', 'Газобетон старое имя', null], ['keep', 'Доставка', null]]);
+  // без позиции запроса — по ID товара; название, кол-во, налог сделки — свои, цена — новая, CUSTOMIZED (каталожный товар)
+  const k = mergeDealRows([{ ID: 1, PRODUCT_ID: 555, PRODUCT_NAME: 'Газобетон  d400', PRICE: 1, QUANTITY: 3, TAX_RATE: 20, DISCOUNT_SUM: 5 }], [row({ sourceName: null, qty: 99 })]);
+  assert.deepEqual(k.rows, [{ PRODUCT_ID: 555, PRODUCT_NAME: 'Газобетон  d400', PRICE: 1428.57, QUANTITY: 3, TAX_RATE: 20, CUSTOMIZED: 'Y' }]);
 });
 t('дело менеджеру: контакт → компания → нет дела', () => {
   assert.equal(todayNineMsk(new Date('2026-12-17T20:00:00Z')), '2026-12-17T09:00:00+03:00'); // 23:00 МСК — ещё 17-е
@@ -303,14 +305,10 @@ t('журнал «до» не записался — товары сделки �
   const r = await runAnswerSteps(input, deps);
   assert.ok(!log.some(x => x.startsWith('write'))); assert.equal(r.steps[2].status, 'error'); assert.match(r.steps[2].detail!, /журнал/);
 });
-t('замена строки сделки другим названием без «понимаю, заменить» — товары не тронуты', async () => {
-  const rd = async () => [{ ID: 9, PRODUCT_ID: 0, PRODUCT_NAME: 'Газоблок', PRICE: 50, QUANTITY: 2 }];
-  const a = mocks({ readDealRows: rd });
+t('номенклатура ответа с другим названием — строка сделки пишется с прежним товаром, без подтверждений', async () => {
+  const a = mocks({ readDealRows: async () => [{ ID: 9, PRODUCT_ID: 0, PRODUCT_NAME: 'Газоблок', PRICE: 50, QUANTITY: 2 }] });
   const r = await runAnswerSteps(input, a.deps);
-  assert.ok(!a.log.some(x => x.startsWith('write') || x.startsWith('backup'))); assert.match(r.steps[2].detail!, /«Газоблок» → «Газобетон D400»/);
-  const b = mocks({ readDealRows: rd });
-  const ok = await runAnswerSteps({ ...input, body: body({ confirmReplace: true }) }, b.deps);
-  assert.equal(ok.steps[2].status, 'ok'); assert.ok(b.log.includes('write:1'));
+  assert.equal(r.steps[2].status, 'ok'); assert.ok(a.log.includes('write:1')); assert.match(r.steps[2].detail!, /товары сделки не менялись/);
 });
 
 // ── задача 188861 (17.12): «ПБ 42 15 8» подставилось как «ПБ 82 15 8» и заменило строки сделки ──
@@ -330,11 +328,13 @@ t('188861: разные числа размеров режут похожест�
   assert.ok(goodsSimilarity('ПБ 42 15 8', 'ПБ 42 15 8 усиленная') > 0.5);
   assert.equal(sameGoods('Плита ПБ 42 15 8', 'Плита ПБ 82 15 8'), false);
 });
-t('188861: строка сделки «ПБ 42 15 8» не заменяется молча на «ПБ 82 15 8»', () => {
-  const ch = dealChanges([{ productId: 1, name: 'Плита перекрытия ЖБИ 2,2 ПБ 42 15 8' }, { productId: 2, name: 'Плита перекрытия ЖБИ 2,2 ПБ 45 15 8' }],
-    [{ sourceName: 'Плита перекрытия ЖБИ 2,2 ПБ 42 15 8', name: 'Плита перекрытия ЖБИ ПБ 82 15 8', bitrixId: '4547' }]);
-  assert.deepEqual(ch.map(c => [c.kind, c.renamed]), [['replace', true], ['keep', false]]);
-  assert.equal(renamedReplacements(ch).length, 1);
+t('188861: строка сделки «ПБ 42 15 8» остаётся ПБ 42, даже если логист выбрал «ПБ 82 15 8» — меняется только цена', () => {
+  const ex: BxProductRow[] = [{ ID: 1, PRODUCT_ID: 0, PRODUCT_NAME: 'Плита перекрытия ЖБИ 2,2 ПБ 42 15 8', PRICE: 0, QUANTITY: 5, MEASURE_CODE: 796 },
+    { ID: 2, PRODUCT_ID: 0, PRODUCT_NAME: 'Плита перекрытия ЖБИ 2,2 ПБ 45 15 8', PRICE: 0, QUANTITY: 1 }];
+  const m = mergeDealRows(ex, [row({ sourceName: 'Плита перекрытия ЖБИ 2,2 ПБ 42 15 8', name: 'Плита перекрытия ЖБИ ПБ 82 15 8', bitrixId: '4547', qty: 7, managerPrice: 12000 })]);
+  assert.deepEqual(m.rows, [{ PRODUCT_ID: 0, PRODUCT_NAME: 'Плита перекрытия ЖБИ 2,2 ПБ 42 15 8', PRICE: 12000, QUANTITY: 5, MEASURE_CODE: 796 },
+    { PRODUCT_ID: 0, PRODUCT_NAME: 'Плита перекрытия ЖБИ 2,2 ПБ 45 15 8', PRICE: 0, QUANTITY: 1 }]);
+  assert.deepEqual(m.changes.map(c => c.kind), ['price', 'keep']);
 });
 
 // ── автоподстановки (правка 17.12, задача 188814) ──

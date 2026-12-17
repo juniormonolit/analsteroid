@@ -11,9 +11,9 @@ type DealRowKey = { productId: number | null; name: string };
 type AnswerKey = Pick<AnswerRowInput, 'bitrixId' | 'name' | 'sourceName'>;
 
 /**
- * Какую строку сделки заменяет каждая строка ответа (индекс в existing или null — добавится). Один к одному: строка сделки
+ * Какой строке сделки отвечает каждая строка ответа (индекс в existing или null — добавится). Один к одному: строка сделки
  * берётся не больше одного раза (до 17.12 строка ответа с ID товара сносила ВСЕ строки с этим ID). Порядок: строка с
- * названием позиции запроса (её ответ и заменяет) → с тем же названием, что у ответа → с тем же ID товара.
+ * названием позиции запроса (ей ответ и ставит цену) → с тем же названием, что у ответа → с тем же ID товара.
  * Названия — точное совпадение после нормализации (sameGoods), не похожесть.
  */
 export function matchDealRows(existing: DealRowKey[], answer: AnswerKey[]): (number | null)[] {
@@ -31,7 +31,7 @@ export function matchDealRows(existing: DealRowKey[], answer: AnswerKey[]): (num
   });
 }
 
-/** Изменения товаров сделки: заменится / добавится / останется. renamed — замена на позицию с другим названием. */
+/** Изменения товаров сделки: обновится цена / добавится / останется. Товар строки сделки ответ не меняет (правка 17.12). */
 export function dealChanges(existing: DealRowKey[], answer: AnswerKey[]): AnswerDealChange[] {
   const m = matchDealRows(existing, answer);
   const used = new Set(m.filter((x): x is number => x != null));
@@ -39,44 +39,48 @@ export function dealChanges(existing: DealRowKey[], answer: AnswerKey[]): Answer
     const b = m[i] != null ? existing[m[i]!] : null;
     const after = { name: r.name, bitrixId: r.bitrixId };
     return b
-      ? { kind: 'replace' as const, before: { productId: b.productId, name: b.name }, after, renamed: !sameGoods(b.name, r.name) }
-      : { kind: 'add' as const, before: null, after, renamed: false };
+      ? { kind: 'price' as const, before: { productId: b.productId, name: b.name }, after }
+      : { kind: 'add' as const, before: null, after };
   });
-  existing.forEach((e, j) => { if (!used.has(j)) out.push({ kind: 'keep', before: { productId: e.productId, name: e.name }, after: null, renamed: false }); });
+  existing.forEach((e, j) => { if (!used.has(j)) out.push({ kind: 'keep', before: { productId: e.productId, name: e.name }, after: null }); });
   return out;
 }
 
 export const bxRowKey = (e: BxProductRow): DealRowKey => ({ productId: Number(e.PRODUCT_ID) > 0 ? Number(e.PRODUCT_ID) : null, name: String(e.PRODUCT_NAME ?? '') });
 
 /**
- * crm.deal.productrows.set ЗАМЕНЯЕТ весь список. Поэтому: строки ответа (каждая на месте своей строки сделки — matchDealRows)
- * + строки сделки, которые ответ не заменил. PRICE — цена менеджера; нет ID товара — PRODUCT_ID 0.
+ * crm.deal.productrows.set ЗАМЕНЯЕТ весь список, поэтому пишем его целиком: все строки сделки как были, и в строке своей
+ * позиции запроса (matchDealRows) меняется ТОЛЬКО цена — на цену менеджера. Товар, название, ID, количество, единица,
+ * налог строки сделки остаются (правка владельца 17.12: «а почему вообще нужно менять товар?» — задача 188861, где
+ * похожая номенклатура подменила 6 плит). Номенклатура логиста уходит в базу ответов и в текст, не в сделку.
+ * Позиции запроса, которой в сделке нет, — добавляется строка (номенклатура логиста; нет ID товара — PRODUCT_ID 0).
  */
-export function mergeDealRows(existing: BxProductRow[], answer: AnswerRowInput[]): { rows: BxRowInput[]; kept: number; replaced: number; changes: AnswerDealChange[] } {
+export function mergeDealRows(existing: BxProductRow[], answer: AnswerRowInput[]): { rows: BxRowInput[]; kept: number; priced: number; added: number; changes: AnswerDealChange[] } {
   const m = matchDealRows(existing.map(bxRowKey), answer);
-  const rows: BxRowInput[] = answer.map((r, i) => {
-    const base = m[i] != null ? existing[m[i]!] : undefined;
+  const priceAt = new Map<number, number>();
+  answer.forEach((r, i) => { if (m[i] != null) priceAt.set(m[i]!, round2(r.managerPrice)); });
+  const rows: BxRowInput[] = existing.map((e, j) => {
+    const out = keepInput(e);
+    if (!priceAt.has(j)) return out;
+    for (const k of ['PRICE_EXCLUSIVE', 'PRICE_NETTO', 'PRICE_BRUTTO', 'DISCOUNT_TYPE_ID', 'DISCOUNT_RATE', 'DISCOUNT_SUM'] as const) delete out[k];
+    out.PRICE = priceAt.get(j)!;
+    if (Number(e.PRODUCT_ID) > 0) out.CUSTOMIZED = 'Y'; // цена логиста, не каталожная
+    return out;
+  });
+  const added = answer.filter((_, i) => m[i] == null).map(r => {
     const pid = Number(r.bitrixId) > 0 ? Number(r.bitrixId) : 0;
-    const qty = r.qty != null && r.qty > 0 ? r.qty : base?.QUANTITY != null && Number(base.QUANTITY) > 0 ? Number(base.QUANTITY) : 1;
+    const qty = r.qty != null && r.qty > 0 ? r.qty : 1;
     const out: BxRowInput = { PRODUCT_ID: pid, PRODUCT_NAME: r.name.trim().slice(0, 255), PRICE: round2(r.managerPrice), QUANTITY: qty };
     if (pid) out.CUSTOMIZED = 'Y'; // цена логиста, не каталожная
     const code = measureCodeOf(r.unit);
     if (code) out.MEASURE_CODE = code;
     if (r.unit) out.MEASURE_NAME = r.unit;
-    if (base?.TAX_RATE != null && base.TAX_RATE !== '') { out.TAX_RATE = Number(base.TAX_RATE) || 0; if (base.TAX_INCLUDED) out.TAX_INCLUDED = base.TAX_INCLUDED; }
     return out;
   });
-  const used = new Set(m.filter((x): x is number => x != null));
-  let kept = 0;
-  existing.forEach((e, j) => { if (!used.has(j)) { rows.push(keepInput(e)); kept++; } });
-  return { rows, kept, replaced: used.size, changes: dealChanges(existing.map(bxRowKey), answer) };
+  return { rows: [...rows, ...added], kept: existing.length - priceAt.size, priced: priceAt.size, added: added.length, changes: dealChanges(existing.map(bxRowKey), answer) };
 }
 
 const lc = (s: string | null | undefined) => String(s ?? '').trim().toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ');
-
-/** Замены с другим названием — без отметки «понимаю, заменить» отправка отклоняется. */
-export const renamedReplacements = (changes: AnswerDealChange[]) => changes.filter(c => c.kind === 'replace' && c.renamed);
-export const renameText = (c: AnswerDealChange) => `«${c.before?.name ?? ''}» → «${c.after?.name ?? ''}»`;
 
 /** «Сегодня 09:00» по Москве, ISO с поясом. */
 export function todayNineMsk(now = new Date()): string {
