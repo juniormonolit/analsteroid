@@ -7,6 +7,7 @@
 // «Кому»: РОПу / Логисту (руководители логистики первыми) / Директору по продажам; шаблоны — свой раздел «Задача по
 // товару»; цифры строки отчёта, откуда открыли, уходят в описание.
 // Контракт — features/tasker/ropTask.ts, движок — engine/ropTask.ts.
+import { TemplatesButton } from '@/components/templates/TemplatesPicker';
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, ExternalLink } from 'lucide-react';
@@ -201,6 +202,7 @@ export function RopTaskForm({ metrics, onClose, banner, product }: { metrics: Ta
               )}
             </div>
           )}
+          <TemplatesButton onInsert={t => setExtra((extra.trim() ? `${extra.trimEnd()}\n${t}` : t))} />
           <textarea value={extra} rows={template ? 3 : 5} onChange={e => setExtra(e.target.value)}
             aria-label={template ? 'Дописать своё' : 'Что сделать'}
             placeholder={template ? 'Дописать своё (необязательно)…' : productMode ? 'Например: продажи группы упали на 20 % — проверьте цены и наличие, пришлите план' : 'Например: продажи газобетона в отделе упали на 20 % — разберитесь с менеджерами и пришлите план'}

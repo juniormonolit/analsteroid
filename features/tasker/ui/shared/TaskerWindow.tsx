@@ -7,6 +7,7 @@
 // первым, редкое — в «⋯», формы — в Modal. Справа — чат задачи Битрикса (TaskerChatPane, /api/tasker/tasks/:id/chat —
 // тот же для задач по сделке, практики и теории). Слоты (левая колонка, кнопки, кто в шапке) — у DealTaskPanel и
 // MetricTaskDrawer.
+import { TemplatesPanel } from '@/components/templates/TemplatesPicker';
 import { useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { CloudOff } from 'lucide-react';
@@ -104,8 +105,12 @@ export function TaskerChatPane({ t, mock, chat, emphasizeId, emphasizeLabel, las
       }}
       composer={{
         compact: false, mock, mentions, draftKey: `tasker:${t.id}`,
-        // «Шаблоны» — шаблоны Задачника по теме задачи (у задачи по сделке — тема «Сделка»), ТЗ 08.12, этап 2.
-        templates: (insert, close) => <TaskerComposerTemplates metricId={t.metricId} mock={mock} onInsert={x => { insert(x); close(); }} />,
+        // «Шаблоны»: общая библиотека «Мои шаблоны» с тегами (18.12) и над ней — шаблоны Задачника по теме задачи
+        // (у задачи по сделке — тема «Сделка»), ТЗ 08.12, этап 2.
+        templates: (insert, close) => (
+          <TemplatesPanel mock={mock} onInsert={insert} onClose={close} ctx={t.executorBitrixId ? { managerId: t.executorBitrixId } : null}
+            extra={<TaskerComposerTemplates metricId={t.metricId} mock={mock} onInsert={x => { insert(x); close(); }} />} />
+        ),
         placeholder: `Сообщение в задачу (${who}) — от вашего имени. @ — отметить`,
         onSend: async (text, attachments) => {
           if (mock) { setMockSent(m => [...m, { id: Date.now(), authorId: me ?? 'me', author: 'Вы', at: new Date().toISOString(), text, system: false }]); return; }
@@ -134,12 +139,12 @@ function TaskerComposerTemplates({ metricId, mock, onInsert }: { metricId: strin
     },
     staleTime: 10 * 60_000,
   });
-  if (q.isLoading) return <p className="p-2 text-[12px] text-[var(--color-text-muted)]">Загружаю шаблоны…</p>;
-  if (q.error) return <p className="p-2 text-[12px] text-[var(--color-negative)]">{(q.error as Error).message}</p>;
+  // Тихо пропадает, если по теме шаблонов нет или они не загрузились: ниже всё равно общая библиотека.
   const list = q.data?.templates ?? [];
-  if (!list.length) return <p className="p-2 text-[12px] text-[var(--color-text-muted)]">По этой теме шаблонов нет — их заводят на вкладке «Шаблоны».</p>;
+  if (!list.length) return null;
   return (
     <div className="flex min-w-0 flex-col gap-1">
+      <span className="text-[11.5px] text-[var(--color-text-muted)]">По теме задачи:</span>
       {list.map(x => (
         <button key={x.id} type="button" onClick={() => onInsert(stripTemplate(x.body))} title={stripTemplate(x.body)}
           className="flex min-h-11 min-w-0 flex-col items-start rounded-md px-2 py-1.5 text-left hover:bg-[var(--color-bg-hover)]">

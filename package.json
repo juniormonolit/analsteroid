@@ -14,6 +14,7 @@
     "test:kc-goods": "node --import ./scripts/ts-resolve-register.mjs scripts/assert-kc-goods.ts",
     "test:task-chat-files": "node --experimental-strip-types --import ./scripts/test-stubs/register.mjs scripts/assert-task-chat-files.ts",
     "test:repeat-reassign-overdue": "node --experimental-strip-types --import ./scripts/test-stubs/register.mjs scripts/assert-repeat-reassign-overdue.ts",
+    "test:template-library": "node --experimental-strip-types --import ./scripts/test-stubs/register.mjs scripts/assert-template-library.ts",
     "test:repeat-search": "node --experimental-strip-types --import ./scripts/test-stubs/register.mjs scripts/assert-repeat-search.ts",
     "test:deals-taken": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-deals-taken.ts",
     "test:reports": "node --import ./scripts/ts-resolve-register.mjs scripts/assert-report-engine.ts",

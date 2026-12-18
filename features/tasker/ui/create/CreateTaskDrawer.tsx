@@ -1,4 +1,5 @@
 'use client';
+import { TemplatesButton } from '@/components/templates/TemplatesPicker';
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQueries, useQuery } from '@tanstack/react-query';
 import { AlertTriangle, CalendarClock, CheckCircle2, ExternalLink, Info, Users } from 'lucide-react';
@@ -565,6 +566,7 @@ function CreateTaskForm({ onClose, managerIds: initialManagers, metricId: initia
           {metricId && !templatesQ.isLoading && templates.length === 0 && (
             <p className="text-xs text-[var(--color-text-muted)]">Для этой темы вариантов инструкции пока нет — напишите своё.</p>
           )}
+          <TemplatesButton onInsert={t => setExtra((extra.trim() ? `${extra.trimEnd()}\n${t}` : t))} />
           <textarea value={extra} rows={template ? 3 : 6}
             onChange={e => setExtra(e.target.value)}
             aria-label={template ? 'Дописать своё' : 'Рекомендации'}

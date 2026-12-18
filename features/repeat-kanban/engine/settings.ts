@@ -17,7 +17,7 @@ import { memberKeysOf } from '@/features/customers/engine/merge';
 import { fetchCrossSellMatrix, fetchCrossSellPriorities, recommendFor } from '@/features/customers/engine/crossSell';
 import { REPEAT_SPLIT_GAP_DAYS } from '@/lib/metrics/repeatRule';
 import { WINDOW_DAYS } from './config';
-import { PLACEHOLDER_RE, placeholderKey } from './templatePlaceholders';
+import { PLACEHOLDER_RE, fillOrStrip, placeholderKey } from './templatePlaceholders';
 import { bx } from '@/lib/bitrix/notify';
 import { parseAutoIssue, type AutoIssueDept } from './autoIssueRule';
 
@@ -459,6 +459,15 @@ async function substitute(body: string, ctx: { clientKey: string; managerId: str
     const k = placeholderKey(raw);
     return k && resolved.has(k) ? resolved.get(k)! : m;
   });
+}
+
+/** Подстановки там, где заказчика нет (общая библиотека шаблонов, 18.12: задача РОПу, форма логиста…): менеджер —
+ *  по Bitrix id, если он есть; остальные известные подстановки выкидываются вместе с запятой после них, чтобы не
+ *  оставлять «{{…}}» в тексте. Неизвестные {{…}} — как есть (это не наша подстановка). */
+export async function renderWithoutClient(body: string, managerId: string | null): Promise<string> {
+  const mgr = managerId && MANAGER_ID_RE.test(managerId) ? managerId : null;
+  const [full, first] = mgr ? await Promise.all([managerName(mgr).catch(() => null), managerFirstName(mgr).catch(() => null)]) : [null, null];
+  return fillOrStrip(body, { manager: full, manager_first_name: first });
 }
 
 export async function renderTemplate(body: string, ctx: { clientKey: string; managerId: string }): Promise<string> {

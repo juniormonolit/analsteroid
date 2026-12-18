@@ -57,3 +57,22 @@ export function toStoredBody(body: string): string {
     return k ? `{{${k}}}` : m;
   });
 }
+
+/** Подставить известные значения, остальные НАШИ подстановки выкинуть вместе с запятой после них (шаблон вставлен
+ *  туда, где заказчика нет: «{{Имя менеджера}}, сделай звонок» → «Сделай звонок»). Чужие {{…}} — как есть. Чистая. */
+export function fillOrStrip(body: string, values: Record<string, string | null | undefined>): string {
+  const re = new RegExp(`${PLACEHOLDER_RE.source}([ \\t]*,)?[ \\t]*`, 'g');
+  return body.split('\n').map(line => {
+    let cut = false;
+    const out = line.replace(re, (m, raw: string, comma: string | undefined, offset: number) => {
+      const k = placeholderKey(raw);
+      if (!k) return m;
+      const v = values[k];
+      if (v) return `${v}${comma ? ',' : ''}${/[ \t]$/.test(m) ? ' ' : ''}`;
+      if (offset === 0 || !line.slice(0, offset).trim()) cut = true;
+      return '';
+    }).replace(/[ \t]{2,}/g, ' ').trimEnd();
+    const t = out.trimStart();
+    return cut && t ? out.slice(0, out.length - t.length) + t[0].toUpperCase() + t.slice(1) : out;
+  }).join('\n').trim();
+}

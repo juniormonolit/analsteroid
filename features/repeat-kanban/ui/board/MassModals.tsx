@@ -2,6 +2,7 @@
 // Массовые действия режима «Выбрать» (вынесены из RepeatKanbanPage.tsx, ТЗ 08.12 «единый канбан», этап 3):
 // «Поставить задачи» (по одной, с прогрессом), «В брак» (как «Сразу в брак» по каждой), «Разобрать» (одно решение на все
 // отмеченные «На разборе»). Права и проверки — сервера, как у одиночного действия.
+import { ReplyTemplateButton } from '../ReplyTemplates';
 import { useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
@@ -120,6 +121,7 @@ export function BulkTaskModal({ cards, loadOf, limit, reassign, onClose, onDone 
         {mode === 'queue' && (
           <label className="flex flex-col gap-1 text-[var(--color-text-secondary)]">
             Добавка от РОПа ко всем (необязательно)
+            <ReplyTemplateButton ctx={null} onInsert={t => setQComment(c => (c.trim() ? `${c.trimEnd()}\n${t}` : t))} />
             <textarea value={qComment} onChange={e => setQComment(e.target.value)} rows={3} placeholder="Добавится в конце каждого сообщения" className={fieldCls} />
           </label>
         )}
@@ -216,6 +218,7 @@ export function BulkBrakModal({ cards: initial, onClose, onDone }: { cards: Kanb
             </label>
             <label className="flex flex-col gap-1 text-[var(--color-text-secondary)]">
               Комментарий (всем)
+              <ReplyTemplateButton ctx={null} onInsert={t => setComment(c => (c.trim() ? `${c.trimEnd()}\n${t}` : t))} />
               <textarea value={comment} onChange={e => setComment(e.target.value)} rows={3} placeholder="Разовые покупки, повторов не будет" className={fieldCls} />
             </label>
             {busy && (
@@ -318,6 +321,7 @@ export function BulkReviewModal({ cards: initial, onClose, onDone }: { cards: Ka
             <label className="flex flex-col gap-1 text-[var(--color-text-secondary)]">
               {decision === 'return' ? 'Сообщение менеджерам — уйдёт в каждую задачу (обязательно)' : decision === 'postpone' ? 'Почему откладываем (обязательно)'
                 : decision === 'brak' && early ? `Комментарий (обязательно: у ${early} меньше ${TOUCHES} попыток без дозвона)` : 'Комментарий (всем)'}
+              <ReplyTemplateButton ctx={null} onInsert={t => setComment(c => (c.trim() ? `${c.trimEnd()}\n${t}` : t))} />
               <textarea value={comment} onChange={e => setComment(e.target.value)} rows={3} className={fieldCls} />
             </label>
             {busy && (

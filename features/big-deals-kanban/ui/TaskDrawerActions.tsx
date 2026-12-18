@@ -129,7 +129,7 @@ export function TaskActions({ card, managers, onChanged, questions, mock = false
         {mode === 'reassign' && (
           <div className="flex flex-col gap-2">
             <SearchSelect options={managerOptions} value={manager} onChange={setManager} placeholder="Выберите менеджера" searchable ariaLabel="Менеджер" className="min-h-11 w-full" />
-            <TemplatePicker questions={questions} deal={card.deal} mock={mock} onInsert={addTz} />
+            <TemplatePicker questions={questions} deal={card.deal} managerId={manager || card.responsible.id} mock={mock} onInsert={addTz} />
             <textarea value={tz} onChange={e => { const v = e.target.value; setTz(() => v); }} rows={4} placeholder="ТЗ менеджеру — уйдёт в чат задачи" className={input} />
             {/* Срок — здесь же (Осипов 25.11: выбирал менеджера, шёл в «Изменить срок» → «Сегодня», и выбор менеджера пропадал). */}
             <DeadlineField label={`Срок (необязательно${card.deadlineAt ? `, сейчас ${fmtDT(card.deadlineAt)}` : ''})`} value={deadline} onChange={setDeadline} />
@@ -141,7 +141,7 @@ export function TaskActions({ card, managers, onChanged, questions, mock = false
 
         {mode === 'return' && (
           <div className="flex flex-col gap-2">
-            <TemplatePicker questions={questions} deal={card.deal} mock={mock} onInsert={addComment} />
+            <TemplatePicker questions={questions} deal={card.deal} managerId={card.responsible.id} mock={mock} onInsert={addComment} />
             <textarea value={comment} onChange={e => setComment(e.target.value)} rows={3} placeholder="Что доделать (необязательно) — уйдёт в чат жирным" className={input} />
             <DeadlineField label="Новый срок (необязательно)" value={deadline} onChange={setDeadline} />
             <button type="button" className={`${primary} self-end`} disabled={busy}
@@ -154,6 +154,7 @@ export function TaskActions({ card, managers, onChanged, questions, mock = false
         {mode === 'approve' && (
           <div className="flex flex-col gap-2">
             <p className="text-[12px] text-[var(--color-text-muted)]">Работа принята — задача закроется в Битриксе{card.deal?.closed === 'won' ? ' и встанет в «Продано»' : ''}. Вернуть — кнопкой «Возобновить».</p>
+            <TemplatePicker deal={card.deal} managerId={card.responsible.id} mock={mock} showBest={false} onInsert={addComment} />
             <textarea value={comment} onChange={e => setComment(e.target.value)} rows={2} placeholder="Комментарий менеджеру (необязательно)" className={input} />
             <button type="button" className={`${primary} self-end`} disabled={busy}
               onClick={() => run({ type: 'approve', comment: comment.trim() || undefined })}>
@@ -165,6 +166,7 @@ export function TaskActions({ card, managers, onChanged, questions, mock = false
         {mode === 'accept' && (
           <div className="flex flex-col gap-2">
             <p className="text-[12px] text-[var(--color-text-muted)]">Задача вернётся менеджеру в работу (не закроется), в чат уйдёт «РОП посмотрел ответ, работаем дальше». Закрыть — «Не продано → завершить» или перенос в «Продано».</p>
+            <TemplatePicker deal={card.deal} managerId={card.responsible.id} mock={mock} showBest={false} onInsert={addComment} />
             <textarea value={comment} onChange={e => setComment(e.target.value)} rows={2} placeholder="Комментарий менеджеру (необязательно)" className={input} />
             <DeadlineField label="Новый срок (необязательно)" value={deadline} onChange={setDeadline} />
             <button type="button" className={`${primary} self-end`} disabled={busy}
@@ -187,6 +189,7 @@ export function TaskActions({ card, managers, onChanged, questions, mock = false
           <div className="flex flex-col gap-2">
             <p className="text-[12px] text-[var(--color-text-muted)]">Задача снова станет открытой у {card.responsible.name}, в чат уйдёт, кто и до какого числа её возобновил.</p>
             <DeadlineField label="Новый срок исполнения (обязательно)" value={deadline} onChange={v => { setDeadline(v); setSure(false); }} />
+            <TemplatePicker deal={card.deal} managerId={card.responsible.id} mock={mock} showBest={false} onInsert={addComment} />
             <textarea value={comment} onChange={e => setComment(e.target.value)} rows={2} placeholder="Комментарий (необязательно)" className={input} />
             {!sure ? (
               <button type="button" className={`${primary} self-end`} disabled={busy || !deadline} onClick={() => setSure(true)}>Возобновить…</button>

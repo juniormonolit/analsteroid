@@ -5,6 +5,7 @@
 //      возвращении задачи на доработку комментарий не обязателен»).
 //  07.12 PracticeOnManagerNote — «Практика» висит на менеджере, а должна быть на РОПе: «Вернуть РОПа».
 //  п.3 DeadlineHistory — история переносов срока (кто, когда, с какой даты на какую) + плашка долгого переноса.
+import { TemplatesButton } from '@/components/templates/TemplatesPicker';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarClock } from 'lucide-react';
@@ -195,6 +196,7 @@ export function ReviewActions({ t, mock, onDone }: { t: TaskerTask; mock: boolea
             {mode === 'accept' ? 'Работа принята — задача перейдёт в «Завершена» и закроется в Битриксе, комментарий уйдёт в задачу.'
               : `Задача уйдёт «На доработку» (${who}), комментарий уйдёт в задачу. Результат напишут заново при повторной сдаче.`}
           </p>
+          <TemplatesButton mock={mock} onInsert={x => setDraft(d => ({ ...d, comment: d.comment.trim() ? `${d.comment.trimEnd()}\n${x}` : x }))} />
           <textarea value={comment} onChange={e => setDraft(d => ({ ...d, comment: e.target.value }))} rows={4} autoFocus
             placeholder={mode === 'accept' ? 'Комментарий (необязательно)' : 'Что доделать (необязательно)'} aria-label="Комментарий"
             className="min-h-[96px] w-full min-w-0 resize-y rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-3 py-2 text-base leading-snug text-[var(--color-text)] outline-none focus:border-[var(--color-accent)] sm:text-sm" />

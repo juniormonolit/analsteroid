@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import {
   IdCard, Users, UsersRound, Settings, ClipboardList, Contact,
   Swords, BarChart3, Medal, ShoppingBag, Package, FerrisWheel, Wallet, Zap, Bell, ClipboardCheck,
-  FileText, Sprout, KanbanSquare, PackageSearch, ListChecks,
+  FileText, Sprout, KanbanSquare, PackageSearch, ListChecks, MessageSquareText,
 } from 'lucide-react';
 import { MANAGER_TABS, type ManagerTabKey } from '@/features/manager-card/ui/ManagerTabs';
 import { useNotifications } from '@/features/profile/ui/NotificationsPage';
@@ -63,7 +63,7 @@ const GROUP: Record<string, number> = {
   'tab:rewards': 3, 'tab:skills': 3, 'tab:wallet': 3, 'tab:shop': 3, 'tab:wheel': 3, 'tab:inventory': 3,
   'team': 4, 'requests': 4, 'people': 4, 'pulse': 4,
   'notifications': 5,
-  'settings': 6,
+  'templates': 6, 'settings': 6,
 };
 const DEFAULT_GROUP = 2;
 
@@ -82,7 +82,7 @@ const DEFAULT_GROUP = 2;
 // отдельно они больше не нужны». Сама вкладка ?tab=customers жива для старых ссылок (дайджест бота, ?customer=),
 // но в меню её нет ни у кого. Канбан — отдельная страница вне /profile (своё право section.repeat_kanban).
 // «Запросы логистам» (S5, 19.11) — рабочий раздел менеджера: виден всем, у кого есть карточка (manager/department).
-const RESTRICTED_KEYS = new Set(['repeat-kanban', 'logist-requests', 'tests', 'tab:stats', 'report', 'team', 'settings']); // «Настройки» — личные (тема, пароль), нужны всем; их ошибочно прятали вместе с остальным (07.10)
+const RESTRICTED_KEYS = new Set(['repeat-kanban', 'logist-requests', 'tests', 'tab:stats', 'report', 'team', 'templates', 'settings']); // «Настройки» — личные (тема, пароль), нужны всем; их ошибочно прятали вместе с остальным (07.10)
 
 export function useProfileNav({ mode, canManageRequests = false, restricted = false, canRepeatKanban = false }: {
   mode: 'manager' | 'department' | 'none';
@@ -207,6 +207,11 @@ export function useProfileNav({ mode, canManageRequests = false, restricted = fa
     {
       key: 'notifications', href: '/profile/notifications', label: 'Уведомления', Icon: Bell,
       active: pathname.startsWith('/profile/notifications'), badge: unread,
+    },
+    // «Шаблоны» (18.12): общая библиотека «Мои шаблоны» с тегами ЧЛ/ЮЛ/свои — для всех полей комментариев в задачах.
+    {
+      key: 'templates', href: '/profile/templates', label: 'Шаблоны', Icon: MessageSquareText,
+      active: pathname.startsWith('/profile/templates'),
     },
     {
       key: 'settings', href: '/profile/settings', label: 'Настройки', Icon: Settings,

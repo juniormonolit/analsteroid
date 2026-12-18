@@ -3,6 +3,7 @@
 // контроля»). POST /api/big-deals-kanban/mass-close (engine/massClose.ts): предпросмотр (dryRun) → подтверждение с числом
 // → фоновая job, прогресс опросом GET ?job=. Сервер сам режет до задач зоны пользователя, которыми он управляет.
 // Здесь же ConfirmCloseModal — подтверждение необратимого закрытия (drag в «Не продано», «Не продано → завершить»).
+import { TemplatesButton } from '@/components/templates/TemplatesPicker';
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Modal } from '@/components/ui/Modal';
@@ -142,6 +143,8 @@ export function MassCloseModal({ mode, onClose, onDone }: { mode: MassCloseMode;
                 )}
               </>
             )}
+            {/* Общая библиотека шаблонов (18.12); без заказчика — подстановки уберутся. */}
+            <TemplatesButton onInsert={t => setComment(c => (c.trim() ? `${c.trimEnd()}\n${t}` : t))} />
             <textarea value={comment} onChange={e => setComment(e.target.value)} rows={2} maxLength={2000}
               placeholder="Комментарий в каждую задачу (необязательно) — к «Закрыто массово из канбана…»" className={input} />
             <p className="text-[12px] text-[var(--color-text-muted)]">Закрывается служебной учёткой Битрикса (в истории задач — админ), в комментарии — ваше имя. Сделки не закрываются.</p>

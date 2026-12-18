@@ -7,6 +7,7 @@
 //    уточнение — сообщением в чат запроса (шапку после отправки движок не правит).
 // Modal (components/ui/Modal): десктоп — окно, телефон — bottom-sheet. Инпуты 16px на телефоне (iOS не зумит).
 // Файлы — после S4 (загрузка на Диск Битрикса, POST /api/logist-kanban/files): сейчас — «приложите в чате запроса».
+import { TemplatesButton } from '@/components/templates/TemplatesPicker';
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ExternalLink, Plus, Send, Trash2 } from 'lucide-react';
@@ -310,6 +311,7 @@ function Editor(p: {
       )}
 
       <Field label="Комментарий логисту">
+        <TemplatesButton className="mb-1.5" onInsert={t => set({ comment: ((h.comment ?? '').trim() ? `${(h.comment ?? '').trimEnd()}\n${t}` : t) })} />
         <textarea className={`${input} min-h-20`} value={h.comment ?? ''} onChange={e => set({ comment: e.target.value })} maxLength={4000} placeholder="Что важно: марка, срочность, разгрузка, кто привезёт…" />
       </Field>
       <p className="text-[12px] text-[var(--color-text-muted)]">Фото и файлы (смета, скриншот цены конкурента) — приложите в чате запроса после отправки.</p>
@@ -483,6 +485,7 @@ function Supplement({ request: r, onDone, close }: { request: RequestDetails; on
       <ItemsEditor rows={rows} type={r.type} setRow={setRow} setRows={setRows} addOnly />
       {canMsg && (
         <Field label="Уточнение логисту (уйдёт в чат запроса)">
+          <TemplatesButton className="mb-1.5" onInsert={t => setNote((note.trim() ? `${note.trimEnd()}\n${t}` : t))} />
           <textarea className={`${input} min-h-20`} value={note} onChange={e => setNote(e.target.value)} maxLength={4000} placeholder="Адрес изменился, нужна разгрузка, дата сдвинулась…" />
         </Field>
       )}

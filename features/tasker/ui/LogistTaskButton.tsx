@@ -4,6 +4,7 @@
 // видно, что сделано. Сверху — логист (обязателен; руководители логистики первыми), затем «что сделать», позиции
 // (галочки сняты — отмечают сами), адрес, оплата Нал/Безнал, срок (по умолчанию конец следующего рабочего дня).
 // Шапка и позиции — та же выгрузка сделки, что у старой формы (GET /api/logist-requests/deal/:id, только чтение).
+import { TemplatesButton } from '@/components/templates/TemplatesPicker';
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Truck } from 'lucide-react';
@@ -182,6 +183,7 @@ function Editor(p: LogistTaskButtonProps & {
 
       <div>
         <label className={labelCls} htmlFor="lt-comment">Что сделать *</label>
+        <TemplatesButton mock={!!p.mock} onInsert={t => setComment((comment.trim() ? `${comment.trimEnd()}\n${t}` : t))} />
         <textarea id="lt-comment" className={`${input} min-h-24`} value={comment} onChange={e => setComment(e.target.value)} maxLength={4000}
           placeholder="Например: позвони поставщику и узнай, дадут ли скидку 2 %. Аналог можно предлагать." />
       </div>

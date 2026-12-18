@@ -1,4 +1,5 @@
 'use client';
+import { TemplatesButton } from '@/components/templates/TemplatesPicker';
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { CheckCircle2, ExternalLink } from 'lucide-react';
@@ -204,6 +205,7 @@ function DealTaskForm({ onClose, dealIds, onCreated }: DealTaskDrawerProps) {
               )}
             </div>
           )}
+          <TemplatesButton onInsert={t => setExtra((extra.trim() ? `${extra.trimEnd()}\n${t}` : t))} />
           <textarea value={extra} rows={template ? 3 : 6} onChange={e => setExtra(e.target.value)}
             aria-label={template ? 'Дописать своё' : 'Что сделать'}
             placeholder={template ? 'Дописать своё (необязательно)…' : 'Что сделать по сделке…'}

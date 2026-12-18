@@ -2,6 +2,7 @@
 // Окна постановки задачи повторки (вынесены из RepeatKanbanPage.tsx, ТЗ 08.12 «единый канбан», этап 3):
 // «Сделка + задача» (TaskModal), «Перенести срок» (RescheduleModal), выбор менеджера (ReassignPicker) и общие куски
 // формы задачи — срок, «Сразу / В очередь», «выдать не раньше», перегрузка менеджера (их же берёт массовая постановка).
+import { ReplyTemplateButton } from '../ReplyTemplates';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, ExternalLink } from 'lucide-react';
@@ -47,6 +48,7 @@ export function RescheduleModal({ card, onClose, onSaved }: { card: KanbanCard; 
         <DeadlineField label="Новый срок" value={due} onChange={setDue} />
         <label className="flex flex-col gap-1 text-[var(--color-text-secondary)]">
           Комментарий в задачу (необязательно)
+          <ReplyTemplateButton ctx={{ clientKey: card.clientKey, managerId: card.managerId }} onInsert={t => setComment(c => (c.trim() ? `${c.trimEnd()}\n${t}` : t))} />
           <textarea value={comment} onChange={e => setComment(e.target.value)} rows={3} placeholder="Прозвони ещё раз сегодня" className={fieldCls} />
         </label>
         <p className="text-xs text-[var(--color-text-muted)]">Срок изменится в Битриксе от вашего имени, комментарий уйдёт в чат задачи.</p>
@@ -256,6 +258,8 @@ export function TaskModal({ card, load, limit, reassign, onClose, onSaved }: { c
               {/* Шаблон (настройки канбана): по умолчанию подставляется отмеченный «по умолчанию»,
                   уже заполненный данными заказчика; текст можно править. */}
               <TemplatePicker clientKey={card.clientKey} managerId={card.managerId} value={text} onChange={setText} />
+              {/* Общая библиотека «Мои шаблоны» (18.12) — рядом с шаблонами задачи из настроек канбана. */}
+              <ReplyTemplateButton ctx={{ clientKey: card.clientKey, managerId: newManager || card.managerId }} onInsert={t => setText(text.trim() ? `${text.trimEnd()}\n${t}` : t)} />
               <label className="flex flex-col gap-1 text-[var(--color-text-secondary)]">
                 Сообщение менеджеру
                 {/* Крупно (владелец 23.10: «сделай окно крупно, чтобы сообщение было видно целиком»):
@@ -287,6 +291,7 @@ export function TaskModal({ card, load, limit, reassign, onClose, onSaved }: { c
               </label>
               <label className="flex flex-col gap-1 text-[var(--color-text-secondary)]">
                 Добавка от РОПа (необязательно)
+                <ReplyTemplateButton ctx={{ clientKey: card.clientKey, managerId: card.managerId }} onInsert={t => setQComment(c => (c.trim() ? `${c.trimEnd()}\n${t}` : t))} />
                 <textarea value={qComment} onChange={e => setQComment(e.target.value)} rows={4} placeholder="Добавится в конце сообщения" className={fieldCls} />
               </label>
               <NotBeforeField value={notBefore} onChange={v => { setNotBefore(v); if (v) setQRule('today'); }} />

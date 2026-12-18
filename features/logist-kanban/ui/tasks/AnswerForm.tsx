@@ -10,6 +10,7 @@
 // Повтор: кнопка блокируется на время отправки; сервер держит замок по задаче и не даёт второй ответ в окне
 // LOGIST_ANSWER_REPEAT_SEC без явного «Отправить ещё раз». Автоповторов нет.
 // Адаптивность: Modal (на телефоне bottom-sheet), таблица строк — в scroll-x, поля ≥16px на телефоне, без нативных select.
+import { TemplatesButton } from '@/components/templates/TemplatesPicker';
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, CheckCircle2, CircleDashed, Database, Info, Plus, Search, Trash2, XCircle } from 'lucide-react';
@@ -224,6 +225,7 @@ export function AnswerForm({ taskId, open, onClose }: { taskId: number; open: bo
                   <button type="button" className={secondaryBtn} onClick={() => setRows(rs => [...rs, emptyRow()])}><Plus size={15} aria-hidden /> Строка</button>
                   {hint && <span className="min-w-0 flex-1 text-[12px] text-[var(--color-warning)]">{hint}</span>}
                 </div>
+                <TemplatesButton onInsert={t => setComment((comment.trim() ? `${comment.trimEnd()}\n${t}` : t))} />
                 <label className="flex min-w-0 flex-col gap-1">
                   <span className="text-[12px] text-[var(--color-text-muted)]">Доп. информация (в текст ответа; пусто — «Нет»)</span>
                   <textarea value={comment} onChange={e => setComment(e.target.value)} rows={2} className={`${INPUT} min-h-16 py-2`} placeholder="Срок поставки, условия, наличие…" />

@@ -15,6 +15,8 @@
 // смен стадии с постановки (StageTrail, последняя сверху); история — GET /api/tasker/tasks/:id/stages (crm.stagehistory.list).
 // С 15.12 — задача «Укажите адрес объекта» (БЧ газобетон, t.objectAddress): «Завершить» только с полем «Адрес объекта»
 // (подставлен адрес из сделки, «Париж» — самовывоз, отказ), комментарий необязателен; сервер проверяет то же (patch.ts).
+import { TemplatesButton } from '@/components/templates/TemplatesPicker';
+import { bigTemplateCtx } from '@/features/big-deals-kanban/ui/TaskThread';
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { MessageSquareReply } from 'lucide-react';
@@ -356,6 +358,7 @@ export function DealTaskPanel({ task: t, mock, onClose, onStatus, busy: boardBus
               {t.objectAddress?.prefill && <span className="text-[11px] text-[var(--color-text-muted)]">Подставлен адрес из сделки — проверьте, тот ли это объект.</span>}
             </label>
           )}
+          <TemplatesButton ctx={bigTemplateCtx(infoNow, t.executorBitrixId)} mock={mock} onInsert={x => { if (mode) setDraft(d => ({ ...d, [mode]: (d[mode] ?? '').trim() ? `${(d[mode] ?? '').trimEnd()}\n${x}` : x })); }} />
           <textarea value={comment} onChange={e => { const v = e.target.value; if (mode) setDraft(d => ({ ...d, [mode]: v })); }} rows={mode === 'done' && addressTask ? 2 : 4} autoFocus={!(mode === 'done' && addressTask)}
             placeholder={mode === 'done' && addressTask ? 'Комментарий (необязательно)' : mode === 'accept' ? 'Комментарий менеджеру (необязательно)' : mode === 'return' ? 'Что доделать (необязательно)' : t.submitsForReview ? 'Результат: что сделали по сделке (обязательно)' : 'Что сделано (обязательно)'}
             aria-label="Комментарий" className={`${input} min-h-[96px] resize-y`} />

@@ -57,8 +57,8 @@ export function TaskChat({ card, messages, loading, onSent, questions, rop, inje
       }}
       composer={{
         mentions, people, participants, canAddAuditor: canManage, mock, inject, draftKey: `big:${card.id}`,
-        templates: bigComposerTemplates({ questions, deal: card.deal, mock }),
-        suggest: insert => <BigStageSuggest deal={card.deal} mock={mock} onInsert={insert} />,
+        templates: bigComposerTemplates({ questions, deal: card.deal, managerId: card.responsible.id, mock }),
+        suggest: insert => <BigStageSuggest deal={card.deal} managerId={card.responsible.id} mock={mock} onInsert={insert} />,
         placeholder: 'Сообщение менеджеру — уйдёт в чат задачи от вашего имени. @ — отметить',
         onSend: async (text, attachments, extra) => {
           if (mock) { onSent(); return; }

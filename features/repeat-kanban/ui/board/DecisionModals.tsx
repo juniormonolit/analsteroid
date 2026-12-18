@@ -53,6 +53,7 @@ export function HideModal({ card, request = false, onClose, onSaved }: { card: K
         </div>
         <label className="flex flex-col gap-1 text-[var(--color-text-secondary)]">
           Почему скрываем (обязательно)
+          <ReplyTemplateButton ctx={{ clientKey: card.clientKey, managerId: card.managerId }} onInsert={t => setComment(c => (c.trim() ? `${c.trimEnd()}\n${t}` : t))} />
           <textarea value={comment} onChange={e => setComment(e.target.value)} rows={3} autoFocus
             placeholder="Вернётся к стройке в следующем году" className={fieldCls} />
         </label>
@@ -142,6 +143,7 @@ export function MergeModal({ card, onClose, onSaved }: { card: KanbanCard; onClo
             )}
             <label className="flex flex-col gap-1 text-[var(--color-text-secondary)]">
               Комментарий (необязательно)
+              <ReplyTemplateButton ctx={{ clientKey: card.clientKey, managerId: card.managerId }} onInsert={t => setComment(c => (c.trim() ? `${c.trimEnd()}\n${t}` : t))} />
               <textarea value={comment} onChange={e => setComment(e.target.value)} rows={2} placeholder="Один человек: ИП и физлицо" className={fieldCls} />
             </label>
           </>
@@ -180,6 +182,7 @@ export function BrakNowModal({ card, onClose, onSaved }: { card: KanbanCard; onC
         </label>
         <label className="flex flex-col gap-1 text-[var(--color-text-secondary)]">
           Комментарий
+          <ReplyTemplateButton ctx={{ clientKey: card.clientKey, managerId: card.managerId }} onInsert={t => setComment(c => (c.trim() ? `${c.trimEnd()}\n${t}` : t))} />
           <textarea value={comment} onChange={e => setComment(e.target.value)} rows={3} placeholder="Подвели с отгрузкой, разовая штукатурка на 10 тыс." className={fieldCls} />
         </label>
         {err && <p className="text-[var(--color-negative)]">{err}</p>}
@@ -286,10 +289,9 @@ export function ReviewModal({ card, reassign, onClose, onSaved }: { card: Kanban
             <label htmlFor="review-comment" className="min-w-0">
               {decision === 'return' ? 'Сообщение менеджеру — уйдёт в задачу (обязательно)' : decision === 'postpone' ? 'Почему откладываем (обязательно)' : needComment ? `Комментарий (обязательно: попыток ${done} из ${TOUCHES}, без дозвона)` : 'Комментарий'}
             </label>
-            {/* Шаблоны ответов — только у «Вернуть менеджеру» (просьба РОПа 10.12): это сообщение менеджеру в задачу. У «Брака» и
-                «Отложить до…» комментарий уходит в закрытие сделки и журнал, а не менеджеру, — шаблоны ответов там не к месту.
-                Подстановки ({{Менеджер}}, {{Имя менеджера}}) — по новому менеджеру, если его сменили. */}
-            {decision === 'return' && <ReplyTemplateButton ctx={{ clientKey: card.clientKey, managerId: newManager || card.managerId }} onInsert={addText} />}
+            {/* Шаблоны — у всех решений (план шаблонов 18.12: пикер у каждого поля комментария; до того — только у «Вернуть»,
+                РОП 10.12). Подстановки ({{Менеджер}}, {{Имя менеджера}}) — по новому менеджеру, если его сменили. */}
+            {<ReplyTemplateButton ctx={{ clientKey: card.clientKey, managerId: newManager || card.managerId }} onInsert={addText} />}
           </div>
           <textarea id="review-comment" value={comment} onChange={e => setComment(e.target.value)} rows={3} className={fieldCls} />
         </div>
