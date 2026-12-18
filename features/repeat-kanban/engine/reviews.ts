@@ -34,9 +34,7 @@ export async function decideReview(input: {
   if (input.decision === 'brak') {
     if (!BRAK_REASONS.some(r => r.value === input.reason)) throw new ReviewError('Укажите причину брака');
     reason = input.reason as BrakReason;
-    if (input.touchesDone < TOUCHES && !comment) {
-      throw new ReviewError(`Попыток ${input.touchesDone} из ${TOUCHES} и без дозвона: чтобы принять такой отказ, напишите почему`);
-    }
+    // Комментарий к браку не обязателен (владелец 18.12, отзыв Коваленко): раньше требовали при < 3 попыток без дозвона.
   }
   const db = systemDb();
   await db.query(

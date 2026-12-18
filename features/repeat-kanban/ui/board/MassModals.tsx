@@ -253,8 +253,7 @@ export function BulkReviewModal({ cards: initial, onClose, onDone }: { cards: Ka
   const [errors, setErrors] = useState<{ name: string; error: string }[]>([]);
   const [finished, setFinished] = useState(false);
   const touches = (c: KanbanCard) => c.attempts?.reached ? TOUCHES : Math.min(c.attempts?.count ?? 0, TOUCHES);
-  const early = cards.filter(c => touches(c) < TOUCHES).length;
-  const needComment = (decision === 'brak' && early > 0) || decision === 'return' || decision === 'postpone';
+  const needComment = decision === 'return' || decision === 'postpone'; // брак — без обязательного комментария (владелец 18.12)
   const ready = (!needComment || comment.trim().length >= 3) && (decision !== 'postpone' || !!until);
   const OPTIONS = [
     { v: 'brak' as const, label: 'Брак', hint: 'Отказ подтверждён — заказчики уходят из пула (открытые сделки дозвона закроются по причине)' },
@@ -320,7 +319,7 @@ export function BulkReviewModal({ cards: initial, onClose, onDone }: { cards: Ka
             )}
             <label className="flex flex-col gap-1 text-[var(--color-text-secondary)]">
               {decision === 'return' ? 'Сообщение менеджерам — уйдёт в каждую задачу (обязательно)' : decision === 'postpone' ? 'Почему откладываем (обязательно)'
-                : decision === 'brak' && early ? `Комментарий (обязательно: у ${early} меньше ${TOUCHES} попыток без дозвона)` : 'Комментарий (всем)'}
+                : 'Комментарий (всем)'}
               <ReplyTemplateButton ctx={null} onInsert={t => setComment(c => (c.trim() ? `${c.trimEnd()}\n${t}` : t))} />
               <textarea value={comment} onChange={e => setComment(e.target.value)} rows={3} className={fieldCls} />
             </label>

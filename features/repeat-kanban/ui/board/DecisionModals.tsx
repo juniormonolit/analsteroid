@@ -211,7 +211,7 @@ export function ReviewModal({ card, reassign, onClose, onSaved }: { card: Kanban
   const [err, setErr] = useState<string | null>(null);
   // Правило: брак без дозвона и до трёх попыток — только с комментарием РОПа.
   const done = card.attempts?.reached ? TOUCHES : Math.min(card.attempts?.count ?? 0, TOUCHES);
-  const needComment = decision === 'brak' && done < TOUCHES;
+  const needComment = false; // брак без обязательного комментария (владелец 18.12)
   // Шаблон дописывается к уже набранному, как в окне задачи (TaskDecision).
   const addText = (t: string) => setComment(c => (c.trim() ? `${c.trimEnd()}\n${t}` : t));
 
