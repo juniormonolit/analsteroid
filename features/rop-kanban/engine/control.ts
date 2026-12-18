@@ -14,7 +14,7 @@
 import { getAllRopAndDirectorIds } from '@/lib/org/callControlScope';
 import { salesManagerIds } from '@/lib/org/salesOrgTree';
 import {
-  TALK_SEC, bucketOf, type CCall, type CDeal, type ControlReport, type CPerson, type CUnprocDeal,
+  CLIENT_FUNNELS, TALK_SEC, bucketOf, type CCall, type ClientKind, type CDeal, type ControlReport, type CPerson, type CUnprocDeal,
 } from './controlShared';
 
 export * from './controlShared';
@@ -39,7 +39,7 @@ const DAY_MS = 86_400_000;
 
 /** Сделки контролируемых стадий + момент попадания в стадию (один проход по deal_events). */
 export const C_DEALS_SQL = `WITH d AS (
-       SELECT d.deal_id, d.deal_name, d.amount, d.stage_id, d.contact_id, d.current_manager_id, d.created_at
+       SELECT d.deal_id, d.deal_name, d.amount, d.stage_id, d.contact_id, d.current_manager_id, d.created_at, d.funnel_id
          FROM sa.deals d WHERE d.stage_id = ANY($1::text[])
      ), ev AS (
        SELECT e.deal_id, e.stage_id, max(e.event_at) AS at
@@ -47,7 +47,7 @@ export const C_DEALS_SQL = `WITH d AS (
         WHERE e.stage_id = ANY($1::text[]) GROUP BY 1, 2
      )
      SELECT d.deal_id, d.deal_name, d.amount::text AS amount, d.stage_id, s.name AS stage_name, d.contact_id,
-            d.current_manager_id::text AS manager_id, greatest(d.created_at, coalesce(ev.at, d.created_at)) AS since
+            d.current_manager_id::text AS manager_id, greatest(d.created_at, coalesce(ev.at, d.created_at)) AS since, d.funnel_id
        FROM d LEFT JOIN ev ON ev.deal_id = d.deal_id AND ev.stage_id = d.stage_id
        LEFT JOIN sa.stages s ON s.id = d.stage_id`;
 
@@ -57,7 +57,7 @@ export const C_DEALS_SQL = `WITH d AS (
  *  любой текущей стадии; kr / kc — в какие из них заходила ($4 — стадии обычной брони). ТЗ 03.12 п.3: проданные после
  *  перевода (sold_at ≥ момента перевода) не считаются — прозванивать нечего (пример Осипова: «в больших уже продажа»). */
 export const C_RESERVE_DAY_SQL = `SELECT d.deal_id, d.deal_name, d.amount::text AS amount, d.stage_id, s.name AS stage_name, d.contact_id,
-            d.current_manager_id::text AS manager_id, x.at AS since, x.kr, x.kc
+            d.current_manager_id::text AS manager_id, x.at AS since, x.kr, x.kc, d.funnel_id
        FROM (SELECT e.deal_id, min(e.event_at) AS at,
                     bool_or(e.stage_id = ANY($4::text[])) AS kr, bool_or(NOT (e.stage_id = ANY($4::text[]))) AS kc
                FROM sa.deal_events e
@@ -75,7 +75,7 @@ export const C_RESERVE_NEXT_SQL = `SELECT d.deal_id::text AS k, ${nextActivityAt
 /** Продажи и брони сегодня — как у ТВ (features/tv/engine/feed.ts): sold_at / reserved_at с полуночи МСК. */
 export const C_TODAY_DEALS_SQL = `SELECT d.deal_id, d.deal_name, d.amount::text AS amount, d.stage_id, s.name AS stage_name, d.contact_id,
             d.current_manager_id::text AS manager_id, coalesce(d.sold_at, d.reserved_at) AS since,
-            (d.sold_at >= $1::timestamptz) AS sold
+            (d.sold_at >= $1::timestamptz) AS sold, d.funnel_id
        FROM sa.deals d LEFT JOIN sa.stages s ON s.id = d.stage_id
       WHERE d.sold_at >= $1::timestamptz
          -- бронь сегодня, кроме проданных сегодня же (как у ТВ: такие считаются продажей)
@@ -110,18 +110,23 @@ export const C_CALLS_CONTACT_SQL = `SELECT k.id::text AS k,
       GROUP BY 1`;
 
 /** Звонки сегодня по менеджерам (как calls_count_all / calls_outgoing_count_all: только привязанные к сделке). */
-export const C_CALLS_TODAY_SQL = `SELECT c.manager_id::text AS mid, count(*)::int AS n_all,
+// Фильтр ЧЛ/ЮЛ (владелец 17.12): плюс разрез по воронке сделки звонка — cl 'chl' (воронки 0, 2) / 'ul' (1, 3) / ''
+// (звонок без сделки или сделка другой воронки — только в «Все»).
+export const C_CALLS_TODAY_SQL = `SELECT c.manager_id::text AS mid,
+            CASE WHEN d.funnel_id IN (0, 2) THEN 'chl' WHEN d.funnel_id IN (1, 3) THEN 'ul' ELSE '' END AS cl,
+            count(*)::int AS n_all,
             count(*) FILTER (WHERE c.direction::text = 'outbound')::int AS n_out,
             coalesce(sum(c.duration_seconds) FILTER (WHERE coalesce(c.result::text, '') <> 'missed'), 0)::int AS sec
-       FROM va.calls c
+       FROM va.calls c LEFT JOIN sa.deals d ON d.deal_id = c.deal_id
       WHERE c.failed_at_stage IS NULL AND c.called_at >= $1::timestamptz AND c.called_at <= $2::timestamptz
-      GROUP BY 1`;
+      GROUP BY 1, 2`;
 
 // ── расчёт ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
 interface Row {
   deal_id: number; deal_name: string | null; amount: string | null; stage_id: string; stage_name: string | null;
   contact_id: number | null; manager_id: string | null; since: string; sold?: boolean; kr?: boolean; kc?: boolean;
+  funnel_id?: number | string | null;
 }
 interface CallAgg { last: number | null; outSince: boolean; talkSince: boolean; okSince: boolean; today: boolean }
 
@@ -166,7 +171,18 @@ function toDeal(r: Row, agg: CallAgg | undefined, evalMs: number): CDeal {
     workMin: evalMs - sinceMs > 14 * DAY_MS ? 14 * 9 * 60 : workingMinutes(sinceMs, evalMs),
     days: Math.max(0, Math.floor((evalMs - sinceMs) / DAY_MS)),
     lastCall: agg?.last != null ? new Date(agg.last).toISOString() : null, calledToday: !!agg?.today, url: dealUrl(r.deal_id),
+    funnel: r.funnel_id == null ? null : Number(r.funnel_id),
   };
+}
+
+/** Звонки по менеджерам [все, исх., секунд] — строки запроса разрезаны по воронке, здесь складываются. */
+function sumCalls(rows: { mid: string; n_all: number; n_out: number; sec: number }[]): Record<string, [number, number, number]> {
+  const out: Record<string, [number, number, number]> = {};
+  for (const c of rows) {
+    const t = out[c.mid] ?? [0, 0, 0];
+    out[c.mid] = [t[0] + c.n_all, t[1] + c.n_out, t[2] + c.sec];
+  }
+  return out;
 }
 
 export function buildControlReport(now = Date.now()): Promise<ControlReport> {
@@ -213,7 +229,7 @@ async function buildNow(now: number): Promise<ControlReport> {
     const needCalls = [...deals.filter(r => !(BETTER_PRICE_STAGES as readonly string[]).includes(r.stage_id)
       && !(LOGIST_REQUEST_STAGES as readonly string[]).includes(r.stage_id)), ...resDay];
     const aggs = await callAggs(q, needCalls, dayStart, evalIso, mark);
-    const calls = (await q.query<{ mid: string; n_all: number; n_out: number; sec: number }>(C_CALLS_TODAY_SQL, [dayStart, evalIso])).rows;
+    const calls = (await q.query<{ mid: string; cl: '' | ClientKind; n_all: number; n_out: number; sec: number }>(C_CALLS_TODAY_SQL, [dayStart, evalIso])).rows;
     mark('V6 звонки сегодня');
     const org = await loadOrg(q);
     mark('оргструктура');
@@ -253,7 +269,11 @@ async function buildNow(now: number): Promise<ControlReport> {
     logistRequest: plain(deals.filter(inSet(LOGIST_REQUEST_STAGES))),
     salesToday: plain(todayDeals.filter(r => r.sold)),
     resToday: plain(todayDeals.filter(r => !r.sold)),
-    callsByManager: Object.fromEntries(calls.filter(c => sales.has(c.mid)).map(c => [c.mid, [c.n_all, c.n_out, c.sec]])),
+    callsByManager: sumCalls(calls.filter(c => sales.has(c.mid))),
+    callsByManagerClient: {
+      chl: sumCalls(calls.filter(c => sales.has(c.mid) && c.cl === 'chl')),
+      ul: sumCalls(calls.filter(c => sales.has(c.mid) && c.cl === 'ul')),
+    },
   };
 
   // Люди — менеджеры отдела продаж из отчёта: филиал, отдел (= отдел РОПа в оргструктуре), РОП.
@@ -294,10 +314,11 @@ export function getControlCached(): Promise<ControlReport> {
 const CALLS_LIST_LIMIT = 2000;
 const callsMemo = new Map<string, { at: number; list: CCall[] }>();
 
-/** Звонки сегодня по менеджерам (пусто — вся компания), до 2000 последних. Кэш 2 мин на набор менеджеров. */
-export async function callsToday(managerIds: string[], outOnly: boolean): Promise<CCall[]> {
+/** Звонки сегодня по менеджерам (пусто — вся компания), до 2000 последних; client — только по сделкам ЧЛ / ЮЛ.
+ *  Кэш 2 мин на набор менеджеров. */
+export async function callsToday(managerIds: string[], outOnly: boolean, client: ClientKind | null = null): Promise<CCall[]> {
   const ids = [...new Set(managerIds.filter(m => /^\d{1,10}$/.test(m)))].sort();
-  const key = `${outOnly ? 'o' : 'a'}:${ids.join(',')}`;
+  const key = `${outOnly ? 'o' : 'a'}:${client ?? ''}:${ids.join(',')}`;
   const hit = callsMemo.get(key);
   if (hit && Date.now() - hit.at < 2 * 60_000) return hit.list;
   const dayStart = new Date(mskAtMinutes(mskDateOf(Date.now()), 0)).toISOString();
@@ -310,6 +331,7 @@ export async function callsToday(managerIds: string[], outOnly: boolean): Promis
       WHERE c.failed_at_stage IS NULL AND c.called_at >= $1::timestamptz
         ${ids.length ? 'AND c.manager_id = ANY($2::bigint[])' : 'AND $2::bigint[] IS NOT NULL'}
         ${outOnly ? "AND c.direction::text = 'outbound'" : ''}
+        ${client ? `AND d.funnel_id IN (${CLIENT_FUNNELS[client].join(', ')})` : ''}
       ORDER BY c.called_at DESC LIMIT ${CALLS_LIST_LIMIT}`,
     [dayStart, ids],
   )));

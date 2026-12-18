@@ -12,7 +12,7 @@ import { AccessDenied } from '@/components/ui/AccessDenied';
 import { Modal } from '@/components/ui/Modal';
 import { Popover } from '@/components/ui/Popover';
 import { OrgNodeRow, nodeMatches, subtreeManagerIds, type OrgTreeNode } from '@/components/org/OrgTreeChecklist';
-import { TALK_SEC, resKindMatch, tilesFor, type ResFilter, type CCall, type CDeal, type CPerson, type ControlReport, type CTiles } from '../engine/controlShared';
+import { CLIENT_LABEL, TALK_SEC, resKindMatch, type ClientKind, tilesFor, type ResFilter, type CCall, type CDeal, type CPerson, type ControlReport, type CTiles } from '../engine/controlShared';
 import { OUTCOME_LABEL, R_PERIODS, R_PERIOD_LABEL, type RItem, type RPeriod, type ResultsReport } from '../engine/resultsShared';
 import { SettingsCard } from './StaleSettingsCard';
 import { Seg } from '@/features/reports/ui/FiltersMenu';
@@ -60,6 +60,11 @@ const reserveMoreCols = (day: string): Col[] => [
   ...reserveCols(day), { id: 'all', name: 'Броней всего' }, { id: 'noCall', name: 'Без звонка сегодня' },
 ];
 const RES_FILTERS = ['all', 'r', 'c'] as const satisfies readonly ResFilter[];
+// Фильтр ЧЛ / ЮЛ (владелец 17.12) — по воронке сделки, считает сервер (?client=); в URL — client=chl|ul.
+const CLIENTS = ['all', 'chl', 'ul'] as const;
+type ClientF = (typeof CLIENTS)[number];
+const CLIENT_F_LABEL: Record<ClientF, string> = { all: 'Все', ...CLIENT_LABEL };
+const clientQs = (c: ClientF) => (c === 'all' ? '' : `client=${c}`);
 const RES_FILTER_LABEL: Record<ResFilter, string> = { all: 'Все', r: 'Бронь', c: 'Подтверждённая' };
 const PRICED_COLS: Col[] = [
   { id: 'all', name: 'Всего' }, { id: 'd1', name: '≤ 1 дн.' }, { id: 'd7', name: '2–7 дн.' }, { id: 'd30', name: '8–30 дн.' },
@@ -79,15 +84,16 @@ export function ControlView({ headerExtra, canSettings }: { headerExtra?: React.
   const [rop, setRop] = useUrlState('rop', stringParam(''));
   const [resF, setResF] = useUrlState('rk', enumParam(RES_FILTERS, 'all'));
   const [resMore, setResMore] = useUrlState('rmore', boolParam(false));
+  const [client, setClient] = useUrlState('client', enumParam(CLIENTS, 'all'));
   const [drill, setDrill] = useState<Drill>(null);
   const [dealsDrill, setDealsDrill] = useState<DealsDrill>(null);
   const [sendMsg, setSendMsg] = useState<string | null>(null);
   const [extraPeople, setExtraPeople] = useState<Record<string, CPerson>>({});
 
   const { data, isLoading, error, refetch, isFetching } = useQuery<ControlReport, ApiError>({
-    queryKey: ['rop-kanban-control'],
+    queryKey: ['rop-kanban-control', client],
     queryFn: async () => {
-      const r = await fetch('/api/rop-kanban/control');
+      const r = await fetch(`/api/rop-kanban/control${client === 'all' ? '' : `?${clientQs(client)}`}`);
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new ApiError(r.status, j.error ?? `Ошибка ${r.status}`);
       return j as ControlReport;
@@ -163,6 +169,7 @@ export function ControlView({ headerExtra, canSettings }: { headerExtra?: React.
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <StructureFilter selected={sel} onChange={v => { setSel(v); setRop(''); }} label={scopeLabel} />
+            <Seg tall options={[...CLIENTS]} labels={CLIENT_F_LABEL} value={client} onChange={setClient} />
             <button type="button" onClick={() => { setSendMsg(null); sendMe.mutate(); }} disabled={sendMe.isPending}
               className="flex min-h-11 items-center gap-2 rounded-lg bg-[var(--color-bg-surface)] px-3 text-sm text-[var(--color-text)] hover:bg-[var(--color-bg-hover)] disabled:opacity-60"
               title="Отчёт ботом — только вам">
@@ -205,7 +212,7 @@ export function ControlView({ headerExtra, canSettings }: { headerExtra?: React.
               <Tile label="Брони, кол-во" value={tiles.resN} onClick={dealsTile('Брони сегодня', f(data.resToday))} />
               <Tile label="Брони, сумма" text={`${rub.format(tiles.resSum)} ₽`} onClick={dealsTile('Брони сегодня', f(data.resToday))} />
             </section>
-            <p className="-mt-2 text-xs text-[var(--color-text-muted)]">Сегодня, {scopeLabel.toLowerCase()}. Звонки — привязанные к сделкам.</p>
+            <p className="-mt-2 text-xs text-[var(--color-text-muted)]">Сегодня, {scopeLabel.toLowerCase()}{client !== 'all' ? `, только ${CLIENT_LABEL[client]}` : ''}. Звонки — привязанные к сделкам{client !== 'all' ? ` ${CLIENT_LABEL[client]}` : ''}.</p>
 
             <Section title="Необработанные" sub={`«Срочно обработать» ЧЛ и ЮЛ. > 1 ч — рабочих; недозвон — исходящие без разговора > ${TALK_SEC} с; не трогали — ни одного исходящего`}>
               <HierTable people={people} managerIds={scopeIds} cols={UNPROC_COLS} cells={unCells} onDrill={onDrill} />
@@ -226,11 +233,11 @@ export function ControlView({ headerExtra, canSettings }: { headerExtra?: React.
             <Section title="Необработанные повторные" sub="«Сделка» B2C и B2B повторных воронок">
               <HierTable people={people} managerIds={scopeIds} cols={UNPROC_COLS} cells={repCells} onDrill={onDrill} />
             </Section>
-            <ResultsBlock scopeOf={keep} onDrill={onDrill} onPeople={setExtraPeople} />
+            <ResultsBlock scopeOf={keep} onDrill={onDrill} onPeople={setExtraPeople} client={client} />
           </>
         )}
       </div>
-      <DrillModal drill={drill} onClose={() => setDrill(null)} name={name} managerIds={sel.length || rop ? scopeIds : []} />
+      <DrillModal drill={drill} onClose={() => setDrill(null)} name={name} managerIds={sel.length || rop ? scopeIds : []} client={client} />
       {dealsDrill && <DealsPanel name={dealsDrill.name} metricName={dealsDrill.metric} ids={dealsDrill.ids} mark={dealsDrill.mark} onClose={() => setDealsDrill(null)} />}
     </div>
   );
@@ -256,12 +263,13 @@ function Section({ title, sub, children }: { title: string; sub?: string; childr
   );
 }
 
-function DrillModal({ drill, onClose, name, managerIds }: { drill: Drill; onClose: () => void; name: (m: string) => string; managerIds: string[] }) {
+function DrillModal({ drill, onClose, name, managerIds, client }: { drill: Drill; onClose: () => void; name: (m: string) => string; managerIds: string[]; client: ClientF }) {
   const calls = useQuery<{ calls: CCall[] }>({
-    queryKey: ['rop-kanban-control-calls', drill?.calls?.out, managerIds.join(',')],
+    queryKey: ['rop-kanban-control-calls', drill?.calls?.out, managerIds.join(','), client],
     enabled: !!drill?.calls,
     queryFn: async () => {
       const qs = new URLSearchParams({ m: managerIds.join(','), out: drill?.calls?.out ? '1' : '0' });
+      if (client !== 'all') qs.set('client', client);
       const r = await fetch(`/api/rop-kanban/control/calls?${qs}`);
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error ?? `Ошибка ${r.status}`);
@@ -360,17 +368,17 @@ function itemCell(l: RItem[], deals: boolean, money = false): Cell {
   return { items: l };
 }
 
-function ResultsBlock({ scopeOf, onDrill, onPeople }: {
-  scopeOf: (mid: string) => boolean; onDrill: (t: DrillTarget) => void; onPeople: (p: Record<string, CPerson>) => void;
+function ResultsBlock({ scopeOf, onDrill, onPeople, client }: {
+  scopeOf: (mid: string) => boolean; onDrill: (t: DrillTarget) => void; onPeople: (p: Record<string, CPerson>) => void; client: ClientF;
 }) {
   const [period, setPeriod] = useUrlState<RPeriod>('p', enumParam<RPeriod>(R_PERIODS, 'day'));
   // Лениво (инцидент 01.12): тяжёлые источники считаются только по раскрытию блока; сервер держит кэш 10 мин.
   const [open, setOpen] = useState(false);
   const { data, isLoading, error } = useQuery<ResultsReport>({
     enabled: open,
-    queryKey: ['rop-kanban-control-results', period],
+    queryKey: ['rop-kanban-control-results', period, client],
     queryFn: async () => {
-      const r = await fetch(`/api/rop-kanban/control/results?period=${period}`);
+      const r = await fetch(`/api/rop-kanban/control/results?period=${period}${client === 'all' ? '' : `&${clientQs(client)}`}`);
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error ?? `Ошибка ${r.status}`);
       return j as ResultsReport;
@@ -408,6 +416,11 @@ function ResultsBlock({ scopeOf, onDrill, onPeople }: {
           <div className="flex min-w-0 flex-wrap gap-2">
             <Seg tall options={[...R_PERIODS]} labels={R_PERIOD_LABEL} value={period} onChange={setPeriod} />
           </div>
+          {client !== 'all' && (
+            <p className="mt-2 text-xs text-[var(--color-text-muted)]">
+              Фильтр {CLIENT_LABEL[client]} — только канбаны больших чеков и повторных; обучения, тесты и задачи тренера к сделкам не привязаны и показаны все.
+            </p>
+          )}
           {error && <p className="mt-2 text-sm text-[var(--color-negative)]">{(error as Error).message}</p>}
           {data?.warnings.map(w => <p key={w} className="mt-2 text-sm text-[var(--color-negative)]">{w}</p>)}
           {isLoading || !data ? <p className="mt-3 text-sm text-[var(--color-text-muted)]">Считаю…</p> : (

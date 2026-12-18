@@ -5,7 +5,8 @@ import {
   callBaseMs, inWindow, isStale, isUnprocessedOverdue, mskAtMinutes, prevWorkingDate, workingMinutes,
 } from '../features/rop-kanban/engine/staleRules.ts';
 import { buildCycleText, chunkText, dueCheck } from '../lib/jobs/ropCycles.ts';
-import { bucketOf, resKindMatch, summarizeUnproc } from '../features/rop-kanban/engine/controlShared.ts';
+import { bucketOf, filterControlReport, funnelIs, parseClient, resKindMatch, summarizeUnproc, tilesFor, type CDeal, type ControlReport } from '../features/rop-kanban/engine/controlShared.ts';
+import { filterResults, type ResultsReport } from '../features/rop-kanban/engine/resultsShared.ts';
 import { buildHier } from '../features/rop-kanban/ui/hier.ts';
 
 const at = (date: string, hh: number, mm = 0) => mskAtMinutes(date, hh * 60 + mm);
@@ -133,6 +134,57 @@ ok('подсветка «не прозвонены» (mark) суммируетс
     moved: mid === 'a' ? { ids: [1, 2], mark: { ids: [2], title: 'Не прозвонены' } } : { ids: [3], mark: { ids: [3], title: 'Не прозвонены' } },
   }));
   assert.deepEqual(h.index.get('t:t|moved')?.mark?.ids, [2, 3], 'отдел — подсветка всех непрозвоненных менеджеров');
+});
+
+ok('фильтр ЧЛ / ЮЛ: воронки 0,2 — ЧЛ, 1,3 — ЮЛ, прочие и без воронки — ни туда ни туда (17.12)', () => {
+  assert.ok(funnelIs('chl', 0) && funnelIs('chl', 2) && !funnelIs('chl', 1) && !funnelIs('chl', null));
+  assert.ok(funnelIs('ul', 1) && funnelIs('ul', 3) && !funnelIs('ul', 0) && !funnelIs('ul', 7));
+  assert.equal(parseClient('chl'), 'chl');
+  assert.equal(parseClient('ul'), 'ul');
+  assert.equal(parseClient('all'), null);
+  assert.equal(parseClient(null), null);
+});
+
+ok('фильтр ЧЛ / ЮЛ режет все списки и звонки отчёта на сервере', () => {
+  const D = (id: number, funnel: number | null, managerId = 'a'): CDeal => ({
+    id, title: `С${id}`, amount: 100, stageId: 'NEW', stageName: 'Новая', managerId, since: '2026-12-17T07:00:00Z',
+    workMin: 90, days: 0, lastCall: null, calledToday: false, url: '', funnel,
+  });
+  const deals = [D(1, 0), D(2, 1), D(3, 2), D(4, 3), D(5, null)];
+  const r: ControlReport = {
+    generatedAt: '', evalAt: '', callsFrontier: null, callsStale: false, reserveDay: '2026-12-16', people: {},
+    unprocessed: deals.map(d => ({ ...d, bucket: 'untouched' as const })), repeatNew: [], reservations: deals, reserveShare: deals,
+    priced: deals, betterPrice: deals, logistRequest: deals, salesToday: deals, resToday: deals,
+    callsByManager: { a: [10, 6, 600] }, callsByManagerClient: { chl: { a: [4, 3, 200] }, ul: { a: [5, 2, 300] } },
+  };
+  const chl = filterControlReport(r, 'chl');
+  for (const k of ['unprocessed', 'reservations', 'reserveShare', 'priced', 'betterPrice', 'logistRequest', 'salesToday', 'resToday'] as const) {
+    assert.deepEqual(chl[k].map(d => d.id), [1, 3], `ЧЛ: ${k}`);
+  }
+  assert.deepEqual(filterControlReport(r, 'ul').priced.map(d => d.id), [2, 4]);
+  assert.deepEqual(chl.callsByManager, { a: [4, 3, 200] }, 'звонки — только по сделкам ЧЛ');
+  assert.equal(chl.client, 'chl');
+  const t = tilesFor(chl, () => true);
+  assert.equal(t.unprocessed, 2);
+  assert.equal(t.callsAll, 4);
+  assert.equal(t.salesSum, 200);
+  const all = filterControlReport(r, null);
+  assert.equal(all.priced.length, 5, 'без фильтра — всё, включая сделки без воронки');
+  assert.deepEqual(all.callsByManager, { a: [10, 6, 600] });
+});
+
+ok('фильтр ЧЛ / ЮЛ в обучениях и задачах — только канбаны по сделкам', () => {
+  const I = (id: string, funnel: number | null) => ({ id, title: id, managerId: 'a', outcome: 'open', amount: 0, at: '', url: null, dealId: 1, funnel });
+  const r = {
+    period: 'day', fromDate: '', toDate: '', generatedAt: '', warnings: [], people: {},
+    trainings: [I('t', null)], tests: [I('x', null)], trainerTasks: [I('y', null)],
+    big: [I('b0', 0), I('b1', 1)], repeat: [I('r2', 2), I('r3', 3), I('rn', null)],
+  } as ResultsReport;
+  const ul = filterResults(r, 'ul');
+  assert.deepEqual(ul.big.map(x => x.id), ['b1']);
+  assert.deepEqual(ul.repeat.map(x => x.id), ['r3']);
+  assert.equal(ul.trainings.length + ul.tests.length + ul.trainerTasks.length, 3, 'не привязанные к сделкам — без изменений');
+  assert.equal(filterResults(r, null).repeat.length, 3);
 });
 
 console.log(`\nВсе ${n} проверок пройдены.`);

@@ -30,6 +30,8 @@ export interface CDeal {
   dueToday?: boolean;
   /** Только reserveShare: был звонок (исх. или принятый вх.) с момента перевода в бронь — «прозвонена со вчера». */
   calledSince?: boolean;
+  /** Воронка сделки (sa.deals.funnel_id) — для фильтра ЧЛ/ЮЛ. */
+  funnel?: number | null;
 }
 export type ResKind = 'r' | 'c' | 'rc';
 export type ResFilter = 'all' | 'r' | 'c';
@@ -68,6 +70,33 @@ export interface ControlReport {
   resToday: CDeal[];
   /** Звонки сегодня по менеджерам: [все, исх., секунд разговора]. */
   callsByManager: Record<string, [number, number, number]>;
+  /** То же по воронке сделки звонка — для фильтра ЧЛ/ЮЛ (звонки без сделки — только в callsByManager). */
+  callsByManagerClient?: Record<ClientKind, Record<string, [number, number, number]>>;
+  /** Применённый фильтр ЧЛ/ЮЛ (filterControlReport); нет — вся компания. */
+  client?: ClientKind | null;
+}
+
+// ── Фильтр ЧЛ / ЮЛ (владелец 17.12: «в висяк мониторе нужен фильтр юрики/физики») ────────────────────────────────
+// Признак — воронка сделки, как кнопки ЧЛ/ЮЛ доски больших чеков (features/big-deals-kanban/engine/filters.ts
+// clientFunnels): ЧЛ — воронки 0 и 2 (частные, повторные частные), ЮЛ — 1 и 3 (юрлица, повторные юрлица).
+export type ClientKind = 'chl' | 'ul';
+export const CLIENT_FUNNELS: Record<ClientKind, readonly number[]> = { chl: [0, 2], ul: [1, 3] };
+export const CLIENT_LABEL: Record<ClientKind, string> = { chl: 'ЧЛ', ul: 'ЮЛ' };
+export const parseClient = (v: string | null | undefined): ClientKind | null => (v === 'chl' || v === 'ul' ? v : null);
+export const funnelIs = (client: ClientKind, funnel: number | null | undefined) => funnel != null && CLIENT_FUNNELS[client].includes(funnel);
+
+/** Отчёт только по сделкам ЧЛ или ЮЛ — считается на сервере (маршрут /api/rop-kanban/control?client=), все списки и
+ *  звонки; null — без изменений. */
+export function filterControlReport(r: ControlReport, client: ClientKind | null): ControlReport {
+  if (!client) return { ...r, client: null };
+  const keep = <T extends CDeal>(l: T[]) => l.filter(d => funnelIs(client, d.funnel));
+  return {
+    ...r, client,
+    unprocessed: keep(r.unprocessed), repeatNew: keep(r.repeatNew), reservations: keep(r.reservations),
+    reserveShare: keep(r.reserveShare), priced: keep(r.priced), betterPrice: keep(r.betterPrice),
+    logistRequest: keep(r.logistRequest), salesToday: keep(r.salesToday), resToday: keep(r.resToday),
+    callsByManager: r.callsByManagerClient?.[client] ?? {},
+  };
 }
 
 

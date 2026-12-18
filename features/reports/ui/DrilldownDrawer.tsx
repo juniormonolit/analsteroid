@@ -586,11 +586,14 @@ function SortHead({ label, col, align, sortKey, sortDir, onSort }: {
 
 // export — переиспользуется карточкой заказчика (CustomerCard, правка владельца 07.09):
 // блок «Сделки» там показывает те же даты стадий, что дрилл-даун отчёта.
-export function DealsTable({ deals, fields, sortKey, sortDir, onSort, stickyHead, onDealOpen, tableScale = 1, showChat = true, mark }: {
+export function DealsTable({ deals, fields, sortKey, sortDir, onSort, stickyHead, onDealOpen, tableScale = 1, showChat = true, mark, managerUnderName = false }: {
   deals: Deal[]; fields: string[]; sortKey?: string; sortDir?: 'asc' | 'desc'; onSort?: (k: string) => void; stickyHead?: boolean;
   onDealOpen?: (id: number) => void; tableScale?: number;
   /** Подсветить строки (красный фон + подсказка) — напр. «не прозвонены» в «Висяк мониторе». Без него — как было. */
   mark?: DealMark;
+  /** Менеджер сделки второй строкой под названием (владелец 17.12, «Висяк монитор»: в списке по отделу/филиалу видно,
+   *  чья сделка, и на телефоне без горизонтальной прокрутки — название первая колонка). По умолчанию — как было. */
+  managerUnderName?: boolean;
   /** false — не запрашивать статусы чатов по сделкам (задача #6465, drill-down /today:
    *  страница анонимная, /api/deal-chats требует сессию — без этого флага список
    *  сделок безусловно бил по нему и сыпал 401 в консоль публичной страницы; кнопка
@@ -715,9 +718,16 @@ export function DealsTable({ deals, fields, sortKey, sortDir, onSort, stickyHead
                 <td key={c.key}
                     className={`px-3 py-[var(--deals-row-py)] whitespace-nowrap ${c.align === 'right' ? 'text-right tabular-nums' : ''} ${c.kind !== 'text' ? 'text-[var(--color-text-muted)]' : ''} ${c.key === 'amount' ? 'font-medium !text-[var(--color-num,#000)]' : ''}`}>
                   {c.key === 'deal_name'
-                    ? <DealNameCell deal={deal} chat={chatStatuses !== null ? { map: chatStatuses, onOpen: setChatDeal } : null}
-                        onTask={onTask && assignableIds.has(String(deal.manager_id)) ? onTask : undefined}
-                        task={taskOf(deal.deal_id)} />
+                    ? <>
+                        <DealNameCell deal={deal} chat={chatStatuses !== null ? { map: chatStatuses, onOpen: setChatDeal } : null}
+                          onTask={onTask && assignableIds.has(String(deal.manager_id)) ? onTask : undefined}
+                          task={taskOf(deal.deal_id)} />
+                        {managerUnderName && (
+                          <span data-deal-manager className="block truncate max-w-[460px] text-[11px] text-[var(--color-text-muted)]">
+                            {deal.manager_name || '—'}
+                          </span>
+                        )}
+                      </>
                     : dealCell(deal, c.key)}
                 </td>
               ))}
@@ -776,7 +786,7 @@ export interface DrillTotals {
 // используется переданный fetcher. `query` тогда не нужен; `fetchOverride.key`
 // обязан включать всё, от чего зависит результат (иначе react-query не
 // перезапросит список при смене корзины/фильтра).
-export function DealsListBody({ query, fetchOverride, dealFields, onDealOpen, tableScale, emptyLabel, onTotals, showChat = true, mark }: {
+export function DealsListBody({ query, fetchOverride, dealFields, onDealOpen, tableScale, emptyLabel, onTotals, showChat = true, mark, managerUnderName }: {
   query?: URLSearchParams;
   fetchOverride?: { key: unknown[]; fn: () => Promise<{ deals: Deal[]; total_count: number; total_amount: number }> };
   dealFields?: string[]; onDealOpen?: (id: number) => void; tableScale?: number; emptyLabel?: string;
@@ -790,6 +800,8 @@ export function DealsListBody({ query, fetchOverride, dealFields, onDealOpen, ta
   showChat?: boolean;
   /** см. DealsTable — подсветка строк. */
   mark?: DealMark;
+  /** см. DealsTable — менеджер второй строкой под названием. */
+  managerUnderName?: boolean;
 }) {
   const dealCols = dealFields ?? DEFAULT_DEAL_FIELDS;
   const [dealSort, setDealSort] = useState<DealSort>(null);
@@ -908,7 +920,7 @@ export function DealsListBody({ query, fetchOverride, dealFields, onDealOpen, ta
       <div className="flex-1 overflow-hidden">
         {deals.length === 0
           ? <div className="p-10 text-center text-[var(--color-text-muted)] text-sm">Несовпадений нет</div>
-          : <DealsTable deals={sortDealsBy(deals, dealSort)} fields={dealCols} sortKey={dealSort?.key} sortDir={dealSort?.dir} onSort={onDealSort} stickyHead onDealOpen={onDealOpen} tableScale={tableScale} showChat={showChat} mark={mark} />}
+          : <DealsTable deals={sortDealsBy(deals, dealSort)} fields={dealCols} sortKey={dealSort?.key} sortDir={dealSort?.dir} onSort={onDealSort} stickyHead onDealOpen={onDealOpen} tableScale={tableScale} showChat={showChat} mark={mark} managerUnderName={managerUnderName} />}
       </div>
     </div>
   );
@@ -1802,7 +1814,7 @@ export function DrilldownDrawer(props: Props) {
 /** Подсветка строк списка сделок: id + подсказка на строке. */
 export interface DealMark { ids: Set<number>; title: string }
 
-export function ExplicitDealsDrawer({ name, metricName, subtitle, fetchKey, fetchDeals, dealFields, onClose, emptyLabel, mark }: {
+export function ExplicitDealsDrawer({ name, metricName, subtitle, fetchKey, fetchDeals, dealFields, onClose, emptyLabel, mark, managerUnderName }: {
   name: string;
   mark?: DealMark;
   metricName?: string;
@@ -1812,6 +1824,8 @@ export function ExplicitDealsDrawer({ name, metricName, subtitle, fetchKey, fetc
   dealFields?: string[];
   onClose: () => void;
   emptyLabel?: string;
+  /** Менеджер сделки второй строкой под названием (см. DealsTable). */
+  managerUnderName?: boolean;
 }) {
   const [openDealId, setOpenDealId] = useState<number | null>(null);
   const { closing, requestClose } = useSlideClose(onClose);
@@ -1839,7 +1853,7 @@ export function ExplicitDealsDrawer({ name, metricName, subtitle, fetchKey, fetc
           <button type="button" onClick={requestClose} aria-label="Закрыть" className="tap-target sm:hidden p-2 hover:bg-[var(--color-bg-hover)] rounded-lg transition-colors"><X size={18} /></button>
         </div>
         <div className="flex-1 overflow-hidden">
-          <DealsListBody fetchOverride={{ key: fetchKey, fn: fetchDeals }} dealFields={dealFields} onDealOpen={setOpenDealId} emptyLabel={emptyLabel} mark={mark} />
+          <DealsListBody fetchOverride={{ key: fetchKey, fn: fetchDeals }} dealFields={dealFields} onDealOpen={setOpenDealId} emptyLabel={emptyLabel} mark={mark} managerUnderName={managerUnderName} />
         </div>
       </div>
       {openDealId !== null && <DealCard dealId={openDealId} onClose={() => setOpenDealId(null)} />}

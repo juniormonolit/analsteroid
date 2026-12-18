@@ -43,7 +43,7 @@ async function fetchDeals(ids: number[]): Promise<{ deals: Deal[]; total_count: 
   return j;
 }
 
-/** Дрилл-даун сделок — та же панель, что в основных отчётах (ExplicitDealsDrawer: ~90% ширины, на мобиле весь
+/** Дрилл-даун сделок (менеджер сделки — второй строкой под названием, владелец 17.12) — та же панель, что в основных отчётах (ExplicitDealsDrawer: ~90% ширины, на мобиле весь
  *  экран, карточка сделки по клику), по явным id ячейки. Колонки сделки — как по умолчанию в отчётах. */
 export function DealsPanel({ name, metricName, ids, mark, onClose }: {
   name: string; metricName?: string; ids: number[]; mark?: { ids: number[]; title: string }; onClose: () => void;
@@ -53,6 +53,7 @@ export function DealsPanel({ name, metricName, ids, mark, onClose }: {
     <ExplicitDealsDrawer name={name} metricName={metricName}
       subtitle={`«Висяк монитор» · все сделки ячейки${markSet && mark ? ` · красным — ${mark.title.toLowerCase()} (${markSet.size})` : ''}`}
       mark={markSet && mark ? { ids: markSet, title: mark.title } : undefined}
-      fetchKey={['rop-control-deals', ids.join(',')]} fetchDeals={() => fetchDeals(ids)} onClose={onClose} emptyLabel="Сделок нет" />
+      fetchKey={['rop-control-deals', ids.join(',')]} fetchDeals={() => fetchDeals(ids)} onClose={onClose} emptyLabel="Сделок нет"
+      managerUnderName />
   );
 }

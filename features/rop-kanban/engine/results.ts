@@ -46,7 +46,7 @@ async function withSysDb<T>(fn: (q: Q) => Promise<T>): Promise<T> {
 
 export const R_BIG_SQL = `SELECT t.task_id::text AS id, t.deal_id::text AS deal_id, coalesce(nullif(trim(d.deal_name), ''), t.title) AS title,
             t.responsible_id::text AS mid, t.created_at AS at, t.group_id, d.amount::text AS amount,
-            d.sold_at IS NOT NULL AS sold, coalesce(s.stage_type = 'LOSS', false) AS lost
+            d.sold_at IS NOT NULL AS sold, coalesce(s.stage_type = 'LOSS', false) AS lost, d.funnel_id
        FROM sa.bitrix_task_current t
        LEFT JOIN sa.deals d ON d.deal_id = t.deal_id
        LEFT JOIN sa.stages s ON s.id = d.stage_id
@@ -120,7 +120,7 @@ async function buildNow(period: RPeriod, now: number): Promise<ResultsReport> {
   let big: RItem[] = [];
   const lap1 = Date.now();
   try {
-    const rows = await withStaleDb(q => q.query<{ id: string; deal_id: string | null; title: string | null; mid: string; at: string; group_id: number; amount: string | null; sold: boolean; lost: boolean }>(
+    const rows = await withStaleDb(q => q.query<{ id: string; deal_id: string | null; title: string | null; mid: string; at: string; group_id: number; amount: string | null; sold: boolean; lost: boolean; funnel_id: number | string | null }>(
       R_BIG_SQL, [[...BIG_DEALS_GROUP_IDS], fromIso, toIso]));
     big = rows.rows.map(r => {
       const amount = Number(r.amount);
@@ -128,6 +128,7 @@ async function buildNow(period: RPeriod, now: number): Promise<ResultsReport> {
         id: r.id, title: r.title?.trim() || `Задача ${r.id}`, managerId: r.mid ?? '', at: new Date(r.at).toISOString(),
         amount: Number.isFinite(amount) && amount > 0 && amount < 1e9 ? amount : 0, url: taskUrl(r.group_id, Number(r.id)),
         outcome: r.sold ? 'sold' : r.lost ? 'lost' : 'open', dealId: r.deal_id ? Number(r.deal_id) : null,
+        funnel: r.funnel_id == null ? null : Number(r.funnel_id),
       };
     });
   } catch (e) {
@@ -156,6 +157,14 @@ async function buildNow(period: RPeriod, now: number): Promise<ResultsReport> {
       outcome: t.soldAt ? 'sold' : t.dealId && brak.has(t.dealId) ? 'brak' : 'open',
       dealId: (t.soldAt ? t.soldDealId : null) ?? t.dealId,
     }));
+    // Воронка сделки — для фильтра ЧЛ/ЮЛ (один SELECT по id, analytics).
+    const rIds = [...new Set(repeat.map(x => x.dealId).filter((d): d is number => !!d))];
+    if (rIds.length) {
+      const fr = await withStaleDb(q => q.query<{ deal_id: string; funnel_id: number | string | null }>(
+        `SELECT deal_id::text, funnel_id FROM sa.deals WHERE deal_id = ANY($1::bigint[])`, [rIds]));
+      const fm = new Map(fr.rows.map(x => [Number(x.deal_id), x.funnel_id == null ? null : Number(x.funnel_id)]));
+      repeat = repeat.map(x => ({ ...x, funnel: x.dealId ? fm.get(x.dealId) ?? null : null }));
+    }
   } catch (e) {
     warnings.push('Канбан повторных: «Результат» не посчитался');
     console.warn('[rop-results] repeat:', e instanceof Error ? e.message : e);
