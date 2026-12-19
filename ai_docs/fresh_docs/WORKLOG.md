@@ -25,6 +25,7 @@
   цены не менялись.
 - Инструкция `guide/content.ts` обновлена (updated 19.12). Проверки: test:logist-answer 42, test:logist-bx 72, test:logist-suppliers 13,
   tsc по исходникам чисто (ошибка только в устаревшем `.next/types` dev-сервера), lint:responsive — новых в разделе нет.
+- Выкачено 19.12: сборка MMcJD6nOkFkx9PcXPTjls, сервис active, флаг формы у процесса, новые тексты в бандле, ошибок в логе нет.
 
 ## 2026-12-19 — Фильтр «Отделы»: выбор отдельных менеджеров (ветка `claude/reports-dept-managers`, НЕ выкачено)
 
