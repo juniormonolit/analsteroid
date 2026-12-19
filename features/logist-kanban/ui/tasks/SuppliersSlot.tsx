@@ -4,15 +4,18 @@
 // Только логисту / руководителю снабжения: менеджеру слот ничего не рисует и НЕ ходит в API (а API ему отдаёт 403 —
 // проверка на сервере, app/api/logist-kanban/v2/task/[id]/suppliers). Данные — копия Базы поставщиков (миграция 326).
 //
-// Адаптивность: таблица закупок — в scroll-x (листается внутри, страницу не раздвигает), позиции — <details>
-// со сводкой min-h-11 (тач). Регион запроса — первым и подсвечен.
+// Адаптивность (аудит 19.12, п. 2.3/2.7): закупки на телефоне (< sm) — карточками «поставщик · регион / последняя цена ·
+// дата · средняя / телефон кнопкой», с sm — таблица без колонки «Контакт» (контакт под именем поставщика), чтобы влезать
+// в левую колонку окна без горизонтального скролла; таблица всё равно в scroll-x (страницу не раздвигает). Телефоны и
+// почта — тап-зона 44px на таче. Позиции — <details> со сводкой min-h-11; «покупали» раскрыты, «не нашли» свёрнуты.
+// Регион запроса — первым и подсвечен.
 import { useQuery } from '@tanstack/react-query';
 import { ChevronRight, Mail, Phone } from 'lucide-react';
-import { BxLink, Section } from '@/components/task-window/Section';
+import { Section } from '@/components/task-window/Section';
 import type { LogistTask, LogistViewer } from '../../engine/tasks/contract';
 import type { LogistSuppliersResponse, SupContact, SupPosition, SupPurchase, SupQuote } from '../../engine/suppliers/contract';
 import { LogistV2Error, V2, qk, v2Fetch } from './api';
-import { fmtDT } from './format';
+import { fmtDT, plural } from './format';
 
 /** Цена: до 100 ₽ — с копейками (штуцер за 45,50 ₽), дальше — целыми. */
 const price = (n: number | null | undefined) =>
@@ -50,15 +53,19 @@ export function SuppliersSlot({ task, viewer }: { task: LogistTask; viewer: Logi
             Нашлось по {found} из {d.positions.length} {d.positions.length === 1 ? 'позиции' : 'позиций'}.
             {d.region ? <> Регион запроса — <b className="font-medium text-[var(--color-text-primary)]">{d.region}</b>, он первым.</> : null}
           </p>
-          {d.positions.map((p, i) => <PositionBlock key={`${p.source}:${p.name}:${i}`} p={p} open={d.positions.length <= 3 || i === 0} />)}
+          {d.positions.map((p, i) => (
+            <PositionBlock key={`${p.source}:${p.name}:${i}`} p={p}
+              open={p.match === 'exact' || (p.match === 'similar' && d.positions.length <= 3)} />
+          ))}
         </div>
       )}
     </Section>
   );
 }
 
+// Один вид у всех трёх: мягкая заливка цвета + текст того же цвета (раньше «покупали» — сплошная заливка, остальные — мягкие).
 const MATCH_BADGE: Record<SupPosition['match'], { text: string; cls: string; hint: string }> = {
-  exact: { text: 'покупали', cls: 'bg-[var(--color-positive)] text-[var(--color-text-inverse)]', hint: 'Это имя есть в закупках 1С' },
+  exact: { text: 'покупали', cls: 'bg-[color-mix(in_srgb,var(--color-positive)_14%,transparent)] text-[var(--color-positive)]', hint: 'Это имя есть в закупках 1С' },
   similar: { text: 'похожие', cls: 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]', hint: 'Точно такого имени в закупках нет — показаны похожие товары' },
   none: { text: 'не нашли', cls: 'bg-[var(--color-bg-hover)] text-[var(--color-text-muted)]', hint: 'Ни закупок, ни похожих товаров' },
 };
@@ -67,7 +74,10 @@ function PositionBlock({ p, open }: { p: SupPosition; open: boolean }) {
   const b = MATCH_BADGE[p.match];
   const sup = new Set(p.purchases.map(x => x.supplierId)).size;
   const multi = p.products.length > 1;
-  const counts = [sup ? `${sup} пост.` : '', p.quotes.length ? `${p.quotes.length} котир.` : ''].filter(Boolean).join(' · ');
+  const counts = [
+    sup ? plural(sup, 'поставщик', 'поставщика', 'поставщиков') : '',
+    p.quotes.length ? plural(p.quotes.length, 'котировка', 'котировки', 'котировок') : '',
+  ].filter(Boolean).join(' · ');
   const nameOf = (id: number) => p.products.find(x => x.id === id)?.name ?? '';
   return (
     <details open={open} className="group min-w-0 rounded-md border border-[var(--color-border)]">
@@ -107,18 +117,19 @@ function RegionChip({ region, same }: { region: string | null; same: boolean }) 
   );
 }
 
-function ContactCell({ c }: { c: SupContact | null }) {
-  if (!c) return <span className="text-[var(--color-text-muted)]">—</span>;
+/** Телефон/почта: на таче — 44px по высоте (звонок поставщику — главное действие с телефона), мышью — компактно. */
+const LINK = 'inline-flex min-h-11 items-center gap-1 text-[var(--color-accent)] hover:underline pointer-fine:min-h-6';
+const tel = (phone: string) => `tel:${phone.replace(/[^\d+]/g, '')}`;
+
+/** Контакт поставщика — строкой под именем (в таблице и в карточке). */
+function ContactLines({ c }: { c: SupContact | null }) {
+  if (!c || (!c.name && !c.phone && !c.email)) return null;
   return (
-    <div className="flex min-w-0 flex-col">
-      {c.name && <span className="truncate text-[11.5px] text-[var(--color-text-muted)]" title={c.name}>{c.name}</span>}
-      {c.phone && (
-        <a href={`tel:${c.phone.replace(/[^\d+]/g, '')}`} className="inline-flex min-h-6 items-center gap-1 whitespace-nowrap text-[var(--color-accent)] hover:underline">
-          <Phone size={11} aria-hidden />{c.phone}
-        </a>
-      )}
+    <div className="flex min-w-0 flex-wrap items-center gap-x-3">
+      {c.name && <span className="min-w-0 break-words text-[11.5px] text-[var(--color-text-muted)]">{c.name}</span>}
+      {c.phone && <a href={tel(c.phone)} className={`${LINK} whitespace-nowrap`}><Phone size={11} aria-hidden />{c.phone}</a>}
       {c.email && (
-        <a href={`mailto:${c.email}`} className="inline-flex min-h-6 min-w-0 items-center gap-1 text-[var(--color-accent)] hover:underline" title={c.email}>
+        <a href={`mailto:${c.email}`} className={`${LINK} min-w-0`} title={c.email}>
           <Mail size={11} className="shrink-0" aria-hidden /><span className="truncate">{c.email}</span>
         </a>
       )}
@@ -126,44 +137,73 @@ function ContactCell({ c }: { c: SupContact | null }) {
   );
 }
 
+const docsText = (n: number) => `${n} док.`;
+
 function PurchasesTable({ rows, productName }: { rows: SupPurchase[]; productName: ((id: number) => string) | null }) {
+  const key = (r: SupPurchase) => `${r.productId}:${r.supplierId}:${r.region}`;
   return (
-    <div className="scroll-x -mx-1 px-1">
-      <table className="w-full min-w-[620px] border-collapse text-[12.5px]">
-        <thead>
-          <tr className="border-b border-[var(--color-border)] text-left text-[11.5px] text-[var(--color-text-muted)]">
-            <th scope="col" className="py-1 pr-2 font-medium">Поставщик</th>
-            <th scope="col" className="py-1 pr-2 font-medium">Регион</th>
-            <th scope="col" className="whitespace-nowrap py-1 pr-2 text-right font-medium">Последняя</th>
-            <th scope="col" className="whitespace-nowrap py-1 pr-2 text-right font-medium">Средняя</th>
-            <th scope="col" className="whitespace-nowrap py-1 pr-2 text-right font-medium" title="Документов закупки · объём">Закупок</th>
-            <th scope="col" className="py-1 font-medium">Контакт</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map(r => (
-            <tr key={`${r.productId}:${r.supplierId}:${r.region}`}
-              className={`border-b border-[var(--color-border)] align-top last:border-0 ${r.sameRegion ? 'bg-[var(--color-accent-soft)]' : ''}`}>
-              <td className="min-w-[11rem] py-1.5 pr-2">
-                <div className="break-words font-medium">{r.supplier}</div>
-                {r.inn && <div className="text-[11px] text-[var(--color-text-muted)]">ИНН {r.inn}</div>}
-                {productName && <div className="break-words text-[11px] text-[var(--color-text-muted)]">{productName(r.productId)}</div>}
-              </td>
-              <td className="py-1.5 pr-2"><RegionChip region={r.region} same={r.sameRegion} /></td>
-              <td className="whitespace-nowrap py-1.5 pr-2 text-right tabular-nums">
-                <div className="font-medium">{price(r.lastPrice)}</div>
-                <div className="text-[11px] text-[var(--color-text-muted)]">{day(r.lastDate)}</div>
-              </td>
-              <td className="whitespace-nowrap py-1.5 pr-2 text-right tabular-nums">{price(r.avgPrice)}</td>
-              <td className="whitespace-nowrap py-1.5 pr-2 text-right tabular-nums">
-                {r.docs}<div className="text-[11px] text-[var(--color-text-muted)]">{qty(r.qty)}</div>
-              </td>
-              <td className="max-w-[12rem] py-1.5"><ContactCell c={r.contact} /></td>
+    <>
+      {/* Телефон: карточки — цена и телефон видны без горизонтальной прокрутки. */}
+      <ul className="flex min-w-0 flex-col gap-1.5 sm:hidden">
+        {rows.map(r => (
+          <li key={key(r)} className={`flex min-w-0 flex-col gap-0.5 rounded-md border border-[var(--color-border)] px-2 py-1.5 ${r.sameRegion ? 'bg-[var(--color-accent-soft)]' : ''}`}>
+            <div className="flex min-w-0 items-start gap-2">
+              <span className="min-w-0 flex-1 break-words font-medium">{r.supplier}</span>
+              <RegionChip region={r.region} same={r.sameRegion} />
+            </div>
+            {productName && <div className="break-words text-[11px] text-[var(--color-text-muted)]">{productName(r.productId)}</div>}
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 tabular-nums">
+              <span className="font-semibold">{price(r.lastPrice)}</span>
+              <span className="text-[11.5px] text-[var(--color-text-muted)]">{day(r.lastDate)}</span>
+              <span className="text-[11.5px] text-[var(--color-text-muted)]">· средняя {price(r.avgPrice)}</span>
+              <span className="text-[11.5px] text-[var(--color-text-muted)]">· {docsText(r.docs)}, объём {qty(r.qty)}</span>
+            </div>
+            {r.contact?.phone && (
+              <a href={tel(r.contact.phone)} className="inline-flex min-h-11 items-center justify-center gap-1.5 self-start rounded-lg border border-[var(--color-accent)] px-3 text-[13px] font-medium text-[var(--color-accent)] hover:bg-[var(--color-accent-soft)]">
+                <Phone size={14} aria-hidden />{r.contact.phone}
+              </a>
+            )}
+            <ContactLines c={r.contact ? { ...r.contact, phone: null } : null} />
+          </li>
+        ))}
+      </ul>
+      {/* С sm — таблица; «Контакт» — под именем поставщика, отдельной колонки нет: влезает в левую колонку окна. */}
+      <div className="scroll-x -mx-1 hidden px-1 sm:block">
+        <table className="w-full min-w-[440px] border-collapse text-[12.5px]">
+          <thead>
+            <tr className="border-b border-[var(--color-border)] text-left text-[11.5px] text-[var(--color-text-muted)]">
+              <th scope="col" className="py-1 pr-2 font-medium">Поставщик · контакт</th>
+              <th scope="col" className="py-1 pr-2 font-medium">Регион</th>
+              <th scope="col" className="whitespace-nowrap py-1 pr-2 text-right font-medium">Последняя</th>
+              <th scope="col" className="whitespace-nowrap py-1 pr-2 text-right font-medium">Средняя</th>
+              <th scope="col" className="whitespace-nowrap py-1 text-right font-medium" title="Документов закупки · объём">Закупки</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {rows.map(r => (
+              <tr key={key(r)}
+                className={`border-b border-[var(--color-border)] align-top last:border-0 ${r.sameRegion ? 'bg-[var(--color-accent-soft)]' : ''}`}>
+                <td className="min-w-[10rem] py-1.5 pr-2">
+                  <div className="break-words font-medium">{r.supplier}</div>
+                  {r.inn && <div className="text-[11px] text-[var(--color-text-muted)]">ИНН {r.inn}</div>}
+                  {productName && <div className="break-words text-[11px] text-[var(--color-text-muted)]">{productName(r.productId)}</div>}
+                  <ContactLines c={r.contact} />
+                </td>
+                <td className="py-1.5 pr-2"><RegionChip region={r.region} same={r.sameRegion} /></td>
+                <td className="whitespace-nowrap py-1.5 pr-2 text-right tabular-nums">
+                  <div className="font-medium">{price(r.lastPrice)}</div>
+                  <div className="text-[11px] text-[var(--color-text-muted)]">{day(r.lastDate)}</div>
+                </td>
+                <td className="whitespace-nowrap py-1.5 pr-2 text-right tabular-nums">{price(r.avgPrice)}</td>
+                <td className="whitespace-nowrap py-1.5 text-right tabular-nums">
+                  {docsText(r.docs)}<div className="text-[11px] text-[var(--color-text-muted)]">объём {qty(r.qty)}</div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
 
@@ -186,9 +226,14 @@ function QuotesList({ rows, productName }: { rows: SupQuote[]; productName: ((id
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 pl-16">
               <span className="whitespace-nowrap font-medium tabular-nums">{price(r.price)}{r.cash ? <span className="ml-1 text-[11px] font-normal text-[var(--color-text-muted)]">нал</span> : null}</span>
               <RegionChip region={r.region} same={r.sameRegion} />
-              {r.taskUrl && <BxLink href={r.taskUrl} title="Задача Битрикса, по которой собрана котировка">задача № {r.taskId}</BxLink>}
+              {/* Своя ссылка, а не общий BxLink (min-h-8): на таче нужна тап-зона 44px. */}
+              {r.taskUrl && (
+                <a href={r.taskUrl} target="_blank" rel="noreferrer" title="Задача Битрикса, по которой собрана котировка" className={`${LINK} whitespace-nowrap text-[11.5px]`}>
+                  задача № {r.taskId}<span aria-hidden>↗</span>
+                </a>
+              )}
               {r.contact?.phone && (
-                <a href={`tel:${r.contact.phone.replace(/[^\d+]/g, '')}`} className="inline-flex min-h-8 items-center gap-1 whitespace-nowrap text-[12px] text-[var(--color-accent)] hover:underline">
+                <a href={tel(r.contact.phone)} className={`${LINK} whitespace-nowrap text-[12px]`}>
                   <Phone size={11} aria-hidden />{r.contact.phone}
                 </a>
               )}

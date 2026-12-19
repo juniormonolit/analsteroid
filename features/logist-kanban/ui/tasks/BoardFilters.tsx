@@ -89,14 +89,24 @@ function PanelBody({ s, options, period, onDone }: { s: BoardFilterState; option
 }
 
 const ru = (ymd: string) => ymd.slice(0, 10).split('-').reverse().join('.');
+/** «12.12–19.12» (год — только если период не в текущем году); один день — «19.12». Подпись периода на доске (аудит 1.3). */
+export function periodShort(p: { from: string; to: string } | null): string | null {
+  if (!p?.from || !p.to) return null;
+  const y = String(new Date().getFullYear());
+  const d = (ymd: string) => { const [yy, mm, dd] = ymd.slice(0, 10).split('-'); return yy === y ? `${dd}.${mm}` : `${dd}.${mm}.${yy.slice(2)}`; };
+  return p.from.slice(0, 10) === p.to.slice(0, 10) ? d(p.from) : `${d(p.from)}–${d(p.to)}`;
+}
 
 export function FiltersButton({ s, options, period }: { s: BoardFilterState; options: Options; period: { from: string; to: string } | null }) {
   const [open, setOpen] = useState(false);
   const isMobile = useIsMobile();
+  // Период виден на самой кнопке всегда (аудит 1.3): от него зависят плитки, «Сделаны», «Завершены» и «Сделки».
+  const per = periodShort(period) ?? (s.from || s.to ? periodShort({ from: s.from || s.to, to: s.to || s.from }) : null);
   const trigger = (
     <button type="button" onClick={isMobile ? () => setOpen(true) : undefined} className={s.panelActive ? BTN_ACTIVE : BTN_IDLE}
-      aria-label="Фильтры" title="Проект, статус, менеджер, период">
+      aria-label={`Фильтры${per ? `, период ${per}` : ''}`} title="Проект, статус, менеджер, период (для плиток, «Сделаны», «Завершены» и вкладки «Сделки»)">
       <SlidersHorizontal size={16} aria-hidden /> <span>Фильтры</span>{s.panelActive ? <span className="tabular-nums">{s.panelActive}</span> : null}
+      {per && <span className="hidden border-l border-current/25 pl-1.5 sm:inline text-[13px] font-normal tabular-nums opacity-80">за {per}</span>}
     </button>
   );
   if (isMobile) {

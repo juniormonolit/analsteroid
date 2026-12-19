@@ -1,5 +1,5 @@
 // Подписи и форматирование задач-запросов логистам v2 (общие для доски, карточки, вкладки сделки и ЛК).
-import type { BxTaskStatus, LogistBoardColumnKey, LogistColumnKey, LogistDealOutcome, LogistSection, LogistTask } from '../../engine/tasks/contract';
+import { LOGIST_COLUMNS, type BxTaskStatus, type LogistBoardColumnKey, type LogistColumnKey, type LogistDealOutcome, type LogistSection, type LogistTask } from '../../engine/tasks/contract';
 
 export const BX_STATUS_LABEL: Record<BxTaskStatus, string> = {
   1: 'Новая', 2: 'Ждёт выполнения', 3: 'В работе', 4: 'Ждёт контроля', 5: 'Завершена', 6: 'Отложена', 7: 'Отклонена',
@@ -26,6 +26,15 @@ export function colTone(key: LogistBoardColumnKey | LogistDealOutcome): string {
   const [st] = key.split(':') as [string];
   if (st in STATUS_TONE) return STATUS_TONE[st as LogistColumnKey];
   return SECTION_TONE[key as keyof typeof SECTION_TONE] ?? 'var(--color-text-muted)';
+}
+
+/** Бейдж статуса в окне задачи — тем же словом, что колонка доски (в единственном числе), и цветом колонки. Отложенная
+ *  (6) стоит в «Выполняются», отклонённая (7) — в «Завершены»: уточнение — после точки. */
+const STATUS_ONE: Record<LogistColumnKey, string> = { new: 'Новая', in_work: 'Выполняется', control: 'Сделана', done: 'Завершена' };
+export function statusChip(s: BxTaskStatus): { text: string; tone: string; hint: string } {
+  const key = LOGIST_COLUMNS.find(c => (c.statuses as readonly number[]).includes(s))?.key ?? 'new';
+  const extra = s === 6 ? ' · отложена' : s === 7 ? ' · отклонена' : '';
+  return { text: `${STATUS_ONE[key]}${extra}`, tone: STATUS_TONE[key], hint: `Колонка «${LOGIST_COLUMNS.find(c => c.key === key)!.title}»: ${STATUS_HINT[key]}. В Битриксе — «${BX_STATUS_LABEL[s]}»` };
 }
 
 const STATUS_HINT: Record<LogistColumnKey, string> = {

@@ -9,8 +9,9 @@
 //    статус, цикл, сделка ↗, срок | заказчик, логист крупно (исполнитель), менеджер, проект, «Ссылки»;
 //  • ряд действий ActionBar строго по can: взять, ответить результатом, вопрос менеджеру, принять, вернуть,
 //    переназначить; формы — Modal;
-//  • слева — сделка, запрос (разобранный заголовок, «Париж» = самовывоз), слот «Поставщики и закупки» (SuppliersSlot,
-//    закупки 1С и котировки — только логисту), циклы, результаты, поля описания; справа — чат задачи (TaskChatPane) с метками «Результат»;
+//  • слева логисту — «Продукция из товаров», слот «Поставщики и закупки» (SuppliersSlot, закупки 1С и котировки — только
+//    логисту), прочие таблицы, сделка, запрос (разобранный заголовок, «Париж» = самовывоз), циклы, результаты, поля описания;
+//    менеджеру — сделка и запрос сверху (аудит 19.12, п. 2.4); справа — чат задачи (TaskChatPane) с метками «Результат»;
 //  • над полем ответа — режим «Сообщение / Вопрос менеджеру / Ответить результатом» и шаблоны логистов (TemplatePicker);
 //    результат — с подтверждением «задача будет завершена». 409 no_token — плашка «откройте Монолитику из Битрикса»;
 //    504 unsure — карточка перечитывается; noop / warnings — плашкой под шапкой.
@@ -34,7 +35,7 @@ import type {
 } from '../../engine/tasks/contract';
 import { TemplatePicker } from '../templates/TemplatePicker';
 import { LogistV2Error, UPLOAD_URL, V2, postTaskAction, qk, useRefreshLogist, v2Fetch } from './api';
-import { BX_STATUS_LABEL, SECTION_LABEL, fmtDT, fmtDate, headline, money, overdueOf, portalOf, templateContext } from './format';
+import { SECTION_LABEL, colTone, fmtDT, fmtDate, headline, money, overdueOf, portalOf, statusChip, templateContext } from './format';
 import { REQUEST_KIND_LABEL } from '../../engine/tasks/contract';
 import { SuppliersSlot } from './SuppliersSlot';
 import { AnswerForm, answerKey } from './AnswerForm';
@@ -136,7 +137,8 @@ export function LogistTaskDrawer({ taskId, hint = null, logists = [], navSection
 
   // Колонки «Свои / Дебиторка / Курьеры / Коррекция» (17.12) — не запросы: без сделки-товаров, поставщиков и циклов.
   const isReq = (task?.section ?? 'request') === 'request';
-  const panelTitle = task ? `${isReq ? 'Запрос логисту' : `${SECTION_LABEL[task.section]} · задача`} № ${task.id} · ${headline(task)}` : `Задача № ${taskId}`;
+  // Без товарной группы: она тут же крупно в шапке (heading) — на телефоне заголовок шёл дважды подряд (аудит 19.12, п. 2.2).
+  const panelTitle = task ? `${isReq ? 'Запрос логисту' : `${SECTION_LABEL[task.section]} · задача`} № ${task.id}` : `Задача № ${taskId}`;
 
   if (!task) {
     // Нет ни подсказки с доски, ни ответа сервера (прямая ссылка, задача не видна) — то же окно, без шапки.
@@ -161,6 +163,10 @@ export function LogistTaskDrawer({ taskId, hint = null, logists = [], navSection
   const canReassign = c.reassign && logists.some(l => l.id !== t.logist?.id);
   const closed = t.bxStatus === 5 || t.bxStatus === 7;
   const days = Math.max(0, Math.floor((Date.now() - Date.parse(t.createdAt)) / 86_400_000));
+  const st = statusChip(t.bxStatus);
+  // Сумма в шапке подписана (аудит 19.12, п. 2.6): сумма товаров запроса, а если её нет — сумма сделки с пометкой.
+  const headSum = t.goodsSum != null ? { label: 'товары', value: money(t.goodsSum), hint: 'Сумма товаров запроса' }
+    : t.deal?.amount ? { label: 'сделка', value: money(t.deal.amount), hint: 'Сумма сделки (у запроса нет таблицы товаров)' } : null;
 
   // Ряд действий: первичное — то, чего от смотрящего ждут сейчас (менеджеру — принять, логисту — взять / ответить).
   const actionItems: ActionItem[] = [
@@ -204,26 +210,41 @@ export function LogistTaskDrawer({ taskId, hint = null, logists = [], navSection
     <>
       <TaskWindowShell panelTitle={panelTitle} onClose={onClose} blockEsc={dialog !== null || confirmOpen || answerOpen}
         nav={nav} track={navSection ? { section: navSection, id: t.id, title: headline(t) } : null}
-        amount={t.deal?.amount ? money(t.deal.amount) : null}
-        heading={<span className="min-w-0 break-words text-[15px] font-semibold">{headline(t)}</span>}
+        amount={null}
+        heading={<>
+          {headSum && (
+            <span className="inline-flex items-baseline gap-1 whitespace-nowrap" title={headSum.hint}>
+              <span className="text-[11.5px] text-[var(--color-text-muted)]">{headSum.label}</span>
+              <span className="text-[17px] font-bold tabular-nums">{headSum.value}</span>
+            </span>
+          )}
+          <span className="min-w-0 break-words text-[15px] font-semibold">{headline(t)}</span>
+        </>}
         badges={<>
           {t.title.pickup && <span className="rounded bg-[var(--color-bg-hover)] px-1.5 py-0.5 text-[11.5px] font-medium" title="«Париж» в адресе — самовывоз">самовывоз</span>}
-          <span className={`rounded px-1.5 py-0.5 text-[12px] font-semibold ${statusCls(t.bxStatus)}`} title="Статус задачи в Битриксе">{BX_STATUS_LABEL[t.bxStatus]}</span>
+          {/* Статус — словом и цветом колонки доски (аудит 19.12, п. 1.4). */}
+          <span className="rounded px-1.5 py-0.5 text-[12px] font-semibold" title={st.hint}
+            style={{ color: st.tone, background: `color-mix(in srgb, ${st.tone} 14%, transparent)` }}>{st.text}</span>
           {t.waitingManager && <span className="rounded bg-[var(--color-accent-soft)] px-1.5 py-0.5 text-[12px] font-medium text-[var(--color-accent)]" title="Логист спросил в чате — ждёт ответа менеджера">вопрос менеджеру</span>}
           {t.cycles.n > 1 && (
             <span className="inline-flex items-center gap-0.5 text-[12px] font-medium text-[var(--color-negative)]" title="Цикл = 1 + возвраты на доработку">
               <RotateCcw size={12} aria-hidden />цикл {t.cycles.n}
             </span>
           )}
-          {t.deal && <BxLink href={t.deal.url} title="Сделка в Битриксе">Сделка № {t.deal.id}</BxLink>}
+          {/* На телефоне сделка ↗ — в «Ссылках» и в блоке «Сделка»: шапка короче. */}
+          {t.deal && <span className="hidden sm:contents"><BxLink href={t.deal.url} title="Сделка в Битриксе">Сделка № {t.deal.id}</BxLink></span>}
         </>}
         deadline={t.deadlineAt && !closed ? { text: fmtDT(t.deadlineAt), overdue: t.overdue } : null}
-        meta={<span className="text-[12.5px] font-medium text-[var(--color-text)]" title={`Задача поставлена ${fmtDT(t.createdAt)}`}>· с {fmtDate(t.createdAt)} · {days} дн.</span>}
+        // На телефоне не показываем: дата постановки — в блоке «Запрос», шапка на строку короче (аудит 19.12, п. 2.2).
+        meta={<span className="hidden text-[12.5px] font-medium text-[var(--color-text)] sm:inline" title={`Задача поставлена ${fmtDT(t.createdAt)}`}>
+          · поставлена {fmtDate(t.createdAt).slice(0, 5)}{closed ? '' : ` · в работе ${days} дн.`}
+        </span>}
         clientLine={isReq || t.client ? <span className="min-w-0 truncate">Заказчик: <b className="font-medium text-[var(--color-text)]">{t.client ?? t.deal?.title ?? '—'}</b></span> : null}
         executor={isReq ? { name: t.logist?.name ?? 'логист не назначен', role: 'логист' } : { name: t.logist?.name ?? 'не назначен', role: null }}
         people={<>
           <span className="min-w-0 truncate">{isReq ? 'Менеджер' : 'Постановщик'}: <b className="font-medium text-[var(--color-text)]">{t.manager?.name ?? '—'}</b></span>
-          <span className="min-w-0 truncate">{t.project.name}{t.project.region ? ` · ${t.project.region}` : ''}</span>
+          {/* Проект — в блоке «Запрос»; на телефоне в шапке не повторяем. */}
+          <span className="hidden min-w-0 truncate sm:inline">{t.project.name}{t.project.region ? ` · ${t.project.region}` : ''}</span>
         </>}
         links={{ copyUrl, links }}
         banner={(noToken || notice || (details.error && d)) ? (
@@ -262,14 +283,6 @@ export function LogistTaskDrawer({ taskId, hint = null, logists = [], navSection
     </>
   );
 }
-
-function statusCls(s: LogistTask['bxStatus']): string {
-  if (s === 4) return 'bg-[color-mix(in_srgb,var(--color-positive)_14%,transparent)] text-[var(--color-positive)]';
-  if (s === 3) return 'bg-[color-mix(in_srgb,var(--color-warning)_16%,transparent)] text-[var(--color-warning)]';
-  if (s === 5 || s === 7) return 'bg-[var(--color-bg-hover)] text-[var(--color-text-secondary)]';
-  return 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]';
-}
-
 
 const TEXTAREA = 'min-h-24 w-full min-w-0 resize-y rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-base text-[var(--color-text)] outline-none focus:border-[var(--color-border-focus)] sm:text-sm';
 
@@ -355,6 +368,16 @@ function Context({ task: t, d, loading, slot }: { task: LogistTask; d: LogistTas
   const [full, setFull] = useState(false);
   const deal = t.deal;
   const isReq = t.section === 'request';
+  // Логисту главное — что просят и у кого это брали: «Продукция из товаров» → «Поставщики и закупки» → остальное
+  // (аудит 19.12, п. 2.4). Менеджеру (ЛК, вкладка сделки) — как было: сделка и запрос сверху.
+  const logistFirst = !!d && (d.viewer.isLogist || d.viewer.isLogistLead);
+  // Таблицы из описания («Продукция из товаров», «Доставка и услуги») — отдельными блоками (10.12: раньше склеивались
+  // в строку «ТоварКол-воНаша цена…»).
+  const tableFields = d?.fields.filter(f => f.table) ?? [];
+  const isGoods = (label: string) => /продукц|товар/i.test(label);
+  const tablesOf = (goods: boolean) => tableFields.filter(f => isGoods(f.label) === goods).map((f, i) => (
+    <Section key={`${f.label}:${i}`} title={f.label}><DescTableView table={f.table!} /></Section>
+  ));
   return (
     <>
       {!isReq && (
@@ -365,7 +388,7 @@ function Context({ task: t, d, loading, slot }: { task: LogistTask; d: LogistTas
             <Row label="Проект">{t.project.name}</Row>
             <Row label="Постановщик">{t.manager?.name ?? '—'}</Row>
             <Row label="Исполнитель">{t.logist?.name ?? '—'}</Row>
-            <Row label="Статус">{BX_STATUS_LABEL[t.bxStatus]}</Row>
+            <Row label="Статус">{statusChip(t.bxStatus).text}</Row>
             <Row label="Создана">{fmtDT(t.createdAt)}</Row>
             <Row label="Крайний срок">{t.deadlineAt ? <span className={overdueOf(t) ? 'font-semibold text-[var(--color-negative)]' : ''}>{fmtDT(t.deadlineAt)}{overdueOf(t) ? ` — просрочена (${overdueOf(t)})` : ''}</span> : 'не задан'}</Row>
             {t.closedAt && <Row label="Закрыта">{fmtDT(t.closedAt)}</Row>}
@@ -374,15 +397,15 @@ function Context({ task: t, d, loading, slot }: { task: LogistTask; d: LogistTas
         </Section>
       )}
       {isReq && <>
+      {logistFirst && <>{tablesOf(true)}{slot}{tablesOf(false)}</>}
       <Section title="Сделка" extra={deal ? <BxLink href={deal.url}>№ {deal.id}</BxLink> : undefined}>
         {deal ? (
           <dl className="flex min-w-0 flex-col">
-            <Row label="Заказчик">{t.client ?? deal.title ?? '—'}</Row>
+            {/* Заказчик, менеджер и логист — в шапке окна, здесь не повторяем (аудит 19.12, п. 2.4). */}
             {deal.title && t.client && deal.title !== t.client && <Row label="Сделка">{deal.title}</Row>}
-            <Row label="Сумма">{money(deal.amount)}</Row>
+            <Row label="Сумма сделки">{money(deal.amount)}</Row>
             {deal.stageName && <Row label="Стадия">{deal.stageName}</Row>}
             {deal.outcome && <Row label="Исход"><span className={deal.outcome === 'sold' ? 'text-[var(--color-positive)]' : 'text-[var(--color-negative)]'}>{deal.outcome === 'sold' ? 'продана' : 'забракована'}{deal.outcomeAt ? ` · ${fmtDT(deal.outcomeAt)}` : ''}</span></Row>}
-            <Row label="Менеджер">{t.manager?.name ?? '—'}</Row>
           </dl>
         ) : <p className="text-[var(--color-text-muted)]">Задача не привязана к сделке.{t.client ? ` Заказчик: ${t.client}.` : ''}</p>}
       </Section>
@@ -395,11 +418,11 @@ function Context({ task: t, d, loading, slot }: { task: LogistTask; d: LogistTas
             <>
               <Row label="Товарная группа">{t.title.productGroup ?? '—'}</Row>
               <Row label="Объём">{t.title.volume ?? '—'}</Row>
-              <Row label="Адрес">{t.title.pickup ? <span><b className="font-medium">Самовывоз</b> <span className="text-[var(--color-text-muted)]">({t.title.address})</span></span> : t.title.address ?? '—'}</Row>
+              {/* «Париж» в адресе — служебная пометка самовывоза, пользователю его не показываем. */}
+              <Row label="Адрес">{t.title.pickup ? <b className="font-medium">Самовывоз</b> : t.title.address ?? '—'}</Row>
             </>
           )}
           <Row label="Проект">{t.project.name}{t.project.region ? ` · ${t.project.region}` : ''}</Row>
-          <Row label="Логист">{t.logist?.name ?? 'не назначен'}</Row>
           {t.requestKind && <Row label="Тип запроса">{REQUEST_KIND_LABEL[t.requestKind]}</Row>}
           {t.goodsSum != null && <Row label="Сумма товаров">{money(t.goodsSum)}</Row>}
           <Row label="Поставлена">{fmtDT(t.createdAt)}</Row>
@@ -408,14 +431,8 @@ function Context({ task: t, d, loading, slot }: { task: LogistTask; d: LogistTas
         </dl>
       </Section>
 
-      {/* Таблицы из описания («Продукция из товаров», «Доставка и услуги») — отдельными блоками сразу под запросом:
-          для логиста это главное (10.12: раньше склеивались в строку «ТоварКол-воНаша цена…»). */}
-      {d?.fields.filter(f => f.table).map((f, i) => (
-        <Section key={i} title={f.label}><DescTableView table={f.table!} /></Section>
-      ))}
-
-      {/* «Поставщики и закупки» — только логисту: закупки 1С и котировки по позициям (SuppliersSlot, копия Базы поставщиков). */}
-      {slot}
+      {/* Менеджеру — таблицы под запросом; слот «Поставщики и закупки» ему ничего не рисует (SuppliersSlot). */}
+      {!logistFirst && <>{tablesOf(true)}{tablesOf(false)}{slot}</>}
 
       <Section title="Циклы">
         <dl className="flex min-w-0 flex-col">
@@ -423,7 +440,6 @@ function Context({ task: t, d, loading, slot }: { task: LogistTask; d: LogistTas
           <Row label="Первый ответ">{t.cycles.firstAnswerAt ? fmtDT(t.cycles.firstAnswerAt) : 'ещё не было'}</Row>
           {t.cycles.lastAnswerAt && t.cycles.lastAnswerAt !== t.cycles.firstAnswerAt && <Row label="Последний ответ">{fmtDT(t.cycles.lastAnswerAt)}</Row>}
         </dl>
-        {t.cycles.returns == null && <p className="mt-1 text-[11.5px] text-[var(--color-text-muted)]">История переходов ещё не собрана — возвраты появятся, когда подключится журнал событий.</p>}
       </Section>
       </>}
 

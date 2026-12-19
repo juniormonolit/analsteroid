@@ -18,9 +18,9 @@ export function TaskCardView({ task: t, onOpen, showStatus = false, forManager =
     <button type="button" onClick={() => onOpen(t)} data-task-id={t.id}
       className={`flex w-full min-w-0 flex-col gap-1.5 rounded-lg border bg-[var(--color-bg)] p-2.5 text-left text-[13px] text-[var(--color-text)] transition-colors hover:border-[var(--color-border-focus)] ${dl?.late ? 'border-[var(--color-negative)]' : t.waitingManager ? 'border-[var(--color-warning)]' : 'border-[var(--color-border)]'}`}>
       {badge && <span className={`self-start rounded-md px-2 py-0.5 text-[11.5px] font-medium ${badge.cls}`}>{badge.text}</span>}
-      <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-[var(--color-text-muted)]">
-        <span className="min-w-0 truncate" title="Проект снабжения">{t.project.name}</span>
-        <span className="ml-auto shrink-0 tabular-nums">№ {t.id}{t.deal ? ` · сд. ${t.deal.id}` : ''}</span>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-[11px] text-[var(--color-text-muted)]">
+        <span className="min-w-0 grow basis-20 truncate" title="Проект снабжения">{t.project.name}</span>
+        <span className="ml-auto shrink-0 tabular-nums">№ {t.id}{t.deal ? ` · сделка ${t.deal.id}` : ''}</span>
       </div>
       <div className="line-clamp-2 break-words font-semibold">{headline(t)}</div>
       {!t.title.free && (t.title.pickup || t.title.address) && (
@@ -78,8 +78,8 @@ export function ExtraCardView({ task: t, onOpen }: { task: LogistTask; onOpen: (
         {row('Исполнитель', t.logist?.name ?? '—')}
       </dl>
       {late && (
-        <span className="self-start rounded bg-[var(--color-negative-soft)] px-1.5 py-px text-[11.5px] font-medium text-[var(--color-negative)]" title="Просрочена на">
-          − {late}
+        <span className="self-start rounded bg-[var(--color-negative-soft)] px-1.5 py-px text-[11.5px] font-medium text-[var(--color-negative)]">
+          просрочена на {late}
         </span>
       )}
     </button>

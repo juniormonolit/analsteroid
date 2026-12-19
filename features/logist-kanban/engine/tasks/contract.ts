@@ -26,11 +26,13 @@ export type BxTaskStatus = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 /** Колонки доски по статусам Битрикса. */
 export type LogistColumnKey = 'new' | 'in_work' | 'control' | 'done';
 
+// Подписи — те же слова, что в заголовках колонок доски (STATUS_TITLE ниже, названия зафиксировал владелец): один словарь
+// статусов на колонки, фильтр «Статус запроса» и бейдж окна задачи (аудит 19.12, п. 1.4). «Завершены» — за период фильтра.
 export const LOGIST_COLUMNS: readonly { key: LogistColumnKey; title: string; statuses: readonly BxTaskStatus[] }[] = [
-  { key: 'new', title: 'Новые / не начатые', statuses: [1, 2] },
-  { key: 'in_work', title: 'В работе', statuses: [3, 6] },
-  { key: 'control', title: 'Ждут контроля', statuses: [4] },
-  { key: 'done', title: 'Завершены за период', statuses: [5, 7] },
+  { key: 'new', title: 'Новые', statuses: [1, 2] },
+  { key: 'in_work', title: 'Выполняются', statuses: [3, 6] },
+  { key: 'control', title: 'Сделаны', statuses: [4] },
+  { key: 'done', title: 'Завершены', statuses: [5, 7] },
 ] as const;
 
 /** Вкладка «Сделки»: исход сделки задачи из sa.deals (sold_at → проданы, lost_at без sold_at → забракованы). */

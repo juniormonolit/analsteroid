@@ -11,6 +11,9 @@ import { boardColumnOf } from '../../engine/tasks/mapper';
 import { matchLogistQuery } from '../../engine/tasks/search';
 import { parseTaskDescription, productRows } from '../../engine/tasks/description';
 import type { LogistSuppliersResponse } from '../../engine/suppliers/contract';
+import type {
+  AnswerMargins, AnswerNomenclature, AnswerOpenResponse, AnswerProduction, AnswerSendResponse, AnswerStatusResponse,
+} from '../../engine/answer/contract';
 
 // Описание как его пишет БП (BB, таблицы товаров и услуг) — разбор тот же, что на сервере (engine/tasks/description.ts).
 const MOCK_DESC = `[B]Менеджер:[/B] [URL=${'https://td.monolit-crm.ru'}/company/personal/user/1/]Иван Гаврилов[/URL]
@@ -192,6 +195,65 @@ const TEMPLATES = [
   { id: 3, scope: 'personal', kind: 'result', name: 'Мой: самовывоз', body: '{manager_name}, {product_group} — самовывоз со склада, цена …', groupIds: [], active: true, sort: 3 },
 ];
 
+// ── форма «Ответить на запрос» (engine/answer/contract.ts) ─────────────────────────────────────────────────
+// Режим проверки (dryRun) — как на проде сейчас; ?answerLive=1 — «настоящая» отправка (черновик формы чистится).
+// Маржа отдаётся с задержкой 2 с — видно «Загружаю справочники…» и что цена менеджера не считается по резервной матрице.
+const NOM = (name: string, id: string, category: string, measure: string): AnswerNomenclature => ({ bitrix_id: id, name, category, measure });
+const MOCK_NOMS: AnswerNomenclature[] = [
+  NOM('Газобетон D500 600×300×200 Бонолит', '1001', 'Газобетон', 'м3'),
+  NOM('Газобетон D400 600×300×200 Бонолит', '1002', 'Газобетон', 'м3'),
+  NOM('Клей для газобетона зимний Тестолит 25 кг', '2001', 'Клей', 'шт'),
+  NOM('Клей для газобетона летний Тестолит 25 кг', '2002', 'Клей', 'шт'),
+  NOM('Доставка манипулятором', '3001', 'Услуги', 'рейс'),
+];
+const MOCK_PRODUCTIONS: AnswerProduction[] = [
+  { production: 'Тест-Газобетон', inn: '7700000001', kpp: null }, { production: 'Пример Стройснаб', inn: '7700000002', kpp: null },
+  { production: 'Север-Блок', inn: '7800000003', kpp: null },
+];
+const MOCK_MARGINS: AnswerMargins = {
+  region: [{ payment_type: 'cash', region: 'МСК', nal: 1.18, unnal: 1.25 }, { payment_type: 'nonCash', region: 'МСК', nal: 1.15, unnal: 1.2 }],
+  priceList: [], category: [], production: [{ payment_type: 'nonCash', production: 'Тест-Газобетон', nal: 1.12, unnal: 1.16 }], priceListIndex: {},
+};
+function mockAnswer(id: number, sub: string, url: URL, init: RequestInit | undefined, json: (b: unknown, s?: number) => Promise<Response>) {
+  const dryRun = new URLSearchParams(window.location.search).get('answerLive') !== '1';
+  if (sub === '/status') return json({ formEnabled: true } satisfies AnswerStatusResponse);
+  if (sub === '/dict' && init?.method === 'POST') {
+    const items = (JSON.parse(String(init.body ?? '{}')).items ?? []) as { name: string }[];
+    return json({ items: items.map(i => ({ name: i.name, category: MOCK_NOMS.find(n => n.name === i.name)?.category ?? null, calculator: null })) });
+  }
+  if (sub === '/dict') {
+    const kind = url.searchParams.get('kind');
+    if (kind === 'productions') return json({ items: MOCK_PRODUCTIONS });
+    if (kind === 'units') return json({ items: ['м3', 'шт', 'меш', 'рейс', 'м2', 'т'] });
+    if (kind === 'margins') return new Promise<Response>(res => setTimeout(() => res(new Response(JSON.stringify({ margins: MOCK_MARGINS }), { headers: { 'Content-Type': 'application/json' } })), 2000));
+    const q = (url.searchParams.get('query') ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+    return json({ items: MOCK_NOMS.filter(n => q.every(w => n.name.toLowerCase().includes(w.slice(0, 5)))) });
+  }
+  if (init?.method === 'POST') {
+    const steps = (['task_comment', 'deal_comment', 'deal_rows', 'activity', 'logisti'] as const).map(key => ({ key, status: 'ok' as const, detail: null }));
+    const body = JSON.parse(String(init.body ?? '{}')) as { text?: string | null };
+    return json({ ok: true, steps, viaWebhook: false, dryRun, text: body.text ?? '', ...(dryRun ? { calls: [{ target: 'bitrix', method: 'task.commentitem.add', params: { TASKID: id } }] } : {}) } satisfies AnswerSendResponse);
+  }
+  const t = tasks.find(x => x.id === id);
+  return json({
+    taskId: id, dealId: t?.deal?.id ?? 50_001, dealUrl: t?.deal?.url ?? '#', taskStatus: '3', taskCreatedAt: t?.createdAt ?? null,
+    responsible: LOG, creator: MGR, sender: { id: LOG.id, name: LOG.name, source: 'bitrix', note: null },
+    region: 'МСК', regionSource: 'service', paymentForm: 'Безнал', competitorPrice: '5 400 ₽/м3', comment: 'клиент сравнивает с конкурентом',
+    items: [
+      { name: 'Газобетон D500 600×300×200 Бонолит', qty: 650.88, unit: 'м3', price: 5900, productId: null, competitorPrice: 5400,
+        suggestion: { nomenclature: MOCK_NOMS[0], category: 'Газобетон', calculator: null, by: 'name' }, unitSuggested: 'м3' },
+      { name: 'Клей для газобетона зимний 25 кг', qty: 30, unit: 'меш', price: 390, productId: null, suggestion: null, candidates: [MOCK_NOMS[2], MOCK_NOMS[3]], unitSuggested: 'меш' },
+      { name: 'Доставка манипулятором с разгрузкой', qty: null, unit: null, price: null, productId: null, suggestion: null, candidates: [], unitSuggested: null },
+    ],
+    itemsSource: 'description',
+    dealRows: [
+      { productId: 11, name: 'Газобетон D500 600х300х200 Бонолит', quantity: 24, measure: 'м3', price: 5900 },
+      { productId: 12, name: 'Клей для газобетона зимний 25 кг', quantity: 30, measure: 'меш', price: 390 },
+    ],
+    asUser: true, sendEnabled: true, sendBlockedReason: null, dryRun, lastAnsweredAt: null, repeatWindowSec: 600,
+  } satisfies AnswerOpenResponse);
+}
+
 export function installLogistV2Mock() {
   const w = window as unknown as { __logistV2Mock?: boolean };
   if (w.__logistV2Mock) return;
@@ -214,6 +276,8 @@ export function installLogistV2Mock() {
     if (m) return json({ dealId: Number(m[1]), tasks: tasks.slice(1, 5).map(withCan), hidden: 1, viewer: viewer() } satisfies LogistDealResponse);
     m = p.match(/^\/api\/logist-kanban\/v2\/task\/(\d+)\/suppliers$/);
     if (m) return asManager() ? json({ error: 'Поставщики и закупки видны только логистам', code: 'forbidden' }, 403) : json(MOCK_SUPPLIERS);
+    m = p.match(/^\/api\/logist-kanban\/v2\/task\/(\d+)\/answer(\/status|\/dict)?$/);
+    if (m) return mockAnswer(Number(m[1]), m[2] ?? '', url, init, json);
     m = p.match(/^\/api\/logist-kanban\/v2\/task\/(\d+)\/action$/);
     if (m) { const r = act(Number(m[1]), JSON.parse(String(init?.body ?? '{}'))); return json(r.body, r.status); }
     m = p.match(/^\/api\/logist-kanban\/v2\/task\/(\d+)$/);
