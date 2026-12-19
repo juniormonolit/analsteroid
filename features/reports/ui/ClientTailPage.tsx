@@ -247,7 +247,7 @@ export function ClientTailPage() {
           onPeriodChange={setPeriod} onComparisonChange={setComparison}
           showComparison={false}
         />
-        <DepartmentPicker departmentIds={departmentIds} onDepartmentIdsChange={setDepartmentIds} />
+        <DepartmentPicker departmentIds={departmentIds} onDepartmentIdsChange={setDepartmentIds} withManagers />
         <ManagerPicker value={manager} onChange={setManager} />
         <ProductGroupPicker
           productGroupIds={productGroupIds} onProductGroupIdsChange={setProductGroupIds}

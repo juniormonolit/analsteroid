@@ -7,6 +7,7 @@ import { createdTimeWhere, firstTouchWhere } from '@/lib/metrics/offHoursFilters
 import { buildDealFilterWhere, type DealFilter } from '@/lib/metrics/dealFilters';
 import { addDays, startOfDay } from 'date-fns';
 import type { Metric, DealScope, ClientType, CreatedTimeFilter, FirstTouchFilter, ProductGroupMode } from '@/lib/metrics/types';
+import { orhInSelectionSql } from '@/lib/org/deptSelection';
 
 // ── График метрики из отчёта (фича Серёги 01.08) ─────────────────────────────
 // Динамика ОДНОЙ метрики внутри периода отчёта с разбивкой по дням/неделям/
@@ -155,7 +156,7 @@ export async function fetchMetricSeries(opts: MetricSeriesOptions): Promise<Metr
     const res = await analyticsDb().query<{ id: string }>(
       `SELECT DISTINCT manager_bitrix_user_id::text AS id
          FROM sa.org_resolved_hierarchy
-        WHERE department_id IN (SELECT id FROM sa.departments WHERE bitrix_department_id::text = ANY($1))
+        WHERE ${orhInSelectionSql(null, '$1')}
           AND is_active = true`,
       [deptIds],
     );

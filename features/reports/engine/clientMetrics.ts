@@ -7,6 +7,7 @@ import { periodDateStrFromInstant, type DateRange } from '@/lib/period';
 import type { DealScope, ClientType, CreatedTimeFilter, FirstTouchFilter } from '@/lib/metrics/types';
 import { addDays, startOfDay } from 'date-fns';
 import { nextBucket, bucketStartOf } from '@/features/reports/lib/periodBuckets';
+import { orhInSelectionSql } from '@/lib/org/deptSelection';
 
 // ── Раздел «Клиенты» (задача владельца 10.08.2026) ───────────────────────────
 //
@@ -279,9 +280,7 @@ async function resolveScope(opts: ClientMetricsOptions): Promise<{ managerIds: s
   const res = await analyticsDb().query<{ bitrix_user_id: string }>(
     `SELECT DISTINCT manager_bitrix_user_id::text AS bitrix_user_id
        FROM sa.org_resolved_hierarchy orh
-      WHERE orh.department_id IN (
-        SELECT id FROM sa.departments WHERE bitrix_department_id::text = ANY($1)
-      ) AND orh.is_active = true`,
+      WHERE ${orhInSelectionSql('orh', '$1')} AND orh.is_active = true`,
     [deptIds],
   );
   const ids = res.rows.map(r => r.bitrix_user_id).filter(id => /^\d+$/.test(id));

@@ -8,6 +8,7 @@ import type { DealScope, ClientType, CreatedTimeFilter, FirstTouchFilter, Produc
 import { CLIENT_DRILL_RULES, CLIENT_DRILL_METRIC_IDS } from './clientDrilldownShared';
 import { addDays, startOfDay } from 'date-fns';
 import { GOLDFISH_MIN_SHIPMENTS, GOLDFISH_ACTIVE_SINCE } from './clientMetrics';
+import { orhInSelectionSql } from '@/lib/org/deptSelection';
 
 export { CLIENT_DRILL_METRIC_IDS };
 
@@ -131,7 +132,7 @@ async function reportScopeWhere(opts: ClientDrillOptions): Promise<string> {
     const res = await analyticsDb().query<{ id: string }>(
       `SELECT DISTINCT manager_bitrix_user_id::text AS id
          FROM sa.org_resolved_hierarchy
-        WHERE department_id IN (SELECT id FROM sa.departments WHERE bitrix_department_id::text = ANY($1))
+        WHERE ${orhInSelectionSql(null, '$1')}
           AND is_active = true`,
       [opts.departmentIds],
     );

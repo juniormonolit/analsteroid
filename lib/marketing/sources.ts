@@ -4,6 +4,7 @@ import {
   type SourceDimension, type BuiltinSourceDimension,
 } from './dimensions';
 import { loadGroupings, canonicalDimension } from './groupings';
+import { orhInSelectionSql } from '@/lib/org/deptSelection';
 
 export { UNDEFINED_LABEL, NO_SOURCE_LABEL, UNASSIGNED_LABEL, sourceLabel };
 export type { SourceDimension, DrilldownDimension } from './dimensions';
@@ -202,7 +203,7 @@ export async function resolveDeptManagerIds(bitrixDeptIds: string[]): Promise<st
   const res = await analyticsDb().query<{ id: string }>(
     `SELECT DISTINCT manager_bitrix_user_id::text AS id
        FROM sa.org_resolved_hierarchy
-      WHERE department_id IN (SELECT id FROM sa.departments WHERE bitrix_department_id::text = ANY($1::text[]))
+      WHERE ${orhInSelectionSql(null, '$1::text[]')}
         AND is_active = true`,
     [bitrixDeptIds],
   );

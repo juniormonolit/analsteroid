@@ -2,6 +2,7 @@ import { analyticsDb } from '@/lib/db/clients';
 import { toSqlInterval, periodDateStrFromInstant, type DateRange } from '@/lib/period';
 import { DEAL_EVENTS_DATA_START } from './managerActivity';
 import { buildCommonDealWhere, type CommonDealFilterOpts } from './commonDealWhere';
+import { orhInSelectionSql } from '@/lib/org/deptSelection';
 
 // Матрица CR по основному пути ЧЛ+ЮЛ (задача 2, owners-inbox, 10.07): «Новая →
 // Взял в работу → Связался со снабженцем → Озвучил цену/КП → Бронь → Подтв. бронь →
@@ -219,7 +220,7 @@ export async function fetchStageConversionSeries(opts: {
     const res = await analyticsDb().query<{ id: string }>(
       `SELECT DISTINCT manager_bitrix_user_id::text AS id
          FROM sa.org_resolved_hierarchy
-        WHERE department_id IN (SELECT id FROM sa.departments WHERE bitrix_department_id::text = ANY($1))
+        WHERE ${orhInSelectionSql(null, '$1')}
           AND is_active = true`,
       [deptIds],
     );

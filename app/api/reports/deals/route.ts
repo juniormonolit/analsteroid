@@ -22,6 +22,7 @@ import {
   PRODUCT_STATUSES, DEAL_PRODUCTS_ARR, productKeySql, productStatusStageWhere,
   type ProductStatus, type ProductDetailResponse,
 } from '@/features/reports/engine/productDetail';
+import { orhInSelectionSql } from '@/lib/org/deptSelection';
 
 // «Вошло в стадию: …» (метрики 107) — metricId → {stage_id группы, воронка}.
 // Дрилл обязан повторять семантику ячейки (stageEntered.ts): сделки, ВПЕРВЫЕ
@@ -446,7 +447,7 @@ export async function GET(req: NextRequest) {
       const res = await analyticsDb().query<{ id: string }>(
         `SELECT DISTINCT manager_bitrix_user_id::text AS id
            FROM sa.org_resolved_hierarchy
-          WHERE department_id IN (SELECT id FROM sa.departments WHERE bitrix_department_id::text = ANY($1::text[]))
+          WHERE ${orhInSelectionSql(null, '$1::text[]')}
             AND is_active = true`,
         [departmentIds],
       ).catch(e => { console.error('[reports/deals] запрос отделов отчёта упал:', e instanceof Error ? e.message : e); throw e; });

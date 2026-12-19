@@ -347,7 +347,7 @@ export function ChartsPage() {
       {/* общие фильтры (как в отчётах: период, отделы, воронка, тип клиента, товарные группы) */}
       <div className="flex flex-wrap items-center gap-2 mb-4">
         <MainPeriodControl period={period} onPeriodChange={setPeriod} onComparisonChange={() => {}} />
-        <DepartmentPicker departmentIds={departmentIds} onDepartmentIdsChange={setDepartmentIds} />
+        <DepartmentPicker departmentIds={departmentIds} onDepartmentIdsChange={setDepartmentIds} withManagers />
         <Seg<DealScope>
           options={['primary', 'repeat', 'all']}
           value={dealScope}

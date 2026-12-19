@@ -2,6 +2,7 @@ import { analyticsDb } from '@/lib/db/clients';
 import type { DealScope } from '@/lib/metrics/types';
 import { cutoffForHeadGroup } from './cutoffs';
 import { getOffloadModel, probabilityFor } from './model';
+import { orhInSelectionSql } from '@/lib/org/deptSelection';
 
 // «Разгрузка отделов» (задача 2635, этап 1, read-only) — снимок ОТКРЫТЫХ сделок
 // в стадиях NEW и WORK с деревом отдел → менеджер → сделки и оценкой «мёртвости».
@@ -117,7 +118,7 @@ async function fetchOpenDeals(filters: OffloadFilters): Promise<RawDealRow[]> {
     params.push(filters.departmentIds);
     deptWhere = `AND d.current_manager_id::text IN (
       SELECT orh.manager_bitrix_user_id FROM sa.org_resolved_hierarchy orh
-      WHERE orh.department_id IN (SELECT id FROM sa.departments WHERE bitrix_department_id::text = ANY($${params.length}))
+      WHERE ${orhInSelectionSql('orh', `$${params.length}`)}
         AND orh.is_active = true)`;
   }
   let amtWhere = '';

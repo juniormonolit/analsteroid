@@ -139,7 +139,7 @@ export function MobileReportBar(props: Props) {
                   <ComparisonPeriodControl comparison={comparison} onComparisonChange={onComparisonChange} />
                 )}
                 {showDepartments && (
-                  <DepartmentPicker departmentIds={departmentIds} onDepartmentIdsChange={onDepartmentIdsChange} />
+                  <DepartmentPicker departmentIds={departmentIds} onDepartmentIdsChange={onDepartmentIdsChange} withManagers />
                 )}
                 {onOpenMetricPanel && (
                   <MetricsButton onOpenMetricPanel={onOpenMetricPanel} metricsBadge={metricsBadge} />

@@ -17,6 +17,7 @@ import type {
   CreatedTimeFilter, FirstTouchFilter,
 } from '@/lib/metrics/types';
 import { addDays, startOfDay } from 'date-fns';
+import { orhInSelectionSql } from '@/lib/org/deptSelection';
 
 // ── Отчёт «По периодам» (задача владельца 09.08) ─────────────────────────────
 //
@@ -125,9 +126,7 @@ async function resolveManagerScope(
       ? analyticsDb().query<{ bitrix_user_id: string }>(
           `SELECT DISTINCT manager_bitrix_user_id::text AS bitrix_user_id
              FROM sa.org_resolved_hierarchy orh
-            WHERE orh.department_id IN (
-              SELECT id FROM sa.departments WHERE bitrix_department_id::text = ANY($1)
-            )
+            WHERE ${orhInSelectionSql('orh', '$1')}
               AND orh.is_active = true`,
           [departmentIds],
         )

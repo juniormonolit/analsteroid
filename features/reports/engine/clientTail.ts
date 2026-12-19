@@ -5,6 +5,7 @@ import { resolveClientNames } from '@/lib/bitrix/clientNames';
 import { fetchClientResponsibles } from './clientResponsible';
 import type { DateRange } from '@/lib/period';
 import { addDays, startOfDay } from 'date-fns';
+import { orhInSelectionSql } from '@/lib/org/deptSelection';
 
 // ── «Вход и хвост» (задача владельца 19.10) ──────────────────────────────────
 //
@@ -89,8 +90,7 @@ function buildScope(opts: ClientTailOptions): { ctes: string; params: unknown[];
     params.push(deptIds);
     cond.push(`d.current_manager_id::text IN (
       SELECT manager_bitrix_user_id::text FROM sa.org_resolved_hierarchy orh
-       WHERE orh.is_active AND orh.department_id IN (
-         SELECT id FROM sa.departments WHERE bitrix_department_id::text = ANY($${params.length}::text[])))`);
+       WHERE orh.is_active AND ${orhInSelectionSql('orh', `$${params.length}::text[]`)})`);
   }
   cond.push('d.funnel_id IN (SELECT id FROM funnels WHERE is_repeat = false)');
   const common = buildCommonDealWhere(opts, params.length);

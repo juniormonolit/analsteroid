@@ -323,7 +323,7 @@ export function TransitionMatrixPage() {
           onPeriodChange={setPeriod} onComparisonChange={setComparison}
           showComparison={withComparison}
         />
-        <DepartmentPicker departmentIds={departmentIds} onDepartmentIdsChange={setDepartmentIds} />
+        <DepartmentPicker departmentIds={departmentIds} onDepartmentIdsChange={setDepartmentIds} withManagers />
         <ManagerPicker value={manager} onChange={setManager} />
         <Segmented ariaLabel="Воронка" value={dealScope} onChange={setDealScope}
           options={[{ key: 'all', label: 'Все' }, { key: 'primary', label: 'Перв.' }, { key: 'repeat', label: 'Повт.' }]} />

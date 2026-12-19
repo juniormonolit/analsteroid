@@ -21,6 +21,7 @@ import type { DealScope, ClientType, ProductGroupMode } from '@/lib/metrics/type
 //    СУММА интервалов «событие WORK-стадии → следующее событие» по всей истории
 //    сделки (хвост открытой WORK-стадии — до текущего момента).
 import type { SurvivalPreset, SurvivalBucket, SurvivalResult } from './types';
+import { orhInSelectionSql } from '@/lib/org/deptSelection';
 
 export type { SurvivalPreset, SurvivalBucket, SurvivalResult } from './types';
 
@@ -70,7 +71,7 @@ export function departmentsWhere(paramIdx: number): string {
   // manager_bitrix_user_id — text, current_manager_id — integer: без ::text Postgres 42883
   return `AND d.current_manager_id::text IN (
     SELECT orh.manager_bitrix_user_id FROM sa.org_resolved_hierarchy orh
-    WHERE orh.department_id IN (SELECT id FROM sa.departments WHERE bitrix_department_id::text = ANY($${paramIdx}))
+    WHERE ${orhInSelectionSql('orh', `$${paramIdx}`)}
       AND orh.is_active = true
   )`;
 }

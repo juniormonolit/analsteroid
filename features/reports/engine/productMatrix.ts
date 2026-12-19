@@ -4,6 +4,7 @@ import { SERVICE_HEAD_GROUP_IDS, goodsPositionWhere } from '@/lib/metrics/servic
 import type { DateRange } from '@/lib/period';
 import type { DealScope, ClientType } from '@/lib/metrics/types';
 import { addDays, startOfDay } from 'date-fns';
+import { orhInSelectionSql } from '@/lib/org/deptSelection';
 
 // ── «Товарная матрица» (задача владельца 10.08.2026) ─────────────────────────
 //
@@ -138,8 +139,7 @@ function buildMatrixScope(
     params.push(deptIds);
     next.push(`${mgrCol} IN (
       SELECT manager_bitrix_user_id::text FROM sa.org_resolved_hierarchy orh
-       WHERE orh.is_active AND orh.department_id IN (
-         SELECT id FROM sa.departments WHERE bitrix_department_id::text = ANY($${params.length}::text[])))`);
+       WHERE orh.is_active AND ${orhInSelectionSql('orh', `$${params.length}::text[]`)})`);
   }
   // Пилюли — по воронке закрывающей сделки (те же правила, что у отчётов).
   if (opts.dealScope === 'primary') next.push(`${funnelCol} IN (SELECT id FROM funnels WHERE is_repeat = false)`);

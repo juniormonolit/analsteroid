@@ -12,6 +12,9 @@ import { useSourceDimensionOptions } from '@/features/marketing/lib/useMarketing
 import { recomputeComparison, calendarComparisonForPreset } from '@/lib/period';
 import { Popover } from '@/components/ui/Popover';
 import { DateRangePicker, type PeriodChangeMeta } from './DateRangePicker';
+import {
+  allSelectionIds, normalizeSelection, expandSelection, compressSelection, deptSelectionLabel, managerToken,
+} from '@/lib/org/deptSelection';
 
 const GROUPING_LABELS: Record<Grouping, string> = { none: 'Без групп.', team: 'По отделу', branch: 'По филиалу', total: 'Итого' };
 
@@ -20,6 +23,8 @@ interface DeptNode {
   name: string;
   bitrixId: string;
   children?: DeptNode[];
+  /** Только у пикера с withManagers (задача 19.12). */
+  managers?: { id: string; name: string }[];
 }
 
 // Экспортируется как FilterBarProps (задача 1714, мобильный тулбар) — MobileReportBar
@@ -72,32 +77,18 @@ export function countAllDepartmentIds(tree: DeptNode[]): number {
 
 type CheckState = 'none' | 'some' | 'all';
 
-/** Родитель в выборе ⇔ выбраны ВСЕ его потомки (13.11, живой баг канбана повторных: выбрали «Департамент ОС»
- *  целиком, сняли «Команду Осипова» — id департамента остался в выборе, а сервер (teamRoster, ближайший выбранный
- *  предок) по нему подтягивал и людей Осипова: снятая галочка ни на что не влияла, во всех отчётах с этим пикером).
- *  Обход снизу вверх: снята хоть одна ветка — снимаем всех её предков; отмечены все дети — отмечаем и родителя. */
-function normalizeDeptSelection(tree: DeptNode[], selected: Set<string>): Set<string> {
-  const next = new Set(selected);
-  const walk = (node: DeptNode): boolean => {
-    const kids = node.children ?? [];
-    if (!kids.length) return next.has(node.bitrixId);
-    const full = kids.map(walk).every(Boolean);
-    if (full) next.add(node.bitrixId); else next.delete(node.bitrixId);
-    return full;
-  };
-  tree.forEach(walk);
-  return next;
-}
+// Правило «родитель в выборе ⇔ выбраны ВСЕ потомки» (13.11, живой баг канбана повторных) —
+// normalizeSelection в lib/org/deptSelection, теперь с менеджерами третьим уровнем.
 
 function getCheckState(node: DeptNode, selected: Set<string>): CheckState {
-  const ids = allIds(node);
+  const ids = allSelectionIds(node);
   const count = ids.filter(id => selected.has(id)).length;
   if (count === 0) return 'none';
   if (count === ids.length) return 'all';
   return 'some';
 }
 
-function DeptCheckbox({ state, onChange }: { state: CheckState; onChange: () => void }) {
+function DeptCheckbox({ state, onChange, label }: { state: CheckState; onChange: () => void; label?: string }) {
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (ref.current) ref.current.indeterminate = state === 'some';
@@ -108,7 +99,8 @@ function DeptCheckbox({ state, onChange }: { state: CheckState; onChange: () => 
       type="checkbox"
       checked={state === 'all'}
       onChange={onChange}
-      className="accent-[var(--color-accent)] w-3.5 h-3.5 flex-shrink-0 cursor-pointer"
+      aria-label={label}
+      className="accent-[var(--color-accent)] w-4 h-4 sm:w-3.5 sm:h-3.5 flex-shrink-0 cursor-pointer"
     />
   );
 }
@@ -120,20 +112,25 @@ function DeptTreeNode({
   onToggle: (ids: string[], forceOn?: boolean) => void;
   depth?: number;
 }) {
-  const hasChildren = (node.children ?? []).length > 0;
+  const managers = node.managers ?? [];
+  const hasChildren = (node.children ?? []).length > 0 || managers.length > 0;
   const [expanded, setExpanded] = useState(false); // collapsed to first level by default
   const state = getCheckState(node, selected);
 
-  function handleCheck() { onToggle(allIds(node), state !== 'all'); }
+  function handleCheck() { onToggle(allSelectionIds(node), state !== 'all'); }
 
+  // Строки ≥44px на телефоне (CLAUDE.md, правило 6), на десктопе — прежняя плотность.
   return (
     <div>
       <div
-        className="flex items-center gap-1.5 py-1.5 hover:bg-[var(--color-bg-hover)] cursor-pointer select-none"
+        className="flex items-center gap-1.5 min-h-11 sm:min-h-0 py-1.5 hover:bg-[var(--color-bg-hover)] cursor-pointer select-none"
         style={{ paddingLeft: `${8 + depth * 16}px`, paddingRight: '8px' }}
       >
         <button
-          className="flex-shrink-0 text-[var(--color-text-muted)] w-4 h-4 flex items-center justify-center"
+          type="button"
+          aria-label={hasChildren ? (expanded ? 'Свернуть' : 'Раскрыть') : undefined}
+          aria-expanded={hasChildren ? expanded : undefined}
+          className="tap-target flex-shrink-0 text-[var(--color-text-muted)] w-4 h-4 flex items-center justify-center"
           onClick={e => { e.stopPropagation(); if (hasChildren) setExpanded(v => !v); }}
         >
           {hasChildren
@@ -141,7 +138,7 @@ function DeptTreeNode({
             : <span className="w-3" />
           }
         </button>
-        <DeptCheckbox state={state} onChange={handleCheck} />
+        <DeptCheckbox state={state} onChange={handleCheck} label={node.name} />
         <span
           className={`text-sm truncate flex-1 ${depth === 0 ? 'font-medium text-[var(--color-accent)]' : 'text-[var(--color-text)]'}`}
           onClick={handleCheck}
@@ -151,12 +148,39 @@ function DeptTreeNode({
       </div>
       {hasChildren && expanded && (
         <div>
-          {node.children!.map(child => (
+          {node.children?.map(child => (
             <DeptTreeNode key={child.id} node={child} selected={selected} onToggle={onToggle} depth={depth + 1} />
+          ))}
+          {managers.map(m => (
+            <ManagerRow key={m.id} id={m.id} name={m.name} selected={selected} onToggle={onToggle} depth={depth + 1} />
           ))}
         </div>
       )}
     </div>
+  );
+}
+
+// Менеджер — третий уровень дерева (задача 19.12): своя галочка, отдел становится «частично».
+function ManagerRow({ id, name, hint, selected, onToggle, depth }: {
+  id: string; name: string; hint?: string; selected: Set<string>;
+  onToggle: (ids: string[], forceOn?: boolean) => void; depth: number;
+}) {
+  const token = managerToken(id);
+  const checked = selected.has(token);
+  return (
+    <label
+      className="flex items-center gap-1.5 min-h-11 sm:min-h-0 py-1.5 hover:bg-[var(--color-bg-hover)] cursor-pointer select-none"
+      style={{ paddingLeft: `${8 + depth * 16 + 22}px`, paddingRight: '8px' }}
+    >
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={() => onToggle([token], !checked)}
+        className="accent-[var(--color-accent)] w-4 h-4 sm:w-3.5 sm:h-3.5 flex-shrink-0 cursor-pointer"
+      />
+      <span className="text-sm text-[var(--color-text)] truncate flex-1 min-w-0">{name}</span>
+      {hint && <span className="text-xs text-[var(--color-text-muted)] truncate max-w-[45%]">{hint}</span>}
+    </label>
   );
 }
 
@@ -297,23 +321,41 @@ export function PeriodRangeControls({ period, comparison, onPeriodChange, onComp
 // ── Выбор отделов — общий переиспользуемый блок (дерево орг. структуры) ─────
 // Тоже вынесен наружу, чтобы дрилл-даун мог встроить тот же контрол со своим
 // независимым набором отделов.
-export function DepartmentPicker({ departmentIds, onDepartmentIdsChange, triggerClassName }: {
+export function DepartmentPicker({ departmentIds, onDepartmentIdsChange, triggerClassName, withManagers = false }: {
   departmentIds: string[]; onDepartmentIdsChange: (ids: string[]) => void;
   /** Свой вид кнопки (страница со своим набором кнопок — канбан повторных). */
   triggerClassName?: string;
+  /** Менеджеры третьим уровнем дерева + поиск по имени (задача 19.12). Только там, где сервер
+   *  понимает токены менеджеров в departmentIds (lib/org/deptSelection): отчёты, графики, выгрузка. */
+  withManagers?: boolean;
 }) {
   const [showDepts, setShowDepts] = useState(false);
   const [draft, setDraft] = useState<Set<string>>(new Set(departmentIds));
+  const [search, setSearch] = useState('');
 
   const { data: orgData } = useQuery({
-    queryKey: ['org-structure'],
-    queryFn: () => fetch('/api/catalog/org-structure').then(r => r.json()),
+    queryKey: withManagers ? ['org-structure', 'managers'] : ['org-structure'],
+    queryFn: () => fetch(`/api/catalog/org-structure${withManagers ? '?withManagers=1' : ''}`).then(r => r.json()),
     staleTime: 5 * 60 * 1000,
   });
-  const tree: DeptNode[] = orgData?.tree ?? [];
+  const tree: DeptNode[] = useMemo(() => orgData?.tree ?? [], [orgData]);
 
-  function applyDepts()  { onDepartmentIdsChange(Array.from(tree.length ? normalizeDeptSelection(tree, draft) : draft)); setShowDepts(false); }
-  function cancelDepts() { setDraft(new Set(departmentIds)); setShowDepts(false); }
+  // Плоский список менеджеров для поиска (имя + отдел).
+  const flatManagers = useMemo(() => {
+    const out: { id: string; name: string; dept: string }[] = [];
+    const walk = (n: DeptNode) => {
+      (n.managers ?? []).forEach(m => out.push({ id: m.id, name: m.name, dept: n.name }));
+      (n.children ?? []).forEach(walk);
+    };
+    tree.forEach(walk);
+    return out;
+  }, [tree]);
+  const q = search.trim().toLowerCase();
+  const found = q ? flatManagers.filter(m => m.name.toLowerCase().includes(q)) : [];
+
+  const fresh = () => (tree.length ? expandSelection(tree, departmentIds) : new Set(departmentIds));
+  function applyDepts()  { onDepartmentIdsChange(tree.length ? compressSelection(tree, draft) : Array.from(draft)); setShowDepts(false); }
+  function cancelDepts() { setDraft(fresh()); setShowDepts(false); }
 
   function toggleIds(ids: string[], forceOn?: boolean) {
     setDraft(prev => {
@@ -325,21 +367,21 @@ export function DepartmentPicker({ departmentIds, onDepartmentIdsChange, trigger
         if (allSelected) ids.forEach(id => next.delete(id));
         else ids.forEach(id => next.add(id));
       }
-      return tree.length ? normalizeDeptSelection(tree, next) : next;
+      return tree.length ? normalizeSelection(tree, next) : next;
     });
   }
 
-  const deptLabel = departmentIds.length === 0 ? 'Все отделы' : `${departmentIds.length} отд.`;
+  const deptLabel = deptSelectionLabel(departmentIds);
 
   return (
     <Popover
       open={showDepts}
       onOpenChange={(o) => {
-        if (o) setDraft(new Set(departmentIds)); // свежий драфт при каждом открытии
+        if (o) { setDraft(fresh()); setSearch(''); } // свежий драфт при каждом открытии
         setShowDepts(o);
       }}
       align="end"
-      className="w-[280px] flex flex-col overflow-hidden"
+      className="w-[300px] max-w-[calc(100vw-16px)] flex flex-col overflow-hidden"
       trigger={
         <button
           className={triggerClassName ?? `flex items-center gap-2 px-3 py-1.5 border rounded-lg text-sm transition-colors ${
@@ -349,25 +391,43 @@ export function DepartmentPicker({ departmentIds, onDepartmentIdsChange, trigger
           }`}
         >
           <Building2 size={14} />
-          <span>{deptLabel}</span>
+          <span className="whitespace-nowrap">{deptLabel}</span>
           <ChevronDown size={14} className="text-[var(--color-text-muted)]" />
         </button>
       }
     >
       <div className="flex items-center justify-between px-3 py-2 border-b border-[var(--color-border)] flex-shrink-0">
-        <span className="text-sm font-medium text-[var(--color-text)]">Отделы</span>
+        <span className="text-sm font-medium text-[var(--color-text)]">{withManagers ? 'Отделы и менеджеры' : 'Отделы'}</span>
         {draft.size > 0 && (
           <button onClick={() => setDraft(new Set())} className="text-xs text-[var(--color-accent)] hover:underline">Очистить</button>
         )}
       </div>
-      <div className="overflow-y-auto flex-1 py-1 max-h-[300px]">
-        {tree.map(node => (
+      {withManagers && (
+        <div className="p-2 border-b border-[var(--color-border)] flex-shrink-0">
+          <input
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            placeholder="Поиск менеджера…"
+            aria-label="Поиск менеджера"
+            // text-base на мобиле — иначе iOS зумит при фокусе
+            className="w-full text-base sm:text-sm border border-[var(--color-border)] rounded-md px-2 py-1.5 bg-[var(--color-bg)] text-[var(--color-text)] outline-none focus:border-[var(--color-accent)]"
+          />
+        </div>
+      )}
+      <div className="overflow-y-auto flex-1 py-1 max-h-[min(300px,50dvh)] sm:max-h-[300px]">
+        {q ? (
+          found.length === 0
+            ? <div className="px-3 py-4 text-xs text-[var(--color-text-muted)]">Никого не нашлось</div>
+            : found.map(m => (
+                <ManagerRow key={m.id} id={m.id} name={m.name} hint={m.dept} selected={draft} onToggle={toggleIds} depth={-1} />
+              ))
+        ) : tree.map(node => (
           <DeptTreeNode key={node.id} node={node} selected={draft} onToggle={toggleIds} depth={0} />
         ))}
       </div>
       <div className="flex items-center justify-end gap-2 px-3 py-2 border-t border-[var(--color-border)] flex-shrink-0">
-        <button onClick={cancelDepts} className="px-3 py-1.5 text-sm text-[var(--color-text-muted)] hover:text-[var(--color-text)] transition-colors">Отмена</button>
-        <button onClick={applyDepts} className="px-4 py-1.5 text-sm bg-[var(--color-accent)] text-[var(--color-text-inverse)] rounded-lg hover:opacity-90 transition-opacity">Применить</button>
+        <button onClick={cancelDepts} className="px-3 min-h-11 sm:min-h-0 sm:py-1.5 text-sm text-[var(--color-text-muted)] hover:text-[var(--color-text)] transition-colors">Отмена</button>
+        <button onClick={applyDepts} className="px-4 min-h-11 sm:min-h-0 sm:py-1.5 text-sm bg-[var(--color-accent)] text-[var(--color-text-inverse)] rounded-lg hover:opacity-90 transition-opacity">Применить</button>
       </div>
     </Popover>
   );
@@ -609,7 +669,7 @@ export function FilterBar({ period, comparison, departmentIds, search = '', grou
 
       {/* ── Department picker ── */}
       {showDepartments && (
-        <DepartmentPicker departmentIds={departmentIds} onDepartmentIdsChange={onDepartmentIdsChange} />
+        <DepartmentPicker departmentIds={departmentIds} onDepartmentIdsChange={onDepartmentIdsChange} withManagers />
       )}
 
       {/* ── Metrics (legacy "Показатели") ── */}

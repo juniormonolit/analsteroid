@@ -7,6 +7,7 @@ import { getCalendarWorkingDaysInPeriod } from './managerActivity';
 import { buildCommonDealWhere, type CommonDealFilterOpts } from './commonDealWhere';
 import { fromZonedTime } from 'date-fns-tz';
 import type { Metric, ReportRow, AccountType } from '@/lib/metrics/types';
+import { orhInSelectionSql } from '@/lib/org/deptSelection';
 
 // ── Плановые метрики отчёта по менеджерам ─────────────────────────────────────
 //
@@ -336,9 +337,7 @@ export async function enrichPlanMetrics(o: PlanEnrichOptions): Promise<{ current
             ? analyticsDb().query<{ bitrix_user_id: string }>(
                 `SELECT DISTINCT manager_bitrix_user_id::text AS bitrix_user_id
                  FROM sa.org_resolved_hierarchy orh
-                 WHERE orh.department_id IN (
-                   SELECT id FROM sa.departments WHERE bitrix_department_id::text = ANY($1)
-                 ) AND orh.is_active`,
+                 WHERE ${orhInSelectionSql('orh', '$1')} AND orh.is_active`,
                 [departmentIds]
               )
             : Promise.resolve(null)),

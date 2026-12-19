@@ -4,6 +4,7 @@ import { HOT_OBJECT_MIN_DEALS } from '@/lib/bitrix/dealAddress';
 import { buildCommonDealWhere, type CommonDealFilterOpts } from './commonDealWhere';
 import type { ProductGroupMode } from '@/lib/metrics/types';
 import type { CalendarUnit } from '@/lib/period';
+import { orhInSelectionSql } from '@/lib/org/deptSelection';
 
 // ── Метрики объектов (задача владельца 21.09) ────────────────────────────────
 //
@@ -248,9 +249,7 @@ export async function resolveObjectScopeManagers(
   const res = await analyticsDb().query<{ bitrix_user_id: string }>(
     `SELECT DISTINCT manager_bitrix_user_id::text AS bitrix_user_id
        FROM sa.org_resolved_hierarchy orh
-      WHERE orh.department_id IN (
-        SELECT id FROM sa.departments WHERE bitrix_department_id::text = ANY($1)
-      )
+      WHERE ${orhInSelectionSql('orh', '$1')}
         AND orh.is_active = true`,
     [departmentIds],
   );

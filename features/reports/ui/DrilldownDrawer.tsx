@@ -1755,7 +1755,7 @@ export function DrilldownDrawer(props: Props) {
             onComparisonChange={updateLocalComparison}
           />
           {dimensionType !== 'source' && (
-            <DepartmentPicker departmentIds={localDepartmentIds} onDepartmentIdsChange={updateLocalDepartmentIds} />
+            <DepartmentPicker departmentIds={localDepartmentIds} onDepartmentIdsChange={updateLocalDepartmentIds} withManagers />
           )}
           <FiltersMenu
             dealScope={localDealScope}

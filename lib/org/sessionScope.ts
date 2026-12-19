@@ -2,6 +2,7 @@ import type { SessionUser } from '@/lib/auth/session';
 import { loadDepartments } from './deptCategories';
 import { branchDirectManagerIds, hasFullManagerAccess, managedDepartmentIds } from './managerAccess';
 import { resolveManagersForDepartments } from './teamRoster';
+import { isManagerToken } from './deptSelection';
 
 // ── Срез данных сессии — ОДИН механизм для всех роутов данных и справочников ─────
 //
@@ -113,6 +114,9 @@ export async function scopeDeptIdsBitrix(scope: SessionScope, requestedBitrix: s
     const b = byId.get(uuid)?.bitrixId;
     if (b) allowedBitrix.add(String(b));
   }
+  // Поштучно выбранные менеджеры (токены m_<id>, lib/org/deptSelection — задача 19.12):
+  // остаются только менеджеры среза, остальные молча отбрасываются, как чужие отделы.
+  const managerTokensOk = (requestedBitrix ?? []).filter(id => isManagerToken(id) && scope.managerIds.has(id.slice(2)));
   if (!requestedBitrix?.length) {
     // ВСЕ отделы среза (корни + потомки), не только корни: движки отчётов
     // (byManagers/byProductGroups/byPeriods/byClients/clientMetrics) матчат
@@ -120,5 +124,5 @@ export async function scopeDeptIdsBitrix(scope: SessionScope, requestedBitrix: s
     // менеджеры дочерних отделов выпали бы (замечание ревью 09.09).
     return [...allowedBitrix];
   }
-  return requestedBitrix.filter(id => allowedBitrix.has(String(id)));
+  return [...requestedBitrix.filter(id => allowedBitrix.has(String(id))), ...managerTokensOk];
 }

@@ -20,6 +20,7 @@ import { useDimColWidth } from '@/features/reports/lib/useDimColWidth';
 import { ColResizeHandle } from './ColResizeHandle';
 import { KcGoodsMetricCell } from './KcGoodsMark';
 import { kcGoodsParts } from '@/lib/reports/kcGoods';
+import { deptSelectionLabel, isManagerToken } from '@/lib/org/deptSelection';
 
 // Ручной режим подсветки значений (п.9 спеки analsteroid-edits-spec-agreed-20260708.md):
 // пороги (значение+цвет, любое количество ≥1) + aboveColor — цвет «выше последнего порога»
@@ -249,6 +250,8 @@ function fmtEmptyStateDate(d: Date): string {
 // известные отделы — тоже «все (N)» (тот же смысл, что и пустой выбор). Иначе — «M из N»
 // (или просто «M», если общее число не подгрузилось).
 function emptyStateDepartmentsLabel(departmentIds: string[], totalDepartments?: number): string {
+  // Выбраны отдельные менеджеры (задача 19.12) — «2 отд. · 5 мен.», как на кнопке фильтра.
+  if (departmentIds.some(isManagerToken)) return deptSelectionLabel(departmentIds);
   if (departmentIds.length === 0) {
     return totalDepartments ? `все (${totalDepartments})` : 'все';
   }
@@ -273,7 +276,8 @@ function ReportEmptyState({ info }: { info: NonNullable<Props['emptyStateInfo']>
   // поломка). Приоритет: сначала то, что человек сам только что ввёл (поиск),
   // потом сужение по отделам, и лишь в остатке — период.
   const q = search.trim();
-  const narrowed = totalDepartments !== undefined && departmentIds.length > 0 && departmentIds.length < totalDepartments;
+  const narrowed = departmentIds.some(isManagerToken)
+    || (totalDepartments !== undefined && departmentIds.length > 0 && departmentIds.length < totalDepartments);
   const title = q
     ? `По запросу «${q}» ничего не найдено`
     : narrowed

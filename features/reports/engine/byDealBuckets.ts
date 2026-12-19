@@ -8,6 +8,7 @@ import type { DealScope, ClientType, ReportRow, ProductGroupMode, CreatedTimeFil
 import { createdTimeWhere, firstTouchWhere } from '@/lib/metrics/offHoursFilters';
 import { buildDealFilterWhere, type DealFilter } from '@/lib/metrics/dealFilters';
 import { addDays, startOfDay } from 'date-fns';
+import { orhInSelectionSql } from '@/lib/org/deptSelection';
 
 // Измерение «Корзины по полю сделки» (задача владельца 18.08, вторая итерация:
 // «я хочу задавать любую ось X»). Строка отчёта = корзина по выбранному ПОЛЮ
@@ -155,9 +156,7 @@ export async function fetchByDealBuckets(opts: ByDealBucketsOptions): Promise<Re
     const res = await analyticsDb().query<{ bitrix_user_id: string }>(
       `SELECT DISTINCT manager_bitrix_user_id::text AS bitrix_user_id
          FROM sa.org_resolved_hierarchy orh
-        WHERE orh.department_id IN (
-          SELECT id FROM sa.departments WHERE bitrix_department_id::text = ANY($1)
-        )
+        WHERE ${orhInSelectionSql('orh', '$1')}
           AND orh.is_active = true`,
       [deptIds],
     );

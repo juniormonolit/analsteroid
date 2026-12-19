@@ -172,7 +172,7 @@ export function OffloadPage() {
         </p>
 
         <div className="flex flex-wrap items-center gap-2 mb-4">
-          <DepartmentPicker departmentIds={departmentIds} onDepartmentIdsChange={setDepartmentIds} />
+          <DepartmentPicker departmentIds={departmentIds} onDepartmentIdsChange={setDepartmentIds} withManagers />
           <Seg<DealScope>
             options={['primary', 'repeat', 'all']}
             value={dealScope} onChange={setDealScope}
