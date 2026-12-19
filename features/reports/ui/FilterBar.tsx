@@ -190,7 +190,9 @@ export function MainPeriodControl({ period, onPeriodChange, onComparisonChange, 
 
   function handlePeriodChange(p: DateRange, meta?: PeriodChangeMeta) {
     onPeriodChange(p);
-    onComparisonChange(meta?.presetKey ? calendarComparisonForPreset(meta.presetKey) : manualComparisonFn(p));
+    // meta.comparison — выбор месяцами/кварталом/годом (задача 19.12): календарное
+    // сравнение посчитал сам пикер («столько же целых месяцев перед»).
+    onComparisonChange(meta?.comparison ?? (meta?.presetKey ? calendarComparisonForPreset(meta.presetKey) : manualComparisonFn(p)));
     setShowPeriod(false);
   }
 

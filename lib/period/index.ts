@@ -96,7 +96,9 @@ export type PresetKey =
   | 'today' | 'yesterday' | 'this_week' | 'last_week'
   | 'this_month' | 'last_month'
   // Задача 30.07 (владелец: «добавь в пресеты "этот квартал/год/все время"»).
-  | 'this_quarter' | 'this_year' | 'all_time';
+  | 'this_quarter' | 'this_year' | 'all_time'
+  // Задача 19.12 (пикер «Дни / Месяцы»): прошлые квартал и год — целиком.
+  | 'last_quarter' | 'last_year';
 
 // «Всё время» — с самой ранней даты данных: min(created_at) в sa.deals =
 // 08.01.2025 (проверено на проде 30.07.2026), округлено к началу того года —
@@ -130,6 +132,14 @@ export function applyPreset(key: PresetKey): DateRange {
       return { from: startOfQuarter(today), to: endOfDay(today) };
     case 'this_year':
       return { from: startOfYear(today), to: endOfDay(today) };
+    case 'last_quarter': {
+      const lq = subQuarters(today, 1);
+      return { from: startOfQuarter(lq), to: endOfQuarter(lq) };
+    }
+    case 'last_year': {
+      const ly = subYears(today, 1);
+      return { from: startOfYear(ly), to: endOfYear(ly) };
+    }
     case 'all_time':
       return { from: startOfDay(ALL_TIME_START), to: endOfDay(today) };
   }
@@ -186,6 +196,7 @@ const PRESET_UNIT: Record<Exclude<PresetKey, 'all_time'>, CalendarUnit> = {
   this_week: 'week', last_week: 'week',
   this_month: 'month', last_month: 'month',
   this_quarter: 'quarter', this_year: 'year',
+  last_quarter: 'quarter', last_year: 'year',
 };
 
 function presetAnchorDate(key: Exclude<PresetKey, 'all_time'>, today: Date): Date {
@@ -199,6 +210,8 @@ function presetAnchorDate(key: Exclude<PresetKey, 'all_time'>, today: Date): Dat
     case 'last_month': return subMonths(today, 1);
     case 'this_quarter': return today;
     case 'this_year':  return today;
+    case 'last_quarter': return subQuarters(today, 1);
+    case 'last_year':  return subYears(today, 1);
   }
 }
 
@@ -292,5 +305,7 @@ export const PRESET_LABELS: Record<PresetKey, string> = {
   last_month: 'Прошлый месяц',
   this_quarter: 'Этот квартал',
   this_year: 'Этот год',
+  last_quarter: 'Прошлый квартал',
+  last_year: 'Прошлый год',
   all_time: 'Всё время',
 };
