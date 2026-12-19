@@ -45,7 +45,7 @@ export function RunProgress({ run }: { run: DismissalRunDetail }) {
   const [, setStatusFilter] = useUrlState('status', stringParam(''));
   const c = run.counts;
   const processed = c.done + c.skipped + c.error;
-  const pct = c.total ? Math.round((processed / c.total) * 100) : 0;
+  const pct = c.total ? Math.round((processed / c.total) * 100) : run.status === 'done' ? 100 : 0;
   const active = run.status === 'queued' || run.status === 'running';
   const finished = run.status === 'done' || run.status === 'cancelled' || run.status === 'failed';
   const finalsErrors = run.finals ? Number(run.finals.ropMessage.status === 'error') + Number(run.finals.passwordReset.status === 'error') : 0;

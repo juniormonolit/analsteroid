@@ -186,7 +186,7 @@ export async function startRun(id: string, check?: PlanCheck): Promise<void> {
   );
   const old = r.rows.find(x => !(KINDS as readonly string[]).includes(x.kind));
   if (old) throw new DismissalError('Прогон собран старой версией Увольнятора — пересоберите (кнопка «Пересобрать»)', 409);
-  if (!r.rows.length) throw new DismissalError('На аккаунте ничего не найдено — исполнять нечего');
+  // 19.12: пустой аккаунт (логист, помощник без сделок) — запускать можно: воркер выполнит завершающие шаги (сообщение РОПу, задача на пароль) и закроет прогон.
   const sourceId = Number(run.source_bitrix_id);
   // «Раскидать по отделу» — состав отдела на момент «Готово».
   const exp = await expandDepartments(run.plan, dep => departmentTargets(dep, sourceId));

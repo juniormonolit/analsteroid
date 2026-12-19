@@ -38,7 +38,9 @@ export function StepFinal({ ctx, onStart, starting, startError }: {
     return d ? [`${k === 'deal_repeat' ? 'Повторка' : 'Первичка'} — по отделу «${ctx.deptName(d)}»`] : [];
   });
   const saveErr = ctx.save.s === 'error';
-  const canStart = checked && !blockers.length && !saveErr && !starting && t.changes > 0;
+  const canStart = checked && !blockers.length && !saveErr && !starting;
+  const empty = t.changes === 0;
+  const finalsOnly = [ctx.plan.notifyRop && t.toRop > 0 && 'сообщение РОПу', ctx.plan.passwordReset && `задача «${ctx.kuznetsova} — сменить пароль»`].filter(Boolean).join(' и ');
   const th = 'px-2 py-1.5 text-xs font-medium text-[var(--color-text-muted)]';
   const td = 'px-2 py-1.5 text-right';
 
@@ -118,7 +120,7 @@ export function StepFinal({ ctx, onStart, starting, startError }: {
               {t.upd > 0 && <li>Задачи по УПД: <b>{fmtNum(t.upd)}</b> → {ctx.ropName ? <b>{ctx.ropName}</b> : <span className="text-[var(--color-negative)]">РОП не выбран</span>} <span className="text-[var(--color-text-muted)]">(не закрываются)</span></li>}
               {t.otherTransfer > 0 && <li>Другим получателям: <b>{fmtNum(t.otherTransfer)}</b></li>}
               {t.remove > 0 && <li>Убираем его из участников: <b>{fmtNum(t.remove)}</b></li>}
-              <li>Сообщение РОПу: <b>{ctx.plan.notifyRop ? 'да' : 'нет'}</b></li>
+              <li>Сообщение РОПу: <b>{ctx.plan.notifyRop ? (t.toRop > 0 ? 'да' : 'да (передавать нечего — пропустится)') : 'нет'}</b></li>
               <li>Задача «сменить пароль» — {ctx.kuznetsova}: <b>{ctx.plan.passwordReset ? 'да' : 'нет'}</b></li>
             </ul>
           </section>
@@ -132,7 +134,10 @@ export function StepFinal({ ctx, onStart, starting, startError }: {
         </div>
 
         <section className={`${card} flex flex-col gap-3 border-[var(--color-warning)]/40 p-4`}>
-          <WarnBox>Будет изменено <b>{fmtNum(t.changes)}</b> {plural(t.changes, ['запись', 'записи', 'записей'])} в Битриксе. Откатить нельзя.</WarnBox>
+          {empty
+            ? <WarnBox>В Битриксе нечего передавать — у сотрудника нет сделок, задач и дел.{' '}
+                {finalsOnly ? <>Будет выполнено только: {finalsOnly}. </> : <>Завершающие шаги выключены — увольнение просто отметится завершённым. </>}Откатить нельзя.</WarnBox>
+            : <WarnBox>Будет изменено <b>{fmtNum(t.changes)}</b> {plural(t.changes, ['запись', 'записи', 'записей'])} в Битриксе. Откатить нельзя.</WarnBox>}
           {saveErr && <ErrorBox onRetry={ctx.retrySave}>План не сохранился: {ctx.save.s === 'error' ? ctx.save.msg : ''}</ErrorBox>}
           {startError && <ErrorBox>{startError}</ErrorBox>}
           <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-sm text-[var(--color-text)]">
@@ -140,7 +145,7 @@ export function StepFinal({ ctx, onStart, starting, startError }: {
             Я проверил получателей
           </label>
           <button type="button" onClick={onStart} disabled={!canStart} className={`${btnPrimary} w-full sm:w-auto sm:self-start`}>
-            {starting ? 'Запускаю…' : `Запустить · ${fmtNum(t.changes)} ${plural(t.changes, ['запись', 'записи', 'записей'])}`}
+            {starting ? 'Запускаю…' : empty ? 'Завершить увольнение' : `Запустить · ${fmtNum(t.changes)} ${plural(t.changes, ['запись', 'записи', 'записей'])}`}
           </button>
           {blockers.length > 0 && <p className="text-xs text-[var(--color-negative)]">Запуск заблокирован — поправьте пункты выше.</p>}
         </section>

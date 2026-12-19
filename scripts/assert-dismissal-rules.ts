@@ -92,4 +92,10 @@ assert.equal(callClass({ created: ago(30) }, NOW), null, 'не запись зв
   const ovr = sanitizePlan({ ...base, overrides: { 'task_other:9': { action: 'close' } } }, new Map([['task_other:9', 'task_other' as DismissalKind]]), base);
   assert.ok('plan' in ovr && ovr.plan.overrides['task_other:9']?.action === 'close');
 }
+// пустой аккаунт (логист без сделок): план без строк разворачивается без проблем — запуск «0 записей» допустим (19.12)
+{
+  const r = resolvePlan(plan(), [], SRC, NOW);
+  assert.deepEqual(r.problems, []);
+  assert.deepEqual(r.resolved, []);
+}
 console.log('assert-dismissal-rules: ok');
