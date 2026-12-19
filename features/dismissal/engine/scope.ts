@@ -9,6 +9,7 @@ import type { SessionUser } from '@/lib/auth/session';
 import { analyticsDb, systemDb } from '@/lib/db/clients';
 import { loadDepartments } from '@/lib/org/deptCategories';
 import { canSeeManager, getSessionScope, type SessionScope } from '@/lib/org/sessionScope';
+import { logisticsPeople } from '@/features/logist-kanban/engine/org/people';
 import type { DismissalPlan } from '../types';
 
 export interface DismissalScope {
@@ -78,9 +79,12 @@ export async function scopeDeptBitrixIds(s: DismissalScope): Promise<Set<string>
 export async function planScopeError(s: DismissalScope, plan: DismissalPlan, runRop: number | null, name: (id: number) => string): Promise<string | null> {
   if (s.scope.kind === 'all') return null;
   const ok = (id: number) => id === runRop || inScope(s, id);
+  // Логист-получатель запросов (v6) — человек из оргструктуры логистики; он вне продажных отделов инициатора, но допустим.
+  const logists = await logisticsPeople().catch(() => new Map<string, unknown>());
+  const logistOk = (id: number) => logists.has(String(id));
   const foreign = new Set<number>();
-  for (const rule of Object.values(plan.rules)) for (const t of rule?.departmentId ? [] : rule?.targets ?? []) if (!ok(t)) foreign.add(t);
-  for (const o of Object.values(plan.overrides)) if (o?.target && !ok(o.target)) foreign.add(o.target);
+  for (const [kind, rule] of Object.entries(plan.rules)) for (const t of rule?.departmentId ? [] : rule?.targets ?? []) if (!(kind === 'logist_request' ? logistOk(t) : ok(t))) foreign.add(t);
+  for (const [key, o] of Object.entries(plan.overrides)) if (o?.target && !(key.startsWith('logist_request:') ? logistOk(o.target) : ok(o.target))) foreign.add(o.target);
   if (plan.ropBitrixId && !ok(plan.ropBitrixId)) foreign.add(plan.ropBitrixId);
   const depts = await scopeDeptBitrixIds(s);
   const badDepts = [...new Set(Object.values(plan.rules).map(r => r?.departmentId).filter((d): d is string => !!d))].filter(d => depts && !depts.has(d));

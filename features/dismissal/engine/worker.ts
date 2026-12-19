@@ -55,10 +55,10 @@ const pace = makePacer();
 async function doScan(run: ClaimedRun): Promise<void> {
   let lastBeat = Date.now();
   try {
-    const { items, ropBitrixId } = await scanAccount(run.sourceId, async () => {
+    const { items, ropBitrixId, logistBitrixId } = await scanAccount(run.sourceId, async () => {
       if (Date.now() - lastBeat > HEARTBEAT_MS) { lastBeat = Date.now(); await heartbeat(run.id, state.id).catch(() => {}); }
     });
-    const ok = await saveScan(run.id, state.id, items, run.plan, ropBitrixId);
+    const ok = await saveScan(run.id, state.id, items, run.plan, ropBitrixId, logistBitrixId);
     console.log(`[dismissal] ${run.id} сбор #${run.sourceId}: ${items.length} строк, РОП ${ropBitrixId ?? '—'}${ok ? '' : ' — прогон отменён/перехвачен, не сохранено'}`);
   } catch (e) {
     console.error(`[dismissal] ${run.id} сбор:`, errMsg(e));

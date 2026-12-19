@@ -317,7 +317,7 @@ export async function runStatus(id: string): Promise<DismissalRunStatus | null> 
 }
 
 /** Итог сбора: строки целиком заменяются (до запуска исполнять нечего), исключения по исчезнувшим строкам отбрасываются. */
-export async function saveScan(id: string, workerId: string, items: ScannedItem[], plan: DismissalPlan, ropBitrixId: number | null): Promise<boolean> {
+export async function saveScan(id: string, workerId: string, items: ScannedItem[], plan: DismissalPlan, ropBitrixId: number | null, logistBitrixId: number | null = null): Promise<boolean> {
   const client = await systemDb().connect();
   try {
     await client.query('BEGIN');
@@ -346,6 +346,9 @@ export async function saveScan(id: string, workerId: string, items: ScannedItem[
       // РОП из оргструктуры — если в плане ещё не выбран руками.
       ropBitrixId: base.ropBitrixId ?? ropBitrixId,
     };
+    // Логист-получатель запросов — руководитель очереди / логистики, если руками ещё не выбран.
+    const lr = cleaned.rules.logist_request;
+    if (logistBitrixId && lr && !lr.targets.length) cleaned.rules.logist_request = { ...lr, targets: [logistBitrixId] };
     await client.query(
       `UPDATE dismissal_runs SET status = 'draft', plan = $2, rop_bitrix_id = $3, finals = '{}', scanned_at = now(), error = NULL, locked_by = NULL, heartbeat_at = NULL, updated_at = now() WHERE id = $1`,
       [id, JSON.stringify(cleaned), ropBitrixId],

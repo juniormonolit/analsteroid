@@ -26,15 +26,15 @@ function Circle({ n, state, active }: { n: number; state: StepState; active: boo
   );
 }
 
-export function WizardStepper({ step, statuses, onStep }: { step: StepKey; statuses: Record<StepKey, StepStatus>; onStep: (k: StepKey) => void }) {
+export function WizardStepper({ step, statuses, onStep, steps = STEPS }: { step: StepKey; statuses: Record<StepKey, StepStatus>; onStep: (k: StepKey) => void; steps?: typeof STEPS }) {
   const [open, setOpen] = useState(false);
-  const idx = STEPS.findIndex(s => s.key === step);
+  const idx = steps.findIndex(s => s.key === step);
   return (
     <>
       {/* ≥lg: вкладки */}
       <div className="hidden min-w-0 lg:block">
         <TabStrip activeKey={step} ariaLabel="Шаги увольнения" role="tablist" innerClassName="gap-1.5 p-1" className="rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-surface)]" fadeFrom="var(--color-bg-surface)">
-          {STEPS.map((s, i) => {
+          {steps.map((s, i) => {
             const st = statuses[s.key];
             const active = s.key === step;
             return (
@@ -59,12 +59,12 @@ export function WizardStepper({ step, statuses, onStep }: { step: StepKey; statu
             <button type="button" aria-haspopup="menu" aria-expanded={open}
               className="flex min-h-11 w-full items-center gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-3 text-left text-sm text-[var(--color-text)]">
               <Circle n={idx + 1} state={statuses[step].state} active />
-              <span className="min-w-0 flex-1 truncate"><span className="text-[var(--color-text-muted)]">Шаг {idx + 1} из {STEPS.length} · </span><b className="font-medium">{STEPS[idx].title}</b></span>
+              <span className="min-w-0 flex-1 truncate"><span className="text-[var(--color-text-muted)]">Шаг {idx + 1} из {steps.length} · </span><b className="font-medium">{steps[idx].title}</b></span>
               <ChevronDown size={16} className="shrink-0 text-[var(--color-text-muted)]" />
             </button>
           }>
           <div role="menu" className="flex flex-col">
-            {STEPS.map((s, i) => (
+            {steps.map((s, i) => (
               <button key={s.key} type="button" role="menuitem" onClick={() => { onStep(s.key); setOpen(false); }}
                 className={`flex min-h-11 items-center gap-2.5 rounded-md px-2 text-left text-sm ${s.key === step ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}>
                 <Circle n={i + 1} state={statuses[s.key].state} active={s.key === step} />
@@ -74,8 +74,8 @@ export function WizardStepper({ step, statuses, onStep }: { step: StepKey; statu
             ))}
           </div>
         </Popover>
-        <div className="mt-1.5 grid grid-cols-6 gap-1" aria-hidden>
-          {STEPS.map(s => (
+        <div className="mt-1.5 grid gap-1" style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }} aria-hidden>
+          {steps.map(s => (
             <span key={s.key} className={`h-1 rounded-full ${BAR[statuses[s.key].state]} ${s.key === step ? 'outline outline-2 outline-offset-1 outline-[var(--color-accent)]' : ''}`} />
           ))}
         </div>

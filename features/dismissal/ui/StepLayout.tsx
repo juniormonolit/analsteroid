@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, ChevronUp, Loader2 } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { useAppMode } from '@/lib/hooks/useAppMode';
-import { STEPS, type WizardCtx } from './wizardCtx';
+import type { WizardCtx } from './wizardCtx';
 import { btnPrimary, btnSecondary } from './shared';
 
 // Раскладка шага (спека §1, §10): заголовок + подзаголовок; список слева, панель «Кому сколько»
@@ -54,10 +54,10 @@ export function StepLayout({ title, subtitle, panel, panelSummary, footer, child
 
 /** Нижняя панель шага: статус сохранения + Назад / Далее; при выделении — BulkBar вместо неё. */
 export function WizardFooter({ ctx, plaque, bulk }: { ctx: WizardCtx; plaque?: React.ReactNode; bulk?: React.ReactNode }) {
-  const idx = STEPS.findIndex(s => s.key === ctx.step);
-  const prev = STEPS[idx - 1];
-  const nextStep = STEPS[idx + 1];
-  const cur = STEPS[idx];
+  const idx = ctx.steps.findIndex(s => s.key === ctx.step);
+  const prev = ctx.steps[idx - 1];
+  const nextStep = ctx.steps[idx + 1];
+  const cur = ctx.steps[idx];
   const empty = ctx.statuses[ctx.step].state === 'empty';
   const s = ctx.save;
   const status = (
@@ -94,8 +94,8 @@ export function WizardFooter({ ctx, plaque, bulk }: { ctx: WizardCtx; plaque?: R
 
 /** Пустой шаг. */
 export function EmptyStep({ text, ctx }: { text: string; ctx: WizardCtx }) {
-  const idx = STEPS.findIndex(s => s.key === ctx.step);
-  const next = STEPS[idx + 1];
+  const idx = ctx.steps.findIndex(s => s.key === ctx.step);
+  const next = ctx.steps[idx + 1];
   return (
     <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-4 py-12 text-center">
       <p className="text-sm text-[var(--color-text-muted)]">{text}</p>

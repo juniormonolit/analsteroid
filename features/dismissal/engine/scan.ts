@@ -8,7 +8,8 @@
 // заказчики» / канбан повторных: ключ заказчика CLIENT_KEY_SQL + склейка merge.ts, LTV = сумма отгруженных
 // сделок, отгрузки = число отгруженных сделок). Задачи и дела делятся на «по его открытой сделке» и прочие.
 import { cached } from '@/lib/cache/redis';
-import { analyticsDb } from '@/lib/db/clients';
+import { analyticsDb, systemDb } from '@/lib/db/clients';
+import { listPickableLogists } from '@/features/logist-kanban/engine/org/pick';
 import { resolveClientNames } from '@/lib/bitrix/clientNames';
 import { CLIENT_KEY_SQL } from '@/features/customers/engine/clientKey';
 import { fetchAliasMap, type AliasInfo } from '@/features/customers/engine/merge';
@@ -32,7 +33,7 @@ export interface ScannedItem {
   /** служебное для исполнителя (роль в задаче, тип дела, owner, …) */
   meta: Record<string, unknown>;
 }
-export interface ScanResult { items: ScannedItem[]; ropBitrixId: number | null }
+export interface ScanResult { items: ScannedItem[]; ropBitrixId: number | null; /** кому по умолчанию передать запросы логиста: руководитель его очереди, иначе руководитель логистики */ logistBitrixId: number | null }
 
 const join = (...parts: (string | null | undefined | false)[]) => parts.filter(Boolean).join(' · ') || null;
 const num = (v: unknown) => Number(v) || 0;
@@ -277,7 +278,49 @@ export async function scanAccount(sourceId: number, onProgress?: (stage: string)
     });
   }
 
+  // ── Логистика (v6, 19.12): запросы «в работе» и членство в очередях — записи Монолитики, не Битрикс ──────────
+  // (logist_kanban_cards из миграции 261 в коде не используется — рабочий канбан логистов живёт на logist_requests.)
+  let logistBitrixId: number | null = null;
+  try {
+    const reqs = await systemDb().query<{ id: string; deal_id: string | null; deal_title: string | null; queue_id: number | null; queue_name: string | null; type: string }>(
+      `SELECT r.id::text, r.deal_id::text, r.deal_title, r.queue_id, q.name AS queue_name, r.type
+         FROM logist_requests r LEFT JOIN logist_queues q ON q.id = r.queue_id
+        WHERE r.logist_bitrix_id = $1 AND r.status = 'in_work' ORDER BY r.id`, [String(sourceId)]);
+    for (const r of reqs.rows) {
+      push({
+        kind: 'logist_request', entityId: Number(r.id), title: `Запрос №${r.id}${r.deal_title ? ` · ${r.deal_title}` : ''}`, url: null,
+        subtitle: join(r.type === 'cheaper' ? 'найти дешевле' : 'снабжение', r.queue_name, r.deal_id && `сделка #${r.deal_id}`),
+        info: { queueName: r.queue_name ?? undefined },
+        meta: { queueId: r.queue_id, dealId: r.deal_id ? Number(r.deal_id) : null },
+      });
+    }
+    const qs = await systemDb().query<{ queue_id: number; name: string; role: string }>(
+      `SELECT m.queue_id, q.name, m.role FROM logist_queue_members m JOIN logist_queues q ON q.id = m.queue_id
+        WHERE m.user_bitrix_id = $1 ORDER BY q.sort, q.id`, [String(sourceId)]);
+    for (const q of qs.rows) {
+      push({
+        kind: 'logist_queue', entityId: q.queue_id, title: q.name, url: null,
+        subtitle: q.role === 'lead' ? 'руководитель очереди' : 'логист очереди',
+        info: { logistRole: q.role, queueName: q.name }, meta: { queueId: q.queue_id },
+      });
+    }
+    if (reqs.rows.length) {
+      const lead = await systemDb().query<{ id: string }>(
+        `SELECT m.user_bitrix_id AS id FROM logist_queue_members m
+          WHERE m.role = 'lead' AND m.user_bitrix_id <> $1 AND m.queue_id = ANY($2::int[]) ORDER BY m.queue_id LIMIT 1`,
+        [String(sourceId), qs.rows.map(x => x.queue_id)]);
+      logistBitrixId = Number(lead.rows[0]?.id) || null;
+      if (!logistBitrixId) {
+        const heads = await listPickableLogists(null, 'heads').catch(() => []);
+        logistBitrixId = Number(heads.find(h => Number(h.bitrixId) !== sourceId)?.bitrixId) || null;
+      }
+    }
+  } catch (e) {
+    // нет таблиц логистики (миграции не накатаны) или сбой — Увольнятор без шага логиста, остальное не страдает
+    console.warn('[dismissal] логистика не собрана:', e instanceof Error ? e.message : e);
+  }
+
   // ── РОП уволенного: получатель «без сделок» и адресат сообщения ────────────
   const rop = Number(await ropOfManager(String(sourceId)).catch(() => null)) || null;
-  return { items, ropBitrixId: rop && rop !== sourceId ? rop : null };
+  return { items, ropBitrixId: rop && rop !== sourceId ? rop : null, logistBitrixId };
 }

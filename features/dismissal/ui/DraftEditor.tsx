@@ -9,18 +9,19 @@ import {
   PASSWORD_RESET_BITRIX_ID,
   type DismissalKind, type DismissalOverride, type DismissalPlan, type DismissalRule, type DismissalRunDetail,
 } from '../types';
-import { ApiError, runKey, savePlan, useDismissalDepartments, useDismissalUsers, useRunCommand } from './api';
+import { ApiError, runKey, savePlan, useDismissalDepartments, useDismissalLogists, useDismissalUsers, useRunCommand } from './api';
 import { fmtDateTime, plural, planTotals, repeatClients, resolveItems, ruleOf, topCountOf, type DeptManagers } from './planMath';
 import { computeStatuses } from './stepStatus';
 import { WizardStepper } from './WizardStepper';
 import { AnnouncementBanner } from './AnnouncementBanner';
 import { ErrorBox, Skeleton, WarnBox, card, recipientOptions } from './shared';
-import { STEP_KEYS, type SaveState, type StepKey, type WizardCtx } from './wizardCtx';
+import { STEP_KEYS, stepsFor, type SaveState, type StepKey, type WizardCtx } from './wizardCtx';
 import { StepTop } from './steps/StepTop';
 import { StepRest } from './steps/StepRest';
 import { StepPrimary } from './steps/StepPrimary';
 import { StepBrak } from './steps/StepBrak';
 import { StepTasks } from './steps/StepTasks';
+import { StepLogist } from './steps/StepLogist';
 import { StepFinal } from './steps/StepFinal';
 
 // Черновик «Увольнятора» v3 — мастер из 6 шагов (спека ai_docs/fresh_docs/DISMISSAL_WIZARD_SPEC.md).
@@ -122,6 +123,13 @@ export function DraftEditor({ run, existing, title }: { run: DismissalRunDetail;
   }, [run.id]);
 
   // ── Справочники ──
+  const hasLogist = useMemo(() => run.items.some(i => i.kind === 'logist_request' || i.kind === 'logist_queue'), [run.items]);
+  const steps = useMemo(() => stepsFor(hasLogist), [hasLogist]);
+  const logistsQ = useDismissalLogists(hasLogist);
+  const logists = useMemo<SearchSelectOption[]>(() => (logistsQ.data ?? [])
+    .filter(l => Number(l.bitrixId) !== run.source.bitrixId)
+    .map(l => ({ value: l.bitrixId, label: l.name, hint: l.role === 'head' ? 'руководитель логистики' : l.role === 'lead' ? 'руководитель логистов' : 'логист', group: l.role === 'logist' ? 'Логисты' : 'Руководители' })),
+    [logistsQ.data, run.source.bitrixId]);
   const usersReady = !!users.data;
   const deptsReady = !!departments.data;
   const recipients = useMemo(() => recipientOptions(users.data, run.source.bitrixId), [users.data, run.source.bitrixId]);
@@ -182,7 +190,7 @@ export function DraftEditor({ run, existing, title }: { run: DismissalRunDetail;
     run, plan, items: run.items, resolved, totals, recipients, deptOptions, deptManagers, deptName, deptsReady, usersReady, ownDeptId, nameOf,
     ropName: ropId ? nameOf(ropId) : null,
     kuznetsova: run.userNames?.[PASSWORD_RESET_BITRIX_ID] ?? users.data?.find(u => u.bitrixId === PASSWORD_RESET_BITRIX_ID)?.name ?? 'Анна Кузнецова',
-    clients, top, rest, primaryQ, primaryN, statuses, step, goStep, save,
+    clients, top, rest, primaryQ, primaryN, statuses, steps, logists, logistsReady: !hasLogist || !!logistsQ.data, step, goStep, save,
     retrySave: () => void flush(),
     update,
     setRule: (kind: DismissalKind, patch: Partial<DismissalRule>) =>
@@ -240,10 +248,10 @@ export function DraftEditor({ run, existing, title }: { run: DismissalRunDetail;
       )}
 
       <div className="mb-4">
-        <WizardStepper step={step} statuses={statuses} onStep={goStep} />
+        <WizardStepper step={step} statuses={statuses} onStep={goStep} steps={steps} />
       </div>
 
-      {run.items.length === 0 && step !== 'tasks' && step !== 'final' && (
+      {run.items.length === 0 && step !== 'tasks' && step !== 'logist' && step !== 'final' && (
         <div className={`${card} mb-3 px-4 py-6 text-center text-sm text-[var(--color-text-muted)]`}>
           На аккаунте ничего не нашлось — передавать нечего. Шаги 5–6 доступны: сообщение РОПу и задача сменить пароль. Если это неожиданно — «Пересобрать».
         </div>
@@ -261,6 +269,7 @@ export function DraftEditor({ run, existing, title }: { run: DismissalRunDetail;
           {step === 'primary' && <StepPrimary ctx={ctx} />}
           {step === 'brak' && <StepBrak ctx={ctx} />}
           {step === 'tasks' && <StepTasks ctx={ctx} />}
+          {step === 'logist' && hasLogist && <StepLogist ctx={ctx} />}
           {step === 'final' && (
             <StepFinal ctx={ctx} onStart={start} starting={starting || (cmd.isPending && cmd.variables === 'start')}
               startError={cmd.isError && cmd.variables === 'start' ? cmd.error.message : null} />

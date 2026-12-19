@@ -11,6 +11,7 @@
 import { REASSIGN_TEMPLATE_ID, SOLD_STAGES } from '@/features/repeat-kanban/engine/createDeal';
 import { PRIMARY_BRAK_STAGE, REPEAT_BRAK_REASONS, REPEAT_BRAK_STAGE, UPD_TASK_GROUP_ID, type DismissalAction, type DismissalKind, type RepeatBrakReason } from '../types';
 import { readOne, writeCrm, writeTask } from './bx';
+import { execLogist } from './logist';
 
 export interface ExecItem {
   key: string;
@@ -239,6 +240,9 @@ export async function executeItem(it: ExecItem, sourceId: number, pace: Pace): P
     case 'activity_deal':
     case 'activity_other':
       return execActivity(it, sourceId, pace);
+    case 'logist_request':
+    case 'logist_queue':
+      return execLogist(it, sourceId);
     default:
       throw new DismissalItemError(`Вид строки ${String(it.kind)} не поддерживается (прогон до v2) — пересоберите`);
   }

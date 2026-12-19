@@ -7,7 +7,7 @@ import { fmtNum, fmtRub, plural, ruleOf } from '../planMath';
 import { allBlockers } from '../stepStatus';
 import { StepLayout, WizardFooter } from '../StepLayout';
 import { ErrorBox, WarnBox, btnPrimary, card } from '../shared';
-import { STEPS, type WizardCtx } from '../wizardCtx';
+import type { WizardCtx } from '../wizardCtx';
 
 // Шаг 6 «Итог и запуск»: блокеры ссылками на шаги, «кому сколько», что не передаём, РОП и сообщения,
 // комментарий и подтверждение запуска инлайн (без модалки).
@@ -21,8 +21,8 @@ export function StepFinal({ ctx, onStart, starting, startError }: {
   const [checked, setChecked] = useState(false);
   const t = ctx.totals;
   const blockers = allBlockers(ctx.statuses);
-  const stepNo = (k: string) => STEPS.findIndex(s => s.key === k) + 1;
-  const stepTitle = (k: string) => STEPS.find(s => s.key === k)?.title ?? '';
+  const stepNo = (k: string) => ctx.steps.findIndex(s => s.key === k) + 1;
+  const stepTitle = (k: string) => ctx.steps.find(s => s.key === k)?.title ?? '';
 
   // Получатели: повторка + первичка + задачи следом
   const ids = new Set<number>([...t.repeat.byTarget.keys(), ...t.primary.byTarget.keys(), ...t.follow.byTarget.keys()]);
@@ -37,6 +37,12 @@ export function StepFinal({ ctx, onStart, starting, startError }: {
     const d = ruleOf(ctx.plan, k).departmentId;
     return d ? [`${k === 'deal_repeat' ? 'Повторка' : 'Первичка'} — по отделу «${ctx.deptName(d)}»`] : [];
   });
+  // Логистика (v6): запросы → логисту, очереди — убрать
+  const lgReq = ctx.items.filter(i => i.kind === 'logist_request');
+  const lgReqMoving = lgReq.filter(i => ctx.resolved.get(i.key)?.action === 'transfer');
+  const lgTarget = lgReqMoving.length ? ctx.resolved.get(lgReqMoving[0].key)?.target ?? null : null;
+  const lgTargetName = lgTarget != null ? (ctx.logists.find(o => o.value === String(lgTarget))?.label ?? ctx.nameOf(lgTarget)) : null;
+  const lgQueues = ctx.items.filter(i => i.kind === 'logist_queue' && ctx.resolved.get(i.key)?.action === 'remove');
   const saveErr = ctx.save.s === 'error';
   const canStart = checked && !blockers.length && !saveErr && !starting;
   const empty = t.changes === 0;
@@ -45,7 +51,7 @@ export function StepFinal({ ctx, onStart, starting, startError }: {
   const td = 'px-2 py-1.5 text-right';
 
   return (
-    <StepLayout title="6. Итог и запуск" subtitle="Проверьте, кому что уйдёт, и запустите. Исполнитель пойдёт по одной записи с паузами."
+    <StepLayout title={`${stepNo('final')}. Итог и запуск`} subtitle="Проверьте, кому что уйдёт, и запустите. Исполнитель пойдёт по одной записи с паузами."
       footer={plaque => <WizardFooter ctx={ctx} plaque={plaque} />}>
       <div className="flex max-w-[1200px] flex-col gap-4">
         {blockers.length > 0 && (
@@ -103,6 +109,16 @@ export function StepFinal({ ctx, onStart, starting, startError }: {
             {deptNote.length > 0 && <p className="mt-2 text-xs text-[var(--color-text-muted)]">{deptNote.join('; ')}. Раскладка — по текущему составу отдела; точный состав берётся в момент запуска.</p>}
           </section>
 
+          {(lgReq.length > 0 || lgQueues.length > 0) && (
+            <section className={`${card} p-3 sm:p-4 lg:col-span-2`}>
+              <h3 className="mb-2 text-sm font-semibold text-[var(--color-text)]">Логистика <span className="text-xs font-normal text-[var(--color-text-muted)]">· записи Монолитики</span></h3>
+              <ul className="flex flex-col gap-1 text-sm">
+                {lgReq.length > 0 && <li>Запросы в работе → {lgTargetName ? <b>{lgTargetName}</b> : lgReqMoving.length ? <span className="text-[var(--color-negative)]">логист не выбран</span> : <span className="text-[var(--color-text-muted)]">не передаём</span>}: <b>{fmtNum(lgReqMoving.length)}</b> из {fmtNum(lgReq.length)}</li>}
+                {lgQueues.length > 0 && <li>Уберём из очередей: <b>{lgQueues.map(q => q.title).join(', ')}</b></li>}
+              </ul>
+            </section>
+          )}
+
           <section className={`${card} p-3 sm:p-4`}>
             <h3 className="mb-2 text-sm font-semibold text-[var(--color-text)]">Не передаём</h3>
             <ul className="flex flex-col gap-1 text-sm">
@@ -119,7 +135,7 @@ export function StepFinal({ ctx, onStart, starting, startError }: {
               <li>Задач и дел без сделок → {ctx.ropName ? <b>{ctx.ropName}</b> : <span className="text-[var(--color-negative)]">РОП не выбран</span>}: <b>{fmtNum(t.toRop - t.upd)}</b></li>
               {t.upd > 0 && <li>Задачи по УПД: <b>{fmtNum(t.upd)}</b> → {ctx.ropName ? <b>{ctx.ropName}</b> : <span className="text-[var(--color-negative)]">РОП не выбран</span>} <span className="text-[var(--color-text-muted)]">(не закрываются)</span></li>}
               {t.otherTransfer > 0 && <li>Другим получателям: <b>{fmtNum(t.otherTransfer)}</b></li>}
-              {t.remove > 0 && <li>Убираем его из участников: <b>{fmtNum(t.remove)}</b></li>}
+              {t.remove - lgQueues.length > 0 && <li>Убираем его из участников: <b>{fmtNum(t.remove - lgQueues.length)}</b></li>}
               <li>Сообщение РОПу: <b>{ctx.plan.notifyRop ? (t.toRop > 0 ? 'да' : 'да (передавать нечего — пропустится)') : 'нет'}</b></li>
               <li>Задача «сменить пароль» — {ctx.kuznetsova}: <b>{ctx.plan.passwordReset ? 'да' : 'нет'}</b></li>
             </ul>

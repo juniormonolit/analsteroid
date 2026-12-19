@@ -61,6 +61,17 @@ export function useDismissalDepartments() {
   });
 }
 
+export interface DismissalLogist { bitrixId: string; name: string; role: 'logist' | 'lead' | 'head'; inQueue: boolean }
+export function useDismissalLogists(enabled: boolean) {
+  return useQuery({
+    queryKey: ['dismissal-logists'],
+    queryFn: () => api<{ logists: DismissalLogist[] }>('/api/dismissal/logists').then(r => r.logists),
+    enabled,
+    staleTime: 5 * 60 * 1000,
+    refetchOnWindowFocus: false,
+  });
+}
+
 export function useDismissalRuns() {
   return useQuery({
     queryKey: ['dismissal-runs'],

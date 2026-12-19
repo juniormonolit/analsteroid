@@ -98,4 +98,25 @@ assert.equal(callClass({ created: ago(30) }, NOW), null, 'не запись зв
   assert.deepEqual(r.problems, []);
   assert.deepEqual(r.resolved, []);
 }
+// логистика (v6): запросы — передать выбранному логисту, очереди — убрать
+{
+  const p = plan();
+  p.rules.logist_request = { action: 'transfer', targets: [700] };
+  const items = [it('logist_request', 11, {}), it('logist_request', 12, {}), it('logist_queue', 3, { logistRole: 'lead' })];
+  const r = run(items, p);
+  assert.deepEqual(r.problems, []);
+  assert.deepEqual(['logist_request:11', 'logist_request:12'].map(k => [r.by.get(k)!.action, r.by.get(k)!.target]), [['transfer', 700], ['transfer', 700]]);
+  assert.equal(r.by.get('logist_queue:3')!.action, 'remove');
+  // без получателя — проблема, запуск блокируется
+  const empty = run(items, plan());
+  assert.ok(empty.problems.some(x => x.includes('Логистика')), 'нет логиста — проблема плана');
+  // «Не трогать»
+  const sk = plan(); sk.rules.logist_request = { action: 'skip', targets: [] }; sk.rules.logist_queue = { action: 'skip', targets: [] };
+  assert.deepEqual(run(items, sk).resolved.map(x => x.action), ['skip', 'skip', 'skip']);
+  // «убрать» запросы нельзя, «передать» очередь нельзя
+  const bad = sanitizePlan({ ...plan(), rules: { logist_request: { action: 'remove', targets: [] } } }, new Map(), plan());
+  assert.ok('error' in bad);
+  const bad2 = sanitizePlan({ ...plan(), rules: { logist_queue: { action: 'transfer', targets: [] } } }, new Map(), plan());
+  assert.ok('error' in bad2);
+}
 console.log('assert-dismissal-rules: ok');

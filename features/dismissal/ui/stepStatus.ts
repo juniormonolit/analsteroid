@@ -64,12 +64,17 @@ export function computeStatuses(a: {
   if (tMiss) tasksBlock.push(`${fmtNum(tMiss)} ${plural(tMiss, ['задача', 'задачи', 'задач'])} без получателя`);
   const followCount = a.items.filter(i => i.kind === 'task_deal' || i.kind === 'activity_deal').length;
 
+  // Логистика (v6): запросы «в работе» без получателя — блокер; шаг виден, только если есть что передавать/убирать
+  const logistItems = a.items.filter(i => i.kind === 'logist_request' || i.kind === 'logist_queue');
+  const logistMiss = logistItems.filter(it => { const r = resolved.get(it.key); return r?.action === 'transfer' && r.target == null; }).length;
+
   const st: Record<StepKey, StepStatus> = {
     top: mk('top', a.top.length, CL, topNoManual.length, topBlock),
     rest: mk('rest', a.rest.length, CL, restMiss ? a.rest.filter(c => missingIn(c.items) > 0).length : 0, restBlock),
     primary: mk('primary', a.primaryQ.length, DL, pqMiss, pqMiss ? [`${fmtNum(pqMiss)} ${plural(pqMiss, DL)} без получателя`] : []),
     brak: mk('brak', a.primaryN.length, DL, pnMiss, pnMiss ? [`${fmtNum(pnMiss)} ${plural(pnMiss, DL)} к передаче без получателя`] : []),
     tasks: { ...mk('tasks', others.length + followCount, ['задача', 'задачи', 'задач'], 0, tasksBlock) },
+    logist: mk('logist', logistItems.length, ['запись', 'записи', 'записей'], logistMiss, logistMiss ? [`запросы логистов без получателя — выберите логиста (${fmtNum(logistMiss)})`] : []),
     final: { state: 'todo', count: `${fmtNum(a.totals.changes)} ${plural(a.totals.changes, ['запись', 'записи', 'записей'])}`, blockers: [] },
   };
   // Шаг 5 доступен всегда (пароль, сообщение РОПу) — даже без задач не «пустой».

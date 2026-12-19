@@ -66,6 +66,8 @@ export const DISMISSAL_KINDS = [
   'activity_other',   // его дела вне его открытых сделок — на РОПа
   'task_creator',     // задачи, где он постановщик (исполнитель — другой) — постановщиком РОПа
   'task_participant', // задачи, где он соисполнитель / наблюдатель — убрать
+  'logist_request',   // v6 (19.12): запросы логистам «в работе» у него (logist_requests) — передать другому логисту; записи Монолитики
+  'logist_queue',     // v6: его членство в очередях логистов (logist_queue_members) — убрать; записи Монолитики
 ] as const;
 export type DismissalKind = typeof DISMISSAL_KINDS[number];
 
@@ -78,6 +80,8 @@ export const DISMISSAL_KIND_LABELS: Record<DismissalKind, string> = {
   activity_other: 'Дела без сделок',
   task_creator: 'Задачи: он постановщик',
   task_participant: 'Задачи: соисполнитель / наблюдатель',
+  logist_request: 'Логистика: запросы в работе',
+  logist_queue: 'Логистика: членство в очередях',
 };
 
 /**
@@ -118,6 +122,8 @@ export const DISMISSAL_ALLOWED_ACTIONS: Record<DismissalKind, DismissalAction[]>
   activity_other: ['transfer', 'close', 'skip'],
   task_creator: ['transfer', 'skip'],
   task_participant: ['remove', 'transfer', 'skip'],
+  logist_request: ['transfer', 'skip'],
+  logist_queue: ['remove', 'skip'],
 };
 
 /** Правило на весь вид. targets — Битрикс-id получателей. Для task_other / activity_other / task_creator
@@ -167,6 +173,9 @@ export interface DismissalItemInfo {
   stageEvent?: string;
   /** Дата создания дела/задачи (ISO) — для «давности». Нет в старых черновиках: без неё ничего не считается устаревшим. */
   created?: string | null;
+  /** logist_request: № запроса, сделка, очередь; logist_queue: роль в очереди */
+  logistRole?: string;
+  queueName?: string;
   /** activity_other: запись звонка Voximplant (в Битриксе висит открытой) */
   callRecord?: boolean;
   amount?: number | null;
