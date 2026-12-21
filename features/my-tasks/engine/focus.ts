@@ -2,13 +2,16 @@
 // ранжирование, светофор «Отдела» и проверки видимости. Без БД — покрыто scripts/assert-my-tasks.ts.
 //
 // Секции (одна задача — ровно в одной, порядок проверки сверху вниз):
-//   Завалы — я исполнитель/соисполнитель, просрочено > 30 дней (амнистия, решение владельца №2: без эскалации, свёрнуто);
-//   Горит — я исполнитель/соисполнитель, срок прошёл;
-//   Сегодня — я исполнитель/соисполнитель, срок сегодня (МСК); показываем 7, остальное «ещё N»;
+//   Завалы — я исполнитель, просрочено > 30 дней (амнистия, решение владельца №2: без эскалации, свёрнуто);
+//            и «ждёт моей приёмки» дольше 30 дней (та же амнистия, правка владельца 21.12: 144 приёмки с марта — шум);
+//   Горит — я исполнитель, срок прошёл;
+//   Сегодня — я исполнитель, срок сегодня (МСК); показываем 7, остальное «ещё N»;
 //   Ждут меня — я постановщик и задача ждёт контроля (приёмка) | я исполнитель и задачу ещё не принял (статус «новая»);
 //   Я поставил — ждут других — я постановщик, исполнитель другой, задача открыта; сверху зависшие;
+//   Я помогаю — я соисполнитель (правка владельца 21.12: «Горит 7» было целиком из чужих задач, где он соисполнитель),
+//               свёрнуто, НЕ горит и не красит светофор;
 //   Позже — остальное моё открытое (срок позже, без срока, отложенные), свёрнуто.
-// Наблюдатель — только во вкладке «Все». Закрытые — только поиском во «Все».
+// Наблюдатель — только во вкладке «Список». Закрытые — только поиском в «Списке».
 import type { SessionScope } from '@/lib/org/sessionScope';
 import {
   BX_STATUS, type DeptRow, type FocusItem, type FocusSection, type FocusSectionKey, type Light, type MyRole, type MyTask,
@@ -17,6 +20,8 @@ import {
 const DAY = 86_400_000;
 const MSK_OFFSET = 3 * 3600_000;
 export const BACKLOG_DAYS = 30;
+/** «Ждёт моей приёмки» дольше стольких дней (по последнему движению задачи) — в «Завалы». */
+export const ACCEPT_BACKLOG_DAYS = 30;
 export const TODAY_VISIBLE = 7;
 /** «Без движения» у задач, поставленных мной: столько дней без изменений — зависла. */
 export const STALE_DAYS = 3;
@@ -70,6 +75,13 @@ function delegatedCompare(a: MyTask, b: MyTask, now: number): number {
   return d || rankCompare(a, b, now);
 }
 
+/** Сколько дней задача без движения (последнее изменение или комментарий; нет — срок, создание). */
+export function idleDays(t: MyTask, now: number): number {
+  const at = t.changedAt ?? t.deadline ?? t.createdAt;
+  const ms = at ? Date.parse(at) : NaN;
+  return Number.isFinite(ms) && ms < now ? Math.floor((now - ms) / DAY) : 0;
+}
+
 export function isStale(t: MyTask, now: number): boolean {
   if (!t.changedAt) return false;
   return now - Date.parse(t.changedAt) > STALE_DAYS * DAY;
@@ -84,12 +96,16 @@ export const daysText = (n: number) => `${n} ${plural(n, 'день', 'дня', '
 /** В какую секцию «Фокуса» попадает задача для смотрящего; null — не в «Фокусе» (наблюдатель, закрытая). */
 export function sectionOf(t: MyTask, me: string, now: number): { key: FocusSectionKey; item: FocusItem } | null {
   const roles = rolesOf(t, me);
-  const doer = roles.includes('responsible') || roles.includes('accomplice');
+  const doer = roles.includes('responsible');
   const role: MyRole = roles[0] ?? 'auditor';
   const od = overdueDays(t, now);
   const mk = (key: FocusSectionKey, reason: string, action: FocusItem['action']) =>
     ({ key, item: { task: t, role, reason, overdueDays: od, action } });
 
+  // Соисполнитель (и не исполнитель): отдельная свёрнутая группа, без «Горит».
+  if (!doer && roles.includes('accomplice') && (ACTIVE.has(t.status) || t.status === BX_STATUS.DEFERRED) && !roles.includes('creator')) {
+    return mk('helping', od > 0 ? `у исполнителя просрочено ${daysText(od)}` : t.deadline ? 'помогаю' : 'помогаю, без срока', 'Открыть');
+  }
   if (doer && ACTIVE.has(t.status)) {
     if (od > BACKLOG_DAYS) return mk('backlog', `просрочено ${daysText(od)}`, 'Открыть');
     if (od > 0) return mk('burning', `просрочено ${daysText(od)}`, t.status === BX_STATUS.NEW ? 'Принять' : 'Сделал');
@@ -97,10 +113,13 @@ export function sectionOf(t: MyTask, me: string, now: number): { key: FocusSecti
     if (t.status === BX_STATUS.NEW && roles.includes('responsible')) return mk('waiting', 'новая — ещё не принята', 'Принять');
     return mk('later', t.deadline ? 'срок позже' : 'без срока', 'Сделал');
   }
-  if (roles.includes('creator') && t.status === BX_STATUS.WAITING_CONTROL && t.responsibleId !== me)
+  if (roles.includes('creator') && t.status === BX_STATUS.WAITING_CONTROL && t.responsibleId !== me) {
+    const idle = idleDays(t, now);
+    if (idle > ACCEPT_BACKLOG_DAYS) return mk('backlog', `ждёт вашей приёмки ${daysText(idle)}`, 'Принять работу');
     return mk('waiting', 'сдана — ждёт вашей приёмки', 'Принять работу');
+  }
   if (doer && t.status === BX_STATUS.DEFERRED) return mk('later', 'отложена', 'Открыть');
-  if (doer && t.status === BX_STATUS.WAITING_CONTROL) return null; // сдал — ждёт постановщика, работа не на мне
+  if ((doer || roles.includes('accomplice')) && t.status === BX_STATUS.WAITING_CONTROL) return null; // сдал — ждёт постановщика, работа не на мне
   if (roles.includes('creator') && t.responsibleId !== me && OPEN.has(t.status)) {
     const why = od > 0 ? `у исполнителя просрочено ${daysText(od)}` : isStale(t, now) ? `без движения больше ${daysText(STALE_DAYS)}` : 'в работе у исполнителя';
     return { key: 'delegated', item: { task: t, role: 'creator', reason: why, overdueDays: od, action: 'Открыть' } };
@@ -113,10 +132,11 @@ const SECTION_META: Record<FocusSectionKey, { title: string; visible: number | n
   today: { title: 'Сегодня', visible: TODAY_VISIBLE, collapsed: false },
   waiting: { title: 'Ждут меня', visible: null, collapsed: false },
   delegated: { title: 'Я поставил — ждут других', visible: 10, collapsed: false },
+  helping: { title: 'Я помогаю (соисполнитель)', visible: null, collapsed: true },
   later: { title: 'Позже', visible: null, collapsed: true },
-  backlog: { title: 'Завалы (просрочено больше 30 дней)', visible: null, collapsed: true },
+  backlog: { title: 'Завалы (старше 30 дней)', visible: null, collapsed: true },
 };
-export const SECTION_ORDER: FocusSectionKey[] = ['burning', 'today', 'waiting', 'delegated', 'later', 'backlog'];
+export const SECTION_ORDER: FocusSectionKey[] = ['burning', 'today', 'waiting', 'delegated', 'helping', 'later', 'backlog'];
 
 export function buildFocus(tasks: MyTask[], me: string, now: number): FocusSection[] {
   const by = new Map<FocusSectionKey, FocusItem[]>(SECTION_ORDER.map(k => [k, []]));
@@ -143,11 +163,11 @@ export function lightOf(r: Pick<DeptRow, 'burning' | 'oldestBurningDays'>): Ligh
 }
 
 /** Счётчики «Отдела» для одного человека по его задачам (он исполнитель/соисполнитель/постановщик). */
-export function deptCounts(tasks: MyTask[], me: string, now: number): Omit<DeptRow, 'id' | 'name' | 'deptName' | 'movesByExecutor30d' | 'light'> {
+export function deptCounts(tasks: MyTask[], me: string, now: number): Omit<DeptRow, 'id' | 'name' | 'deptName' | 'movesByExecutor30d' | 'light' | 'todayTasks' | 'closedWeek'> {
   let open = 0, burning = 0, backlog = 0, oldest = 0, waitingControl = 0, toAccept = 0;
   for (const t of tasks) {
     const roles = rolesOf(t, me);
-    const doer = roles.includes('responsible') || roles.includes('accomplice');
+    const doer = roles.includes('responsible'); // соисполнитель не горит (правка владельца 21.12)
     if (doer && ACTIVE.has(t.status)) {
       open++;
       const od = overdueDays(t, now);
@@ -155,7 +175,7 @@ export function deptCounts(tasks: MyTask[], me: string, now: number): Omit<DeptR
       else if (od > 0) { burning++; oldest = Math.max(oldest, od); }
     }
     if (roles.includes('responsible') && t.status === BX_STATUS.WAITING_CONTROL) waitingControl++;
-    if (roles.includes('creator') && t.responsibleId !== me && t.status === BX_STATUS.WAITING_CONTROL) toAccept++;
+    if (roles.includes('creator') && t.responsibleId !== me && t.status === BX_STATUS.WAITING_CONTROL && idleDays(t, now) <= ACCEPT_BACKLOG_DAYS) toAccept++;
   }
   return { open, burning, backlog, oldestBurningDays: oldest, waitingControl, toAccept };
 }

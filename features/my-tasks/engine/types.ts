@@ -30,7 +30,7 @@ export interface MyTask {
   deadlineMovesByExecutor: number;
 }
 
-export type FocusSectionKey = 'burning' | 'today' | 'waiting' | 'delegated' | 'later' | 'backlog';
+export type FocusSectionKey = 'burning' | 'today' | 'waiting' | 'delegated' | 'helping' | 'later' | 'backlog';
 
 export interface FocusItem {
   task: MyTask;
@@ -70,7 +70,7 @@ export interface FocusResponse {
   /** Смотрит не сам человек, а руководитель — только чтение. */
   readOnly: boolean;
   sections: FocusSection[];
-  counts: { burning: number; today: number; waiting: number; delegated: number; later: number; backlog: number };
+  counts: { burning: number; today: number; waiting: number; delegated: number; helping: number; later: number; backlog: number };
   sync: SyncInfo;
   notes: string[];
 }
@@ -116,6 +116,10 @@ export interface DeptRow {
   /** Переносов срока исполнителем за 30 дней. */
   movesByExecutor30d: number;
   light: Light;
+  /** Задач на сегодня (я исполнитель: срок сегодня + горящие) — мини-полоса загрузки «Команды» (по 30 мин на задачу). */
+  todayTasks: number;
+  /** Закрыто исполнителем с понедельника. */
+  closedWeek: number;
 }
 
 export interface DeptResponse { rows: DeptRow[]; sync: SyncInfo; notes: string[] }
@@ -143,4 +147,23 @@ export interface MyTaskCardView {
   deadlineMovesByExecutor: number;
   me: string | null;
   bitrixError: string | null;
+}
+
+// ── «Мои задачи» 2.0, итерация 1: доска и день ──────────────────────────────────────────────────────────────────────
+export interface BoardResponse {
+  person: FocusPerson;
+  readOnly: boolean;
+  items: import('./board').BoardItem[];
+  tiles: import('./board').DoneTiles;
+  truncated: boolean;
+  sync: SyncInfo;
+  notes: string[];
+}
+
+export interface DayResponse {
+  /** Понедельник недели (YYYY-MM-DD, МСК). */
+  weekStart: string;
+  busy: { start: string; end: string; title: string; source: string; allDay?: boolean; url?: string | null }[];
+  /** Календарь Битрикса ответил (иначе — только события Монолитики). */
+  bitrixChecked: boolean;
 }

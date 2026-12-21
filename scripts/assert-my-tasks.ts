@@ -10,6 +10,7 @@ import {
   rangeBatch, rangeCommand, splitBatch, type MyTaskEvent, type SweepState,
 } from '../features/my-tasks/engine/syncCore';
 import { backoffMs, isQueryLimit } from '../lib/bitrix/restLimiter';
+import { boardItem, buildBoard, dayLoad, dayTasks, doneTiles, meetingMinutes, mskDayStart, mskWeekStart, relDeadline } from '../features/my-tasks/engine/board';
 import type { MyTask } from '../features/my-tasks/engine/types';
 import type { SessionScope } from '../lib/org/sessionScope';
 
@@ -54,7 +55,9 @@ assert.equal(sec(task({ status: 4 })), null, 'я сдал — работа не 
 assert.equal(sec(task({ status: 6 })), 'later', 'отложенная — позже');
 assert.equal(sec(task({ status: 5 })), null, 'закрытые — не в фокусе');
 assert.equal(sec(task({ responsibleId: '300', auditors: [ME] })), null, 'наблюдатель — только во «Все»');
-assert.equal(sec(task({ responsibleId: '300', accomplices: [ME], deadline: at(NOW - DAY) })), 'burning', 'соисполнитель — как исполнитель');
+assert.equal(sec(task({ responsibleId: '300', accomplices: [ME], deadline: at(NOW - DAY) })), 'helping', 'соисполнитель — не горит, «Я помогаю» (правка 21.12)');
+assert.equal(sec(task({ responsibleId: '300', creatorId: ME, status: 4, changedAt: at(NOW - 45 * DAY) })), 'backlog', 'приёмка старше 30 дней — завалы');
+assert.equal(sec(task({ responsibleId: '300', creatorId: ME, status: 4, changedAt: at(NOW - 10 * DAY) })), 'waiting', 'свежая приёмка — ждут меня');
 assert.equal(sec(task({ responsibleId: ME, creatorId: ME, deadline: at(NOW + 5 * DAY) })), 'later', 'сам себе поставил — моя работа, не «поставил другим»');
 assert.equal(sec(task({})), 'later', 'без срока — позже');
 
@@ -81,7 +84,7 @@ assert.equal(sec(task({})), 'later', 'без срока — позже');
   ];
   const s = buildFocus(list, ME, NOW);
   const by = Object.fromEntries(s.map(x => [x.key, x]));
-  assert.deepEqual(s.map(x => x.key), ['burning', 'today', 'waiting', 'delegated', 'later', 'backlog']);
+  assert.deepEqual(s.map(x => x.key), ['burning', 'today', 'waiting', 'delegated', 'helping', 'later', 'backlog']);
   assert.equal(by.today.items.length, 10);
   assert.equal(by.today.visible, TODAY_VISIBLE);
   assert.equal(by.burning.items.length, 1);
@@ -106,6 +109,8 @@ assert.equal(lightOf({ burning: 10, oldestBurningDays: 1 }), 'red', '10 горя
     task({ deadline: at(NOW + DAY) }),
     task({ status: 4 }),
     task({ responsibleId: '300', creatorId: ME, status: 4 }),
+    task({ responsibleId: '300', creatorId: ME, status: 4, changedAt: at(NOW - 60 * DAY) }),
+    task({ responsibleId: '301', accomplices: [ME], deadline: at(NOW - 5 * DAY) }),
   ], ME, NOW);
   assert.deepEqual(c, { open: 3, burning: 1, backlog: 1, oldestBurningDays: 2, waitingControl: 1, toAccept: 1 });
   assert.equal(lightOf(c), 'yellow', 'завалы на цвет не влияют');
@@ -213,6 +218,62 @@ assert.ok(hasDeptView(rop, '10'));
   assert.ok(isQueryLimit(new Error('Bitrix tasks.task.list: QUERY_LIMIT_EXCEEDED Too many requests')));
   assert.ok(isQueryLimit({ error: 'QUERY_LIMIT_EXCEEDED' }));
   assert.ok(!isQueryLimit(new Error('ACCESS_DENIED')));
+}
+
+// ── Доска 2.0 (итерация 1) ──
+{
+  const col = (t: MyTask) => boardItem(t, ME, NOW)?.col ?? null;
+  // NOW = пн 21.12 12:00 МСК
+  assert.equal(col(task({ deadline: at(NOW - DAY) })), 'burning');
+  assert.equal(col(task({ deadline: at(NOW - 40 * DAY) })), 'backlog');
+  assert.equal(col(task({ deadline: at(NOW + 3600_000) })), 'today');
+  assert.equal(col(task({ deadline: at(NOW + DAY) })), 'tomorrow');
+  assert.equal(col(task({ deadline: at(NOW + 4 * DAY) })), 'week', 'пятница — эта неделя');
+  assert.equal(col(task({ deadline: at(NOW + 7 * DAY) })), 'later', 'следующий понедельник — позже');
+  assert.equal(col(task({})), 'later');
+  assert.equal(col(task({ status: 1, deadline: at(NOW + 4 * DAY) })), 'waiting', 'новая, не принята');
+  assert.equal(col(task({ status: 4 })), 'control', 'я сдал');
+  assert.equal(col(task({ responsibleId: '300', creatorId: ME, status: 4 })), 'waiting');
+  assert.equal(col(task({ responsibleId: '300', creatorId: ME, status: 4, changedAt: at(NOW - 31 * DAY) })), 'backlog');
+  assert.equal(col(task({ status: 5, closedAt: at(NOW - 2 * DAY) })), 'done');
+  assert.equal(col(task({ status: 5, closedAt: at(NOW - 9 * DAY) })), null, 'старше 7 дней — не на доске');
+  const help = boardItem(task({ responsibleId: '300', accomplices: [ME], deadline: at(NOW - DAY) }), ME, NOW)!;
+  assert.equal(help.col, 'burning');
+  assert.equal(help.group, 'help', 'соисполнитель — своя группа, свёрнута');
+  assert.equal(boardItem(task({ responsibleId: '300', creatorId: ME }), ME, NOW)!.group, 'delegated');
+  assert.equal(boardItem(task({ status: 2 }), ME, NOW)!.statusCol, 'progress');
+  assert.equal(boardItem(task({ status: 6 }), ME, NOW)!.statusCol, 'deferred');
+  assert.equal(relDeadline(at(NOW + 3 * 3600_000), NOW), 'сегодня 15:00');
+  assert.equal(relDeadline(at(NOW + DAY), NOW), 'завтра 12:00');
+  assert.equal(relDeadline(at(NOW + 4 * DAY), NOW), 'пт 12:00');
+  assert.equal(relDeadline(at(NOW - 3 * DAY), NOW), '−3 дн.');
+  assert.equal(new Date(mskWeekStart(NOW)).toISOString(), '2026-12-20T21:00:00.000Z', 'понедельник 00:00 МСК');
+  // Загрузка
+  assert.equal(meetingMinutes([
+    { start: '2026-12-21T07:00:00Z', end: '2026-12-21T08:00:00Z' }, // 10–11
+    { start: '2026-12-21T07:30:00Z', end: '2026-12-21T08:30:00Z' }, // пересекается → 10–11:30
+    { start: '2026-12-21T03:00:00Z', end: '2026-12-21T06:00:00Z' }, // 6–9 → в окне 8–9 = 60
+    { start: '2026-12-21T00:00:00Z', end: '2026-12-22T00:00:00Z', allDay: true },
+  ], mskDayStart(NOW)), 150);
+  assert.deepEqual(dayLoad(10, 120), { taskMin: 300, meetingMin: 120, totalMin: 420, capacityMin: 480, pct: 88, tone: 'warn' });
+  assert.equal(dayLoad(4, 0).tone, 'ok');
+  assert.equal(dayLoad(20, 0).tone, 'over');
+  const items = buildBoard([task({ deadline: at(NOW - DAY) }), task({ deadline: at(NOW + 3600_000) }), task({ deadline: at(NOW + DAY) }),
+    task({ responsibleId: '300', accomplices: [ME], deadline: at(NOW + 3600_000) })], ME, NOW);
+  assert.equal(dayTasks(items, mskDayStart(NOW), NOW).length, 2, 'сегодня: горящая + срок сегодня, без соисполнительства');
+  assert.equal(dayTasks(items, mskDayStart(NOW) + DAY, NOW).length, 1);
+  // Плитки
+  const t = doneTiles([
+    { day: '2026-12-21', n: 2, withDeadline: 2, onTime: 1 },
+    { day: '2026-12-20', n: 3, withDeadline: 2, onTime: 2 },
+    { day: '2026-12-01', n: 5, withDeadline: 4, onTime: 4 },
+    { day: '2026-11-01', n: 9, withDeadline: 9, onTime: 0 },
+  ], NOW);
+  assert.equal(t.today, 2);
+  assert.equal(t.week, 2, 'вс 20.12 — прошлая неделя');
+  assert.equal(t.onTimePct, 88, '7 из 8 за 30 дней');
+  assert.equal(t.spark.length, 14);
+  assert.deepEqual(t.spark.slice(-2), [3, 2]);
 }
 
 console.log('my-tasks: OK');

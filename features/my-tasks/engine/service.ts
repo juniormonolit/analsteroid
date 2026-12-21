@@ -10,9 +10,11 @@ import { read } from '@/features/repeat-kanban/engine/createDeal';
 import {
   buildFocus, canViewPerson, canViewTask, deptCounts, isOpenStatus, lightOf, overdueDays, rankCompare, rolesOf,
 } from './focus';
-import { deadlineLog, loadTask, loadTasksFor, movesByExecutor30d, namesOf, syncInfo } from './repo';
+import { closedDaily, closedSince, deadlineLog, loadTask, loadTasksFor, movesByExecutor30d, namesOf, syncInfo } from './repo';
+import { buildBoard, doneTiles, mskDayStart, mskWeekStart, mskYmd } from './board';
+import { busyIntervals } from '@/features/tasker/engine/availability';
 import type {
-  AllFilters, AllResponse, DeptResponse, DeptRow, FocusPerson, FocusResponse, MyTask, MyTaskCardView, SyncInfo,
+  AllFilters, AllResponse, BoardResponse, DayResponse, DeptResponse, DeptRow, FocusPerson, FocusResponse, MyTask, MyTaskCardView, SyncInfo,
 } from './types';
 
 export class MyTasksError extends Error {
@@ -46,8 +48,30 @@ export async function focusView(scope: SessionScope, viewer: string | null, requ
   if (!sync.ready) notes.push(COPY_NOTE);
   return {
     person, readOnly, sections, sync: pub(sync), notes,
-    counts: { burning: count('burning'), today: count('today'), waiting: count('waiting'), delegated: count('delegated'), later: count('later'), backlog: count('backlog') },
+    counts: { burning: count('burning'), today: count('today'), waiting: count('waiting'), delegated: count('delegated'), helping: count('helping'), later: count('later'), backlog: count('backlog') },
   };
+}
+
+/** Доска и «День» (итерация 1 концепции 2.0): все задачи человека, разложенные по колонкам, и плитки «сделано». */
+export async function boardView(scope: SessionScope, viewer: string | null, requested: string | null, now = Date.now()): Promise<BoardResponse> {
+  const { id, readOnly } = resolvePerson(scope, viewer, requested);
+  const sync = await syncInfo();
+  const [person, { tasks, truncated }, daily] = await Promise.all([
+    personOf(id), loadTasksFor([id], { own: sync.ready }), closedDaily(id, sync.ready),
+  ]);
+  const notes: string[] = [];
+  if (!sync.ready) notes.push(COPY_NOTE);
+  if (truncated) notes.push('Задач больше 2000 — показаны открытые и самые свежие закрытые.');
+  return { person, readOnly, items: buildBoard(tasks, id, now), tiles: doneTiles(daily, now), truncated, sync: pub(sync), notes };
+}
+
+/** Встречи недели человека для «Дня»: календарь Битрикса (на чтение) + собрания, сессии, обучения, слоты Задачника. */
+export async function dayView(scope: SessionScope, viewer: string | null, requested: string | null, week: string | null, now = Date.now()): Promise<DayResponse> {
+  const { id } = resolvePerson(scope, viewer, requested);
+  const base = week && /^\d{4}-\d{2}-\d{2}$/.test(week) ? Date.parse(`${week}T12:00:00+03:00`) : now;
+  const from = mskWeekStart(Number.isFinite(base) ? base : now);
+  const { people, bitrixChecked } = await busyIntervals([id], from, from + 7 * 86_400_000, () => true);
+  return { weekStart: mskYmd(from), busy: people[0]?.busy ?? [], bitrixChecked };
 }
 
 const pub = (s: SyncInfo): SyncInfo => ({ source: s.source, syncedAt: s.syncedAt, stale: s.stale });
@@ -96,16 +120,23 @@ export async function deptView(scope: SessionScope, viewer: string | null, now =
   const ids = people.map(p => p.id);
   const sync = await syncInfo();
   const tasks = ids.length ? await openTasksOf(ids, sync.ready) : [];
-  const moves = await movesByExecutor30d(ids);
+  const [moves, closedWeek] = await Promise.all([
+    movesByExecutor30d(ids), closedSince(ids, new Date(mskWeekStart(now)), sync.ready),
+  ]);
+  const dayEnd = mskDayStart(now) + 86_400_000;
   const byPerson = new Map<string, MyTask[]>(ids.map(x => [x, []]));
   for (const t of tasks) {
     const touched = new Set([t.responsibleId, t.creatorId, ...t.accomplices].filter((x): x is string => !!x));
     for (const p of touched) byPerson.get(p)?.push(t);
   }
   const rows: DeptRow[] = people.map(p => {
-    const c = deptCounts(byPerson.get(p.id) ?? [], p.id, now);
-    return { id: p.id, name: p.name?.trim() || `#${p.id}`, deptName: p.dept, ...c, movesByExecutor30d: moves.get(p.id) ?? 0, light: lightOf(c) };
-  }).filter(r => r.open || r.waitingControl || r.toAccept || r.backlog)
+    const mine = byPerson.get(p.id) ?? [];
+    const c = deptCounts(mine, p.id, now);
+    const todayTasks = mine.filter(t => t.responsibleId === p.id && t.status !== 4 && t.deadline && Date.parse(t.deadline) < dayEnd
+      && now - Date.parse(t.deadline) <= 30 * 86_400_000).length;
+    return { id: p.id, name: p.name?.trim() || `#${p.id}`, deptName: p.dept, ...c, movesByExecutor30d: moves.get(p.id) ?? 0, light: lightOf(c),
+      todayTasks, closedWeek: closedWeek.get(p.id) ?? 0 };
+  }).filter(r => r.open || r.waitingControl || r.toAccept || r.backlog || r.closedWeek)
     .sort((a, b) => order(a.light) - order(b.light) || b.burning - a.burning || b.oldestBurningDays - a.oldestBurningDays || a.name.localeCompare(b.name, 'ru'));
   const notes = ['«Тонет» (красный) — 10 и больше горящих задач или самая старая просрочка 3 дня и больше. Завалы (просрочено больше 30 дней) на цвет не влияют — амнистия.'];
   if (!sync.ready) notes.push(COPY_NOTE);
@@ -118,18 +149,19 @@ const order = (l: DeptRow['light']) => (l === 'red' ? 0 : l === 'yellow' ? 1 : 2
 async function openTasksOf(ids: string[], own: boolean): Promise<MyTask[]> {
   const people = ids.map(Number);
   const sql = own
-    ? `SELECT task_id, status, responsible_id, created_by, accomplices, deadline_at FROM public.my_tasks_bx
+    ? `SELECT task_id, status, responsible_id, created_by, accomplices, deadline_at, greatest(changed_at, last_comment_at) AS changed_at FROM public.my_tasks_bx
         WHERE NOT is_deleted AND status IN (1, 2, 3, 4)
           AND (responsible_id = ANY($1::int[]) OR created_by = ANY($1::int[]) OR accomplices && $1::int[])`
-    : `SELECT task_id, status, responsible_id, created_by, NULL::int[] AS accomplices, deadline_at FROM sa.bitrix_task_current
+    : `SELECT task_id, status, responsible_id, created_by, NULL::int[] AS accomplices, deadline_at, changed_at FROM sa.bitrix_task_current
         WHERE NOT is_deleted AND status IN (1, 2, 3, 4) AND (responsible_id = ANY($1::int[]) OR created_by = ANY($1::int[]))`;
-  const r = await (own ? systemDb() : analyticsDb()).query<{ task_id: string; status: number; responsible_id: number | null; created_by: number | null; accomplices: number[] | null; deadline_at: Date | null }>(sql, [people]);
+  const r = await (own ? systemDb() : analyticsDb()).query<{ task_id: string; status: number; responsible_id: number | null; created_by: number | null; accomplices: number[] | null; deadline_at: Date | null; changed_at: Date | null }>(sql, [people]);
   return r.rows.map(x => ({
     id: Number(x.task_id), title: '', status: Number(x.status), groupId: null, groupName: null,
     responsibleId: x.responsible_id ? String(x.responsible_id) : null, responsibleName: null,
     creatorId: x.created_by ? String(x.created_by) : null, creatorName: null,
     accomplices: (x.accomplices ?? []).map(String), auditors: [],
-    deadline: x.deadline_at ? new Date(x.deadline_at).toISOString() : null, createdAt: null, changedAt: null, closedAt: null,
+    deadline: x.deadline_at ? new Date(x.deadline_at).toISOString() : null, createdAt: null,
+    changedAt: x.changed_at ? new Date(x.changed_at).toISOString() : null, closedAt: null,
     priority: 1, dealId: null, dealAmount: null, deadlineMoves: 0, deadlineMovesByExecutor: 0,
   }));
 }

@@ -169,3 +169,39 @@ export async function namesOf(ids: string[]): Promise<Map<string, string>> {
        FROM sa.org_resolved_hierarchy WHERE manager_bitrix_user_id = ANY($1::int[])`, [nums]).catch(() => ({ rows: [] as { id: string; name: string | null }[] }));
   return new Map(r.rows.filter(x => x.name).map(x => [x.id, x.name!.trim()]));
 }
+
+/** Закрытое мной как исполнителем за 30 дней по дням МСК: сколько и сколько в срок (без срока — не в счёт «в срок %»). */
+export async function closedDaily(id: string, own: boolean): Promise<{ day: string; n: number; withDeadline: number; onTime: number }[]> {
+  const n = Number(id);
+  if (!Number.isInteger(n) || n <= 0) return [];
+  const table = own ? 'public.my_tasks_bx' : 'sa.bitrix_task_current';
+  try {
+    const r = await (own ? systemDb() : analyticsDb()).query<{ day: string; n: number; with_deadline: number; on_time: number }>(
+      `SELECT to_char((closed_at AT TIME ZONE 'Europe/Moscow')::date, 'YYYY-MM-DD') AS day, count(*)::int AS n,
+              count(*) FILTER (WHERE deadline_at IS NOT NULL)::int AS with_deadline,
+              count(*) FILTER (WHERE deadline_at IS NOT NULL AND closed_at <= deadline_at)::int AS on_time
+         FROM ${table}
+        WHERE NOT is_deleted AND status = 5 AND responsible_id = $1::int AND closed_at >= now() - interval '31 days'
+        GROUP BY 1 ORDER BY 1`, [n]);
+    return r.rows.map(x => ({ day: x.day, n: x.n, withDeadline: x.with_deadline, onTime: x.on_time }));
+  } catch (e) {
+    if (undefinedSchema(e)) return [];
+    throw e;
+  }
+}
+
+/** Закрыто исполнителем с начала недели (МСК, с понедельника) — по людям («Команда»). */
+export async function closedSince(ids: string[], since: Date, own: boolean): Promise<Map<string, number>> {
+  const people = ids.map(Number).filter(n => Number.isInteger(n) && n > 0);
+  if (!people.length) return new Map();
+  const table = own ? 'public.my_tasks_bx' : 'sa.bitrix_task_current';
+  try {
+    const r = await (own ? systemDb() : analyticsDb()).query<{ rid: string; n: number }>(
+      `SELECT responsible_id::text AS rid, count(*)::int AS n FROM ${table}
+        WHERE NOT is_deleted AND status = 5 AND responsible_id = ANY($1::int[]) AND closed_at >= $2 GROUP BY 1`, [people, since]);
+    return new Map(r.rows.map(x => [x.rid, x.n]));
+  } catch (e) {
+    if (undefinedSchema(e)) return new Map();
+    throw e;
+  }
+}
