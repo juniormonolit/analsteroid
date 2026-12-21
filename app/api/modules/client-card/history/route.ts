@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isViewAllRole } from '@/lib/auth/readOnly';
 import { moduleActor, readWidgetGrant, WIDGET_TOKEN_HEADER } from '@/lib/bitrix/widgetGrant';
 import { getSession, type SessionUser } from '@/lib/auth/session';
 import { parseClientRef } from '@/features/client-module/engine/clientModule';
@@ -29,7 +30,7 @@ export async function GET(req: NextRequest) {
 
 /** «Директор и выше»: супер-админ, роль «Администратор» или «Директор» (как canViewBigBrother). */
 function canSeeClientPhone(s: SessionUser | null): boolean {
-  return !!s && (s.isSuperadmin || s.roleName === 'Администратор' || s.roleName === 'Директор');
+  return !!s && (s.isSuperadmin || s.roleName === 'Администратор' || s.roleName === 'Директор' || isViewAllRole(s));
 }
 
 /** Запрос из вкладки «Карточка клиента» в Битриксе: действующий пропуск виджета на этого клиента. */

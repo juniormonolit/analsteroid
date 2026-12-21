@@ -1,6 +1,7 @@
 // Опросы собраний — хранение (миграция 307): шаблоны, опросы вхождений с ответами, права.
 // Без миграции (42P01 / 42703) всё деградирует молча: шаблонов нет, опросов нет, UI не падает.
 import 'server-only';
+import { isViewAllRole } from '@/lib/auth/readOnly';
 import { systemDb } from '@/lib/db/clients';
 import type { SessionUser } from '@/lib/auth/session';
 import { hasFullManagerAccess } from '@/lib/org/managerAccess';
@@ -25,7 +26,7 @@ export const isPollSchemaMissing = (e: unknown) => {
 // организатор не видит опросы своих собраний, если он не админ.
 
 export const canManagePolls = (s: SessionUser) => canManageTemplates(s);
-export const canViewPolls = (s: SessionUser) => canManagePolls(s) || s.roleName === 'Директор';
+export const canViewPolls = (s: SessionUser) => canManagePolls(s) || s.roleName === 'Директор' || isViewAllRole(s);
 export function canViewMeetingPolls(s: SessionUser, organizerId: string): boolean {
   if (!canViewPolls(s)) return false;
   if (hasFullManagerAccess(s)) return true;

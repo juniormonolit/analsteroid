@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isReadOnlyAllowed, readOnlyForbidden, MUTATING_METHODS } from '@/lib/auth/readOnly';
+import { isReadOnlyToken } from '@/lib/auth/readOnlyLookup';
 
 // '/bx' — страницы, встроенные в Битрикс: редирект на /login внутри iframe портала
 // показал бы форму входа вместо кабинета, поэтому гейт пропускает их, а сессию
@@ -49,8 +51,15 @@ function isPublic(pathname: string): boolean {
   return PUBLIC.some(p => pathname === p || pathname.startsWith(p + '/') || pathname.startsWith(p + '.'));
 }
 
-export function proxy(req: NextRequest) {
+export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
+  // Режим «только чтение» (роль «Маркетолог», lib/auth/readOnly.ts) — ОДНА проверка на все мутирующие /api:
+  // proxy в Next 16 работает в Node-рантайме и может спросить БД. Идёт раньше isPublic: белый список
+  // read-only сам пропускает вход/вебхуки. Без cookie — не наше дело (роут ответит 401 или у него свой токен).
+  if (pathname.startsWith('/api/') && MUTATING_METHODS.has(req.method) && !isReadOnlyAllowed(pathname, req.method)) {
+    const token = req.cookies.get('as_session')?.value;
+    if (token && await isReadOnlyToken(token)) return readOnlyForbidden();
+  }
   if (isPublic(pathname)) return NextResponse.next();
   if (pathname.startsWith('/api/')) return NextResponse.next(); // API handles auth itself
 

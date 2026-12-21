@@ -21,7 +21,9 @@ import { loadDepartments } from './deptCategories';
 //   * остальные («МОП», «Пользователь», автосозданные из Битрикса) — только себя.
 // Директор ИСКЛЮЧЁН из полного доступа (аудит 09.09, требование владельца): он
 // видит свой филиал и ниже — филиал добавляется в managedDepartmentIds ниже.
-const FULL_ACCESS_ROLES = new Set(['Администратор']);
+// «Маркетолог» (21.12, владелец: «просмотр всего, без возможности что-то поменять») — срез как у Администратора;
+// менять ему не даёт флаг роли role.read_only (lib/auth/readOnly.ts, proxy.ts), не этот список.
+const FULL_ACCESS_ROLES = new Set(['Администратор', 'Маркетолог']);
 
 export function hasFullManagerAccess(session: SessionUser): boolean {
   return session.isSuperadmin || (!!session.roleName && FULL_ACCESS_ROLES.has(session.roleName));
