@@ -65,6 +65,7 @@ export function DraftEditor({ run, existing, title }: { run: DismissalRunDetail;
   const [save, setSave] = useState<SaveState>({ s: 'idle' });
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [startFail, setStartFail] = useState<string | null>(null);
   const planRef = useRef(plan);
   const version = useRef(0);
   const savedVersion = useRef(0);
@@ -207,8 +208,10 @@ export function DraftEditor({ run, existing, title }: { run: DismissalRunDetail;
   const rescan = async () => { if (await flush()) cmd.mutate('rescan'); };
   const start = async () => {
     setStarting(true);
-    const ok = await flush();
-    if (!ok) { setStarting(false); return; }
+    setStartFail(null);
+    let ok = false;
+    try { ok = await flush(); } catch (e) { setStartFail(`Не удалось сохранить план: ${e instanceof Error ? e.message : String(e)}`); setStarting(false); return; }
+    if (!ok) { setStartFail('План не сохранился — запуск остановлен, в Битриксе ничего не менялось. Нажмите «Повторить» в нижней панели и запустите снова.'); setStarting(false); return; }
     cmd.mutate('start', { onSettled: () => setStarting(false) });
   };
 
@@ -272,7 +275,7 @@ export function DraftEditor({ run, existing, title }: { run: DismissalRunDetail;
           {step === 'logist' && hasLogist && <StepLogist ctx={ctx} />}
           {step === 'final' && (
             <StepFinal ctx={ctx} onStart={start} starting={starting || (cmd.isPending && cmd.variables === 'start')}
-              startError={cmd.isError && cmd.variables === 'start' ? cmd.error.message : null} />
+              startError={cmd.isError && cmd.variables === 'start' ? cmd.error.message : startFail} />
           )}
         </>
       )}
