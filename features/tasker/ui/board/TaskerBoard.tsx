@@ -16,7 +16,7 @@ import { KanbanBoard, type KanbanColumn } from '@/components/kanban/KanbanBoard'
 import type { MenuItem } from '@/components/kanban/ColumnHeader';
 import type { SelectApi } from '@/components/kanban/useSelection';
 import { moneyShort } from '@/features/big-deals-kanban/ui/format';
-import type { TaskerTask } from '../../types';
+import { TASKER_DONE_DAYS, type TaskerTask } from '../../types';
 import {
   BOARD_COLUMNS, BOARD_COLUMN_LABELS, DAY_COLOR, DAY_COLUMNS, DAY_COLUMN_LABELS, OPTIONAL_COLUMNS, STATUS_COLOR, boardColumn, dayColumn, dayOrder,
   executorOf, moveTargets, shortName, type BoardColumn, type DayColumn, type MoveTarget,
@@ -83,7 +83,34 @@ function writeCollapsed(s: Set<string>) {
   try { window.localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...s].slice(0, 200))); } catch { /* не запомним — не страшно */ }
 }
 
-export function TaskerBoard({ tasks, dragEnabled, onOpen, onMove, layout = 'status', select = null, menuFor, custom }: {
+/** «Выполнено за …» (отзыв Попова 21.12): после общей «Очистить «Выполнено»» колонка говорит, что закрытое раньше скрыто,
+ *  и даёт посмотреть закрытые за 7 / 30 / 90 дней (?done=, отсечка тогда не действует). */
+export interface DoneWindow { clearedAt: string | null; days: string; onDays: (d: string) => void }
+
+function fmtDayMonth(iso: string): string {
+  return new Date(iso).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', timeZone: 'Europe/Moscow' });
+}
+
+function DoneWindowBar({ w }: { w: DoneWindow }) {
+  const chip = (key: string, label: string) => (
+    <button key={key} type="button" aria-pressed={w.days === key} onClick={() => w.onDays(key)}
+      className={`tap-target rounded-md px-1.5 py-0.5 ${w.days === key ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'text-[var(--color-accent)] hover:bg-[var(--color-bg-hover)]'}`}>
+      {label}
+    </button>
+  );
+  return (
+    <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 text-xs text-[var(--color-text-secondary)]">
+      <span className="min-w-0">
+        {w.days ? `Закрытые за ${w.days} дн.` : `Закрытое до очистки ${fmtDayMonth(w.clearedAt!)} скрыто.`}
+      </span>
+      <span className="min-w-0">{w.days ? 'Показать:' : 'Показать за:'}</span>
+      {TASKER_DONE_DAYS.map(n => chip(String(n), `${n} дн.`))}
+      {w.days && chip('', w.clearedAt !== null ? 'после очистки' : 'как обычно')}
+    </div>
+  );
+}
+
+export function TaskerBoard({ tasks, dragEnabled, onOpen, onMove, layout = 'status', select = null, menuFor, custom, done = null }: {
   tasks: TaskerTask[];
   dragEnabled: boolean;
   onOpen: (t: TaskerTask) => void;
@@ -94,6 +121,8 @@ export function TaskerBoard({ tasks, dragEnabled, onOpen, onMove, layout = 'stat
   menuFor?: (t: TaskerTask) => MenuItem[];
   /** Свои колонки: уже посчитанные колонки + «добавить». */
   custom?: { columns: KanbanColumn<TaskerTask>[]; onAdd: () => void; addDisabled: boolean } | null;
+  /** Переключатель «Выполнено за …» — показывается, когда была очистка или выбран период. */
+  done?: DoneWindow | null;
 }) {
   const days = layout === 'days';
   const colOf = (t: TaskerTask): Col => (days ? dayColumn(t) : boardColumn(t));
@@ -110,7 +139,10 @@ export function TaskerBoard({ tasks, dragEnabled, onOpen, onMove, layout = 'stat
     return all.filter(c => !OPTIONAL_COLUMNS.has(c) || (by.get(c)?.length ?? 0) > 0).map(c => {
       const list = by.get(c) ?? [];
       const hint = days ? DAY_HINT[c as DayColumn] : HINT[c as BoardColumn];
+      const doneBar = (c === 'd_done' || c === 'done') && done && (done.days || done.clearedAt) ? <DoneWindowBar w={done} /> : null;
       return {
+        headerSub: doneBar,
+        keepWide: !!doneBar,
         key: c,
         title: days ? DAY_COLUMN_LABELS[c as DayColumn] : BOARD_COLUMN_LABELS[c as BoardColumn],
         hint,
@@ -120,7 +152,7 @@ export function TaskerBoard({ tasks, dragEnabled, onOpen, onMove, layout = 'stat
         emptyText: `Здесь пока ничего — ${hint.toLowerCase()}.`,
       };
     });
-  }, [tasks, days]);
+  }, [tasks, days, done]);
 
   // Читаем после монтирования (на сервере localStorage нет — иначе расхождение гидрации).
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());

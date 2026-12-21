@@ -427,7 +427,12 @@ export interface TaskerTasksQuery {
   ropId?: number;
   metricId?: string;
   mine?: 'created' | 'watch';
+  /** Доска: «Выполнено за N дней» (отзыв Попова 21.12) — закрытые за N дней, отсечка «Очистить «Выполнено»» не действует. */
+  doneDays?: number;
 }
+
+/** Варианты «Выполнено за …» на доске (?done=). */
+export const TASKER_DONE_DAYS = [7, 30, 90] as const;
 
 export interface TaskerTasksResponse {
   tasks: TaskerTask[];
@@ -435,6 +440,8 @@ export interface TaskerTasksResponse {
   trainings: TrainingEnrollment[];
   /** Вхождения регулярных собраний в окне from–to (только «Неделя»/«Сегодня»; на доске — пусто). */
   meetings?: TaskerMeetingOccurrence[];
+  /** Доска без ?done=: момент «Очистить «Выполнено» у всех» — закрытые до него скрыты (колонка показывает, как их вернуть). */
+  doneClearedAt?: string | null;
 }
 
 /** POST /api/tasker/tasks */

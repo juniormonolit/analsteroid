@@ -123,7 +123,9 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
   const range = view === 'week' ? { from: monday, to: addDays(monday, 4) } : view === 'today' ? { from: today, to: today } : null;
 
   // Поиск — на сервере (встреча 17.12, features/tasker/search.ts): товары, адрес, телефон клиента в ответ не приходят.
-  const { data, error, isLoading, isFetching, refetch, queryKey } = useTaskerTasks(view, range, f, mock, q);
+  // «Выполнено за 7/30/90 дней» (отзыв Попова 21.12) — на сервере, отсечка «Очистить «Выполнено»» тогда не действует.
+  const [doneDays, setDoneDays] = useUrlState('done', stringParam(''));
+  const { data, error, isLoading, isFetching, refetch, queryKey } = useTaskerTasks(view, range, f, mock, q, doneDays);
   const metrics = useTaskerMetrics(mock);
   const metricList = useMemo(() => metrics.data?.metrics ?? [], [metrics.data]);
 
@@ -433,7 +435,8 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
       ) : data && (view === 'board' ? (
         <TaskerBoard tasks={tasks} dragEnabled={!isTouch && !selectMode} onOpen={onOpen} onMove={move} layout={layout}
           select={select} menuFor={menuFor}
-          custom={{ columns: customColumns, onAdd: () => setColEdit('new'), addDisabled: custom.cols.length >= MAX_CUSTOM_COLUMNS }} />
+          custom={{ columns: customColumns, onAdd: () => setColEdit('new'), addDisabled: custom.cols.length >= MAX_CUSTOM_COLUMNS }}
+          done={{ clearedAt: data.doneClearedAt ?? null, days: doneDays, onDays: setDoneDays }} />
       ) : view === 'week' ? (
         <TaskerWeek monday={monday} tasks={tasks} sessions={salesExtras ? data.sessions : []} trainings={salesExtras ? data.trainings : []} meetings={salesExtras ? data.meetings ?? [] : []} onOpen={onOpen} />
       ) : (

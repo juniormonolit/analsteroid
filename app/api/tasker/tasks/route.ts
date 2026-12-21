@@ -10,6 +10,8 @@ import { filterTasksByQuery } from '@/features/tasker/engine/search';
 import { getTrainingActor, listEnrollments } from '@/features/tasker/trainings/engine';
 import { listMeetings } from '@/features/tasker/meetings/engine/store';
 import type { TaskerTasksQuery, TaskerTasksResponse, TaskerView } from '@/features/tasker/types';
+import { parseDoneDays } from '@/features/tasker/doneWindow';
+import { loadSettings } from '@/features/tasker/engine/config';
 import { logTaskerCreated } from '@/lib/activity/services';
 import { analyticsDb } from '@/lib/db/clients';
 
@@ -41,6 +43,7 @@ export async function GET(req: NextRequest) {
     ropId: intParam(sp.get('ropId')) ?? undefined,
     metricId: sp.get('metricId') || undefined,
     mine: mine === 'created' || mine === 'watch' ? mine : undefined,
+    doneDays: view === 'board' ? parseDoneDays(sp.get('done')) : undefined,
   };
   try {
     const tasks = await listTasks(auth.session, auth.scope, q);
@@ -66,7 +69,9 @@ export async function GET(req: NextRequest) {
     await withBoardExtras(tasks, String(auth.session.id), auth.session.bitrixUserId ? String(auth.session.bitrixUserId) : null);
     // Поиск (встреча 17.12): ?q= — на сервере, по видимому и скрытому (товары, адрес, телефоны клиента — в ответ не уходят).
     const text = ids.length ? '' : (sp.get('q') ?? '').trim().slice(0, 200);
-    const body: TaskerTasksResponse = { tasks: text ? await filterTasksByQuery(tasks, text) : tasks, sessions, trainings, meetings };
+    // Отсечка «Очистить «Выполнено»» — чтобы колонка сказала, что закрытое до неё скрыто, и предложила «за 7/30/90 дней».
+    const doneClearedAt = !ids.length && view === 'board' && !q.from && !q.to ? (await loadSettings()).boardDoneClearedAt : null;
+    const body: TaskerTasksResponse = { tasks: text ? await filterTasksByQuery(tasks, text) : tasks, sessions, trainings, meetings, doneClearedAt };
     return NextResponse.json(body);
   } catch (e) {
     return errorResponse(e);

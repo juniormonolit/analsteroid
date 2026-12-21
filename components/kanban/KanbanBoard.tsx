@@ -61,6 +61,8 @@ export interface KanbanColumn<T> {
   footer?: ReactNode;
   selectable?: boolean;
   group?: string;
+  /** Не сворачивать пустую колонку в узкую полоску (в шапке есть что показать, напр. переключатель периода). */
+  keepWide?: boolean;
 }
 
 export interface KanbanGroup { key: string; title: string; hint?: string | null }
@@ -243,7 +245,7 @@ export function KanbanBoard<T, K = number>({ columns, custom, itemKey, selectKey
     const ok = dropOk(col);
     const dim = !!drag && !ok && col.key !== drag.from;
     const count = col.count ?? col.items.length;
-    const slim = col.items.length === 0 && !col.custom;
+    const slim = col.items.length === 0 && !col.custom && !col.keepWide;
     const fluid = width === 'fluid';
     const renderOne = (t: T) => {
       const k = selKey(t);

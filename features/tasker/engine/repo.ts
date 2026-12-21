@@ -1,5 +1,6 @@
 // Чтение задач и сессий Задачника из system БД + сведение со живыми статусами Битрикса.
 import { loadGroupSets } from './executorGroups';
+import { boardDoneWindowSql } from '../doneWindow';
 import { taskGroup } from '../executorGroup';
 import { measureWindow } from '../measureWindow';
 import { systemDb } from '@/lib/db/clients';
@@ -259,11 +260,13 @@ export async function listTasks(session: SessionUser, scope: SessionScope, q: Ta
     const overdue = q.view === 'today' ? ` OR (${OPEN_TASK_SQL} AND (t.deadline AT TIME ZONE 'Europe/Moscow')::date < ${f})` : '';
     where.push(`(${inWin('t.slot_start')} OR ${inWin('t.deadline')} OR (t.control_date BETWEEN ${f} AND ${t})${overdue})`);
   } else if (q.view === 'board') {
-    // Доска: всё открытое + итоги за последние 60 дней.
-    where.push(`(t.verdict IS NULL OR t.measured_at > now() - interval '60 days')`);
+    // Доска: всё открытое + итоги за последние 60 дней (при «Выполнено за 90 дней» — за 90).
+    params.push(Math.max(60, q.doneDays ?? 0)); const keep = `make_interval(days => $${params.length}::int)`;
+    where.push(`(t.verdict IS NULL OR t.measured_at > now() - ${keep})`);
+    if (q.doneDays) where.push(boardDoneWindowSql(q.doneDays, params));
   }
   const [settings, metrics] = await Promise.all([loadSettings(), loadMetricDefs()]);
-  if (q.view === 'board' && !q.from && !q.to && !q.ids?.length && settings.boardDoneClearedAt) {
+  if (q.view === 'board' && !q.from && !q.to && !q.ids?.length && !q.doneDays && settings.boardDoneClearedAt) {
     where.push(boardDoneClearedSql(settings.boardDoneClearedAt, params));
   }
   const r = await systemDb().query<TaskRow>(

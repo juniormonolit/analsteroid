@@ -1,6 +1,7 @@
 'use client';
 // Данные Задачника для видов (сессия B). Контракт — features/tasker/types.ts, сервер — app/api/tasker/* (сессия A).
 // ?mock=1 в dev — моковые данные (ui/shared/mock.ts), в проде флаг ничего не делает.
+import { inDoneWindow, parseDoneDays } from '../../doneWindow';
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { enumParam, stringParam, useUrlState } from '@/lib/hooks/useUrlState';
@@ -37,8 +38,9 @@ export function useTaskerFilters() {
 }
 export type TaskerFilterState = ReturnType<typeof useTaskerFilters>;
 
-export function tasksQueryString(view: TaskerView, range: { from: string; to: string } | null, f: Pick<TaskerFilterState, 'rop' | 'manager' | 'metric' | 'mine'>, q = '') {
+export function tasksQueryString(view: TaskerView, range: { from: string; to: string } | null, f: Pick<TaskerFilterState, 'rop' | 'manager' | 'metric' | 'mine'>, q = '', done = '') {
   const p = new URLSearchParams({ view });
+  if (view === 'board' && done) p.set('done', done);
   // Поиск — на сервере (встреча 17.12): там же товары, адрес и телефоны клиента, которых в ответе нет.
   if (q.trim()) p.set('q', q.trim());
   if (range) { p.set('from', range.from); p.set('to', range.to); }
@@ -50,26 +52,29 @@ export function tasksQueryString(view: TaskerView, range: { from: string; to: st
 }
 
 /** Моки фильтруем на клиенте — чтобы фильтр в dev вёл себя как настоящий. */
-function filterMock(d: TaskerTasksResponse, f: Pick<TaskerFilterState, 'rop' | 'manager' | 'metric'>, q = ''): TaskerTasksResponse {
+function filterMock(d: TaskerTasksResponse, f: Pick<TaskerFilterState, 'rop' | 'manager' | 'metric'>, q = '', done = ''): TaskerTasksResponse {
+  const doneDays = parseDoneDays(done);
   const ok = (t: TaskerTask) => (!f.manager || String(t.manager.id) === f.manager) && (!f.rop || String(t.rop?.id) === f.rop) && (!f.metric || t.metricId === f.metric)
-    && matchTaskerQuery(t, q, MOCK_SEARCH_EXTRA[t.id] ?? null);
+    && matchTaskerQuery(t, q, MOCK_SEARCH_EXTRA[t.id] ?? null) && (!doneDays || inDoneWindow(t, doneDays));
   const tasks = d.tasks.filter(ok);
   const ids = new Set(tasks.map(t => t.id));
   return {
     tasks,
     sessions: d.sessions.filter(s => s.taskIds.some(id => ids.has(id))),
     trainings: d.trainings.filter(e => !f.manager || String(e.manager.id) === f.manager),
+    // Мок: будто «Выполнено» очищали 15.12 — чтобы в dev была видна подсказка колонки.
+    doneClearedAt: '2026-12-15T09:00:00.000Z',
   };
 }
 
 export const TASKS_KEY = 'tasker-tasks';
 
-export function useTaskerTasks(view: TaskerView, range: { from: string; to: string } | null, f: TaskerFilterState, mock: boolean, search = '') {
-  const qs = tasksQueryString(view, range, f, search);
+export function useTaskerTasks(view: TaskerView, range: { from: string; to: string } | null, f: TaskerFilterState, mock: boolean, search = '', done = '') {
+  const qs = tasksQueryString(view, range, f, search, done);
   const queryKey = useMemo(() => [TASKS_KEY, mock ? 'mock' : '', qs], [mock, qs]);
   const q = useQuery<TaskerTasksResponse, ApiError>({
     queryKey,
-    queryFn: () => (mock ? Promise.resolve(filterMock(mockTasks(), f, search)) : getJson<TaskerTasksResponse>(`/api/tasker/tasks?${qs}`)),
+    queryFn: () => (mock ? Promise.resolve(filterMock(mockTasks(), f, search, done)) : getJson<TaskerTasksResponse>(`/api/tasker/tasks?${qs}`)),
     refetchInterval: mock ? false : 60_000,
     staleTime: mock ? Infinity : 30_000,
     placeholderData: prev => prev,
