@@ -56,8 +56,8 @@ export interface TaskRow {
   bitrix_responsible_id?: string | null;
 }
 
-export { canRestoreRopOf, canReviewOf, isControlled, practiceOnManager, submitsForReview } from './control';
-import { canRestoreRopOf, canReviewOf, isControlled, practiceOnManager, ropTaskStatus, submitsForReview } from './control';
+export { canRestoreRopOf, canReviewOf, executorOnlyOf, isControlled, practiceOnManager, submitsForReview } from './control';
+import { canRestoreRopOf, canReviewOf, executorOnlyOf, isControlled, practiceOnManager, ropTaskStatus, submitsForReview } from './control';
 import { isAddressTaskMarker } from '@/features/big-deals-kanban/gasbeton/rules';
 
 export type { TaskViewer } from './control';
@@ -71,6 +71,8 @@ export function viewerOf(session: SessionUser): TaskViewer {
  *  имени), РОП и директор менеджера. Менеджер — объект задачи — только смотрит (правка 23.11). */
 export function canChangeStatusOf(r: TaskRow, v: TaskViewer): boolean {
   if (v.bitrixId && r.executor_bitrix_id === v.bitrixId) return true;
+  // Задача с контролем (и «Задача РОПу»): сдаёт и пишет отчёт только исполнитель, остальные — приёмка (Попов 21.12).
+  if (executorOnlyOf(r)) return false;
   // Суперадмин — разбор и исправление ошибок (аудит UX 23.11, раунд 2: у Admin в карточке не было ни одного действия).
   // Не если он сам менеджер-объект задачи. В Битрикс статус уходит от вебхука (у админа может не быть Bitrix ID).
   if (v.isSuperadmin && v.bitrixId !== r.manager_bitrix_id) return true;

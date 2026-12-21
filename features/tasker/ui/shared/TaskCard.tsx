@@ -158,7 +158,7 @@ export function TaskCard({ task: t, onOpen, draggable, dragging, onDragStart, on
         </div>
       )}
       {t.noReport && (
-        <div className="flex min-w-0 items-center gap-1 rounded bg-[var(--color-negative-soft)] px-1.5 py-1 font-medium text-[var(--color-negative)]" title="Закрыта без отчёта «Что сделано» — откройте карточку и допишите">
+        <div className="flex min-w-0 items-center gap-1 rounded bg-[var(--color-negative-soft)] px-1.5 py-1 font-medium text-[var(--color-negative)]" title={t.canReport ? 'Закрыта без отчёта «Что сделано» — откройте карточку и допишите' : 'Закрыта без отчёта «Что сделано» — дописывает исполнитель'}>
           <AlertTriangle size={12} className="shrink-0" aria-hidden />закрыта без отчёта
         </div>
       )}

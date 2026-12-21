@@ -19,7 +19,7 @@ import {
   type Snapshot, type TaskerSnapshotResponse, type TaskerTask,
 } from '../../types';
 import { DealTaskPanel } from '../deal/DealTaskPanel';
-import { BOARD_COLUMN_LABELS, VERDICT_CLS, cleanName, executorOf, fmtD, fmtDT, fmtValue, isOverdue, isProductTask, moveTargets, mskDay, statusLockReason, taskKindLabel, todayMsk, type MoveTarget } from './format';
+import { BOARD_COLUMN_LABELS, VERDICT_CLS, cleanName, executorOf, executorOnly, fmtD, fmtDT, fmtValue, isOverdue, isProductTask, moveTargets, mskDay, statusLockReason, taskKindLabel, todayMsk, type MoveTarget } from './format';
 import { ManagerTrainingHistory, TrainerFeedbackBlock, useTrainerFeedback } from '@/features/tasker/trainings/ui/ManagerTrainingHistory';
 import { copiedTrainerFeedback } from '@/features/tasker/reportCopy';
 import { TaskTestAnswers } from '@/features/tasker/tests/ui/TaskTestAnswers';
@@ -298,7 +298,8 @@ function MetricTaskDrawer({ task: t, mock, onClose, onStatus, busy, lastSeenAt =
         <section aria-label="Нет отчёта" className="flex min-w-0 flex-col gap-2 rounded-lg border border-[var(--color-negative)]/40 bg-[var(--color-negative-soft)] p-3">
           <p className="text-[13px] leading-snug text-[var(--color-negative)]">
             Задачу закрыли без отчёта «Что сделано» (скорее всего — прямо в Битриксе). Директор не видит, что сделано{isRop ? '' : ' с менеджером'}.
-            {canReport ? ' Отчёт — кнопкой «Написать отчёт» вверху.' : ''}
+            {canReport ? ' Отчёт — кнопкой «Написать отчёт» вверху.'
+              : executorOnly(t) && t.assignee ? ` Отчёт дописывает исполнитель (${cleanName(t.assignee.name)}) — напишите ему в чате задачи.` : ''}
           </p>
         </section>
       )}

@@ -172,6 +172,11 @@ export function executorOf(t: TaskerTask): { person: TaskerPerson; role: Executo
   return { person: p, role };
 }
 
+/** Работа исполнителя — только у него (как executorOnlyOf на сервере, Попов 21.12): задача с контролем не по сделке
+ *  или «Задача РОПу», где исполнитель — не постановщик. Остальные принимают / возвращают, переносят срок, пишут в чат. */
+export const executorOnly = (t: Pick<TaskerTask, 'kind' | 'taskControl' | 'assignee' | 'creator'>) =>
+  t.kind !== 'deal' && !!t.assignee && t.assignee.id !== t.creator.id && (t.kind === 'rop' || !!t.taskControl);
+
 /** Почему в карточке нет кнопок статуса (вместо молчаливо пустого блока). null — менять можно. */
 export function statusLockReason(t: TaskerTask): string | null {
   if (verdictLocks(t)) return 'По задаче есть итог замера — она закрыта. Нужен новый подход — поставьте новую задачу.';
@@ -180,6 +185,14 @@ export function statusLockReason(t: TaskerTask): string | null {
     return t.canReview ? `${who} завершил задачу — примите работу или верните на доработку.` : `${who} завершил задачу — ждёт контроля постановщиком${t.kind === 'deal' ? ' или РОПом' : t.kind === 'rop' ? '' : ' или директором'}.`;
   }
   if (t.bitrixTaskId == null) return 'Задача ещё не создана в Битриксе — статус можно будет менять после отправки.';
+  if (t.canChangeStatus === false && executorOnly(t) && t.assignee) {
+    const who = cleanName(t.assignee.name);
+    if (t.status === 'new' || t.status === 'in_progress') {
+      return `${t.status === 'new' ? 'Поставлена' : 'В работе'} у ${who}. Сдаёт задачу и пишет отчёт исполнитель; когда сдаст — здесь появятся «Принять работу» и «На доработку». `
+        + 'Ответить — в чате задачи, срок — «⋯» на карточке → «Перенести срок».';
+    }
+    return null;
+  }
   if (t.canChangeStatus === false) {
     const ex = executorOf(t);
     return `Статус меняет исполнитель${ex ? ` (${cleanName(ex.person.name)})` : ''}, постановщик (${cleanName(t.creator.name)}) или РОП/директор менеджера с правом ставить задачи.`;

@@ -193,6 +193,12 @@ export function mockTasks(): TaskerTasksResponse {
       snapshot: { value: null, deptAvg: null, ownAvg6m: null, deptName: null, enoughData: false }, target: null, slotStart: null, sessionId: null,
       status: 'review', bitrixStatus: 4, taskControl: true, canReview: true, canChangeStatus: false, reviewSince: new Date(Date.now() - 5 * 3600_000).toISOString(),
     });
+    // Та же задача РОПу глазами постановщика (Попов 21.12): в работе у РОПа — без «Завершить»; закрыта в Битриксе без отчёта —
+    // без «Написать отчёт» (пишет исполнитель), но с «На доработку».
+    const rop7102 = tasks[tasks.length - 1];
+    tasks.push({ ...rop7102, id: 7103, title: 'Задача РОПу — План по повторным', status: 'in_progress', bitrixStatus: 3, reviewSince: null });
+    tasks.push({ ...rop7102, id: 7104, title: 'Задача РОПу — Сверка планов', status: 'done', bitrixStatus: 5, reviewSince: null,
+      closedAt: new Date(Date.now() - 26 * 3600_000).toISOString(), noReport: true, canReport: false });
   }
   // ?mock=1&dense=1 — как на проде 24.11: 17 задач в «Новая», длинные ФИО, исполнители с ролями, задачи по сделке.
   if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('dense')) {

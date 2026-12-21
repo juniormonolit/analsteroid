@@ -10,7 +10,7 @@ import { canSeeManager, type SessionScope } from '@/lib/org/sessionScope';
 import type { TaskerPatchableStatus, TaskerPatchRequest, TaskerTask } from '../types';
 import { bxDate, loadSettings, TaskerError, toMskIso } from './config';
 import { drainTask, enqueue, type BxOp } from './bitrix';
-import { canChangeStatusOf, canRestoreRopOf, canReviewOf, getTask, getTaskRow, isControlled, submitsForReview, viewerOf, type TaskRow } from './repo';
+import { canChangeStatusOf, canRestoreRopOf, canReviewOf, executorOnlyOf, getTask, getTaskRow, isControlled, submitsForReview, viewerOf, type TaskRow } from './repo';
 import { userAccessToken } from '@/lib/bitrix/userTokens';
 import { logDeadlineChange } from './deadlines';
 import { invalidateLive } from './live';
@@ -63,6 +63,10 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
   const viewer = viewerOf(session);
   const me = viewer.bitrixId;
   const mayChange = canChangeStatusOf(row, viewer);
+  // Задача с контролем: работа исполнителя — только у него (Попов 21.12); остальным — понятный отказ, а не общий.
+  const executorWork = executorOnlyOf(row) && !mayChange
+    ? `Сдаёт задачу и пишет отчёт исполнитель${row.executor_name ? ` (${row.executor_name})` : ''}; постановщик принимает работу или возвращает на доработку`
+    : null;
 
   const ops: BxOp[] = [];
   const sets: string[] = [];
@@ -143,6 +147,7 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
     restoredRop = rop;
   } else if (b.status !== undefined) {
     if (!PATCHABLE.includes(b.status)) throw new TaskerError('Недопустимый статус');
+    if (executorWork) throw new TaskerError(executorWork, 'forbidden', 403);
     if (!mayChange) throw new TaskerError('Менять статус может исполнитель (РОП или тренер) или постановщик; менеджеру задача видна только для чтения', 'forbidden', 403);
     // У открытой задачи по сделке вердикт — итог автопроверки к сроку, не закрытие: её можно завершить (баг 01.12).
     if (row.verdict && !(row.kind === 'deal' && !isClosed(row))) throw new TaskerError('По задаче уже есть итог замера — вернуть нельзя. Нужен новый подход — поставьте новую задачу', 'bad_request', 409);
@@ -193,6 +198,7 @@ export async function patchTask(session: SessionUser, scope: SessionScope, id: n
     optimistic = managerCompletes ? 4 : { new: 2, in_progress: 3, done: 5 }[b.status];
   } else if (typeof b.doneNote === 'string') {
     // Закрыли прямо в Битриксе без отчёта (собрание 30.11 п.2) — отчёт дописывается в Задачнике, задача остаётся закрытой.
+    if (executorWork) throw new TaskerError(executorWork, 'forbidden', 403);
     if (!mayChange) throw new TaskerError('Отчёт пишет исполнитель (РОП или тренер) или постановщик', 'forbidden', 403);
     if (!isClosed(row)) throw new TaskerError('Отчёт пишется при завершении задачи — кнопкой «Завершить»');
     if (row.done_note) throw new TaskerError('Отчёт по задаче уже есть', 'bad_request', 409);

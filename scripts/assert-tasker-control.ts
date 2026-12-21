@@ -3,10 +3,10 @@
 import assert from 'node:assert/strict';
 import { bxHistoryDate, workDaysBetween } from '../features/tasker/engine/deadlineMath';
 import { TASKER_POSTPONE_PLATE_WORKDAYS, type TaskerTask } from '../features/tasker/types';
-import { canRestoreRopOf, canReviewOf, practiceOnManager, submitsForReview } from '../features/tasker/engine/control';
+import { canRestoreRopOf, canReviewOf, executorOnlyOf, practiceOnManager, submitsForReview } from '../features/tasker/engine/control';
 import { attemptsUsedText, bestOf, limitOf, mayStartAnother, UNTIL_PASSED } from '../features/tasker/tests/engine/attempts';
 import { reviewItems, sortResultRows, taskInfo } from '../features/tasker/tests/engine/answers';
-import { boardColumn, dayColumn, moveTargets } from '../features/tasker/ui/shared/format';
+import { boardColumn, dayColumn, executorOnly, moveTargets, statusLockReason } from '../features/tasker/ui/shared/format';
 
 const msk = (ymd: string, hm = '19:00') => new Date(Date.parse(`${ymd}T${hm}:00+03:00`)).toISOString();
 
@@ -166,4 +166,31 @@ console.log('assert-tasker-control: OK');
   ]).map(x => x.manager.name);
   assert.deepEqual(out, ['Хуже', 'Светлана', 'Просрочен', 'Проходит', 'Назначен', 'Сдал-свежий', 'Сдал-старый', 'Снят']);
   console.log('tasker test results order: ok');
+}
+
+// ── Работа исполнителя — только у него (Попов 21.12, задача РОПу 412: «Писать отчёт должен РОП. Я принимаю») ──
+{
+  const r = (o: Partial<Parameters<typeof executorOnlyOf>[0]>) => ({
+    kind: 'rop' as const, task_control: true, executor_bitrix_id: '1988', creator_bitrix_id: '1906', manager_bitrix_id: '1988', ...o,
+  });
+  // «Задача РОПу» Попов → Новиков: сдаёт и пишет отчёт только Новиков (и без флага контроля — тоже).
+  assert.equal(executorOnlyOf(r({})), true);
+  assert.equal(executorOnlyOf(r({ task_control: false })), true);
+  // «Практика» с контролем (директор → РОП) — так же; без контроля (старый бэкфилл) — по-старому.
+  assert.equal(executorOnlyOf(r({ kind: 'practice', manager_bitrix_id: '10' })), true);
+  assert.equal(executorOnlyOf(r({ kind: 'practice', task_control: false, manager_bitrix_id: '10' })), false);
+  // По сделке РОП может завершить сам (02.12) — правило не трогает.
+  assert.equal(executorOnlyOf(r({ kind: 'deal', manager_bitrix_id: '10', executor_bitrix_id: '10' })), false);
+  // Исполнитель он же постановщик — некого ждать.
+  assert.equal(executorOnlyOf(r({ creator_bitrix_id: '1988' })), false);
+  assert.equal(executorOnlyOf(r({ executor_bitrix_id: null })), false);
+
+  // Клиент: тот же признак, у постановщика (canChangeStatus=false с сервера) — ни перетаскивания, ни «Завершить».
+  const p = (id: number, name: string) => ({ id, name });
+  const t = tk({ kind: 'rop', taskControl: true, assignee: p(1988, 'Новиков Дмитрий'), creator: p(1906, 'Попов Дмитрий'), canChangeStatus: false });
+  assert.equal(executorOnly(t), true);
+  assert.deepEqual(moveTargets(t), []);
+  assert.match(statusLockReason(t) ?? '', /^В работе у Новиков Дмитрий\. Сдаёт задачу и пишет отчёт исполнитель/);
+  assert.equal(executorOnly(tk({ kind: 'deal', taskControl: true, assignee: p(10, 'М'), creator: p(20, 'Р') })), false);
+  console.log('tasker test executor-only: ok');
 }

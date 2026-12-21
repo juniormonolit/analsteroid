@@ -25,6 +25,16 @@ export function submitsForReview(r: ControlRow, me: string | null): boolean {
 }
 
 
+/** Работа исполнителя — его и только его (Попов 21.12, задача РОПу 412: «Писать отчёт должен РОП. Я принимаю или отправляю
+ *  на доработку»): у задачи с контролем постановщика (и у любой «Задачи РОПу») сдать / завершить, «Что сделано», двигать статус
+ *  и дописать отчёт после закрытия может только исполнитель. Постановщик, РОП, директор, суперадмин — принимают или возвращают
+ *  (canReviewOf), переносят срок и пишут в чат. Не по сделке: там РОП может завершить сам, не дожидаясь менеджера (02.12).
+ *  Исполнитель он же постановщик — правило не нужно. */
+export function executorOnlyOf(r: ControlRow): boolean {
+  if (r.kind === 'deal' || !r.executor_bitrix_id || r.executor_bitrix_id === r.creator_bitrix_id) return false;
+  return r.kind === 'rop' || isControlled(r);
+}
+
 /** Кто смотрит (для canChangeStatus): Bitrix ID и право «ставить задачи». */
 export interface TaskViewer { bitrixId: string | null; userId: string; canManage: boolean; isSuperadmin?: boolean }
 
