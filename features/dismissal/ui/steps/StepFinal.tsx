@@ -155,7 +155,7 @@ export function StepFinal({ ctx, onStart, starting, startError }: {
                 {finalsOnly ? <>Будет выполнено только: {finalsOnly}. </> : <>Завершающие шаги выключены — увольнение просто отметится завершённым. </>}Откатить нельзя.</WarnBox>
             : <WarnBox>Будет изменено <b>{fmtNum(t.changes)}</b> {plural(t.changes, ['запись', 'записи', 'записей'])} в Битриксе. Откатить нельзя.</WarnBox>}
           {saveErr && <ErrorBox onRetry={ctx.retrySave}>План не сохранился: {ctx.save.s === 'error' ? ctx.save.msg : ''}</ErrorBox>}
-          {startError && <ErrorBox>{startError}</ErrorBox>}
+          {startError && <div role="alert"><ErrorBox>Не удалось запустить: {startError}</ErrorBox></div>}
           <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-sm text-[var(--color-text)]">
             <input type="checkbox" checked={checked} onChange={e => setChecked(e.target.checked)} className="h-5 w-5 shrink-0 accent-[var(--color-accent)]" />
             Я проверил получателей
@@ -163,7 +163,13 @@ export function StepFinal({ ctx, onStart, starting, startError }: {
           <button type="button" onClick={onStart} disabled={!canStart} className={`${btnPrimary} w-full sm:w-auto sm:self-start`}>
             {starting ? 'Запускаю…' : empty ? 'Завершить увольнение' : `Запустить · ${fmtNum(t.changes)} ${plural(t.changes, ['запись', 'записи', 'записей'])}`}
           </button>
-          {blockers.length > 0 && <p className="text-xs text-[var(--color-negative)]">Запуск заблокирован — поправьте пункты выше.</p>}
+          {!canStart && !starting && (
+            <p role="status" className="text-xs text-[var(--color-negative)]">
+              {blockers.length > 0 ? 'Запуск заблокирован — поправьте пункты выше.'
+                : saveErr ? 'Запуск недоступен: план не сохранился — нажмите «Повторить».'
+                : !checked ? 'Поставьте галочку «Я проверил получателей» — без неё кнопка не активна.' : ''}
+            </p>
+          )}
         </section>
       </div>
     </StepLayout>
