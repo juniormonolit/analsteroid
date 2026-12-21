@@ -97,6 +97,7 @@ export async function register() {
     if (allow.has('logistTaskEvents')) scheduleLogistTaskEvents();
     if (allow.has('logistOrgSeed')) scheduleLogistOrgSeed();
     if (allow.has('supplierDb')) scheduleSupplierDb();
+    if (allow.has('myTasksSync')) scheduleMyTasksSync();
     console.log(`[jobs] DISABLE_BACKGROUND_JOBS=1 — фоновые джобы не запущены${allow.size ? `, кроме: ${[...allow].join(', ')}` : ''}`);
     return;
   }
@@ -144,6 +145,7 @@ export async function register() {
   scheduleB24Diag();
   scheduleDealAddresses();
   scheduleActivitiesSync();
+  scheduleMyTasksSync();
   scheduleClientModuleSync();
   scheduleHealthCheck();
 }
@@ -215,6 +217,21 @@ function scheduleActivitiesSync() {
   };
   setTimeout(() => { void tick(); }, 4 * 60 * 1000);      // не на старте — дать приложению подняться
   setInterval(() => { void tick(); }, 10 * 60 * 1000);
+}
+
+// «Мои задачи» (MY_TASKS_SPEC.md): полная синхронизация задач Битрикса в public.my_tasks_bx (миграция 336) —
+// изменённые раз в 3 мин, сверка всех id — первая сразу, дальше ночью раз в сутки. Ключ myTasksSync.
+function scheduleMyTasksSync() {
+  const tick = async () => {
+    try {
+      const { myTasksSyncTick } = await import('./lib/jobs/myTasksSync');
+      await myTasksSyncTick();
+    } catch (err) {
+      console.error('[my-tasks-sync] импорт тика упал:', err instanceof Error ? err.message : err);
+    }
+  };
+  setTimeout(() => { void tick(); }, 2 * 60 * 1000);
+  setInterval(() => { void tick(); }, 3 * 60 * 1000);
 }
 
 // Канбан логистов v2 (спека LOGIST_REQUESTS_SPEC.md «v2»): журнал переходов задач 29 проектов снабжения —

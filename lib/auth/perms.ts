@@ -82,6 +82,10 @@ export const PERM_SECTIONS = [
   // «Задачник» (TASKER_SPEC.md, 23.11): задачи «подтянуть показатель до среднего» с
   // автозамером + расписание обучений. Видят все роли продаж (менеджер — свои задачи).
   { key: 'section.tasker', label: 'Задачник' },
+  // «Мои задачи» (MY_TASKS_SPEC.md, 21.12): личная очередь внимания по ВСЕМ задачам сотрудника в Битриксе
+  // («Фокус», «Все», «Отдел» для руководителя). Отдельный пункт основного меню; стартовая страница роли «МОП».
+  // Ролям МОП/РОП/Директор/Логист выдаётся миграцией 336.
+  { key: 'section.my_tasks', label: 'Мои задачи' },
   // «Карта показателей» (задача владельца 23.11): дерево Сумма отгрузок = перв. + повт.,
   // ветка = сделки × CR × ср. чек × коэф. отгрузки; вклад факторов и «что если».
   { key: 'section.metric_map', label: 'Карта показателей' },
@@ -364,6 +368,8 @@ export function effectiveUiMode(session: SessionUser | null): UiMode {
 // совпадает с правилом ниже, отдельная ветка не нужна.
 export function landingFor(session: SessionUser | null): string {
   if (!session) return '/login';
+  // «Мои задачи» — стартовая страница менеджера (решение владельца №10, 21.12; роль «МОП»).
+  if (session.roleName === 'МОП' && hasPerm(session, 'section.my_tasks')) return '/my';
   const hasAnySection = PERM_SECTIONS.some((p) => hasPerm(session, p.key));
   return hasAnySection ? '/home' : '/profile';
 }
