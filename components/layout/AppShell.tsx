@@ -10,7 +10,7 @@ import {
   BarChart2, ClipboardList, ListChecks, Network, Gauge, X, Bell, LayoutGrid, Smartphone,
   MessageCircle, LineChart, Trophy, PackageOpen, Users, CalendarRange, Presentation, Tv,
   Lightbulb, Repeat2, Grid3x3, RotateCcw, Map, Truck, LayoutDashboard, Target, Puzzle, Waypoints, Columns3, Megaphone, Tags, PackageCheck, GitFork, UserX, Eye,
-  Star, ArrowUp, ArrowDown, ArrowUpDown,
+  Star, ArrowUp, ArrowDown, ArrowUpDown, PhoneCall,
 } from 'lucide-react';
 import { useAppMode } from '@/lib/hooks/useAppMode';
 import type { SessionUser } from '@/lib/auth/session';
@@ -30,6 +30,7 @@ import { CreateReportButton } from '@/features/reports/ui/CreateReportButton';
 import { useSavedReports, groupSalesReports, type SalesReportGroupKey } from '@/features/reports/lib/salesReportGroups';
 import { canViewRealizations } from '@/lib/realizations/access';
 import { canUseDismissal } from '@/features/dismissal/access';
+import { canSeeLogistCalls } from '@/features/logist-calls/access';
 import { canViewBigBrother } from '@/lib/activity/access';
 import { ActivityTracker } from '@/components/activity/ActivityTracker';
 import { MARKETING_PRESETS } from '@/lib/marketing/presets';
@@ -539,6 +540,8 @@ function SidebarBody({
     // «Увольнятор» (задача владельца 24.11) — всё, что на аккаунте уходящего сотрудника, → кому и что
     // сделать → «Готово», дальше фоном (сделки — только БП 171). Админ/Директор/суперадмин, без матрицы прав.
     { href: '/dismissal', label: 'Увольнятор', icon: <UserX size={18} />, ok: canUseDismissal(user) },
+    // «Звонки логистов» (владелец 21.12): состояние звонков/записей/расшифровок по логистам — директор+ и руководитель логистики.
+    { href: '/ai-analysis/logists', label: 'Звонки логистов', icon: <PhoneCall size={18} />, ok: canSeeLogistCalls(user) },
     { href: '/sales/unsell-deal', label: 'Снять с продажи', icon: <RotateCcw size={18} />, ok: canMore('action.deals.unsell') },
   ].filter(i => i.ok);
   const moreActive = moreItems.some(i => pathname.startsWith(i.href));
