@@ -1,28 +1,36 @@
 'use client';
-// Блок «Поставщики и закупки» в левой колонке окна задачи-запроса логисту (владелец 10.12): по каждой позиции запроса —
-// у кого мы её покупали (закупки 1С), когда и почём, и котировки снабжения со ссылкой на задачу Битрикса.
+// Блок «Поставщики и закупки» в левой колонке окна задачи-запроса логисту (владелец 10.12; переделка 21.12 — «отстойная
+// простынь → группировать по поставщику и табами разбивать на варианты»). Сверху — вкладки-варианты закупки
+// (engine/suppliers/basket.ts: «Лучший» открыт по умолчанию, «Всё у одного», «Сборка из N», «Другой поставщик»), в каждой —
+// сводка (итого с заездами, поставщиков, экономия) и карточки ПО ПОСТАВЩИКУ: что у него брать, почём, заезд, итог.
+// Последняя вкладка «Все закупки» — прежний подробный список по позициям (свёрнутый), чтобы ничего не потерялось.
+// Стоимость заезда — настройка админа (SettingsPanel → /api/logist-kanban/v2/suppliers/settings), приходит в ответе.
 // Только логисту / руководителю снабжения: менеджеру слот ничего не рисует и НЕ ходит в API (а API ему отдаёт 403 —
 // проверка на сервере, app/api/logist-kanban/v2/task/[id]/suppliers). Данные — копия Базы поставщиков (миграция 326).
 //
-// Адаптивность (аудит 19.12, п. 2.3/2.7): закупки на телефоне (< sm) — карточками «поставщик · регион / последняя цена ·
-// дата · средняя / телефон кнопкой», с sm — таблица без колонки «Контакт» (контакт под именем поставщика), чтобы влезать
-// в левую колонку окна без горизонтального скролла; таблица всё равно в scroll-x (страницу не раздвигает). Телефоны и
-// почта — тап-зона 44px на таче. Позиции — <details> со сводкой min-h-11; «покупали» раскрыты, «не нашли» свёрнуты.
-// Регион запроса — первым и подсвечен.
+// Адаптивность: вкладки — flex-wrap (без горизонтальной ленты, правило 12 CLAUDE.md), min-h-11; карточки поставщиков —
+// без таблиц, строки позиций переносятся (375px без горизонтального скролла); телефон поставщика — кнопкой 44px.
+// В «Всех закупках» на телефоне (< sm) — карточки, с sm — таблица в scroll-x (аудит 19.12, п. 2.3/2.7).
+import { useMemo, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronRight, Mail, Phone } from 'lucide-react';
+import { AlertTriangle, ChevronRight, Mail, Phone } from 'lucide-react';
 import { Section } from '@/components/task-window/Section';
 import type { LogistTask, LogistViewer } from '../../engine/tasks/contract';
 import type { LogistSuppliersResponse, SupContact, SupPosition, SupPurchase, SupQuote } from '../../engine/suppliers/contract';
+import { buildBasket, type BasketResult, type BasketSupplier, type BasketVariant } from '../../engine/suppliers/basket';
 import { LogistV2Error, V2, qk, v2Fetch } from './api';
 import { fmtDT, plural } from './format';
 
 /** Цена: до 100 ₽ — с копейками (штуцер за 45,50 ₽), дальше — целыми. */
 const price = (n: number | null | undefined) =>
   n == null ? '—' : `${n.toLocaleString('ru-RU', { maximumFractionDigits: Math.abs(n) < 100 ? 2 : 0 })} ₽`;
+/** Сумма — всегда целыми рублями. */
+const rub = (n: number) => `${Math.round(n).toLocaleString('ru-RU')} ₽`;
 /** 'YYYY-MM-DD' → «05.11.26». */
 const day = (s: string | null | undefined) => (s && /^\d{4}-\d{2}-\d{2}/.test(s) ? `${s.slice(8, 10)}.${s.slice(5, 7)}.${s.slice(2, 4)}` : '—');
 const qty = (n: number) => n.toLocaleString('ru-RU', { maximumFractionDigits: 2 });
+const MUTED = 'text-[11.5px] text-[var(--color-text-muted)]';
+const ALL_TAB = 'all';
 
 export function SuppliersSlot({ task, viewer }: { task: LogistTask; viewer: LogistViewer | null }) {
   const allowed = !!viewer && (viewer.isLogist || viewer.isLogistLead);
@@ -36,7 +44,6 @@ export function SuppliersSlot({ task, viewer }: { task: LogistTask; viewer: Logi
   if (!allowed) return null;
   if (q.error?.status === 403) return null;
   const d = q.data;
-  const found = d?.positions.filter(p => p.purchases.length || p.quotes.length).length ?? 0;
 
   return (
     <Section title="Поставщики и закупки"
@@ -47,19 +54,195 @@ export function SuppliersSlot({ task, viewer }: { task: LogistTask; viewer: Logi
       {d?.available && !d.positions.length && (
         <p className="text-[var(--color-text-muted)]">В запросе нет таблицы товаров и у сделки нет товаров — искать нечего.</p>
       )}
-      {d?.available && d.positions.length > 0 && (
-        <div className="flex min-w-0 flex-col gap-2">
-          <p className="text-[11.5px] text-[var(--color-text-muted)]">
-            Нашлось по {found} из {d.positions.length} {d.positions.length === 1 ? 'позиции' : 'позиций'}.
-            {d.region ? <> Регион запроса — <b className="font-medium text-[var(--color-text-primary)]">{d.region}</b>, он первым.</> : null}
-          </p>
+      {d?.available && d.positions.length > 0 && <Variants d={d} />}
+    </Section>
+  );
+}
+
+/** Вкладки-варианты + «Все закупки». Переключатель региона пересчитывает варианты (на клиенте, без запроса). */
+function Variants({ d }: { d: LogistSuppliersResponse }) {
+  const [allRegions, setAllRegions] = useState(false);
+  const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const own = useMemo(() => buildBasket(d.positions, { tripCost: d.tripCost, region: d.region, today }), [d, today]);
+  const wide = useMemo(() => (d.region ? buildBasket(d.positions, { tripCost: d.tripCost, region: d.region, allRegions: true, today }) : own), [d, today, own]);
+  const r = allRegions ? wide : own;
+  const [tab, setTab] = useState<string | null>(null);
+  // Выбранная вкладка живёт, пока такой вариант есть; иначе — первая («Лучший») или «Все закупки», если вариантов нет.
+  const active = tab === ALL_TAB || r.variants.some(v => v.key === tab) ? tab! : (r.variants[0]?.key ?? ALL_TAB);
+  const v = r.variants.find(x => x.key === active) ?? null;
+  // Другие регионы закрывают больше или дешевле — подсказка рядом с переключателем.
+  const widerHelps = !allRegions && !!d.region && wide.variants[0] && (!own.variants[0]
+    || wide.variants[0].covered > own.variants[0].covered
+    || (wide.variants[0].covered === own.variants[0].covered && wide.variants[0].total < own.variants[0].total - 0.5));
+  const found = d.positions.filter(p => p.purchases.length || p.quotes.length).length;
+
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        <p className={`min-w-0 flex-1 basis-56 ${MUTED}`}>
+          Нашлось по {found} из {d.positions.length} {d.positions.length === 1 ? 'позиции' : 'позиций'}, в расчёте вариантов — {r.coverable}
+          {' '}(только «покупали»). Заезд к поставщику — <b className="whitespace-nowrap font-medium text-[var(--color-text-primary)]">+{rub(r.tripCost)}</b>.
+        </p>
+        {d.region && (
+          <div role="group" aria-label="Регион поставщиков" className="inline-flex shrink-0 overflow-hidden rounded-lg border border-[var(--color-border)] text-[12.5px]">
+            {[false, true].map(all => (
+              <button key={String(all)} type="button" aria-pressed={allRegions === all} onClick={() => setAllRegions(all)}
+                className={`min-h-11 px-3 ${allRegions === all ? 'bg-[var(--color-accent)] font-medium text-[var(--color-text-inverse)]' : 'hover:bg-[var(--color-bg-hover)]'}`}>
+                {all ? 'Все регионы' : `Только ${d.region}`}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      {widerHelps && (
+        <p className={MUTED}>В других регионах {wide.variants[0].covered > (own.variants[0]?.covered ?? 0) ? 'закрывается больше позиций' : 'выходит дешевле'} — нажмите «Все регионы».</p>
+      )}
+
+      {/* Вкладок ≤ 5 — сеткой 2 в ряд на телефоне и переносом строки с sm, а не лентой со скроллом (правило 12 CLAUDE.md). */}
+      <div role="tablist" aria-label="Варианты закупки" className="grid min-w-0 grid-cols-2 gap-1.5 sm:flex sm:flex-wrap">
+        {r.variants.map(x => (
+          <TabButton key={x.key} active={x.key === active} onClick={() => setTab(x.key)}>
+            <span className="font-medium">{x.label}</span>
+            <span className="tabular-nums opacity-80">{rub(x.total)}</span>
+          </TabButton>
+        ))}
+        <TabButton active={active === ALL_TAB} onClick={() => setTab(ALL_TAB)}><span className="font-medium">Все закупки</span></TabButton>
+      </div>
+
+      {active !== ALL_TAB && v && <VariantPanel v={v} r={r} positions={d.positions} />}
+      {active === ALL_TAB && (
+        <div role="tabpanel" className="flex min-w-0 flex-col gap-1.5">
+          {!r.variants.length && <EmptyVariants r={r} positions={d.positions} region={d.region} allRegions={allRegions} />}
+          <p className={MUTED}>По каждой позиции — все закупки 1С и котировки снабжения{d.region ? <>, регион <b className="font-medium text-[var(--color-text-primary)]">{d.region}</b> первым</> : null}.</p>
           {d.positions.map((p, i) => (
-            <PositionBlock key={`${p.source}:${p.name}:${i}`} p={p}
-              open={p.match === 'exact' || (p.match === 'similar' && d.positions.length <= 3)} />
+            <PositionBlock key={`${p.source}:${p.name}:${i}`} p={p} open={d.positions.length === 1} />
           ))}
         </div>
       )}
-    </Section>
+    </div>
+  );
+}
+
+function TabButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button type="button" role="tab" aria-selected={active} onClick={onClick}
+      className={`inline-flex min-h-11 min-w-0 flex-col items-start justify-center rounded-lg border px-3 py-1 text-left text-[12.5px] leading-tight sm:flex-row sm:items-center sm:gap-1.5 ${active
+        ? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
+        : 'border-[var(--color-border)] hover:bg-[var(--color-bg-hover)]'}`}>
+      {children}
+    </button>
+  );
+}
+
+const names = (positions: SupPosition[], idx: number[]) => idx.map(i => positions[i]?.name).filter(Boolean).join(' · ');
+
+function EmptyVariants({ r, positions, region, allRegions }: { r: BasketResult; positions: SupPosition[]; region: string | null; allRegions: boolean }) {
+  return (
+    <div className="rounded-md border border-dashed border-[var(--color-border)] px-2 py-2 text-[12.5px] text-[var(--color-text-muted)]">
+      Вариантов закупки нет: ни у одной позиции нет точной закупки или котировки с ценой
+      {region && !allRegions ? ` в регионе ${region}` : ''}.
+      {r.similar.length > 0 && <> Похожие товары — ниже, по позициям: {names(positions, r.similar)}.</>}
+    </div>
+  );
+}
+
+function VariantPanel({ v, r, positions }: { v: BasketVariant; r: BasketResult; positions: SupPosition[] }) {
+  const n = v.suppliers.length;
+  const assumed = v.suppliers.some(s => s.lines.some(l => l.qtyAssumed));
+  const hint = v.alsoSingle ? 'всё у одного поставщика' : v.kind === 'best' ? `сборка из ${n}` : null;
+  const uncoveredSimilar = v.uncovered.filter(i => positions[i]?.match === 'similar');
+  const uncoveredOther = v.uncovered.filter(i => positions[i]?.match !== 'similar');
+  const best = r.variants[0];
+  return (
+    <div role="tabpanel" className="flex min-w-0 flex-col gap-2">
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5 rounded-md bg-[var(--color-bg-hover)] px-2 py-1.5">
+        <span className="text-[15px] font-semibold tabular-nums">{rub(v.total)}</span>
+        <span className={MUTED}>
+          {plural(n, 'поставщик', 'поставщика', 'поставщиков')} · товары {rub(v.goods)} + {n === 1 ? 'заезд' : 'заезды'} {rub(v.trips)}
+          {hint ? ` · ${hint}` : ''}
+        </span>
+        {v.savingVsSingle != null && Math.abs(v.savingVsSingle) >= 1 && (
+          <span className={`text-[12px] font-medium ${v.savingVsSingle > 0 ? 'text-[var(--color-positive)]' : 'text-[var(--color-text-muted)]'}`}>
+            {v.savingVsSingle > 0 ? `экономия ${rub(v.savingVsSingle)}` : `дороже на ${rub(-v.savingVsSingle)}`} к «всё у одного»
+          </span>
+        )}
+        {best && best !== v && (
+          <span className={MUTED}>
+            {v.goods < best.goods - 0.5 ? `товары дешевле «Лучшего» на ${rub(best.goods - v.goods)}, но с заездами ` : ''}
+            {v.total > best.total + 0.5 ? `дороже «Лучшего» на ${rub(v.total - best.total)}` : v.goods < best.goods - 0.5 ? 'столько же' : ''}
+          </span>
+        )}
+      </div>
+      {v.uncovered.length > 0 && (
+        <p className="flex min-w-0 items-start gap-1.5 text-[12px] text-[var(--color-warning)]">
+          <AlertTriangle size={13} className="mt-0.5 shrink-0" aria-hidden />
+          <span className="min-w-0 break-words">
+            Не закрыто {v.uncovered.length} из {r.positions}
+            {uncoveredOther.length > 0 && <>: {names(positions, uncoveredOther)}</>}
+            {uncoveredSimilar.length > 0 && <>{uncoveredOther.length ? '; ' : ': '}похожие, не в расчёте — {names(positions, uncoveredSimilar)} (см. «Все закупки»)</>}.
+          </span>
+        </p>
+      )}
+      {(v.anyStale || assumed) && (
+        <p className={MUTED}>
+          {v.anyStale && <>Цены с пометкой «старая» — старше 90 дней, уточните у поставщика. </>}
+          {assumed && <>Где в запросе нет количества — посчитано за 1.</>}
+        </p>
+      )}
+      <ul className="flex min-w-0 flex-col gap-2">
+        {v.suppliers.map(s => <SupplierCard key={s.key} s={s} positions={positions} />)}
+      </ul>
+    </div>
+  );
+}
+
+function SupplierCard({ s, positions }: { s: BasketSupplier; positions: SupPosition[] }) {
+  return (
+    <li className="flex min-w-0 flex-col gap-1 rounded-md border border-[var(--color-border)] px-2 py-1.5">
+      <div className="flex min-w-0 items-start gap-2">
+        <span className="min-w-0 flex-1 break-words font-medium">{s.supplier}</span>
+        <RegionChip region={s.region} same={s.sameRegion} />
+      </div>
+      {(s.inn || s.contact) && (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3">
+          {s.inn && <span className={MUTED}>ИНН {s.inn}</span>}
+          <ContactLines c={s.contact ? { ...s.contact, phone: null } : null} />
+        </div>
+      )}
+      {s.contact?.phone && (
+        <a href={tel(s.contact.phone)} className="inline-flex min-h-11 items-center justify-center gap-1.5 self-start rounded-lg border border-[var(--color-accent)] px-3 text-[13px] font-medium text-[var(--color-accent)] hover:bg-[var(--color-accent-soft)]">
+          <Phone size={14} aria-hidden />{s.contact.phone}
+        </a>
+      )}
+      <ul className="flex min-w-0 flex-col divide-y divide-[var(--color-border)] text-[12.5px]">
+        {s.lines.map(l => {
+          const qtyText = l.qtyAssumed ? '1 (кол-во не указано)' : (positions[l.pos]?.qtyText ?? qty(l.qty));
+          return (
+            <li key={l.pos} className="flex min-w-0 flex-wrap items-baseline gap-x-2 py-1">
+              {/* Телефон: имя — строкой целиком, расчёт «кол-во × цена = сумма» — под ним справа; с sm — в одну строку. */}
+              <span className="min-w-0 flex-1 basis-full break-words sm:basis-40">{l.name}</span>
+              <span className="ml-auto whitespace-nowrap tabular-nums">
+                <span className="text-[var(--color-text-muted)]">{qtyText} × {price(l.price)}</span>
+                <span className="font-medium"> = {rub(l.sum)}</span>
+              </span>
+              <span className="flex w-full flex-wrap items-center gap-x-2 text-[11px] text-[var(--color-text-muted)]">
+                <span className={l.stale ? 'text-[var(--color-warning)]' : ''}>{l.source === 'quote' ? 'котировка' : 'закупка'} {day(l.date)}{l.stale ? ' · старая' : ''}</span>
+                {l.cash && <span>нал</span>}
+                {l.taskUrl && (
+                  <a href={l.taskUrl} target="_blank" rel="noreferrer" className={`${LINK} whitespace-nowrap`} title="Задача Битрикса, по которой собрана котировка">
+                    задача № {l.taskId}<span aria-hidden>↗</span>
+                  </a>
+                )}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 border-t border-[var(--color-border)] pt-1 text-[12.5px]">
+        <span className="text-[var(--color-text-muted)]">Заезд <span className="tabular-nums">+{rub(s.trip)}</span></span>
+        <span className="tabular-nums">Итого у поставщика <b className="font-semibold">{rub(s.total)}</b></span>
+      </div>
+    </li>
   );
 }
 

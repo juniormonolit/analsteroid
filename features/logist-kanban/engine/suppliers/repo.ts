@@ -84,10 +84,10 @@ export function sortPurchases<T extends { productId?: number; sameRegion: boolea
     || (a.lastPrice ?? Infinity) - (b.lastPrice ?? Infinity));
 }
 
-export async function buildSuppliers(db: Pool, positions: PositionInput[], opts: { region: string | null; taskUrl: (id: number) => string }): Promise<LogistSuppliersResponse> {
+export async function buildSuppliers(db: Pool, positions: PositionInput[], opts: { region: string | null; taskUrl: (id: number) => string; tripCost: number }): Promise<LogistSuppliersResponse> {
   const region = dataRegion(opts.region);
   const c = await loadIndex(db);
-  if (!c) return { available: false, region, loadedAt: null, builtAt: null, positions: [] };
+  if (!c) return { available: false, region, loadedAt: null, builtAt: null, positions: [], tripCost: opts.tripCost };
 
   const matched = positions.map(p => ({ p, m: matchPosition(c.index, p.name) }));
   const ids = [...new Set(matched.flatMap(x => x.m.hits.map(h => h.id)))];
@@ -143,7 +143,7 @@ export async function buildSuppliers(db: Pool, positions: PositionInput[], opts:
       quotes: quotes.slice(0, MAX_QUOTES),
     };
   });
-  return { available: true, region, loadedAt: c.loadedAt, builtAt: c.builtAt, positions: out };
+  return { available: true, region, loadedAt: c.loadedAt, builtAt: c.builtAt, positions: out, tripCost: opts.tripCost };
 }
 
 /** Позиции запроса: таблица описания задачи, потом товары сделки, которых в описании нет (без дублей по имени). */

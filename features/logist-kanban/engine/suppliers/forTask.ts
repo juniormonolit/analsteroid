@@ -7,6 +7,7 @@ import { taskUrl } from '../tasks/load';
 import type { Viewer } from '../tasks/board';
 import type { LogistSuppliersResponse } from './contract';
 import { buildSuppliers, mergePositions, type PositionInput } from './repo';
+import { loadSupplierSettings } from './settings';
 
 /** Поставщики и закупочные цены — только логисту и руководителю снабжения (владелец 10.12). Менеджеру — 403. */
 export function canSeeSuppliers(v: Viewer): boolean {
@@ -42,8 +43,9 @@ export async function buildTaskSuppliers(taskId: number, v: Viewer): Promise<Log
     fromTask.push({ name: core.title.raw.trim().slice(0, 200), source: 'task', kind: 'product', qtyText: null });
   }
   const fromDeal = core.deal ? await dealPositions(core.deal.id) : [];
+  const { tripCost } = await loadSupplierSettings(systemDb());
   return buildSuppliers(systemDb(), mergePositions(fromTask, fromDeal), {
-    region: core.project.region,
+    region: core.project.region, tripCost,
     taskUrl: id => taskUrl(0, id),
   });
 }

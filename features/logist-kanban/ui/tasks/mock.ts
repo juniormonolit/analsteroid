@@ -10,7 +10,7 @@ import { LOGIST_BOARD_COLUMNS, LOGIST_COLUMNS, LOGIST_DEAL_COLUMNS } from '../..
 import { boardColumnOf } from '../../engine/tasks/mapper';
 import { matchLogistQuery } from '../../engine/tasks/search';
 import { parseTaskDescription, productRows } from '../../engine/tasks/description';
-import type { LogistSuppliersResponse } from '../../engine/suppliers/contract';
+import type { LogistSuppliersResponse, SupPosition, SupPurchase, SupplierSettingsResponse } from '../../engine/suppliers/contract';
 import type {
   AnswerMargins, AnswerNomenclature, AnswerOpenResponse, AnswerProduction, AnswerSendResponse, AnswerStatusResponse,
 } from '../../engine/answer/contract';
@@ -34,33 +34,46 @@ const MOCK_FIELDS = parseTaskDescription(MOCK_DESC);
 
 // «Поставщики и закупки» — вымышленные поставщики и контакты (форма ответа — engine/suppliers/contract.ts).
 const MOCK_CONTACT = { name: 'Отдел продаж', phone: '+7 900 000-00-00', email: 'sales@example.ru' };
-const MOCK_SUPPLIERS: LogistSuppliersResponse = {
-  available: true, region: 'МСК', loadedAt: new Date().toISOString(), builtAt: '10.12.2026',
+const MOCK_C2 = { name: null, phone: '+7 900 111-11-11', email: null };
+// Варианты закупки (basket.ts): у «Тест-Газобетона» есть всё, у «Пример Стройснаба» первые 4 заметно дешевле, сетку
+// перемычку дешевле всех продаёт «ИП Перемычка» (сборка из 3 дешевле по товарам, но заезд съедает экономию), у «Запаса» тоже
+// есть всё, но дороже (вкладка «Другой поставщик»), в СПб газобетон ещё дешевле («Все регионы»).
+const pu = (productId: number, supplierId: number, supplier: string, lastPrice: number, lastDate: string, o: Partial<SupPurchase> = {}): SupPurchase => ({
+  productId, supplierId, supplier, inn: `77000000${supplierId}`, region: 'МСК', sameRegion: true, lastPrice, lastDate,
+  avgPrice: Math.round(lastPrice * 0.97), docs: 3 + supplierId * 4, qty: 120, contact: supplierId === 1 ? MOCK_CONTACT : supplierId === 2 ? MOCK_C2 : null, ...o,
+});
+const A = 'ООО «Тест-Газобетон»';
+const B = 'ООО «Пример Стройснаб» (очень длинное название поставщика для проверки переноса)';
+const D = 'ООО «Запас»';
+let mockTripCost = 5000;
+const exact = (id: number, name: string, qtyText: string, unit: string, purchases: SupPurchase[], quotes: SupPosition['quotes'] = []): SupPosition => ({
+  name, source: 'task', kind: 'product', qtyText, match: 'exact', products: [{ id, name, unit }], morePurchases: 0, purchases, quotes,
+});
+const MOCK_SUPPLIERS = (): LogistSuppliersResponse => ({
+  available: true, region: 'МСК', loadedAt: new Date().toISOString(), builtAt: '10.12.2026', tripCost: mockTripCost,
   positions: [
+    exact(1, 'Газобетон D500 600×300×200 Бонолит', '24 м3', 'м3', [
+      pu(1, 1, A, 5150, '2026-11-28'), pu(1, 2, B, 4700, '2026-10-02'), pu(1, 6, D, 5300, '2026-11-02'),
+      pu(1, 3, 'ООО «Север-Блок»', 4390, '2026-12-05', { region: 'СПб', sameRegion: false, inn: '7800000003' }),
+    ], [
+      { id: 1, productId: 1, supplier: A, inn: '770000001', region: 'МСК', sameRegion: true, date: '2026-12-08', price: 5100, cash: false, taskId: 186700, taskUrl: `${'https://td.monolit-crm.ru'}/company/personal/user/0/tasks/task/view/186700/`, employee: 'Анна Петрова', contact: MOCK_CONTACT },
+    ]),
+    exact(2, 'Перемычка армированная 1500 мм', '12 шт', 'шт', [pu(2, 1, A, 2400, '2026-11-11'), pu(2, 2, B, 2100, '2026-11-20'), pu(2, 4, 'ИП Перемычка', 1900, '2026-12-03', { inn: null }), pu(2, 6, D, 2450, '2026-11-02')]),
+    exact(3, 'Клей для газобетона зимний 25 кг', '30 меш', 'шт', [pu(3, 1, A, 385.5, '2026-11-11'), pu(3, 2, B, 360, '2026-06-01'), pu(3, 6, D, 395, '2026-11-02')]),
+    exact(4, 'Арматура А500С 12 мм', '0,5 т', 'т', [pu(4, 1, A, 68000, '2026-12-01'), pu(4, 2, B, 62000, '2026-12-10'), pu(4, 6, D, 69000, '2026-11-02')]),
+    exact(5, 'Сетка кладочная 50×50 2 м', '40 шт', 'шт', [pu(5, 1, A, 210, '2026-12-01'), pu(5, 6, D, 220, '2026-11-02')]),
     {
-      name: 'Газобетон D500 600×300×200 Бонолит', source: 'task', kind: 'product', qtyText: '24 м3', match: 'exact',
-      products: [{ id: 1, name: 'Газобетон D500 600х300х200 Бонолит', unit: 'м3' }], morePurchases: 4,
+      name: 'Утеплитель базальтовый 100 мм', source: 'deal', kind: 'product', qtyText: '8 уп', match: 'similar',
+      products: [{ id: 6, name: 'Утеплитель базальтовый Тестолайт 100 мм', unit: 'уп', score: 0.71 }, { id: 7, name: 'Утеплитель минвата 50 мм', unit: 'уп', score: 0.6 }], morePurchases: 0,
       purchases: [
-        { productId: 1, supplierId: 1, supplier: 'ООО «Тест-Газобетон»', inn: '7700000001', region: 'МСК', sameRegion: true, lastPrice: 5150, lastDate: '2026-11-28', avgPrice: 5020, docs: 37, qty: 912.5, contact: MOCK_CONTACT },
-        { productId: 1, supplierId: 2, supplier: 'ООО «Пример Стройснаб» (очень длинное название поставщика для проверки переноса)', inn: '7700000002', region: 'МСК', sameRegion: true, lastPrice: 5300, lastDate: '2026-10-02', avgPrice: 5210, docs: 5, qty: 120, contact: { name: null, phone: '+7 900 111-11-11', email: null } },
-        { productId: 1, supplierId: 3, supplier: 'ООО «Север-Блок»', inn: '7800000003', region: 'СПб', sameRegion: false, lastPrice: 4890, lastDate: '2026-12-05', avgPrice: 4800, docs: 112, qty: 3400, contact: null },
-      ],
-      quotes: [
-        { id: 1, productId: 1, supplier: 'ООО «Тест-Газобетон»', inn: '7700000001', region: 'МСК', sameRegion: true, date: '2026-12-08', price: 5100, cash: false, taskId: 186700, taskUrl: `${'https://td.monolit-crm.ru'}/company/personal/user/0/tasks/task/view/186700/`, employee: 'Анна Петрова', contact: MOCK_CONTACT },
-      ],
-    },
-    {
-      name: 'Клей для газобетона зимний 25 кг', source: 'task', kind: 'product', qtyText: '30 меш', match: 'similar',
-      products: [{ id: 2, name: 'Клей для газобетона зимний Тестолит 25 кг', unit: 'шт', score: 0.71 }, { id: 3, name: 'Клей для газобетона летний 25 кг', unit: 'шт', score: 0.6 }], morePurchases: 0,
-      purchases: [
-        { productId: 2, supplierId: 1, supplier: 'ООО «Тест-Газобетон»', inn: '7700000001', region: 'МСК', sameRegion: true, lastPrice: 385.5, lastDate: '2026-11-11', avgPrice: 372, docs: 9, qty: 450, contact: MOCK_CONTACT },
-        { productId: 3, supplierId: 4, supplier: 'ИП Пример', inn: null, region: 'КРД', sameRegion: false, lastPrice: 41.5, lastDate: '2025-06-01', avgPrice: 40, docs: 1, qty: 10, contact: null },
+        pu(6, 1, A, 1385.5, '2026-11-11'),
+        pu(7, 5, 'ИП Пример', 41.5, '2025-06-01', { region: 'КРД', sameRegion: false, inn: null }),
       ],
       quotes: [],
     },
     { name: 'Доставка манипулятором с разгрузкой', source: 'task', kind: 'service', qtyText: '1 шт', match: 'none', products: [], purchases: [], quotes: [], morePurchases: 0 },
   ],
-};
+});
 
 const H = 3600_000;
 const ago = (h: number) => new Date(Date.now() - h * H).toISOString();
@@ -275,7 +288,11 @@ export function installLogistV2Mock() {
     let m = p.match(/^\/api\/logist-kanban\/v2\/deal\/(\d+)$/);
     if (m) return json({ dealId: Number(m[1]), tasks: tasks.slice(1, 5).map(withCan), hidden: 1, viewer: viewer() } satisfies LogistDealResponse);
     m = p.match(/^\/api\/logist-kanban\/v2\/task\/(\d+)\/suppliers$/);
-    if (m) return asManager() ? json({ error: 'Поставщики и закупки видны только логистам', code: 'forbidden' }, 403) : json(MOCK_SUPPLIERS);
+    if (m) return asManager() ? json({ error: 'Поставщики и закупки видны только логистам', code: 'forbidden' }, 403) : json(MOCK_SUPPLIERS());
+    if (p === '/api/logist-kanban/v2/suppliers/settings') {
+      if (init?.method === 'PUT') mockTripCost = Math.max(0, Math.round(Number(JSON.parse(String(init.body ?? '{}')).tripCost) || 0));
+      return json({ tripCost: mockTripCost, canEdit: true } satisfies SupplierSettingsResponse);
+    }
     m = p.match(/^\/api\/logist-kanban\/v2\/task\/(\d+)\/answer(\/status|\/dict)?$/);
     if (m) return mockAnswer(Number(m[1]), m[2] ?? '', url, init, json);
     m = p.match(/^\/api\/logist-kanban\/v2\/task\/(\d+)\/action$/);

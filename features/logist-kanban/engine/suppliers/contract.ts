@@ -76,6 +76,7 @@ export interface SupPosition {
   morePurchases: number;
 }
 
+//   GET/PUT /api/logist-kanban/v2/suppliers/settings → SupplierSettingsResponse
 export interface LogistSuppliersResponse {
   /** false — таблицы пусты / миграция 326 не накатана: блок пишет, что база не загружена. */
   available: boolean;
@@ -85,4 +86,9 @@ export interface LogistSuppliersResponse {
   loadedAt: string | null;
   builtAt: string | null;
   positions: SupPosition[];
+  /** Стоимость заезда к поставщику, ₽ (настройка админа, engine/suppliers/settings.ts) — для вариантов закупки. */
+  tripCost: number;
 }
+
+/** GET/PUT /api/logist-kanban/v2/suppliers/settings (PUT { tripCost } — только админ). */
+export interface SupplierSettingsResponse { tripCost: number; canEdit: boolean }

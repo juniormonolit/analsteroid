@@ -9,6 +9,9 @@ import assert from 'node:assert/strict';
 import { buildIndex, matchPosition, normName, stripQty } from '../match';
 import { dataRegion, mergePositions, sortPurchases } from '../repo';
 import { buildImportData } from '../importer';
+import { buildBasket, parseQty } from '../basket';
+import { mergeSupplierSettings } from '../settings';
+import type { SupPosition, SupPurchase, SupQuote } from '../contract';
 
 let n = 0;
 const t = (name: string, fn: () => void) => { try { fn(); n++; } catch (e) { console.error(`✗ ${name}`); throw e; } };
@@ -144,6 +147,120 @@ t('buildImportData: формат архива (вымышленный) → ст�
   assert.equal(r.quotes.length, 1, 'дубль id котировки отброшен');
   assert.deepEqual({ ...r.quotes[0] }, { id: 7, productId: 1, supplierId: 1, supplierText: null, region: 'СПб', date: '2025-01-01', price: 390, cash: true, taskId: 123, employee: 'Снабженец Тестовый' });
   assert.throws(() => buildImportData({ ...d3, meta: {} as never }, { contacts: new Map(), names: new Map() }), /формат архива/);
+});
+
+// ── варианты закупки (basket.ts) ────────────────────────────────────────────────────────────
+const TODAY = '2026-12-21';
+const pur = (supplierId: number, supplier: string, price: number, o: Partial<SupPurchase> = {}): SupPurchase => ({
+  productId: 1, supplierId, supplier, inn: `77000000${supplierId}`, region: 'МСК', sameRegion: true, lastPrice: price,
+  lastDate: '2026-12-01', avgPrice: price, docs: 1, qty: 1, contact: null, ...o,
+});
+const pos = (name: string, qtyText: string | null, purchases: SupPurchase[], o: Partial<SupPosition> = {}): SupPosition => ({
+  name, source: 'task', kind: 'product', qtyText, match: 'exact', products: [{ id: 1, name, unit: 'шт' }],
+  purchases, quotes: [], morePurchases: 0, ...o,
+});
+
+t('parseQty: число из текста, пробелы тысяч, запятая; нет числа — 1 с пометкой', () => {
+  assert.deepEqual(parseQty('24 м3'), { qty: 24, assumed: false });
+  assert.deepEqual(parseQty('3 000 шт'), { qty: 3000, assumed: false });
+  assert.deepEqual(parseQty('1,5 т'), { qty: 1.5, assumed: false });
+  assert.deepEqual(parseQty(null), { qty: 1, assumed: true });
+  assert.deepEqual(parseQty('много'), { qty: 1, assumed: true });
+  assert.deepEqual(parseQty('0 шт'), { qty: 1, assumed: true });
+});
+
+// 5 позиций: у А все 5 по 100, у Б первые 4 по 50 (5-й нет), кол-во по 100 шт.
+const five = ['П1', 'П2', 'П3', 'П4', 'П5'].map((name, i) => pos(name, '100 шт', [
+  pur(1, 'А', 100), ...(i < 4 ? [pur(2, 'Б', 50)] : []),
+]));
+
+t('basket: всё у одного дешевле сборки, если заезд съедает экономию', () => {
+  const r = buildBasket(five, { tripCost: 50_000, region: 'МСК', today: TODAY });
+  // А: 50 000 + 50 000 = 100 000; А+Б: 4×5 000 + 10 000 + 100 000 = 130 000
+  assert.equal(r.variants[0].kind, 'best');
+  assert.equal(r.variants[0].alsoSingle, true);
+  assert.equal(r.variants[0].total, 100_000);
+  assert.equal(r.variants[0].suppliers[0].supplier, 'А');
+  const asm = r.variants.find(v => v.kind === 'assembly');
+  assert.ok(asm, 'сборка показана: по товарам дешевле');
+  assert.equal(asm!.goods, 30_000);
+  assert.equal(asm!.total, 130_000);
+});
+
+t('basket: сборка лучшая, когда экономия больше заезда; экономия от «всё у одного»', () => {
+  const r = buildBasket(five, { tripCost: 5000, region: 'МСК', today: TODAY });
+  const best = r.variants[0];
+  assert.equal(best.suppliers.length, 2);
+  assert.equal(best.total, 30_000 + 10_000);
+  const b = best.suppliers.find(s => s.supplier === 'Б')!;
+  assert.deepEqual(b.lines.map(l => l.name), ['П1', 'П2', 'П3', 'П4']);
+  assert.equal(b.lines[0].sum, 5000);
+  const single = r.variants.find(v => v.kind === 'single')!;
+  assert.equal(single.label, 'Всё у одного');
+  assert.equal(single.total, 55_000);
+  assert.equal(best.savingVsSingle, 15_000);
+  assert.ok(!r.variants.some(v => v.kind === 'assembly'), 'сборка = лучший, не дублируется');
+});
+
+t('basket: неполный вариант хуже любого полного; лишний поставщик в наборе не рассматривается', () => {
+  // В дёшев, но только П1; А — всё. Заезд 0 — иначе ничья по цене.
+  const xs = five.map((p, i) => i === 0 ? { ...p, purchases: [...p.purchases, pur(3, 'В', 1)] } : p);
+  const r = buildBasket(xs, { tripCost: 0, region: 'МСК', today: TODAY });
+  assert.equal(r.variants[0].covered, 5);
+  assert.ok(r.variants.every(v => v.suppliers.every(s => s.lines.length > 0)));
+});
+
+t('basket: регион — по умолчанию только свой, allRegions — все; похожие и старые цены', () => {
+  const xs = [
+    pos('Газобетон', '10 м3', [pur(1, 'А', 5000), pur(3, 'Север', 3000, { region: 'СПб', sameRegion: false, lastDate: '2026-01-10' })]),
+    pos('Клей', '5 меш', [pur(1, 'А', 400)], { match: 'similar' }),
+    pos('Доставка', null, [], { match: 'none', products: [] }),
+  ];
+  const own = buildBasket(xs, { tripCost: 5000, region: 'МСК', today: TODAY });
+  assert.equal(own.variants.length, 1);
+  assert.equal(own.variants[0].suppliers[0].supplier, 'А');
+  assert.deepEqual(own.similar, [1]);
+  assert.deepEqual(own.variants[0].uncovered, [1, 2], 'похожие и «не нашли» — не закрыты');
+  assert.equal(own.coverable, 1);
+  const all = buildBasket(xs, { tripCost: 5000, region: 'МСК', allRegions: true, today: TODAY });
+  assert.equal(all.variants[0].suppliers[0].supplier, 'Север');
+  assert.equal(all.variants[0].suppliers[0].lines[0].stale, true, 'цена старше 90 дней помечена');
+  assert.equal(all.variants[0].anyStale, true);
+});
+
+t('basket: котировка — тоже предложение; у поставщика берётся самая свежая цена', () => {
+  const q: SupQuote = { id: 1, productId: 1, supplier: 'А', inn: '770000001', region: 'МСК', sameRegion: true, date: '2026-12-15', price: 90, cash: true, taskId: 5, taskUrl: 'u', employee: null, contact: null };
+  const xs = [pos('П1', '2 шт', [pur(1, 'А', 100)], { quotes: [q] })];
+  const r = buildBasket(xs, { tripCost: 5000, region: 'МСК', today: TODAY });
+  const l = r.variants[0].suppliers[0].lines[0];
+  assert.equal(l.source, 'quote');
+  assert.equal(l.sum, 180);
+  assert.equal(r.variants[0].suppliers.length, 1, 'закупка и котировка одного ИНН — один поставщик');
+});
+
+t('basket: «и там и там всё» — второй поставщик запасной вкладкой; пусто — нет вариантов', () => {
+  const xs = five.map(p => ({ ...p, purchases: [pur(1, 'А', 100), pur(4, 'Г', 110)] }));
+  const r = buildBasket(xs, { tripCost: 5000, region: 'МСК', today: TODAY });
+  assert.deepEqual(r.variants.map(v => v.kind), ['best', 'alt']);
+  assert.equal(r.variants[1].savingVsSingle, -5000);
+  assert.equal(buildBasket([pos('X', '1', [], { match: 'none' })], { tripCost: 5000, region: 'МСК', today: TODAY }).variants.length, 0);
+});
+
+t('basket: 30+ поставщиков — перебор укладывается в доли секунды', () => {
+  const many = Array.from({ length: 12 }, (_, i) => pos(`П${i}`, '3 шт',
+    Array.from({ length: 40 }, (_, s) => pur(s + 1, `S${s}`, 100 + ((s * 7 + i * 13) % 50)))));
+  const t0 = Date.now();
+  const r = buildBasket(many, { tripCost: 5000, region: 'МСК', today: TODAY });
+  assert.ok(Date.now() - t0 < 1500, `долго: ${Date.now() - t0} мс`);
+  assert.equal(r.truncated, true);
+  assert.equal(r.variants[0].covered, 12);
+});
+
+t('settings: стоимость заезда — по умолчанию 5000, мусор → по умолчанию', () => {
+  assert.equal(mergeSupplierSettings(null).tripCost, 5000);
+  assert.equal(mergeSupplierSettings({ tripCost: 7000 }).tripCost, 7000);
+  assert.equal(mergeSupplierSettings({ tripCost: -1 }).tripCost, 5000);
+  assert.equal(mergeSupplierSettings({ tripCost: 'abc' }).tripCost, 5000);
 });
 
 console.log(`✓ assert-match: ${n} проверок`);
