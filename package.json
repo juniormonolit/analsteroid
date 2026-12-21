@@ -65,6 +65,7 @@
     "test:security": "node --import ./scripts/test-stubs/register.mjs scripts/assert-security-8256.ts",
     "test:my-tasks": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-my-tasks.ts",
     "test:read-only": "node --experimental-strip-types --import ./scripts/test-stubs/register.mjs scripts/assert-read-only.ts",
+    "test:phone-stoplist": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-phone-stoplist.ts",
     "test:bx-app-target": "node --experimental-strip-types scripts/assert-bx-app-target.ts"
   },
   "dependencies": {

@@ -88,6 +88,7 @@ export async function register() {
     if (allow.has('metricMapNightly')) scheduleMetricMapNightly();
     if (allow.has('tasker')) scheduleTasker();
     if (allow.has('bigGasbeton')) scheduleBigGasbeton();
+    if (allow.has('phoneStoplist')) schedulePhoneStoplist();
     if (allow.has('meetingPolls')) scheduleMeetingPolls();
     if (allow.has('idleWatch')) scheduleIdleWatch();
     if (allow.has('activityDaily')) scheduleActivityDaily();
@@ -131,6 +132,7 @@ export async function register() {
   scheduleSupplierDb();
   scheduleTasker();
   scheduleBigGasbeton();
+  schedulePhoneStoplist();
   scheduleMeetingPolls();
   scheduleIdleWatch();
   scheduleActivityDaily();
@@ -1121,6 +1123,26 @@ function scheduleBigGasbeton() {
   };
   setTimeout(() => { void tick(); }, 2 * 60 * 1000);
   setInterval(() => { void tick(); }, 5 * 60 * 1000);
+}
+
+// Стоп-лист номеров (21.12, features/phone-stoplist): страховка к событиям app/api/bitrix/crm-events — раз в 15 минут
+// карточки, изменённые после отметки, сверяются со стоп-листом; совпадение → сообщение бота (phone_stoplist). На проде —
+// ключ phoneStoplist в BACKGROUND_JOBS_ALLOW. Пустой стоп-лист — Битрикс не трогает. 42P01 — миграция 338 не накачена: молчим.
+function schedulePhoneStoplist() {
+  let running = false;
+  const tick = async () => {
+    if (running) return;
+    running = true;
+    try {
+      const { phoneStoplistPollTick } = await import('./features/phone-stoplist/engine');
+      const r = await phoneStoplistPollTick();
+      if (r?.notified) console.log(`[phoneStoplist] проверено карточек: ${r.checked}, нарушений: ${r.notified}`);
+    } catch (err) {
+      if ((err as { code?: string }).code !== '42P01') console.error('[phoneStoplist] не удалось:', err instanceof Error ? err.message : err);
+    } finally { running = false; }
+  };
+  setTimeout(() => { void tick(); }, 3 * 60 * 1000);
+  setInterval(() => { void tick(); }, 15 * 60 * 1000);
 }
 
 function scheduleTasker() {
