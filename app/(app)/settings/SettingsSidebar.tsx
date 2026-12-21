@@ -16,6 +16,7 @@ export function SettingsSidebar({
   canViewSettings,
   canManageUsers,
   isSuperadmin,
+  canLogistCalls,
 }: {
   // section.settings — «Справочники» в узком смысле (Таблицы/Метрики/Цвета/Календарь).
   // Права v2: раздел /settings стал доступен и без него (см. layout.tsx) — тем, у
@@ -23,6 +24,8 @@ export function SettingsSidebar({
   canViewSettings: boolean;
   canManageUsers: boolean;
   isSuperadmin: boolean;
+  // canSeeLogistCalls: директор+, админ, руководитель логистики (features/logist-calls/access.ts).
+  canLogistCalls: boolean;
 }) {
   const pathname = usePathname();
 
@@ -93,6 +96,8 @@ export function SettingsSidebar({
         { href: '/settings/winter', label: 'Зима — песочница', visible: canViewSettings || isSuperadmin },
         // ИИ-анализ звонков (22.10): промпт (просмотр) и журнал запусков — только супер-админ.
         { href: '/settings/ai-analysis', label: 'ИИ-анализ звонков', visible: isSuperadmin },
+        // «Звонки логистов: кого чинить» (21.12) — переехали сюда из «Ещё» по правке владельца.
+        { href: '/settings/logist-calls', label: 'Звонки логистов', visible: canLogistCalls },
       ],
     },
   ]

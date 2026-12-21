@@ -1,13 +1,7 @@
-import { getSession } from '@/lib/auth/session';
-import { AccessDenied } from '@/components/ui/AccessDenied';
-import { canSeeLogistCalls } from '@/features/logist-calls/access';
-import { LogistCallsHealthPage } from '@/features/logist-calls/ui/LogistCallsHealthPage';
+import { redirect } from 'next/navigation';
 
-// «Звонки логистов» в разделе аналитики звонков (владелец 21.12): директор+ и руководитель логистики.
-export const metadata = { title: 'Звонки логистов — Монолитика' };
-
-export default async function Page() {
-  const session = await getSession();
-  if (!canSeeLogistCalls(session)) return <AccessDenied reason="Звонки логистов видят директора, администраторы и руководитель логистики." />;
-  return <LogistCallsHealthPage />;
+// Старый адрес «Звонков логистов» (21.12, пункт «Ещё»). Страница переехала в «Настройки»
+// (правка владельца того же дня) — редирект, чтобы старые ссылки и закладки не 404.
+export default function Page() {
+  redirect('/settings/logist-calls');
 }

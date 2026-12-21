@@ -10,7 +10,7 @@ import {
   BarChart2, ClipboardList, ListChecks, Network, Gauge, X, Bell, LayoutGrid, Smartphone,
   MessageCircle, LineChart, Trophy, PackageOpen, Users, CalendarRange, Presentation, Tv,
   Lightbulb, Repeat2, Grid3x3, RotateCcw, Map, Truck, LayoutDashboard, Target, Puzzle, Waypoints, Columns3, Megaphone, Tags, PackageCheck, GitFork, UserX, Eye,
-  Star, ArrowUp, ArrowDown, ArrowUpDown, PhoneCall,
+  Star, ArrowUp, ArrowDown, ArrowUpDown,
   ListTodo,
 } from 'lucide-react';
 import { useAppMode } from '@/lib/hooks/useAppMode';
@@ -455,6 +455,11 @@ function SidebarBody({
   // общий рубильник moreVisible «только админ» (аудит 09.09) снят — дефолт у
   // ролей по-прежнему закрыт, право выдаётся точечно.
   const canMore = (key: PermKey) => adminLike || hasPerm(user, key);
+  // Пункт «Настройки»: section.settings → весь раздел; иначе руководителю логистики — сразу на
+  // «Звонки логистов» (21.12: страница переехала из «Ещё» в настройки, а section.settings у него нет;
+  // settings/layout.tsx пускает его только на этот адрес).
+  const settingsHref = hasPerm(user, 'section.settings') ? '/settings'
+    : canSeeLogistCalls(user) ? '/settings/logist-calls' : null;
   const moreItems = [
     // «ССП: план и факт» (задача владельца 10.10; до 10.10 — «ССП тест») — декомпозиция
     // года против факта; то же право, что у «Декомпозиции» (данные те же). Первым в
@@ -544,8 +549,6 @@ function SidebarBody({
     // «Увольнятор» (задача владельца 24.11) — всё, что на аккаунте уходящего сотрудника, → кому и что
     // сделать → «Готово», дальше фоном (сделки — только БП 171). Админ/Директор/суперадмин, без матрицы прав.
     { href: '/dismissal', label: 'Увольнятор', icon: <UserX size={18} />, ok: canUseDismissal(user) },
-    // «Звонки логистов» (владелец 21.12): состояние звонков/записей/расшифровок по логистам — директор+ и руководитель логистики.
-    { href: '/ai-analysis/logists', label: 'Звонки логистов', icon: <PhoneCall size={18} />, ok: canSeeLogistCalls(user) },
     { href: '/sales/unsell-deal', label: 'Снять с продажи', icon: <RotateCcw size={18} />, ok: canMore('action.deals.unsell') },
   ].filter(i => i.ok);
   const moreActive = moreItems.some(i => pathname.startsWith(i.href));
@@ -919,7 +922,7 @@ function SidebarBody({
               только «Настройки» и «Что изменилось?». «Идеи и планы» переехали
               кнопкой в шапку панели ченджлога, «Корзина» — в ЛК. */}
           {/* Аудит 09.09: блок показываем, если есть «Ещё» (только админам) или «Настройки». */}
-          {(moreItems.length > 0 || hasPerm(user, 'section.settings')) && (
+          {(moreItems.length > 0 || settingsHref) && (
             <div className="flex flex-col min-h-0 border-t border-[var(--color-sidebar-border)] pt-1 px-2">
               {moreItems.length > 0 && (
                 <>
@@ -1016,10 +1019,10 @@ function SidebarBody({
                   )}
                 </>
               )}
-              {hasPerm(user, 'section.settings') && (
+              {settingsHref && (
                 <RailTooltip collapsed={collapsed} label="Настройки">
                   <Link
-                    href="/settings"
+                    href={settingsHref}
                     className={`${navItemBase(collapsed)} ${pathname.startsWith('/settings') ? NAV_ITEM_ACTIVE : NAV_ITEM_INACTIVE}`}
                   >
                     <span className={navIconCls(pathname.startsWith('/settings'))}><Settings size={18} /></span>

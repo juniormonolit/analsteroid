@@ -1,8 +1,16 @@
 import { redirect } from 'next/navigation';
+import { headers } from 'next/headers';
 import { getSession } from '@/lib/auth/session';
 import { hasPerm } from '@/lib/auth/perms';
 import { AccessDenied } from '@/components/ui/AccessDenied';
+import { canSeeLogistCalls } from '@/features/logist-calls/access';
 import { SettingsSidebar } from './SettingsSidebar';
+
+// «Звонки логистов» (правка владельца 21.12: «убери в настройки»). Их видит руководитель логистики
+// (action.logist_kanban.manage / action.logist_calls), у которого section.settings обычно нет.
+// Пускаем его ТОЛЬКО на этот адрес: многие вкладки настроек своего гейта не имеют и полагаются на
+// этот layout, поэтому общий вход ему не открываем. Путь — из x-pathname (ставит proxy.ts).
+const LOGIST_CALLS_PATH = '/settings/logist-calls';
 
 export default async function SettingsLayout({ children }: { children: React.ReactNode }) {
   const session = await getSession();
@@ -18,7 +26,11 @@ export default async function SettingsLayout({ children }: { children: React.Rea
   // section.settings отдельно (см. их собственные layout.tsx и API-роуты).
   // Задача 3045, шаг 1: честный отказ на том же адресе вместо молчаливого
   // redirect(firstAllowedPath(session)) — см. комментарий в section-layout'ах.
-  if (!canViewSettings && !canManageUsers && !session.isSuperadmin) {
+  const canLogistCalls = canSeeLogistCalls(session);
+  const path = (await headers()).get('x-pathname') ?? '';
+  const logistCallsOnly = !canViewSettings && !canManageUsers && !session.isSuperadmin
+    && canLogistCalls && (path === LOGIST_CALLS_PATH || path.startsWith(LOGIST_CALLS_PATH + '/'));
+  if (!canViewSettings && !canManageUsers && !session.isSuperadmin && !logistCallsOnly) {
     return (
       <AccessDenied reason="Системные настройки приложения — метрики, таблицы, роли, боты. Доступ выдаёт администратор в «Настройки → Роли»." />
     );
@@ -45,6 +57,7 @@ export default async function SettingsLayout({ children }: { children: React.Rea
             canViewSettings={canViewSettings}
             canManageUsers={canManageUsers}
             isSuperadmin={session.isSuperadmin}
+            canLogistCalls={canLogistCalls}
           />
         </nav>
       </aside>

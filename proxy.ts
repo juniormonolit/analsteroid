@@ -62,7 +62,12 @@ export function proxy(req: NextRequest) {
     if (pathname !== '/') url.searchParams.set('next', pathname + req.nextUrl.search);
     return NextResponse.redirect(url);
   }
-  return NextResponse.next();
+  // x-pathname — путь для серверных layout'ов (у них нет usePathname). Нужен settings/layout.tsx:
+  // точечный пропуск на /settings/logist-calls без section.settings (21.12). Ставим сами поверх
+  // присланного клиентом заголовка — подделать его нельзя.
+  const headers = new Headers(req.headers);
+  headers.set('x-pathname', pathname);
+  return NextResponse.next({ request: { headers } });
 }
 
 export const config = {
