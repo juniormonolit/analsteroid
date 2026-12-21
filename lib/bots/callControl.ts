@@ -21,6 +21,8 @@ import { sendCallControlBotMessage } from '@/lib/bitrix/notify';
 // DEAL_URL_PREFIX живёт в callControlAdmin (клиент-безопасный модуль): страница
 // отчёта импортирует его в браузерный бандл, а этот файл тянет pg/fs.
 import { DEAL_URL_PREFIX, managerChatUrl } from '@/lib/bots/callControlAdmin';
+import { loadStoplistHashes } from '@/features/phone-stoplist/lookup';
+import { isStoplistedPhone } from '@/features/phone-stoplist/rules';
 
 export { DEAL_URL_PREFIX };
 
@@ -421,7 +423,10 @@ export async function runCallControlCycle(): Promise<string> {
   // на сделку не шлёт, а дёргать Bitrix REST запрещено — решение Иосифа 13.07).
   // va.calls наполняется с лагом в часы, поэтому: в первом уведомлении (30 мин)
   // сделки может не быть — она подтянется к моменту следующих эскалаций.
-  const needDeal = cases.filter((c) => !c.deal_id);
+  // Номер из стоп-листа (посредник, один номер у многих клиентов — 21.12): «последний звонок с номером» указывает на
+  // случайного клиента, сделку по номеру не подставляем — кейс остаётся без сделки.
+  const stoplist = await loadStoplistHashes();
+  const needDeal = cases.filter((c) => !c.deal_id && !isStoplistedPhone(c.phone_normalized, stoplist));
   if (needDeal.length > 0) {
     try {
       const an = analyticsDb();

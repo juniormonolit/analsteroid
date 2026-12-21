@@ -79,3 +79,13 @@ assert.deepEqual(recipientsOf({ recipients: [] }), DEFAULT_RECIPIENTS);
 assert.deepEqual(recipientsOf({ recipients: ['2098', 'x', 5] }), ['2098', '5']);
 
 console.log('phone-stoplist: ok');
+
+// ── isStoplistedPhone: форматы va.calls / call_events, мусорный префикс АТС ──
+{
+  const { isStoplistedPhone } = await import('../features/phone-stoplist/rules');
+  const hs = new Set([phoneHash(P)]);
+  for (const v of ['+79001234567', '89001234567', '9001234567', '+024789001234567']) assert.equal(isStoplistedPhone(v, hs), true, v);
+  for (const v of ['+79001234568', '', null, '12345']) assert.equal(isStoplistedPhone(v, hs), false, String(v));
+  assert.equal(isStoplistedPhone('+79001234567', new Set()), false);
+  console.log('phone-stoplist isStoplistedPhone: ok');
+}

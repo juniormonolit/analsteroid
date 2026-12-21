@@ -127,3 +127,12 @@ export function recipientsOf(config: { recipients?: unknown } | null | undefined
   const r = Array.isArray(config?.recipients) ? config!.recipients.map(String).filter(s => /^\d+$/.test(s)) : [];
   return r.length ? r : DEFAULT_RECIPIENTS;
 }
+
+/** Номер из стоп-листа? Любой формат (+7…, 8…, 10 цифр, мусорный префикс АТС — normalizePhone10 берёт как есть). */
+export function isStoplistedPhone(raw: unknown, hashes: ReadonlySet<string>): boolean {
+  if (hashes.size === 0) return false;
+  const d = String(raw ?? '').replace(/\D/g, '');
+  // АТС дописывает префиксы линий — реальный номер в хвосте (как normalizePhone в callControl): пробуем и хвост 10 цифр.
+  const p = normalizePhone10(d) ?? (d.length > 11 ? d.slice(-10) : null);
+  return p !== null && hashes.has(phoneHash(p));
+}
