@@ -24,14 +24,18 @@ const STATUS_SHORT: Record<HealthStatus, string> = {
 const fmtDT = (iso: string | null) => (iso ? new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' }) : '—');
 const fmtD = (iso: string) => new Date(iso).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: '2-digit', timeZone: 'Europe/Moscow' });
 
-function SourceBanner({ title, hint, s }: { title: string; hint: string; s: SourceInfo }) {
+/** staleText — своя подпись «стоит»: у va.calls_logist источник жив на Roan, просто к нам не переносится. */
+function SourceBanner({ title, hint, s, staleText }: { title: string; hint: string; s: SourceInfo; staleText?: (since: string) => string }) {
   const stale = !s.lastAt || !!s.staleSince;
+  const tone = staleText ? 'var(--color-warning,#b7791f)' : 'var(--color-negative)';
   return (
-    <div className={`min-w-0 flex-1 rounded-xl border p-3 text-[13px] ${stale ? 'border-[var(--color-negative)]' : 'border-[var(--color-border)]'}`}>
+    <div className="min-w-0 flex-1 rounded-xl border p-3 text-[13px]" style={{ borderColor: stale ? tone : 'var(--color-border)' }}>
       <div className="font-semibold">{title}</div>
       <div className="text-[12px] text-[var(--color-text-muted)]">{hint}</div>
-      <div className={`mt-1 ${stale ? 'font-semibold text-[var(--color-negative)]' : 'text-[var(--color-positive)]'}`}>
-        {!s.lastAt ? 'Источник пуст' : stale ? `Стоит с ${fmtDT(s.staleSince)} — новых звонков нет` : `Живой: последний звонок ${fmtDT(s.lastAt)}`}
+      <div className={`mt-1 ${stale ? 'font-semibold' : 'text-[var(--color-positive)]'}`} style={stale ? { color: tone } : undefined}>
+        {!s.lastAt ? 'Источник пуст'
+          : stale ? (staleText ? staleText(fmtDT(s.staleSince)) : `Стоит с ${fmtDT(s.staleSince)} — новых звонков нет`)
+          : `Живой: последний звонок ${fmtDT(s.lastAt)}`}
       </div>
     </div>
   );
@@ -95,13 +99,17 @@ export function LogistCallsHealthPage() {
         {q.data && (
           <>
             <div className="flex flex-col gap-2 sm:flex-row">
-              <SourceBanner title="Все звонки логиста" hint="va.calls_logist — поставщикам, менеджерам, клиентам" s={q.data.sources.all} />
+              {/* 21.12 (Маркус, Roan): n8n пишет va.calls_logist на Roan без дыр, в Монолитику перенос не сделан —
+                  «стоит» здесь значит «к нам не переносится», а не «логисты не звонят». Снять подпись после переноса. */}
+              <SourceBanner title="Все звонки логиста" hint="va.calls_logist — поставщикам, менеджерам, клиентам" s={q.data.sources.all}
+                staleText={since => `У нас последние данные ${since}: звонки пишутся в базу Roan, в Монолитику пока не переносятся`} />
               <SourceBanner title="Звонки по сделкам" hint="va.calls — звонки, привязанные к сделке" s={q.data.sources.deals} />
             </div>
             {allDead && (
               <div className="text-[12.5px] text-[var(--color-text-muted)]">
-                Пока «Все звонки» стоят, метка строится только по звонкам по сделкам: звонки поставщикам туда не попадают,
-                поэтому «нет звонков» у логиста может значить и поломку источника, а не тишину.
+                Пока «Все звонки» к нам не переносятся, метка строится только по звонкам по сделкам: звонки поставщикам туда
+                не попадают, поэтому «нет звонков» у логиста — это «нет звонков по сделкам», а не тишина.
+                Запись и расшифровка есть примерно у 20% звонков логистов — у привязанных к делу в CRM; остальные без записи.
               </div>
             )}
 
@@ -145,8 +153,8 @@ export function LogistCallsHealthPage() {
                       <th className="min-w-[170px] px-2 py-1" rowSpan={2}>Логист</th>
                       <th className="min-w-[160px] px-2 py-1" rowSpan={2}>Состояние</th>
                       <th className="border-l border-[var(--color-border)] px-2 py-1 text-center" colSpan={6}>По сделкам (va.calls)</th>
-                      <th className={`border-l border-[var(--color-border)] px-2 py-1 text-center ${allDead ? 'text-[var(--color-negative)]' : ''}`} colSpan={6}>
-                        Все звонки (va.calls_logist){allDead ? ' — источник стоит' : ''}
+                      <th className={`border-l border-[var(--color-border)] px-2 py-1 text-center ${allDead ? 'text-[var(--color-warning,#b7791f)]' : ''}`} colSpan={6}>
+                        Все звонки (va.calls_logist){allDead ? ' — к нам не переносятся' : ''}
                       </th>
                     </tr>
                     <tr className="border-b border-[var(--color-border)]">
