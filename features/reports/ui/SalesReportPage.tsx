@@ -56,6 +56,12 @@ import { LogistCallsDrill } from '@/features/realizations/ui/LogistCallsDrill';
 import { isCallMetric } from '@/lib/realizations/callMetrics';
 import { CreateTaskDrawer } from '@/features/tasker/ui/create/CreateTaskDrawer';
 import { fetchRopTaskOptions, ROP_OPTIONS_KEY, type RopProductContext } from '@/features/tasker/ui/create/RopTaskForm';
+import { planRowTask, type RowTaskCaps, type RowTaskInput, type RowTaskRow } from '@/features/reports/rowTask';
+import { useReadOnly } from '@/lib/hooks/useReadOnly';
+import type { SearchSelectOption } from '@/components/ui/SearchSelect';
+
+/** Дата → YYYY-MM-DD по локальному календарю (границы периода отчёта — локальные полночи). */
+const ymdLocal = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 import { formatValue } from '@/lib/format';
 import { REALIZATION_SLUGS, REGIONS_SLUG, LOGIST_DRILL_STATUS, LOGIST_METRICS, needsCallUpgrade, upgradeLogistView } from '@/lib/realizations/logistMetrics';
 
@@ -1333,57 +1339,66 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
     [router, period]
   );
 
-  // «Поставить задачу» (Задачник, ТЗ ai_docs/fresh_docs/TASKER_SPEC.md): иконка у строки
-  // менеджера → форма. Только отчёт «по менеджерам» и право action.tasker.assign.
-  // Период — период отчёта; показатель — колонка сортировки, иначе первая колонка
-  // отчёта из белого списка (форма сама проверяет белый список). Мульти — в форме.
-  const canAssignTasks = hasPerm(currentUser ?? null, 'action.tasker.assign');
-  const [taskFor, setTaskFor] = useState<string | null>(null);
-  const handleCreateTask = useCallback((id: string) => setTaskFor(id), []);
-  // Строка команды (__team__<id>) — все менеджеры команды: задачи встают на её РОПа (правка владельца 01.12).
-  const taskManagerIds = useMemo(() => {
-    if (taskFor === null) return undefined;
-    if (!taskFor.startsWith('__team__')) return [taskFor];
-    const t = taskFor.slice('__team__'.length);
-    const ids = ((data?.rows as MergedRow[] | undefined) ?? [])
-      .filter(r => !r.dimensionId.startsWith('__') && (r.teamId ?? '__no_team__') === t)
-      .map(r => r.dimensionId);
-    return [...new Set(ids)];
-  }, [taskFor, data]);
+  // «Поставить задачу» (Задачник, ТЗ ai_docs/fresh_docs/TASKER_SPEC.md) — из ЛЮБОЙ строки отчёта и ЛЮБОГО уровня
+  // дриллдауна (встреча владельца 21.12: «из товарной группы так же, как на менеджера… из любого уровня отчёта»).
+  // Что ставить — решает features/reports/rowTask.ts (planRowTask): в строке есть менеджер (сам, внутри группы, группа у
+  // менеджера, команда) → задача менеджеру, тема — группа строки (шкала КЦ) или колонка сортировки; менеджера нет →
+  // «Задача по товару» (группа) / «Задача РОПу» (источник, период) с цифрами строки. Путь дрилла — в описание задачи.
+  // Права: менеджеру — action.tasker.assign; РОПу/по товару — GET /api/tasker/rop-task → allowed (решает сервер);
+  // режим просмотра (роль «Маркетолог») — кнопок нет вовсе. Срез данных режет сервер (кому можно ставить — его список).
+  const readOnly = useReadOnly();
+  const canAssignTasks = !readOnly && hasPerm(currentUser ?? null, 'action.tasker.assign');
+  const ropOptsQ = useQuery({ queryKey: ROP_OPTIONS_KEY, queryFn: fetchRopTaskOptions, staleTime: 5 * 60_000, retry: false,
+    enabled: canAssignTasks });
+  const rowTaskCaps = useMemo<RowTaskCaps>(() => ({ manager: canAssignTasks, rop: canAssignTasks && !!ropOptsQ.data?.allowed }), [canAssignTasks, ropOptsQ.data]);
+  const [managerTask, setManagerTask] = useState<{
+    managerIds: string[]; productGroup: { id: string; name: string } | null; contextNote: string;
+    period: { from: string; to: string }; names: SearchSelectOption[];
+  } | null>(null);
+  const [productTask, setProductTask] = useState<RopProductContext | null>(null);
+  const openRowTask = useCallback((input: Omit<RowTaskInput, 'reportTitle'>) => {
+    const plan = planRowTask({ ...input, reportTitle: titleValue || title }, rowTaskCaps);
+    if (!plan) return;
+    if (plan.kind === 'rop') {
+      setProductTask({ metricId: plan.metricId, label: plan.label, period: input.period, figures: plan.figures });
+      return;
+    }
+    const names: SearchSelectOption[] = [input.row, input.parent]
+      .filter((r): r is RowTaskRow => !!r && r.kind === 'manager' && /^\d+$/.test(r.id))
+      .map(r => ({ value: r.id, label: r.name }));
+    setManagerTask({ managerIds: plan.managerIds, productGroup: plan.productGroup, contextNote: plan.contextNote, period: input.period, names });
+  }, [rowTaskCaps, title, titleValue]);
+  // Строка основной таблицы. «По менеджерам» — задача менеджеру (команда → все её менеджеры, исполнитель — РОП);
+  // остальные разрезы — РОПу / по товару. «По клиентам» — нет: в описание ушли бы данные клиента.
+  const mainRowKind: RowTaskRow['kind'] = dimensionType === 'manager' ? 'manager' : dimensionType === 'product-group' ? 'product-group' : 'other';
+  const mainRowTaskOn = dimensionType === 'client' ? false : dimensionType === 'manager' ? rowTaskCaps.manager : rowTaskCaps.rop;
+  const handleCreateTask = useCallback((id: string, name: string) => {
+    const rows = (data?.rows as MergedRow[] | undefined) ?? [];
+    const row = rows.find(r => r.dimensionId === id);
+    const team = id.startsWith('__team__') ? id.slice('__team__'.length) : null;
+    openRowTask({
+      row: { kind: mainRowKind, id, name },
+      teamManagerIds: team === null ? undefined
+        : rows.filter(r => !r.dimensionId.startsWith('__') && (r.teamId ?? '__no_team__') === team).map(r => r.dimensionId),
+      productGroupMode,
+      period: { from: ymdLocal(period.from), to: ymdLocal(period.to) },
+      figures: row ? (orderedMetrics as Metric[]).slice(0, 12)
+        .map(m => ({ label: m.nameRu, value: formatValue(row.deltas[m.id]?.current ?? null, m.dataType, m.decimalPlaces) })) : [],
+      scopeNote: departmentIds.length ? 'выбранные отделы' : null,
+    });
+  }, [data, orderedMetrics, period, departmentIds, productGroupMode, mainRowKind, openRowTask]);
   const taskManagerOptions = useMemo(() => {
-    if (taskFor === null) return [];
+    if (managerTask === null) return [];
     const seen = new Set<string>();
-    const out: { value: string; label: string; hint: string | null }[] = [];
-    for (const r of (data?.rows as MergedRow[] | undefined) ?? []) {
+    const out: SearchSelectOption[] = [];
+    for (const o of managerTask.names) { seen.add(o.value); out.push(o); }
+    if (dimensionType === 'manager') for (const r of (data?.rows as MergedRow[] | undefined) ?? []) {
       if (r.dimensionId.startsWith('__') || seen.has(r.dimensionId)) continue;
       seen.add(r.dimensionId);
       out.push({ value: r.dimensionId, label: r.dimensionName, hint: r.teamName });
     }
     return out;
-  }, [taskFor, data]);
-
-  // «Задача по товару» (встреча владельца 17.12: «такую же… только в товарах… РОПу и логисту… и директору по
-  // продажам»): иконка у строки товарной группы → «Поставить задачу» сразу видом «Задача по товару» с группой строки и её
-  // цифрами (видимые колонки за период отчёта, в срезе выбранных отделов). Кнопка — тем, кто может ставить задачи РОПам
-  // (тот же GET /api/tasker/rop-task → allowed, права не расширяем); только шкала kc — там id строки = id группы.
-  const ropOptsQ = useQuery({ queryKey: ROP_OPTIONS_KEY, queryFn: fetchRopTaskOptions, staleTime: 5 * 60_000, retry: false,
-    enabled: canAssignTasks && dimensionType === 'product-group' && productGroupMode === 'kc' });
-  const canProductTask = canAssignTasks && dimensionType === 'product-group' && productGroupMode === 'kc' && !!ropOptsQ.data?.allowed;
-  const [productTask, setProductTask] = useState<RopProductContext | null>(null);
-  const handleProductTask = useCallback((id: string, name: string) => {
-    if (!/^\d+$/.test(id)) return;
-    const row = ((data?.rows as MergedRow[] | undefined) ?? []).find(r => r.dimensionId === id);
-    const ymdOf = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    const from = ymdOf(period.from), to = ymdOf(period.to);
-    const dm = (v: string) => `${v.slice(8, 10)}.${v.slice(5, 7)}`;
-    const rows = row ? (orderedMetrics as Metric[]).slice(0, 12)
-      .map(m => ({ label: m.nameRu, value: formatValue(row.deltas[m.id]?.current ?? null, m.dataType, m.decimalPlaces) }))
-      .filter(x => x.value !== '—') : [];
-    setProductTask({
-      metricId: `pg_${id}_amount`, label: name, period: { from, to },
-      figures: rows.length ? { source: `${title} · ${dm(from)} — ${dm(to)}${departmentIds.length ? ' · выбранные отделы' : ''}`, rows } : null,
-    });
-  }, [data, orderedMetrics, period, title, departmentIds]);
+  }, [managerTask, data, dimensionType]);
 
   const applyCellClick = useCallback(
     (id: string, name: string, metricId: string) => {
@@ -2192,7 +2207,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
               }),
             } : undefined}
             onSubtitleClick={dimensionType === 'manager' ? handleSubtitleClick : undefined}
-            onCreateTask={dimensionType === 'manager' && canAssignTasks ? handleCreateTask : canProductTask ? handleProductTask : undefined}
+            onCreateTask={mainRowTaskOn ? handleCreateTask : undefined}
             // «Обычная» скрывает настройки колонок и drag-перетаскивание (п.3а спеки) —
             // не передаём обработчики вовсе, ReportTable сам не рендерит соответствующий UI.
             // Перемещение (←/→) и удаление метрики (onMetricRemove/MoveLeft/MoveRight) больше
@@ -2256,19 +2271,21 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
           без кнопки «Подробнее»): breakdownCtx собран из среза ОСНОВНОГО отчёта,
           а дровер живёт на своих local*-фильтрах/периоде — разбор сверял бы не
           ту ячейку, рядом с которой стояла кнопка (ревью 03.09). */}
-      {canAssignTasks && dimensionType === 'manager' && (
+      {canAssignTasks && managerTask && (
         <CreateTaskDrawer
-          open={taskFor !== null}
-          onClose={() => setTaskFor(null)}
-          managerIds={taskManagerIds}
+          open
+          onClose={() => setManagerTask(null)}
+          managerIds={managerTask.managerIds}
           metricId={sortBy ?? undefined}
           metricCandidates={orderedMetrics.map((m: { id: string }) => m.id)}
-          period={period}
+          period={managerTask.period}
           managerOptions={taskManagerOptions}
+          productGroupTopic={managerTask.productGroup}
+          contextNote={managerTask.contextNote}
         />
       )}
-      {canProductTask && (
-        <CreateTaskDrawer open={productTask !== null} onClose={() => setProductTask(null)} product={productTask} />
+      {rowTaskCaps.rop && productTask && (
+        <CreateTaskDrawer open onClose={() => setProductTask(null)} product={productTask} />
       )}
       {clientMode && clientCardParam && /^[1-9]\d*$/.test(clientCardParam) && (
         <ClientCardDrawer contactId={clientCardParam} onClose={() => patchUrl({ client: null })} />
@@ -2320,6 +2337,8 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
           columnGroups={columnGroups}
           density={viewPrefs.density}
           tableScale={tableScaleMult}
+          onRowTask={rowTaskCaps.manager || rowTaskCaps.rop ? openRowTask : undefined}
+          rowTaskCaps={rowTaskCaps}
           sourceDimension={sourceMode ? sourceDimension : undefined}
           drilldownDimension={sourceMode ? drilldownDimension : undefined}
           onDrilldownDimensionChange={sourceMode ? setDrilldownDimension : undefined}

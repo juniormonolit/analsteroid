@@ -57,6 +57,12 @@ export interface CreateTaskDrawerProps {
   theoryDurationMin?: number;
   /** Открыли из товарного отчёта (встреча 17.12): сразу «Задача по товару» с группой и цифрами строки. */
   product?: RopProductContext | null;
+  /** Открыли из строки отчёта (встреча 21.12: «на любом уровне дриллдауна»): откуда — отчёт → уровни → строка и период.
+   *  Показывается под рекомендациями и уходит последним абзацем в описание задачи. */
+  contextNote?: string;
+  /** Строка внутри товарной группы (менеджер в группе / группа у менеджера): тема — эта группа (pg_<id>_amount),
+   *  даже если в конструкторе её ещё нет — сервер заведёт тему при постановке (engine/topics.ts resolveTopic). */
+  productGroupTopic?: { id: string; name: string } | null;
 }
 
 export function CreateTaskDrawer(props: CreateTaskDrawerProps) {
@@ -121,7 +127,7 @@ const DURATIONS = [15, 30, 45, 60, 90];
 
 // ── форма ───────────────────────────────────────────────────────────────────
 
-function CreateTaskForm({ onClose, managerIds: initialManagers, metricId: initialMetric, period, onCreated, managerOptions: extraManagers, metricCandidates, kind: initialKind, theorySlot, theoryDurationMin, product }: CreateTaskDrawerProps) {
+function CreateTaskForm({ onClose, managerIds: initialManagers, metricId: initialMetric, period, onCreated, managerOptions: extraManagers, metricCandidates, kind: initialKind, theorySlot, theoryDurationMin, product, contextNote, productGroupTopic }: CreateTaskDrawerProps) {
   const today = ymd(new Date());
 
   const metricsQ = useQuery({ queryKey: ['tasker', 'metrics'], queryFn: fetchMetrics, staleTime: 5 * 60_000 });
@@ -174,14 +180,21 @@ function CreateTaskForm({ onClose, managerIds: initialManagers, metricId: initia
   const pgQ = useQuery({ queryKey: ['tasker', 'product-groups'], queryFn: fetchProductGroups, enabled: kind === 'theory', staleTime: 30 * 60_000 });
   const topicList = useMemo<TaskerMetric[]>(() => {
     const own = [...metrics].sort((a, b) => Number(a.kind === 'product_group') - Number(b.kind === 'product_group'));
+    // Группа строки отчёта без своей темы — отдельным пунктом в любом виде (тема заведётся при постановке).
+    const pgId = productGroupTopic?.id;
+    if (pgId && !own.some(m => m.id === `pg_${pgId}_amount`)) {
+      own.push({ id: `pg_${pgId}_amount`, label: productGroupTopic.name, group: 'product', higherIsBetter: true, format: 'money',
+        tag: productGroupTopic.name.slice(0, 40), sortOrder: 9999, kind: 'product_group', productGroupId: pgId, pgMeasure: 'amount', active: true });
+    }
     if (kind !== 'theory') return own;
     const taken = new Set((metricsQ.data?.metrics ?? []).filter(m => m.kind === 'product_group' && m.active !== false).map(m => m.productGroupId));
+    if (pgId) taken.add(pgId);
     const extra: TaskerMetric[] = (pgQ.data ?? []).filter(g => !taken.has(g.id)).map(g => ({
       id: `pg_${g.id}_amount`, label: g.name, group: 'product', higherIsBetter: true, format: 'money', tag: g.name.slice(0, 40),
       sortOrder: 9999, kind: 'product_group', productGroupId: g.id, pgMeasure: 'amount', active: true,
     }));
     return [...own, ...extra];
-  }, [metrics, metricsQ.data, pgQ.data, kind]);
+  }, [metrics, metricsQ.data, pgQ.data, kind, productGroupTopic]);
   // Ушли с «Теории» с выбранной группой без темы — выбор сбрасывается (в «Практике» таких пунктов нет).
   useEffect(() => {
     if (metricId && metrics.length && !topicList.some(m => m.id === metricId)) setMetricId('');
@@ -194,10 +207,11 @@ function CreateTaskForm({ onClose, managerIds: initialManagers, metricId: initia
   // первая колонка отчёта из белого списка; ничего не подошло — выбирает человек.
   useEffect(() => {
     if (metricId || metrics.length === 0) return;
-    const ids = new Set(metrics.map(m => m.id));
-    const pick = [initialMetric, ...(metricCandidates ?? [])].find(id => id && ids.has(id));
+    const ids = new Set(topicList.map(m => m.id));
+    const pgTopic = productGroupTopic ? `pg_${productGroupTopic.id}_amount` : undefined;
+    const pick = [pgTopic, initialMetric, ...(metricCandidates ?? [])].find(id => id && ids.has(id));
     if (pick) setMetricId(pick);
-  }, [metrics, metricId, initialMetric, metricCandidates]);
+  }, [metrics, topicList, metricId, initialMetric, metricCandidates, productGroupTopic]);
 
   const metric = topicList.find(m => m.id === metricId);
   const managerIdNums = useMemo(() => managerIds.map(Number).filter(Number.isFinite), [managerIds]);
@@ -392,7 +406,7 @@ function CreateTaskForm({ onClose, managerIds: initialManagers, metricId: initia
       metricId,
       period: { from: periodFrom, to: periodTo },
       target: targetTouched && t !== '' && Number.isFinite(Number(t)) ? Number(t) : undefined,
-      body: body.trim(),
+      body: [body.trim(), contextNote ? `Из отчёта: ${contextNote}` : ''].filter(Boolean).join('\n\n'),
       templateId,
       deadline,
       durationMin,
@@ -452,7 +466,7 @@ function CreateTaskForm({ onClose, managerIds: initialManagers, metricId: initia
   if (kind === 'rop' && !ropQ.isFetched) return <p className="p-4 text-sm text-[var(--color-text-muted)]">Загрузка…</p>;
   if (kind === 'rop' && canRop) {
     return <RopTaskForm metrics={metricsQ.data?.metrics ?? []} onClose={onClose} product={product}
-      banner={<KindSwitch kind={kind} onKind={setKind} trainerName={trainer?.name ?? null} withRop product={!!product} />} />;
+      banner={<KindSwitch kind={kind} onKind={setKind} trainerName={trainer?.name ?? null} withRop product={!!product?.metricId} />} />;
   }
 
   return (
@@ -463,7 +477,7 @@ function CreateTaskForm({ onClose, managerIds: initialManagers, metricId: initia
         )}
         {metricsQ.error && <Banner tone="error">Не загрузился список тем: {(metricsQ.error as Error).message}</Banner>}
 
-        <KindSwitch kind={kind} onKind={setKind} trainerName={trainer?.name ?? null} withRop={canRop} product={!!product} />
+        <KindSwitch kind={kind} onKind={setKind} trainerName={trainer?.name ?? null} withRop={canRop} product={!!product?.metricId} />
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Менеджеры" hint="Несколько — у каждого своя задача и свой снимок">
@@ -572,6 +586,11 @@ function CreateTaskForm({ onClose, managerIds: initialManagers, metricId: initia
             aria-label={template ? 'Дописать своё' : 'Рекомендации'}
             placeholder={!metricId ? 'Сначала выберите тему' : template ? 'Дописать своё (необязательно)…' : 'Что сделать…'}
             className={`${INPUT} ${template ? 'min-h-[80px]' : 'min-h-[120px]'} resize-y py-2 leading-snug`} />
+          {contextNote && (
+            <p className="break-words text-[12px] leading-snug text-[var(--color-text-secondary)]">
+              <span className="font-semibold">Из отчёта:</span> {contextNote} — допишется в описание задачи
+            </p>
+          )}
         </Field>
 
         <CustomersBlock

@@ -8,7 +8,7 @@
 // товару»; цифры строки отчёта, откуда открыли, уходят в описание.
 // Контракт — features/tasker/ropTask.ts, движок — engine/ropTask.ts.
 import { TemplatesButton } from '@/components/templates/TemplatesPicker';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, ExternalLink } from 'lucide-react';
 import { SearchSelect, type SearchSelectOption } from '@/components/ui/SearchSelect';
@@ -50,7 +50,9 @@ function Field({ label, hint, children }: { label: string; hint?: React.ReactNod
   );
 }
 
-/** Открыли из товарного отчёта: тема группы (pg_<id>_amount или готовая), период и цифры строки. */
+/** Открыли из строки отчёта: тема группы (pg_<id>_amount или готовая), период и цифры строки.
+ *  metricId '' — строка не товарная группа (источник, период, отдел — встреча 21.12 «из любого уровня отчёта»):
+ *  обычная «Задача РОПу» с цифрами строки в описании, без темы. */
 export interface RopProductContext {
   metricId: string;
   label: string;
@@ -85,7 +87,7 @@ export function RopTaskForm({ metrics, onClose, banner, product }: { metrics: Ta
         ? { value: m.id, label: m.label, group: 'Товарные группы', hint: m.pgMeasure === 'share' ? 'Доля в продажах' : 'Сумма продаж группы' }
         : { value: m.id, label: m.label, group: 'Показатели', hint: TASKER_METRIC_GROUP_LABELS[m.group] });
     // Группа из отчёта без своей темы (pg_<id>_amount) — тема заведётся при постановке.
-    if (product && !out.some(o => o.value === product.metricId)) out.unshift({ value: product.metricId, label: product.label, group: 'Товарные группы', hint: 'Сумма продаж группы' });
+    if (product?.metricId && !out.some(o => o.value === product.metricId)) out.unshift({ value: product.metricId, label: product.label, group: 'Товарные группы', hint: 'Сумма продаж группы' });
     return out;
   }, [metrics, product]);
   // «Задача по товару»: выбрана товарная группа → сверху «Кому» (РОПу / Логисту / Директору по продажам).
@@ -99,6 +101,11 @@ export function RopTaskForm({ metrics, onClose, banner, product }: { metrics: Ta
       group: o.mine ? 'Ваши РОПы' : o.role === 'director' ? 'Директора отделов' : 'РОПы',
     }));
   }, [optsQ.data, who]);
+  // РОП по умолчанию (встреча 21.12, «исполнителя предложить»): если «ваш» РОП ровно один (вы директор одного отдела) —
+  // подставляем его; поле остаётся редактируемым. Несколько своих или ни одного — выбираете сами.
+  const mineOnly = who === 'rop' ? (optsQ.data?.options ?? []).filter(o => o.mine) : [];
+  const defaultRop = mineOnly.length === 1 ? mineOnly[0].id : '';
+  useEffect(() => { if (!ropId && defaultRop) setRopId(defaultRop); }, [defaultRop]); // eslint-disable-line react-hooks/exhaustive-deps
   // Цифры строки отчёта — пока выбрана та же группа, что в строке.
   const reportFigures = product?.figures && metricId === product.metricId ? product.figures : null;
 

@@ -27,6 +27,8 @@ import { SearchSelect } from '@/components/ui/SearchSelect';
 import { branchLabel } from '@/lib/org/branchLabel';
 import { computeCalculated } from '@/features/reports/engine/calculated';
 import { ReportTable, type RowDeltas } from './ReportTable';
+import { formatValue } from '@/lib/format';
+import type { RowTaskCaps, RowTaskInput, RowTaskRow } from '@/features/reports/rowTask';
 import { DealCard } from './DealCard';
 import { DealChatPanel } from './DealChatPanel';
 import { useCanAssignTasks } from '@/features/tasker/ui/create/useCanAssignTasks';
@@ -185,6 +187,10 @@ interface Props {
   // «Масштаб таблиц» ЛК (бриф 09.07, п.3) — глобальный per-user множитель, применяется
   // и к мини-отчёту (ReportTable), и к списку сделок (DealsTable) внутри дрилл-дауна.
   tableScale?: number;
+  /** «Поставить задачу» из строки мини-отчёта (встреча 21.12: «на любом уровне дриллдауна»). Форму открывает
+   *  страница отчёта (она знает название отчёта и держит формы); нет — иконки в мини-отчёте нет. */
+  onRowTask?: (t: Omit<RowTaskInput, 'reportTitle'>) => void;
+  rowTaskCaps?: RowTaskCaps;
 }
 
 function fmt(s: string | null) {
@@ -1335,7 +1341,7 @@ function MiniReport(props: Props & { onCellDrill: (s: SubDrill) => void; sort: M
   const {
     target, dimensionType, periodDimension, period, comparison, dealScope, clientType, productGroupMode,
     metricIds, departmentIds, accountType, dealFields, sourceDimension, drilldownDimension,
-    onDealOpen, onCellDrill, sort, onSortChange, dealFilters,
+    onDealOpen, onCellDrill, sort, onSortChange, dealFilters, onRowTask, rowTaskCaps,
   } = props;
   // «По периодам»: строки мини-отчёта — менеджеры (дефолт) или товарные группы.
   const periodRowsAreManagers = periodDimension !== 'product-groups';
@@ -1541,6 +1547,30 @@ function MiniReport(props: Props & { onCellDrill: (s: SubDrill) => void; sort: M
   const effectiveGrouping: Grouping = rowsAreManagers ? miniGrouping : 'none';
   const groupedRows: MiniGroupRow[] = effectiveGrouping !== 'none' ? applyMiniGrouping(rows, effectiveGrouping, metrics) : rows;
 
+  // «Поставить задачу» из строки мини-отчёта: строка (менеджер / товарная группа / прочее) + цель дрилла уровнем выше.
+  // Менеджер есть в строке или в цели → задача менеджеру (нужно assign); иначе — РОПу / по товару (нужно rop).
+  const rowKind: RowTaskRow['kind'] = rowsAreManagers ? 'manager' : rowsAreProductGroups ? 'product-group' : 'other';
+  const parentKind: RowTaskRow['kind'] = dimensionType === 'manager' ? 'manager' : dimensionType === 'product-group' ? 'product-group' : 'other';
+  const rowTaskOn = !!onRowTask && !!rowTaskCaps
+    && ((rowTaskCaps.manager && (rowKind === 'manager' || parentKind === 'manager')) || rowTaskCaps.rop);
+  function handleRowTask(dimensionId: string, dimensionName: string) {
+    if (!onRowTask) return;
+    const flat = groupedRows.flatMap(r => [r, ...((r.children ?? []) as MiniGroupRow[])]);
+    const row = flat.find(r => r.dimensionId === dimensionId);
+    const ymdOf = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const teamId = dimensionId.startsWith('__team__') ? dimensionId.slice('__team__'.length) : null;
+    onRowTask({
+      row: { kind: rowKind, id: dimensionId, name: dimensionName },
+      parent: { kind: parentKind, id: target.id, name: target.name },
+      teamManagerIds: teamId === null ? undefined
+        : rawRows.filter(r => (r.teamId ?? '__no_team__') === teamId && !r.dimensionId.startsWith('__')).map(r => r.dimensionId),
+      productGroupMode,
+      period: { from: ymdOf(period.from), to: ymdOf(period.to) },
+      figures: row ? metrics.slice(0, 12).map(m => ({ label: m.nameRu, value: formatValue(row.deltas[m.id]?.current ?? null, m.dataType, m.decimalPlaces) })) : [],
+      scopeNote: departmentIds?.length ? 'выбранные отделы' : null,
+    });
+  }
+
   return (
     <div className="h-full flex flex-col">
       {rowsAreManagers && (
@@ -1580,6 +1610,7 @@ function MiniReport(props: Props & { onCellDrill: (s: SubDrill) => void; sort: M
           onSortChange={(by, dir) => onSortChange({ key: by, dir })}
           onRowClick={id => toggle(id)}
           onCellClick={canCellDrill ? handleCellClick : undefined}
+          onCreateTask={rowTaskOn ? handleRowTask : undefined}
           expandedRowIds={expanded}
           renderExpandedRow={row => {
             const rowDeals = dealsByRow.get(bucketKey(row)) ?? [];

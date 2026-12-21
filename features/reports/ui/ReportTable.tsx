@@ -1395,6 +1395,19 @@ export function ReportTable({
                     )}
                   </span>
                 )}
+                {/* Строка без подзаголовка (товарная группа, источник, период — встреча 21.12: «из товаров до сих пор
+                    не могу ставить задачу»): иконка задачи жила только внутри блока #id · стаж выше, и у строк без
+                    подзаголовка её не было вовсе. Та же кнопка — отдельно. */}
+                {!isGroupRow && !row.dimensionSubtitle && createTaskClick && (
+                  <button
+                    onClick={e => { e.stopPropagation(); createTaskClick(row.dimensionId, row.dimensionName); }}
+                    title="Поставить задачу"
+                    aria-label={`Поставить задачу по строке «${row.dimensionName}»`}
+                    className="hover-reveal tap-target report-card-icon flex-shrink-0 self-start md:self-center inline-flex items-center justify-center text-[var(--color-text-muted)] hover:text-[var(--color-accent)] transition-colors"
+                  >
+                    <ListPlus size={18} />
+                  </button>
+                )}
               </span>
             </div>
           </td>
