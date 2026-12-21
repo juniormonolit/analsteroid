@@ -50,8 +50,11 @@ export async function syncInfo(): Promise<SyncInfo & { ready: boolean }> {
   }
 }
 
+// changed_at своей таблицы — с учётом комментариев из событий вебхука (last_comment_at): комментарий — тоже «движение» (isStale).
 const OWN_COLS = `task_id::text, title, status, group_id, group_name, responsible_id, responsible_name, created_by, creator_name,
-  accomplices, auditors, deadline_at, created_at, changed_at, closed_at, priority, deal_id::text, deadline_moves, deadline_moves_by_executor`;
+  accomplices, auditors, deadline_at, created_at,
+  greatest(changed_at, last_comment_at) AS changed_at,
+  closed_at, priority, deal_id::text, deadline_moves, deadline_moves_by_executor`;
 const COPY_COLS = `task_id::text, title, status, group_id, NULL::text AS group_name, responsible_id, responsible_name, created_by,
   NULL::text AS creator_name, NULL::int[] AS accomplices, NULL::int[] AS auditors, deadline_at, created_at, changed_at, closed_at,
   coalesce(priority::int, 1) AS priority, deal_id::text, 0 AS deadline_moves, 0 AS deadline_moves_by_executor`;

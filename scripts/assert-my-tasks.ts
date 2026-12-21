@@ -6,8 +6,10 @@ import {
   overdueDays, rankCompare, sectionOf,
 } from '../features/my-tasks/engine/focus';
 import {
-  bxDate, dealOf, deadlineMoved, detectMoves, missingInRange, parsePage, parseTask, rangeBatch, rangeCommand,
+  bxDate, dealOf, deadlineMoved, detectMoves, idsParams, missingInRange, myTasksSyncEnabled, parsePage, parseTask, planSweep,
+  rangeBatch, rangeCommand, splitBatch, type MyTaskEvent, type SweepState,
 } from '../features/my-tasks/engine/syncCore';
+import { backoffMs, isQueryLimit } from '../lib/bitrix/restLimiter';
 import type { MyTask } from '../features/my-tasks/engine/types';
 import type { SessionScope } from '../lib/org/sessionScope';
 
@@ -171,6 +173,46 @@ assert.ok(hasDeptView(rop, '10'));
   assert.equal(detectMoves([{ ...base, changedBy: 60 }], prev)[0].byExecutor, false, 'перенёс постановщик');
   assert.equal(detectMoves([base], new Map()).length, 0, 'новая задача — без переноса');
   assert.deepEqual(missingInRange([1, 2, 3, 60], new Set([2]), 1, 51), [1, 3], 'удалённые — только в своём диапазоне');
+}
+
+// ── Синк по событиям, управляемая сверка, лимитер ──────────────────────────────────────────────────────────────
+{
+  const p = idsParams(Array.from({ length: 70 }, (_, i) => i + 1)) as { filter: { ID: number[] } };
+  assert.equal(p.filter.ID.length, 50, 'idsParams: не больше 50 id');
+  assert.equal(Object.keys(rangeBatch(1, 25)).length, 25);
+
+  const ev = (...e: MyTaskEvent[]) => new Set<MyTaskEvent>(e);
+  const sb = splitBatch([[1, ev('ONTASKCOMMENTADD')], [2, ev('ONTASKUPDATE', 'ONTASKCOMMENTADD')], [3, ev('ONTASKDELETE')]]);
+  assert.deepEqual(sb.commentOnly, [1], 'только комментарий — без REST');
+  assert.deepEqual(sb.fetch, [2, 3]);
+  assert.ok(sb.deleted.has(3) && !sb.deleted.has(2));
+
+  assert.equal(myTasksSyncEnabled({ NODE_ENV: 'development' }), false, 'локально без RUN_JOBS_LOCALLY — выключен');
+  assert.equal(myTasksSyncEnabled({ NODE_ENV: 'production' }), true);
+  assert.equal(myTasksSyncEnabled({ NODE_ENV: 'production', DISABLE_BACKGROUND_JOBS: '1', BACKGROUND_JOBS_ALLOW: 'a, b' }), false);
+  assert.equal(myTasksSyncEnabled({ NODE_ENV: 'production', DISABLE_BACKGROUND_JOBS: '1', BACKGROUND_JOBS_ALLOW: 'x, myTasksSync' }), true);
+
+  const st = (p: Partial<SweepState>): SweepState => ({ mode: null, cursor: null, from: null, to: null, perTick: null, lastSweepAt: null, ...p });
+  const MAX = 189_613;
+  assert.equal(planSweep(st({}), NOW, MAX, false), null, 'нет ключа — сверки нет');
+  assert.equal(planSweep(st({ mode: 'off', cursor: '5' }), NOW, MAX, false), null);
+  const small = planSweep(st({ mode: 'run', from: '187000', to: '189600', perTick: '2' }), NOW, MAX, true)!;
+  assert.deepEqual(small, { mode: 'run', from: 187000, to: 189600, batches: 2, fullPass: false }, 'run на диапазоне — и днём');
+  assert.equal(planSweep(st({ mode: 'run', from: '187000', cursor: '188250' }), NOW, MAX, true)!.from, 188250, 'возобновление с курсора');
+  assert.equal(planSweep(st({ mode: 'run', to: '999999' }), NOW, MAX, true)!.to, MAX, 'не дальше последнего id');
+  assert.equal(planSweep(st({ mode: 'run' }), NOW, MAX, true)!.fullPass, true, 'весь портал → потом nightly');
+  assert.equal(planSweep(st({ mode: 'nightly', lastSweepAt: new Date(NOW - 30 * 3600_000).toISOString() }), NOW, MAX, true), null, 'nightly днём не идёт');
+  assert.equal(planSweep(st({ mode: 'nightly', lastSweepAt: new Date(NOW - 5 * 3600_000).toISOString() }), NOW, MAX, false), null, 'nightly не чаще 20 ч');
+  const night = planSweep(st({ mode: 'nightly', lastSweepAt: new Date(NOW - 30 * 3600_000).toISOString() }), NOW, MAX, false)!;
+  assert.equal(night.from, 1);
+  assert.equal(planSweep(st({ mode: 'nightly', cursor: '50001', lastSweepAt: new Date(NOW - 3600_000).toISOString() }), NOW, MAX, false)!.from, 50001, 'начатую ночную — продолжить');
+
+  assert.equal(backoffMs(1), 5_000);
+  assert.equal(backoffMs(2), 10_000);
+  assert.equal(backoffMs(20), 300_000, 'потолок 5 мин');
+  assert.ok(isQueryLimit(new Error('Bitrix tasks.task.list: QUERY_LIMIT_EXCEEDED Too many requests')));
+  assert.ok(isQueryLimit({ error: 'QUERY_LIMIT_EXCEEDED' }));
+  assert.ok(!isQueryLimit(new Error('ACCESS_DENIED')));
 }
 
 console.log('my-tasks: OK');

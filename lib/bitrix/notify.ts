@@ -3,6 +3,7 @@
 // и BITRIX_BOT_WEBHOOK_URL (создан отдельно под "Информировать сотрудников в чате",
 // права "Создание и управление Чат-ботами (imbot)").
 import type { BotMessageMeta } from '@/lib/activity/botLog';
+import { noteQueryLimit } from './restLimiter';
 
 // Счётчик запросов к Битриксу (владелец 23.10: «дёргать как можно меньше» — сначала измерить).
 // Redis-хэш на час МСК: поле `<метод>` — HTTP-вызовов, `<метод>#cmd` — команд внутри batch,
@@ -58,6 +59,8 @@ export async function bx(webhookUrl: string, method: string, params: Record<stri
           `Bitrix отказал в доступе к ${method} — у вебхука нет нужных прав. Проверьте настройки вебхука в Bitrix24.`
         );
       }
+      // Общий лимитер (lib/bitrix/restLimiter.ts): превышение лимита от любого вызова ставит фоновых потребителей на паузу.
+      if (code === 'QUERY_LIMIT_EXCEEDED') noteQueryLimit();
       const retryable = code === 'QUERY_LIMIT_EXCEEDED' || code === 'BROKEN_RESPONSE' || res.status >= 500;
       if (!retryable) throw new Error(`Bitrix ${method}: ${code} ${body?.error_description || ''}`);
       lastError = new Error(`Bitrix ${method}: ${code} после ${MAX} попыток`);

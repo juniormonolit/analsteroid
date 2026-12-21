@@ -1,9 +1,14 @@
 -- 336: «Мои задачи» (/my, MY_TASKS_SPEC.md, MVP-1, 21.12) — своя полная синхронизация задач Битрикса.
 -- БД: monolitika (systemDb). Накат — под monolitik; гранты роли приложения — по образцу 311. Идемпотентна.
 --
+-- Источники (21.12, по указанию оркестратора): события исходящего вебхука Битрикса (app/api/bitrix/task-events — общий
+-- приёмник с канбаном логистов) → features/my-tasks/engine/events.ts почти в реальном времени; страховка — догон из
+-- sa.bitrix_task_payload_raw, опрос по CHANGED_DATE раз в 12 мин и управляемая сверка (ключи my_tasks_sync_state,
+-- см. MY_TASKS_SPEC.md «Синхронизация»).
+--
 -- Зачем своя таблица, а не sa.bitrix_task_current (копия Roan): в копии нет соисполнителей и наблюдателей (сверка 15.12,
 -- liveParticipants.ts), нет истории сроков, копия вставала на недели. Решение владельца №1 (21.12): все задачи всех
--- сотрудников, все роли. Пишет только lib/jobs/myTasksSync.ts (ключ myTasksSync в BACKGROUND_JOBS_ALLOW).
+-- сотрудников, все роли. Пишут только engine/events.ts и lib/jobs/myTasksSync.ts (ключ myTasksSync в BACKGROUND_JOBS_ALLOW).
 -- Описание задачи НЕ храним (там бывают ПДн клиентов) — карточка читает его из Битрикса живьём.
 --
 -- Порядок выкатки: миграция → код → BACKGROUND_JOBS_ALLOW=…,myTasksSync → systemctl restart monolitika.
@@ -39,9 +44,12 @@ CREATE TABLE IF NOT EXISTS public.my_tasks_bx (
   deadline_moves_by_executor integer NOT NULL DEFAULT 0,
   -- Исходный срок — первый, что увидел синк (у задач до первой заливки — срок на момент заливки).
   deadline_first   timestamptz,
+  -- Последний комментарий (событие ONTASKCOMMENTADD, без запроса в REST) — «движение» задачи наравне с changed_at.
+  last_comment_at  timestamptz,
   is_deleted       boolean     NOT NULL DEFAULT false,
   synced_at        timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE public.my_tasks_bx ADD COLUMN IF NOT EXISTS last_comment_at timestamptz; -- если таблица создана ранней версией 336
 CREATE INDEX IF NOT EXISTS my_tasks_bx_resp_idx    ON public.my_tasks_bx (responsible_id) WHERE NOT is_deleted;
 CREATE INDEX IF NOT EXISTS my_tasks_bx_creator_idx ON public.my_tasks_bx (created_by) WHERE NOT is_deleted;
 CREATE INDEX IF NOT EXISTS my_tasks_bx_acc_idx     ON public.my_tasks_bx USING gin (accomplices);
@@ -64,7 +72,9 @@ CREATE TABLE IF NOT EXISTS public.my_tasks_deadline_log (
 CREATE INDEX IF NOT EXISTS my_tasks_deadline_log_task_idx ON public.my_tasks_deadline_log (task_id);
 CREATE INDEX IF NOT EXISTS my_tasks_deadline_log_resp_idx ON public.my_tasks_deadline_log (responsible_id, seen_at);
 
--- Состояние синка: водяной знак CHANGED_DATE, время последнего тика и сверки (сторож отставания читает отсюда).
+-- Состояние синка: водяной знак CHANGED_DATE, отметка догона payload_raw, последний тик и сверка (сторож отставания),
+-- и РУЧНОЕ управление сверкой: sweep_mode (off | run | nightly; нет строки = off), sweep_cursor, sweep_to, sweep_from,
+-- sweep_batches_per_tick. Меняется UPDATE/INSERT руками — приложение подхватит на следующем тике.
 CREATE TABLE IF NOT EXISTS public.my_tasks_sync_state (
   key        text        PRIMARY KEY,
   value      text,

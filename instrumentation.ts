@@ -219,8 +219,9 @@ function scheduleActivitiesSync() {
   setInterval(() => { void tick(); }, 10 * 60 * 1000);
 }
 
-// «Мои задачи» (MY_TASKS_SPEC.md): полная синхронизация задач Битрикса в public.my_tasks_bx (миграция 336) —
-// изменённые раз в 3 мин, сверка всех id — первая сразу, дальше ночью раз в сутки. Ключ myTasksSync.
+// «Мои задачи» (MY_TASKS_SPEC.md): синхронизация задач Битрикса в public.my_tasks_bx (миграция 336). Основное — события
+// вебхука (features/my-tasks/engine/events.ts, тот же ключ). Тик раз в 3 мин: догон из payload_raw, опрос изменённых раз
+// в 12 мин, сверка — только по ручному ключу sweep_mode в my_tasks_sync_state. Ключ myTasksSync.
 function scheduleMyTasksSync() {
   const tick = async () => {
     try {

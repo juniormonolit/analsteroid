@@ -22,6 +22,13 @@
 - Порядок выкатки: миграция 336 (под monolitik) → код → `BACKGROUND_JOBS_ALLOW=…,myTasksSync` → `systemctl restart monolitika`.
   Проверка: в app.log `[my-tasks-sync] … сверка до id … (завершена)`; `SELECT count(*), count(*) FILTER (WHERE is_deleted) FROM my_tasks_bx`
   ≈ 180 тыс. (сверить с копией — вебхук должен видеть все задачи портала).
+- Доработка по оркестратору (тот же день): синк стал **событийным** — второй потребитель общего приёмника
+  `app/api/bitrix/task-events` (`features/my-tasks/engine/events.ts`; логистов не задевает, ONTASKDELETE тоже ловим),
+  тик — догон из `payload_raw`, опрос раз в 12 мин, сверка только по ручному ключу `sweep_mode` (run с курсором и
+  диапазоном → nightly). Общий лимитер фоновых вызовов REST `lib/bitrix/restLimiter.ts` + backoff по
+  `QUERY_LIMIT_EXCEEDED` (хук в `bx()`). Миграция 336: колонка `last_comment_at`, ключи управления сверкой в
+  `my_tasks_sync_state`. Ключ фоновых задач прежний — `myTasksSync`. Первичная заливка — SQL в MY_TASKS_SPEC.md.
+  Выкатка теперь: миграция → код → ключ → рестарт → `sweep_mode=run` на малом диапазоне → весь портал.
 ## 21.12 — «Звонки логистов: кого чинить» (`/ai-analysis/logists`) — первый шаг трекинга звонков логистов
 
 Запрос владельца: «для директора+ трекать звонки логистов и анализировать иишкой, как с продажниками». Разведка
