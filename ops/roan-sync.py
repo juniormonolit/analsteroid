@@ -17,9 +17,10 @@ Roan и у нас совпадают (проверено 12.11), поэтому 
 
 Пагинация — по (колонка_времени, ключ) от максимума этой колонки в НАШЕЙ таблице: перезапуск
 продолжает с места, повторная строка просто перезапишется. Запуск: monolitika-roan-sync.timer.
+Звонки логистов (va.calls_logist) — с 21.12, см. TABLES.
 Env (из ~/analsteroid/secrets.env): ROAN_REST_URL, ROAN_REST_KEY, SA_PG_*.
 """
-import json, os, subprocess, sys, tempfile, time, urllib.parse, urllib.request
+import json, os, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
 
 PAGE = 1000            # Roan больше не отдаёт
 PAUSE = 0.25           # ≤ 240 запросов/мин при лимите 300
@@ -31,6 +32,14 @@ CALL_COLS = ('id bitrix_call_id bitrix_activity_id deal_id contact_id company_id
 TASK_COLS = ('task_id group_id status status_view title responsible_id responsible_name created_at changed_at closed_at '
              'deal_id is_deleted src_id updated_at deadline_at created_by closed_by priority description auditors '
              'accomplices tags flow_id stage_id date_start task_control').split()
+
+LOGIST_CALL_COLS = ('id call_id portal_user_id phone portal_number direction call_type duration_seconds started_at '
+                    'failed_code failed_reason crm_activity_id raw received_at recording_file_id recording_url '
+                    'transcription_status transcription_provider raw_text formatted_dialogue transcribed_at error_message '
+                    'retry_count updated_at').split()
+
+# Таблицы, которых в REST Roan может не быть: 404 — не ошибка прогона, а «ещё не открыли», пропускаем.
+OPTIONAL = {'calls_logist'}
 
 def upd(cols, key):
     return ', '.join(f'{c} = excluded.{c}' for c in cols if c != key)
@@ -51,6 +60,15 @@ TABLES = [
      'created_at', 'id', 'ON CONFLICT (id) DO NOTHING'),
     ('task_payload', 'bitrix_task_payload_raw', 'sa.bitrix_task_payload_raw',
      'id received_at event task_id deal_id payload'.split(), 'id', None, 'ON CONFLICT (id) DO NOTHING'),
+    # Звонки логистов (все: поставщикам, менеджерам, клиентам; тексты — в самой строке). С 09.10 n8n пишет их
+    # только на Roan (14 112 строк к 21.12, данные Маркуса), у нас обрыв 08.10. Владелец 21.12: «Настрой перенос, да».
+    # Времена копируются как есть (received_at/started_at — исходные, не now()): так выполняется условие Маркуса
+    # «created_at = called_at» — Calls Control не увидит пачку «новых» звонков. В REST Roan таблица на 21.12 НЕ
+    # открыта (404) — до открытия пропускается (OPTIONAL); откроют — первый же прогон догрузит всё с 08.10.
+    # call_id у нас уникален: строку с тем же звонком под другим id не трогаем, а не роняем прогон.
+    ('calls_logist', 'calls_logist', 'va.calls_logist', LOGIST_CALL_COLS, 'updated_at', 'id',
+     'WHERE NOT EXISTS (SELECT 1 FROM va.calls_logist c WHERE c.call_id = s.call_id AND c.id <> s.id) '
+     f'ON CONFLICT (id) DO UPDATE SET {upd(LOGIST_CALL_COLS, "id")}'),
     # results/results_checked_at/last_reconcile_at/src_event — только наши, их не перезаписываем
     ('tasks', 'bitrix_task_v', 'sa.bitrix_task_current', TASK_COLS, 'updated_at', 'task_id',
      f'ON CONFLICT (task_id) DO UPDATE SET {upd(TASK_COLS, "task_id")}'),
@@ -76,6 +94,8 @@ def fetch(endpoint, params):
             with urllib.request.urlopen(req, timeout=60) as r:
                 return r.read()
         except Exception as e:  # сеть/5xx/429 — пауза и повтор
+            if isinstance(e, urllib.error.HTTPError) and 400 <= e.code < 500 and e.code != 429:
+                raise  # 404 и прочие 4xx повтором не лечатся
             if attempt == 2:
                 raise
             print(f'[roan-sync] {endpoint}: {e} — повтор', file=sys.stderr)
@@ -134,6 +154,12 @@ def main():
             continue
         try:
             sync(*spec)
+        except urllib.error.HTTPError as e:
+            if e.code == 404 and spec[0] in OPTIONAL:
+                print(f'[roan-sync] {spec[0]}: в REST Roan не открыта (404) — пропускаю')
+                continue
+            failed = True
+            print(f'[roan-sync] {spec[0]}: HTTP {e.code}', file=sys.stderr)
         except subprocess.CalledProcessError as e:
             failed = True
             print(f'[roan-sync] {spec[0]}: ошибка БД: {e.stderr.strip()[:500]}', file=sys.stderr)
