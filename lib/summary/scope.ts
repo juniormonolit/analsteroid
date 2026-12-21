@@ -40,7 +40,7 @@ export interface SummaryScope {
   departmentOptions: DeptOption[];
 }
 
-const ELEVATED_ROLES = new Set(['Директор', 'Администратор']);
+const ELEVATED_ROLES = new Set(['Директор', 'Администратор', 'Маркетолог']);
 
 export async function resolveSummaryScope(session: SessionUser, branch: BranchFilter): Promise<SummaryScope> {
   const isElevated = session.isSuperadmin || (session.roleName !== null && ELEVATED_ROLES.has(session.roleName));

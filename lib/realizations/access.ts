@@ -1,4 +1,5 @@
 import type { SessionUser } from '../auth/session';
+import { isViewAllRole } from '@/lib/auth/readOnly';
 
 // Доступ к «Реализация» (задача #8034, просьба Сергея 29.09): ТОЛЬКО
 // роль «Администратор» (и супер-админ, который выше любой роли). Сознательно НЕ
@@ -10,5 +11,6 @@ export const REALIZATIONS_ROLE = 'Администратор';
 
 export function canViewRealizations(session: Pick<SessionUser, 'isSuperadmin' | 'roleName'> | null | undefined): boolean {
   if (!session) return false;
-  return session.isSuperadmin === true || session.roleName === REALIZATIONS_ROLE;
+  // «Маркетолог» (21.12) — смотрит всё, изменения режет режим «только чтение» (lib/auth/readOnly.ts).
+  return session.isSuperadmin === true || session.roleName === REALIZATIONS_ROLE || isViewAllRole(session);
 }

@@ -1,4 +1,5 @@
 import type { SessionUser } from './session';
+import { isViewAllRole } from '@/lib/auth/readOnly';
 import { hasPerm } from './perms';
 import { hasFullManagerAccess } from '@/lib/org/managerAccess';
 
@@ -33,7 +34,7 @@ export async function canSessionSeeClientRef(session: SessionUser, ref: string):
 /** «Аналитика канбана повторных» — директорам и выше (владелец 20.10): роли «Директор»,
  *  «Администратор» и суперадмин. РОП и менеджер работают на доске, аналитика — не им. */
 export function canSeeRepeatKanbanAnalytics(session: Pick<SessionUser, 'isSuperadmin' | 'roleName'>): boolean {
-  return session.isSuperadmin || session.roleName === 'Администратор' || session.roleName === 'Директор';
+  return session.isSuperadmin || session.roleName === 'Администратор' || session.roleName === 'Директор' || isViewAllRole(session);
 }
 
 /** «Настройки канбана повторных» (норма задач, шаблоны сообщений) — только админам

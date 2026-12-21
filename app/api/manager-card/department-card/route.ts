@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isViewAllRole } from '@/lib/auth/readOnly';
 import { getSession } from '@/lib/auth/session';
 import { analyticsDb } from '@/lib/db/clients';
 import { buildDepartmentCard } from '@/features/manager-card/engine/teamCard';
@@ -47,7 +48,7 @@ export async function POST(req: NextRequest) {
   }
 
   let options = await getUserDepartmentOptions(session.id);
-  const isElevated = session.isSuperadmin || session.roleName === 'Директор' || session.roleName === 'Администратор';
+  const isElevated = session.isSuperadmin || session.roleName === 'Директор' || session.roleName === 'Администратор' || isViewAllRole(session);
   if (options.length === 0 && isElevated) options = await getRootDepartmentOptions();
   const optionIds = new Set(options.map(o => o.id));
 

@@ -16,6 +16,9 @@ import {
 import { useAppMode } from '@/lib/hooks/useAppMode';
 import type { SessionUser } from '@/lib/auth/session';
 import { hasPerm, hasRopKanbanPilot, hasRopStale, isReportAdmin, type PermKey } from '@/lib/auth/perms';
+import { isViewAllRole, isReadOnlySession } from '@/lib/auth/readOnly';
+import { ReadOnlyProvider } from '@/lib/hooks/useReadOnly';
+import { ReadOnlyBanner } from '@/components/ui/ReadOnlyBanner';
 import { Avatar } from '@/components/ui/Avatar';
 import { Tooltip, TooltipProvider } from '@/components/ui/Tooltip';
 import { Popover } from '@/components/ui/Popover';
@@ -446,7 +449,7 @@ function SidebarBody({
   // Серверные гейты — в layout.tsx каждого раздела, здесь только скрытие пункта.
   // Зеркало серверного hasFullManagerAccess (lib/org/managerAccess.ts) по полям
   // сессии — модуль серверный (тянет БД), в клиент не импортируется.
-  const adminLike = user.isSuperadmin || user.roleName === 'Администратор';
+  const adminLike = user.isSuperadmin || user.roleName === 'Администратор' || isViewAllRole(user);
 
   // «Ещё ▸» (оптимизация 16.07): второстепенные разделы одним свёрнутым пунктом.
   // Пункты «Ещё» (задача Иосифа 10.09): каждый пункт — администратор (зеркало
@@ -1151,8 +1154,12 @@ export function AppShell({ children, user, initialCollapsed = false }: { childre
     router.push('/login');
   }
 
+  // Режим «только чтение» (роль «Маркетолог», lib/auth/readOnly.ts): плашка над контентом + тост на 403.
+  const readOnly = isReadOnlySession(user);
+
   return (
     <QueryProvider>
+      <ReadOnlyProvider value={readOnly}>
       <TooltipProvider>
       {/* Зимний сезонный слой (BACKLOG «Зимнее оформление»): атрибуты на <html>, снег,
           сугроб, уборка. Сам решает, включён ли (флаг админа, даты, ЛК, режим запуска). */}
@@ -1278,6 +1285,7 @@ export function AppShell({ children, user, initialCollapsed = false }: { childre
             </Link>
             <WinterGarland />
           </div>
+          {readOnly && <ReadOnlyBanner />}
           <main className="flex-1 overflow-hidden flex flex-col">
             {children}
           </main>
@@ -1289,7 +1297,7 @@ export function AppShell({ children, user, initialCollapsed = false }: { childre
               section.rating из матрицы прав. */}
           <BottomTabBar
             onMore={() => setMobileOpen(true)}
-            showRating={user.isSuperadmin || user.roleName === 'Администратор' || hasPerm(user, 'section.rating')}
+            showRating={user.isSuperadmin || user.roleName === 'Администратор' || isViewAllRole(user) || hasPerm(user, 'section.rating')}
           />
         </div>
       </div>
@@ -1302,6 +1310,7 @@ export function AppShell({ children, user, initialCollapsed = false }: { childre
       {ideasOpen && <IdeasPanel onClose={() => setIdeasOpen(false)} />}
       </WinterProvider>
       </TooltipProvider>
+      </ReadOnlyProvider>
     </QueryProvider>
   );
 }
