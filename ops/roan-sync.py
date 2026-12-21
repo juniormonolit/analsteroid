@@ -17,7 +17,7 @@ Roan и у нас совпадают (проверено 12.11), поэтому 
 
 Пагинация — по (колонка_времени, ключ) от максимума этой колонки в НАШЕЙ таблице: перезапуск
 продолжает с места, повторная строка просто перезапишется. Запуск: monolitika-roan-sync.timer.
-Звонки логистов (va.calls_logist) — с 21.12, см. TABLES.
+Звонки логистов (va.calls_logist) отсюда НЕ доливаются — n8n пишет их к нам напрямую (21.12).
 Env (из ~/analsteroid/secrets.env): ROAN_REST_URL, ROAN_REST_KEY, SA_PG_*.
 """
 import json, os, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
@@ -33,13 +33,8 @@ TASK_COLS = ('task_id group_id status status_view title responsible_id responsib
              'deal_id is_deleted src_id updated_at deadline_at created_by closed_by priority description auditors '
              'accomplices tags flow_id stage_id date_start task_control').split()
 
-LOGIST_CALL_COLS = ('id call_id portal_user_id phone portal_number direction call_type duration_seconds started_at '
-                    'failed_code failed_reason crm_activity_id raw received_at recording_file_id recording_url '
-                    'transcription_status transcription_provider raw_text formatted_dialogue transcribed_at error_message '
-                    'retry_count updated_at').split()
-
 # Таблицы, которых в REST Roan может не быть: 404 — не ошибка прогона, а «ещё не открыли», пропускаем.
-OPTIONAL = {'calls_logist'}
+OPTIONAL: set[str] = set()
 
 def upd(cols, key):
     return ', '.join(f'{c} = excluded.{c}' for c in cols if c != key)
@@ -60,15 +55,9 @@ TABLES = [
      'created_at', 'id', 'ON CONFLICT (id) DO NOTHING'),
     ('task_payload', 'bitrix_task_payload_raw', 'sa.bitrix_task_payload_raw',
      'id received_at event task_id deal_id payload'.split(), 'id', None, 'ON CONFLICT (id) DO NOTHING'),
-    # Звонки логистов (все: поставщикам, менеджерам, клиентам; тексты — в самой строке). С 09.10 n8n пишет их
-    # только на Roan (14 112 строк к 21.12, данные Маркуса), у нас обрыв 08.10. Владелец 21.12: «Настрой перенос, да».
-    # Времена копируются как есть (received_at/started_at — исходные, не now()): так выполняется условие Маркуса
-    # «created_at = called_at» — Calls Control не увидит пачку «новых» звонков. В REST Roan таблица на 21.12 НЕ
-    # открыта (404) — до открытия пропускается (OPTIONAL); откроют — первый же прогон догрузит всё с 08.10.
-    # call_id у нас уникален: строку с тем же звонком под другим id не трогаем, а не роняем прогон.
-    ('calls_logist', 'calls_logist', 'va.calls_logist', LOGIST_CALL_COLS, 'updated_at', 'id',
-     'WHERE NOT EXISTS (SELECT 1 FROM va.calls_logist c WHERE c.call_id = s.call_id AND c.id <> s.id) '
-     f'ON CONFLICT (id) DO UPDATE SET {upd(LOGIST_CALL_COLS, "id")}'),
+    # Звонки логистов (va.calls_logist) НЕ доливаем: решение 21.12 — n8n пишет их сразу в обе базы (Roan и нашу),
+    # пропуск с 08.10 заливает Маркус. id в базах свои (sequence) — долив отсюда по ON CONFLICT (id) перезаписал бы
+    # чужие звонки. Не добавлять обратно без сверки ключей.
     # results/results_checked_at/last_reconcile_at/src_event — только наши, их не перезаписываем
     ('tasks', 'bitrix_task_v', 'sa.bitrix_task_current', TASK_COLS, 'updated_at', 'task_id',
      f'ON CONFLICT (task_id) DO UPDATE SET {upd(TASK_COLS, "task_id")}'),
