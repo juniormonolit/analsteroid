@@ -61,7 +61,7 @@ function DealStageChip({ t }: { t: TaskerTask }) {
   );
 }
 
-export function TaskCard({ task: t, onOpen, draggable, dragging, onDragStart, onDragEnd, compact, selected = null, onSelect, menu }: {
+export function TaskCard({ task: t, onOpen, draggable, dragging, onDragStart, onDragEnd, compact, selected = null, onSelect, menu, onReview }: {
   task: TaskerTask;
   onOpen: (t: TaskerTask) => void;
   draggable?: boolean;
@@ -75,9 +75,12 @@ export function TaskCard({ task: t, onOpen, draggable, dragging, onDragStart, on
   onSelect?: () => void;
   /** Меню «⋯» карточки (доска). */
   menu?: MenuItem[];
+  /** Приёмка прямо с карточки (отзыв Попова 21.12): тому, кто может принять сданную задачу. */
+  onReview?: (t: TaskerTask, action: 'accept' | 'return') => void;
 }) {
   const overdue = isOverdue(t);
   const { kind, doneNote } = t;
+  const myReview = !!onReview && !compact && t.status === 'review' && !!t.canReview;
   // Кто ведёт — то же поле и та же роль, что в карточке задачи (executorOf; аудит 23.11, раунд 2).
   const executor = executorOf(t);
   // Задача по сделке (289): вместо темы — сделка, вместо «было → цель» — стадия (сейчас, иначе при постановке) и «дело на».
@@ -107,7 +110,18 @@ export function TaskCard({ task: t, onOpen, draggable, dragging, onDragStart, on
       fresh={!!fresh}
       selected={selected} onSelect={onSelect}
       draggable={draggable} dragging={dragging} onDragStart={() => onDragStart?.(t)} onDragEnd={onDragEnd}
-      menu={menu}>
+      menu={menu}
+      after={myReview ? (
+        // Отзыв Попова 21.12: «не видно выполненных задач РОПом» — задача была сдана и ждала ЕГО приёмки, а карточка
+        // говорила только «ждёт контроля». Теперь — явно и с кнопками (тот же диалог, что в «⋯» и в окне задачи).
+        <div className="-mt-1 flex min-w-0 flex-wrap items-center gap-1.5 rounded-b-lg border border-t-0 border-[var(--color-accent)]/40 bg-[var(--color-accent-soft)] px-2.5 pb-2 pt-2.5 text-xs">
+          <span className="min-w-0 flex-1 basis-full font-medium text-[var(--color-accent)]">Выполнено исполнителем — проверьте</span>
+          <button type="button" onClick={() => onReview!(t, 'accept')}
+            className="inline-flex min-h-11 items-center rounded-md bg-[var(--color-accent)] px-3 font-medium text-[var(--color-text-inverse)] sm:min-h-8">Принять работу</button>
+          <button type="button" onClick={() => onReview!(t, 'return')}
+            className="inline-flex min-h-11 items-center rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-3 text-[var(--color-text)] hover:bg-[var(--color-bg-hover)] sm:min-h-8">На доработку</button>
+        </div>
+      ) : null}>
       {/* Неделя: бейдж типа — отдельной строкой, чтобы ФИО занимало всю ширину узкой колонки. */}
       {kind && compact && <span className="self-start">{kindChip}</span>}
       {/* Тема — с переносом; название сделки — до 2 строк (длиннее — многоточие + title), сумма справа. */}
@@ -176,9 +190,9 @@ export function TaskCard({ task: t, onOpen, draggable, dragging, onDragStart, on
         {/* Открытая задача по сделке с вердиктом автопроверки (баг 01.12): срок тоже виден — задача ещё не закрыта. */}
         {t.status === 'review' && (
           <span className="rounded bg-[var(--color-accent-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--color-accent)]"
-            title={t.reviewSince ? `Исполнитель сдал ${fmtDT(t.reviewSince)} — принять или вернуть в карточке` : 'Исполнитель сдал — принять или вернуть в карточке'}>
-            {/* Сколько висит на контроле (собрание 10.12, п.2). */}
-            ждёт контроля{t.reviewSince ? ` · ${waitingFor(t.reviewSince)}` : ''}
+            title={t.reviewSince ? `Исполнитель сдал ${fmtDT(t.reviewSince)} — ${t.canReview ? 'примите работу или верните на доработку' : 'ждёт приёмки постановщиком'}` : t.canReview ? 'Исполнитель сдал — примите работу или верните на доработку' : 'Исполнитель сдал — ждёт приёмки постановщиком'}>
+            {/* Сколько висит на контроле (собрание 10.12, п.2); «вашей приёмки» — когда принимать вам (21.12). */}
+            {t.canReview ? 'ждёт вашей приёмки' : 'ждёт контроля'}{t.reviewSince ? ` · ${waitingFor(t.reviewSince)}` : ''}
           </span>
         )}
         {t.status === 'review' || (t.verdict && t.status === 'result') ? null : t.status === 'measuring' ? (

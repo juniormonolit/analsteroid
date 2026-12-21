@@ -34,7 +34,7 @@ const SIGNAL_BG: Record<Exclude<CardSignal, null>, string> = {
 };
 
 export function KanbanCard({ id, onOpen, title, titleAttr, badge, amount, amountTitle, signal = null, fresh = false, selected = null, onSelect,
-  draggable = false, dragging = false, onDragStart, onDragEnd, menu, menuReveal = false, compact = false, variant = 'button', children }: {
+  draggable = false, dragging = false, onDragStart, onDragEnd, menu, menuReveal = false, compact = false, variant = 'button', children, after }: {
   id: number | string;
   onOpen: () => void;
   title: ReactNode;
@@ -55,6 +55,8 @@ export function KanbanCard({ id, onOpen, title, titleAttr, badge, amount, amount
   compact?: boolean;
   variant?: 'button' | 'panel';
   children?: ReactNode;
+  /** Под карточкой, вне её кнопки (свои кнопки действий: «Принять» / «На доработку»). */
+  after?: ReactNode;
 }) {
   const selecting = selected !== null && !!onSelect;
   const hasMenu = !!menu?.length && !selecting;
@@ -90,6 +92,7 @@ export function KanbanCard({ id, onOpen, title, titleAttr, badge, amount, amount
           </div>
           {children}
         </article>
+        {after}
         {menuBtn}
       </div>
     );
@@ -119,6 +122,7 @@ export function KanbanCard({ id, onOpen, title, titleAttr, badge, amount, amount
         </div>
         {children}
       </button>
+      {after}
       {menuBtn}
     </div>
   );

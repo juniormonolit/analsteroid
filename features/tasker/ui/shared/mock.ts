@@ -184,6 +184,15 @@ export function mockTasks(): TaskerTasksResponse {
       body: 'По товарной группе (цифры ниже) проверить цены у поставщиков и конкурентов, наличие и сроки поставки.',
       snapshot: { value: null, deptAvg: null, ownAvg6m: null, deptName: null, enoughData: false }, target: null, taskControl: true, slotStart: null, sessionId: null,
     });
+    // Случай Попова 21.12: «Задача РОПу» сдана РОПом (Битрикс 4) и ждёт приёмки постановщика — кнопки на карточке.
+    const rp = { id: 1988, name: 'Новиков Дмитрий (мок)' };
+    tasks.push({
+      ...base, id: 7102, kind: 'rop', group: 'rops', manager: rp, rop: rp, assignee: rp, executorBitrixId: '1988', director: null, creator: DIRECTOR,
+      metricId: 'rop', metricLabel: 'Задача РОПу', format: 'number',
+      title: 'Задача РОПу — Разобрать просадку конверсии', body: 'Разобрать просадку конверсии отдела и прислать план.',
+      snapshot: { value: null, deptAvg: null, ownAvg6m: null, deptName: null, enoughData: false }, target: null, slotStart: null, sessionId: null,
+      status: 'review', bitrixStatus: 4, taskControl: true, canReview: true, canChangeStatus: false, reviewSince: new Date(Date.now() - 5 * 3600_000).toISOString(),
+    });
   }
   // ?mock=1&dense=1 — как на проде 24.11: 17 задач в «Новая», длинные ФИО, исполнители с ролями, задачи по сделке.
   if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('dense')) {

@@ -436,7 +436,8 @@ export function TaskerPage({ canAssign }: { canAssign: boolean }) {
         <TaskerBoard tasks={tasks} dragEnabled={!isTouch && !selectMode} onOpen={onOpen} onMove={move} layout={layout}
           select={select} menuFor={menuFor}
           custom={{ columns: customColumns, onAdd: () => setColEdit('new'), addDisabled: custom.cols.length >= MAX_CUSTOM_COLUMNS }}
-          done={{ clearedAt: data.doneClearedAt ?? null, days: doneDays, onDays: setDoneDays }} />
+          done={{ clearedAt: data.doneClearedAt ?? null, days: doneDays, onDays: setDoneDays }}
+          onReview={(t, k) => setMass({ kind: k, tasks: [t] })} />
       ) : view === 'week' ? (
         <TaskerWeek monday={monday} tasks={tasks} sessions={salesExtras ? data.sessions : []} trainings={salesExtras ? data.trainings : []} meetings={salesExtras ? data.meetings ?? [] : []} onOpen={onOpen} />
       ) : (

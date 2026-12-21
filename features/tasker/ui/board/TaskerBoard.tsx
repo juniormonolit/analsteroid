@@ -31,7 +31,7 @@ const DAY_HINT: Record<DayColumn, string> = {
   d_today: 'Работа сегодня; наверху — просроченные',
   d_tomorrow: 'Работа завтра',
   d_rework: 'РОП вернул на доработку — доделать и сдать заново',
-  d_review: 'Исполнитель сдал задачу — РОП принимает (→ «Выполнено») или возвращает на доработку',
+  d_review: 'Исполнитель сдал задачу — постановщик (или РОП, директор) проверяет: «Принять работу» → «Выполнено», «На доработку» → обратно. Где принимать вам — кнопки на карточке',
   d_done: 'Закрыто с отчётом (задачи с контролем — принятые) — дальше автозамер',
 };
 
@@ -39,7 +39,7 @@ const HINT: Record<BoardColumn, string> = {
   new: 'Поставлена, ещё не начата',
   in_progress: 'РОП или тренер работает с менеджером',
   rework: 'РОП вернул на доработку — доделать и сдать заново',
-  review: 'Исполнитель сдал задачу — РОП принимает (→ «Завершена») или возвращает на доработку',
+  review: 'Исполнитель сдал задачу — постановщик (или РОП, директор) проверяет: «Принять работу» → «Завершена», «На доработку» → обратно. Где принимать вам — кнопки на карточке',
   done: 'Закрыта с результатом «Что сделано»',
   measuring: 'Ждёт контрольной даты — потом автозамер',
   grown: 'Автозамер: показатель вырос',
@@ -110,7 +110,7 @@ function DoneWindowBar({ w }: { w: DoneWindow }) {
   );
 }
 
-export function TaskerBoard({ tasks, dragEnabled, onOpen, onMove, layout = 'status', select = null, menuFor, custom, done = null }: {
+export function TaskerBoard({ tasks, dragEnabled, onOpen, onMove, layout = 'status', select = null, menuFor, custom, done = null, onReview }: {
   tasks: TaskerTask[];
   dragEnabled: boolean;
   onOpen: (t: TaskerTask) => void;
@@ -123,6 +123,8 @@ export function TaskerBoard({ tasks, dragEnabled, onOpen, onMove, layout = 'stat
   custom?: { columns: KanbanColumn<TaskerTask>[]; onAdd: () => void; addDisabled: boolean } | null;
   /** Переключатель «Выполнено за …» — показывается, когда была очистка или выбран период. */
   done?: DoneWindow | null;
+  /** «Принять работу» / «На доработку» прямо с карточки (отзыв Попова 21.12). */
+  onReview?: (t: TaskerTask, action: 'accept' | 'return') => void;
 }) {
   const days = layout === 'days';
   const colOf = (t: TaskerTask): Col => (days ? dayColumn(t) : boardColumn(t));
@@ -180,7 +182,7 @@ export function TaskerBoard({ tasks, dragEnabled, onOpen, onMove, layout = 'stat
       renderCard={(t, ctx) => (
         <TaskCard task={t} onOpen={onOpen} draggable={ctx.draggable} dragging={ctx.dragging}
           onDragStart={ctx.onDragStart} onDragEnd={ctx.onDragEnd} selected={ctx.selected} onSelect={ctx.onSelect}
-          menu={menuFor?.(t)} />
+          menu={menuFor?.(t)} onReview={select ? undefined : onReview} />
       )}
       // Много карточек — подгруппы по исполнителю (сворачиваются); широкая колонка — карточки в 2+ столбца.
       renderItems={(col, items, renderOne) => groupsOf(items).map(g => {

@@ -187,7 +187,7 @@ export function ReviewActions({ t, mock, onDone }: { t: TaskerTask; mock: boolea
 
   return (
     <>
-      {canAccept && <button type="button" className={primary} disabled={busy} onClick={() => { setMode('accept'); setErr(null); }} title="Работа принята — задача закроется в Битриксе">Принять</button>}
+      {canAccept && <button type="button" className={primary} disabled={busy} onClick={() => { setMode('accept'); setErr(null); }} title="Работа принята — задача закроется в Битриксе">Принять работу</button>}
       {canReturn && <button type="button" className={canAccept ? secondary : primary} disabled={busy} onClick={() => { setMode('return'); setErr(null); }} title="Вернуть исполнителю на доработку">На доработку</button>}
       <Modal open={mode !== null} onOpenChange={o => { if (!o && !busy) { setMode(null); setErr(null); } }}
         title={mode === 'accept' ? 'Принять работу' : 'Вернуть на доработку'} desktopWidth="sm:max-w-xl">
