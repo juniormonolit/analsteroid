@@ -11,6 +11,7 @@ import {
   MessageCircle, LineChart, Trophy, PackageOpen, Users, CalendarRange, Presentation, Tv,
   Lightbulb, Repeat2, Grid3x3, RotateCcw, Map, Truck, LayoutDashboard, Target, Puzzle, Waypoints, Columns3, Megaphone, Tags, PackageCheck, GitFork, UserX, Eye,
   Star, ArrowUp, ArrowDown, ArrowUpDown, PhoneCall,
+  ListTodo,
 } from 'lucide-react';
 import { useAppMode } from '@/lib/hooks/useAppMode';
 import type { SessionUser } from '@/lib/auth/session';
@@ -385,6 +386,9 @@ interface NavItem {
 const isChildActive = (pathname: string, href: string) => pathname === href || pathname.startsWith(`${href}/`);
 
 const NAV: NavItem[] = [
+  // «Мои задачи» (MY_TASKS_SPEC.md, решение владельца №10, 21.12) — отдельный пункт основного меню, первым:
+  // личный вход каждого сотрудника по всем его задачам Битрикса. Пункт «Задачи» в меню самого Битрикса не трогаем.
+  { label: 'Мои задачи', href: '/my', icon: <ListTodo size={18} />, perm: 'section.my_tasks' },
   { label: 'Продажи', icon: <BarChart3 size={18} />, isSales: true, perm: 'section.sales' },
   // «Реализация» (задача #8089, правка Сергея 29.09): раздел ПЕРВОГО уровня сразу
   // под «Продажи» (до «Графиков») (раньше #8034 — подгруппа внутри «Продажи»). Виден только роли

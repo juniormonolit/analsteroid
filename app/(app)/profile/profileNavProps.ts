@@ -9,6 +9,8 @@ export interface ProfileNavProps {
   canManageRequests: boolean;
   restricted: boolean;
   canRepeatKanban: boolean;
+  /** «Мои задачи» (/my, MY_TASKS_SPEC.md) — право section.my_tasks. */
+  canMyTasks: boolean;
 }
 
 // Один расчёт на два места: лейаут ЛК (/profile/*) и канбан повторных внутри Битрикса
@@ -26,5 +28,6 @@ export async function profileNavProps(session: SessionUser): Promise<ProfileNavP
     restricted: !session.isSuperadmin,
     // «Канбан повторных» вместо «Мои заказчики» (17.11) — только тем, кому канбан открыт.
     canRepeatKanban: hasPerm(session, 'section.repeat_kanban'),
+    canMyTasks: hasPerm(session, 'section.my_tasks'),
   };
 }

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse, after } from 'next/server';
 import { authenticateBitrixEvent } from '@/lib/bitrix/eventsAuth';
 import { enqueueTaskEvent, taskEventFromBody } from '@/features/logist-kanban/engine/events/ingest';
+import { enqueueMyTaskEvent } from '@/features/my-tasks/engine/events';
 
 // Приёмник исходящего вебхука Битрикса по задачам (канбан логистов v2): ONTASKADD / ONTASKUPDATE / ONTASKCOMMENTADD.
 // Битрикс присылает только ID задачи и без повторов — отвечаем сразу, задачу дочитываем в фоне
@@ -41,6 +42,9 @@ export async function POST(req: NextRequest) {
 
   const ev = taskEventFromBody(data);
   if (!ev) return NextResponse.json({ ok: true, skipped: true });
+  // Второй потребитель — «Мои задачи» (my_tasks_bx): своя очередь в памяти, ошибки ловит сама, логистов не задевает.
+  // Получает и ONTASKDELETE (пометка удалённой), остальное — как раньше только для логистов.
+  after(() => { try { enqueueMyTaskEvent(ev.taskId, ev.event); } catch { /* не мешать логистам */ } });
   if (ev.event === 'ONTASKDELETE') return NextResponse.json({ ok: true });
   // Ответ Битриксу — сразу; дочитка задачи, журнал и сброс снимка — после ответа.
   after(() => enqueueTaskEvent(ev.taskId, ev.event));

@@ -5,6 +5,7 @@ import {
   IdCard, Users, UsersRound, Settings, ClipboardList, Contact,
   Swords, BarChart3, Medal, ShoppingBag, Package, FerrisWheel, Wallet, Zap, Bell, ClipboardCheck,
   FileText, Sprout, KanbanSquare, PackageSearch, ListChecks, MessageSquareText,
+  ListTodo,
 } from 'lucide-react';
 import { MANAGER_TABS, type ManagerTabKey } from '@/features/manager-card/ui/ManagerTabs';
 import { useNotifications } from '@/features/profile/ui/NotificationsPage';
@@ -82,14 +83,16 @@ const DEFAULT_GROUP = 2;
 // отдельно они больше не нужны». Сама вкладка ?tab=customers жива для старых ссылок (дайджест бота, ?customer=),
 // но в меню её нет ни у кого. Канбан — отдельная страница вне /profile (своё право section.repeat_kanban).
 // «Запросы логистам» (S5, 19.11) — рабочий раздел менеджера: виден всем, у кого есть карточка (manager/department).
-const RESTRICTED_KEYS = new Set(['repeat-kanban', 'logist-requests', 'tests', 'tab:stats', 'report', 'team', 'templates', 'settings']); // «Настройки» — личные (тема, пароль), нужны всем; их ошибочно прятали вместе с остальным (07.10)
+const RESTRICTED_KEYS = new Set(['my-tasks', 'repeat-kanban', 'logist-requests', 'tests', 'tab:stats', 'report', 'team', 'templates', 'settings']); // «Настройки» — личные (тема, пароль), нужны всем; их ошибочно прятали вместе с остальным (07.10)
 
-export function useProfileNav({ mode, canManageRequests = false, restricted = false, canRepeatKanban = false }: {
+export function useProfileNav({ mode, canManageRequests = false, restricted = false, canRepeatKanban = false, canMyTasks = false }: {
   mode: 'manager' | 'department' | 'none';
   canManageRequests?: boolean;
   restricted?: boolean;
   /** Право section.repeat_kanban (решает сервер в layout). */
   canRepeatKanban?: boolean;
+  /** Право section.my_tasks — пункт «Мои задачи» (внутри Битрикса основного меню нет, вход только отсюда). */
+  canMyTasks?: boolean;
 }): ProfileNavItem[] {
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -173,6 +176,13 @@ export function useProfileNav({ mode, canManageRequests = false, restricted = fa
     items.push({
       key: 'tests', href: '/profile/tests', label: 'Тесты', Icon: ListChecks,
       active: pathname.startsWith('/profile/tests'), badge: myTests?.pending ?? 0,
+    });
+  }
+
+  if (canMyTasks) {
+    items.push({
+      key: 'my-tasks', href: '/my', label: 'Мои задачи', Icon: ListTodo,
+      active: pathname === '/my' || pathname.startsWith('/my/'),
     });
   }
 
