@@ -152,6 +152,9 @@ interface Props {
   // менеджера. SalesReportPage передаёт ТОЛЬКО в отчёте «по менеджерам» и только при
   // праве action.tasker.assign; рисуется лишь у реальных менеджеров (не у __-агрегатов).
   onCreateTask?: (dimensionId: string, dimensionName: string) => void;
+  /** Кнопка задачи у подытога отдела (__team__…): только когда строки — менеджеры (задача каждому). В отчётах по
+   *  товарным группам / источникам строки отдела — пары «значение × отдел», менеджеров у подытога нет (баг 22.12). */
+  teamRowTask?: boolean;
   // Быстрая кнопка «сравнение» в заголовке (п. Н5б спеки): включает/выключает режим
   // 'full' для ОДНОЙ метрики без похода в «Настроить». Владелец состояния
   // (SalesReportPage) должен запомнить, в какой режим возвращаться при повторном клике
@@ -323,7 +326,7 @@ export function ReportTable({
   dimensionLabel = 'Менеджер',
   secondColumn,
   highlights = {},
-  onRowClick, onCellClick, onSubtitleClick, onCreateTask, onMetricChart,
+  onRowClick, onCellClick, onSubtitleClick, onCreateTask, teamRowTask = true, onMetricChart,
   onMetricQuickCompareToggle,
   onMetricReorder,
   onMetricConfigure,
@@ -811,15 +814,16 @@ export function ReportTable({
   // тот же счёт используется и для подписи «Итого», и (отдельным счётчиком по ходу
   // рендера, см. rowNumberCounter в renderRow) для самой колонки «№» — порядок обхода
   // идентичен (sorted.map(renderRow), рекурсия в children), поэтому числа совпадают.
-  function countLeafRows(list: RowDeltas[]): number {
-    let n = 0;
+  // Строки «значение × отдел» (группировка по отделам у товарных групп/источников, id `значение@@отдел`):
+  // одна группа в трёх отделах — это одна товарная группа в подписи «Итого: N …», не три.
+  function collectLeafIds(list: RowDeltas[], into: Set<string>): Set<string> {
     for (const r of list) {
-      if (r.isGroup) n += countLeafRows(r.children ?? []);
-      else n++;
+      if (r.isGroup) collectLeafIds(r.children ?? [], into);
+      else { const i = r.dimensionId.lastIndexOf('@@'); into.add(i < 0 ? r.dimensionId : r.dimensionId.slice(0, i)); }
     }
-    return n;
+    return into;
   }
-  const visibleRowCount = countLeafRows(sorted);
+  const visibleRowCount = collectLeafIds(sorted, new Set()).size;
 
   // Absolute bar painted behind the value. Value content must be wrapped in a positioned
   // element so it stacks above the bar (both z auto → later DOM node wins).
@@ -1327,7 +1331,7 @@ export function ReportTable({
                 </span>
                 {/* Задача на РОПа по его команде (правка владельца 01.12): та же иконка у строки
                     команды — форма Задачника открывается со всеми менеджерами команды. */}
-                {isGroupRow && onCreateTask && row.dimensionId.startsWith('__team__') && (
+                {isGroupRow && onCreateTask && teamRowTask && row.dimensionId.startsWith('__team__') && (
                   <button
                     onClick={e => { e.stopPropagation(); onCreateTask(row.dimensionId, row.dimensionName); }}
                     title="Поставить задачу РОПу по команде"

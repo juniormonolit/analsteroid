@@ -20,6 +20,7 @@
     "test:deals-taken": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-deals-taken.ts",
     "test:report-row-task": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-report-row-task.ts",
     "test:report-comp-only": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-report-comp-only-rows.ts",
+    "test:report-pg-team-split": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-report-pg-team-split.ts",
     "test:reports": "node --import ./scripts/ts-resolve-register.mjs scripts/assert-report-engine.ts",
     "test:unsell-deal": "node --import ./scripts/ts-resolve-register.mjs scripts/assert-unsell-deal.ts",
     "test:rop-scope": "node --import ./scripts/ts-resolve-register.mjs scripts/assert-rop-scope.ts",

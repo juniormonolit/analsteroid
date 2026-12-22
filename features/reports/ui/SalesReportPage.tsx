@@ -34,7 +34,7 @@ import { bucketRange, comparisonBucketOf } from '@/features/reports/lib/periodBu
 import type { MetricHighlightConfig, SavedReport, SavedReportInput } from '@/lib/saved-reports/types';
 import { resolveRelativePeriod, resolveComparison } from '@/lib/saved-reports/period';
 import type { MetricFilters, MetricConditionFilter } from '@/lib/reports/metricFilter';
-import { parseSourceDimension, type SourceDimension, type DrilldownDimension } from '@/lib/marketing/dimensions';
+import { parseSourceDimension, splitSourceRowId, type SourceDimension, type DrilldownDimension } from '@/lib/marketing/dimensions';
 import { useSourceDimensionOptions } from '@/features/marketing/lib/useMarketingCatalog';
 import { useIsMobile } from '@/lib/hooks/useMediaQuery';
 import { branchLabel } from '@/lib/org/branchLabel';
@@ -979,7 +979,11 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
   };
   // Группировка маркетингового отчёта по отделам/филиалам — строки «значение × отдел» с сервера.
   const sourceSplit = sourceMode && (grouping === 'team' || grouping === 'branch');
-  const queryKey = ['report', reportSlug, batchActive ? batchMode : null, period, comparison, dealScope, clientType, metricIdsForQuery, departmentIds, productGroupMode, accountType, sourceMode ? sourceDimension : null, sourceSplit, createdTimeFilter, firstTouchFilter, dealFilters,
+  // То же у «Товарных групп» (баг 22.12: «при объединении схлопывается в Без отдела и в Санкт-Петербург»):
+  // строки «группа × отдел менеджера», дальше обычная группировка (byProductGroups.ts, splitByTeam).
+  const pgSplit = reportSlug === 'by-product-groups' && (grouping === 'team' || grouping === 'branch');
+  const teamSplit = sourceSplit || pgSplit;
+  const queryKey = ['report', reportSlug, batchActive ? batchMode : null, period, comparison, dealScope, clientType, metricIdsForQuery, departmentIds, productGroupMode, accountType, sourceMode ? sourceDimension : null, teamSplit, createdTimeFilter, firstTouchFilter, dealFilters,
     periodMode ? periodUnit : null, periodMode ? periodDimension : null, periodMode ? compareMode : null];
 
   // «Обновить» пробивает серверный кэш отчёта (/api/reports/run, задача 08.12): флаг
@@ -1004,7 +1008,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
           productGroupMode,
           accountType,
           sourceDimension: sourceMode ? sourceDimension : undefined,
-          ...(sourceSplit ? { splitByTeam: true } : {}),
+          ...(teamSplit ? { splitByTeam: true } : {}),
           // Строки «только в прошлом периоде» (баг 22.12): сумма отделов = «Итого» и в «Пред.».
           compOnlyRows: true,
           createdTimeFilter,
@@ -1234,7 +1238,9 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
     // строки группы). Строка группы с общим отделом/филиалом остаётся внутри
     // него; «сборная» из разных — поднимается на верхний уровень с пометкой.
     let grouped: GroupedMergedRow[];
-    if (!sourceMode && !periodMode && !clientMode && activeUserGroups.length > 0) {
+    // Строки «группа × отдел» (pgSplit) в пользовательские группы товаров не собираем: участники групп —
+    // id товарных групп, а строка — их пара с отделом; подытоги отделов и так их сводят.
+    if (!sourceMode && !pgSplit && !periodMode && !clientMode && activeUserGroups.length > 0) {
       // «Без группы» — только при grouping='none' (решение выше, у applyUserGroups).
       const applied = applyUserGroups(tableRows, activeUserGroups, groupingMetrics, grouping === 'none');
       if (grouping === 'none' || grouping === 'total') {
@@ -1251,7 +1257,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
       }
     } else {
       // Строки маркетингового отчёта — не люди: «N чел.» у подытога отдела не пишем.
-      grouped = applyClientGrouping(tableRows, grouping, groupingMetrics, sourceMode ? null : 'чел.');
+      grouped = applyClientGrouping(tableRows, grouping, groupingMetrics, sourceMode || pgSplit ? null : 'чел.');
     }
     if (!search.trim()) return grouped;
     const q = search.trim().toLowerCase();
@@ -1272,7 +1278,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
         return { ...r, children: filteredChildren };
       })
       .filter(Boolean) as typeof grouped;
-  }, [tableRows, grouping, search, groupingMetrics, sourceMode, activeUserGroups]);
+  }, [tableRows, grouping, search, groupingMetrics, sourceMode, pgSplit, activeUserGroups]);
 
   // Общее число отделов — только для диагноз-пилюли составного empty state (задача
   // 1698, кейс 10Б). Тот же queryKey, что у DepartmentPicker внутри FilterBar — React
@@ -1308,10 +1314,10 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
   // Строка маркетингового отчёта «значение × отдел» (группировка по отделам) — в заголовке
   // дрилла добавляем отдел, иначе «Авито» из разных отделов не различить.
   const drillName = useCallback((id: string, name: string) => {
-    if (!sourceMode || !id.includes('@@')) return name;
+    if (!teamSplit || !id.includes('@@')) return name;
     const team = (data?.rows as MergedRow[] | undefined)?.find(r => r.dimensionId === id)?.teamName;
     return team ? `${name} · ${team}` : name;
-  }, [sourceMode, data]);
+  }, [teamSplit, data]);
 
   const applyRowClick = useCallback(
     (id: string, name: string) => {
@@ -1388,15 +1394,19 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
     const rows = (data?.rows as MergedRow[] | undefined) ?? [];
     const row = rows.find(r => r.dimensionId === id);
     const team = id.startsWith('__team__') ? id.slice('__team__'.length) : null;
+    // «группа@@отдел» (группировка по отделу у товарных групп/источников): тема — сама группа, отдел — в путь описания.
+    const split = splitSourceRowId(id);
+    const splitTeam = split.teamId ? row?.teamName ?? 'Без отдела' : null;
+    const scope = [splitTeam ? `отдел «${splitTeam}»` : null, departmentIds.length ? 'выбранные отделы' : null].filter(Boolean).join(', ');
     openRowTask({
-      row: { kind: mainRowKind, id, name },
+      row: { kind: mainRowKind, id: split.value, name },
       teamManagerIds: team === null ? undefined
         : rows.filter(r => !r.dimensionId.startsWith('__') && (r.teamId ?? '__no_team__') === team).map(r => r.dimensionId),
       productGroupMode,
       period: { from: ymdLocal(period.from), to: ymdLocal(period.to) },
       figures: row ? (orderedMetrics as Metric[]).slice(0, 12)
         .map(m => ({ label: m.nameRu, value: formatValue(row.deltas[m.id]?.current ?? null, m.dataType, m.decimalPlaces) })) : [],
-      scopeNote: departmentIds.length ? 'выбранные отделы' : null,
+      scopeNote: scope || null,
     });
   }, [data, orderedMetrics, period, departmentIds, productGroupMode, mainRowKind, openRowTask]);
   const taskManagerOptions = useMemo(() => {
@@ -1524,6 +1534,11 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
       } else if (REALIZATION_SLUGS.includes(reportSlug)) {
         if (id !== '__total__') { alert('График по строке логиста пока не поддержан — используйте иконку в заголовке метрики («Итого»)'); return; }
       } else if (reportSlug === 'by-product-groups') {
+        if (id.includes('@@')) {
+          // «группа × отдел»: серия графика отдел не режет — показала бы всю группу.
+          alert('График по строке «группа × отдел» пока не поддержан — снимите группировку по отделам или используйте «Итого»');
+          return;
+        }
         if (id !== '__total__' && !id.startsWith('__')) {
           // kc: '__none__' уже в id; by_max: строковое имя head-группы (включая «Без группы»).
           pgRowId = productGroupMode === 'by_max' && id === 'Без группы' ? 'Без группы' : id;
@@ -2220,6 +2235,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
             } : undefined}
             onSubtitleClick={dimensionType === 'manager' ? handleSubtitleClick : undefined}
             onCreateTask={mainRowTaskOn ? handleCreateTask : undefined}
+            teamRowTask={dimensionType === 'manager'}
             // «Обычная» скрывает настройки колонок и drag-перетаскивание (п.3а спеки) —
             // не передаём обработчики вовсе, ReportTable сам не рендерит соответствующий UI.
             // Перемещение (←/→) и удаление метрики (onMetricRemove/MoveLeft/MoveRight) больше

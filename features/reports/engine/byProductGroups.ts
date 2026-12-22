@@ -11,6 +11,8 @@ import { createdTimeWhere, firstTouchWhere } from '@/lib/metrics/offHoursFilters
 import { buildDealFilterWhere, type DealFilter } from '@/lib/metrics/dealFilters';
 import { addDays, startOfDay } from 'date-fns';
 import { orhInSelectionSql } from '@/lib/org/deptSelection';
+import { loadManagerInfoMap } from '@/lib/marketing/sources';
+import { splitProductGroupRowsByTeam, type SplitTeam } from './productGroupTeamSplit';
 
 // ── Funnel metadata ───────────────────────────────────────────────────────
 interface FunnelMeta { id: number; isRepeat: boolean }
@@ -130,6 +132,14 @@ export interface ByProductGroupsOptions {
   firstTouchFilter?: FirstTouchFilter;
   /** «Фильтр сделок» (задача 07.08): режет сам набор сделок отчёта. */
   dealFilters?: DealFilter[];
+  /**
+   * Группировка «По отделу / По филиалу» (баг 22.12: всё схлопывалось в «Без отдела» / «СПб»):
+   * строка — пара «товарная группа × отдел менеджера сделки», id `${группа}@@${uuid отдела}`
+   * (схема splitByTeam из bySources.ts), с teamId/teamName/branchName — дальше клиент
+   * группирует её обычным applyClientGrouping. Менеджер вне активной оргструктуры —
+   * отдел '__no_team__' («Без отдела»).
+   */
+  splitByTeam?: boolean;
 }
 
 export async function fetchByProductGroups(opts: ByProductGroupsOptions): Promise<ReportRow[]> {
@@ -143,6 +153,7 @@ export async function fetchByProductGroups(opts: ByProductGroupsOptions): Promis
   const managerId  = opts.managerId && /^\d+$/.test(opts.managerId) ? opts.managerId : undefined;
   const managerIds = (opts.managerIds ?? []).filter(id => /^\d+$/.test(id));
   const managerIdsKey = managerIds.length ? [...managerIds].sort().join(',') : undefined;
+  const split = opts.splitByTeam === true;
 
   const fromIso   = opts.period.from.toISOString();
   const toExclIso = addDays(startOfDay(opts.period.to), 1).toISOString();
@@ -221,11 +232,20 @@ export async function fetchByProductGroups(opts: ByProductGroupsOptions): Promis
         groupBy:         'GROUP BY d.product_group_id, pg.name, d.funnel_id',
         funnelBreakdown: true as const,
       };
-  const dimMain = { ...dimBase, notNullWhere: notNullWhereMain };
-  const dimSnap = { ...dimBase, notNullWhere: notNullWhereSnap };
+  // splitByTeam: сырой id — «группа|менеджер» (тот же приём, что dimForGroupBy в bySources.ts),
+  // ниже он сворачивается в «группа@@отдел». Снимок стадий группирует по idExpr — разбивка и там.
+  const dimSplit = split
+    ? {
+        ...dimBase,
+        idExpr:  `${dimBase.idExpr} || '|' || COALESCE(d.current_manager_id::text, '__null__')`,
+        groupBy: dimBase.groupBy.replace(/, d\.funnel_id$/, ', d.current_manager_id, d.funnel_id'),
+      }
+    : dimBase;
+  const dimMain = { ...dimSplit, notNullWhere: notNullWhereMain };
+  const dimSnap = { ...dimSplit, notNullWhere: notNullWhereSnap };
 
   // Analytics row cache (pills NOT in key; mode+pgKey+managerId+deptKey+offhKey ARE — they change the scope)
-  const key   = mkKey(fromIso, toExclIso, metricIds, pgKey, managerId, deptKey, managerIdsKey, offhKey);
+  const key   = mkKey(fromIso, toExclIso, metricIds, pgKey, managerId, deptKey, managerIdsKey, offhKey) + (split ? '|split' : '');
   let   entry = _rowCache.get(key);
 
   if (!entry || Date.now() - entry.at > ROW_TTL) {
@@ -240,7 +260,7 @@ export async function fetchByProductGroups(opts: ByProductGroupsOptions): Promis
   }
 
   // Снимок «Стадии (сейчас)» (задача 2059) — БЕЗ периода, свой кэш (см. byManagers.ts).
-  const snapKey   = mkSnapshotKey(pgKey, managerId, deptKey, managerIdsKey, offhKey);
+  const snapKey   = mkSnapshotKey(pgKey, managerId, deptKey, managerIdsKey, offhKey) + (split ? '|split' : '');
   let   snapEntry = _snapshotCache.get(snapKey);
   if (!snapEntry || Date.now() - snapEntry.at > SNAPSHOT_TTL) {
     const snap = await fetchStageSnapshot(dimSnap, pgFilterSnap?.params ?? []);
@@ -252,25 +272,32 @@ export async function fetchByProductGroups(opts: ByProductGroupsOptions): Promis
   // Apply pills in memory
   const funnels      = await loadFunnels();
   const allMetricIds = [...metricIds, ...STAGE_SNAPSHOT_METRIC_IDS];
-  const agg = aggregate(
-    [...entry.rows, ...pillRows] as FlatRow[],
-    funnels, allMetricIds, dealScope, clientType, scopeIndependentIds,
-  );
+  const flat = [...entry.rows, ...pillRows] as FlatRow[];
+
+  // splitByTeam: «группа|менеджер» → «группа@@отдел» (метрики и «Сделок в работе» — одной логикой).
+  let rowsForAgg = flat;
+  let work = workByDim;
+  let teamById = new Map<string, SplitTeam>();
+  if (split) ({ rows: rowsForAgg, work, teamById } = splitProductGroupRowsByTeam(flat, workByDim, await loadManagerInfoMap()));
+
+  const agg = aggregate(rowsForAgg, funnels, allMetricIds, dealScope, clientType, scopeIndependentIds);
 
   return [...agg.entries()].map(([id, { name, metrics }]) => {
-    const work = workByDim.get(id);
+    const w = work.get(id);
+    const team = split ? teamById.get(id) ?? null : null;
     return {
       dimensionId:   id,
       dimensionName: name,
-      teamId:        null,
-      teamName:      null,
+      teamId:        team?.id ?? null,
+      teamName:      team?.name ?? null,
+      ...(team ? { branchName: team.branch } : {}),
       metrics: {
         ...Object.fromEntries(
           allMetricIds.map(mid => [mid, metrics[mid] !== undefined ? metrics[mid] : null]),
         ),
-        [DEALS_IN_WORK_METRIC_IDS[0]]: work ? work.primary : 0,
-        [DEALS_IN_WORK_METRIC_IDS[1]]: work ? work.repeat  : 0,
-        [DEALS_IN_WORK_METRIC_IDS[2]]: work ? work.all     : 0,
+        [DEALS_IN_WORK_METRIC_IDS[0]]: w ? w.primary : 0,
+        [DEALS_IN_WORK_METRIC_IDS[1]]: w ? w.repeat  : 0,
+        [DEALS_IN_WORK_METRIC_IDS[2]]: w ? w.all     : 0,
       },
     };
   });

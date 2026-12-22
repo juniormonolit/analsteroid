@@ -476,6 +476,11 @@ async function compute(req: NextRequest, box: { flight?: Flight }, prof: RunProf
     fetchCallSilence(compOpts.period.to),
   ]));
 
+  // «Товарные группы» с группировкой по отделу/филиалу (баг 22.12): строки «группа × отдел» (см. byProductGroups.ts).
+  // Обогащения ниже, ключённые по id ТОВАРНОЙ ГРУППЫ (объекты, клиенты, купившие), для таких строк дают «—»:
+  // объекты — сами (id «группа@@отдел» в их карте нет → null), клиентские — обнуляются явно в блоке клиентов.
+  const pgSplit = reportSlug === 'by-product-groups' && splitByTeam === true;
+
   if (reportSlug === 'by-managers') {
     [currentRows, compRows] = await prof.time('base', () => Promise.all([
       fetchByManagers({ ...opts, productGroupMode, productGroupId, productGroupIds, sourceFilter, onlyMetricIds,
@@ -486,8 +491,8 @@ async function compute(req: NextRequest, box: { flight?: Flight }, prof: RunProf
     ]));
   } else if (reportSlug === 'by-product-groups') {
     [currentRows, compRows] = await prof.time('base', () => Promise.all([
-      fetchByProductGroups({ period: opts.period, dealScope, clientType, productGroupMode, productGroupIds, managerId, departmentIds, createdTimeFilter, firstTouchFilter, dealFilters, onlyMetricIds }),
-      fetchByProductGroups({ period: compOpts.period, dealScope, clientType, productGroupMode, productGroupIds, managerId, departmentIds, createdTimeFilter, firstTouchFilter, dealFilters, onlyMetricIds }),
+      fetchByProductGroups({ period: opts.period, dealScope, clientType, productGroupMode, productGroupIds, managerId, departmentIds, createdTimeFilter, firstTouchFilter, dealFilters, onlyMetricIds, splitByTeam: pgSplit }),
+      fetchByProductGroups({ period: compOpts.period, dealScope, clientType, productGroupMode, productGroupIds, managerId, departmentIds, createdTimeFilter, firstTouchFilter, dealFilters, onlyMetricIds, splitByTeam: pgSplit }),
     ]));
   } else if (reportSlug === 'by-sources') {
     [currentRows, compRows] = await prof.time('base', () => Promise.all([
@@ -1123,6 +1128,15 @@ async function compute(req: NextRequest, box: { flight?: Flight }, prof: RunProf
         clientGrandTotals.cur = { ...clientGrandTotals.cur, group_buyers_count: clientGrandTotals.cur!.all_clients_delivered ?? null };
         clientGrandTotals.comp = { ...clientGrandTotals.comp, group_buyers_count: clientGrandTotals.comp!.all_clients_delivered ?? null };
       }
+    }
+
+    // Строки «группа × отдел» (pgSplit): клиентский движок считает по группе целиком, отдела не знает —
+    // его число в такой строке было бы числом ВСЕЙ группы (или 0 по промаху ключа). Честно — «—»;
+    // «Итого» остаётся из общего итога движка (clientGrandTotals).
+    if (pgSplit) {
+      const blank = Object.fromEntries(Object.keys(clientGrandTotals.cur ?? {}).map(id => [id, null]));
+      currentRows = currentRows.map(r => ({ ...r, metrics: { ...r.metrics, ...blank } }));
+      compRows = compRows.map(r => ({ ...r, metrics: { ...r.metrics, ...blank } }));
     }
   }
 

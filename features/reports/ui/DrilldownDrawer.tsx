@@ -123,6 +123,12 @@ function sourceRowDealParams(dim: SourceDimension, rowId: string): Record<string
   return { sourceDim: dim, sourceVal: value, ...(teamId ? { teamId } : {}) };
 }
 
+/** Строка отчёта по товарным группам; при группировке по отделу/филиалу — «группа@@отдел» (баг 22.12). */
+function productGroupRowDealParams(rowId: string): Record<string, string> {
+  const { value, teamId } = splitSourceRowId(rowId);
+  return { productGroup: value, ...(teamId ? { teamId } : {}) };
+}
+
 interface Props {
   target: DrilldownTarget;
   // 'period' — отчёт «По периодам» (задача 09.08): цель дрилла — БАКЕТ времени.
@@ -1164,7 +1170,7 @@ function flatDealQuery({ target, dimensionType, periodDimension, period, dealSco
     : dimensionType === 'client' ? { contactId: target.id }
     : dimensionType === 'manager' ? { managerId: target.id }
     : dimensionType === 'source' ? sourceRowDealParams(sourceDimension ?? 'brand', target.id)
-    : { productGroup: target.id };
+    : productGroupRowDealParams(target.id);
   const params = new URLSearchParams({
     ...baseDealParams({ period, dealScope, clientType, productGroupMode, departmentIds, accountType, dimensionType, periodDimension, dealFilters, batch }),
     ...dimensionParams,
@@ -1392,7 +1398,9 @@ function MiniReport(props: Props & { onCellDrill: (s: SubDrill) => void; sort: M
       productGroupMode,
     } : dimensionType === 'product-group' ? {
       reportSlug: 'by-managers',
-      productGroupId: target.id,
+      // Строка «группа × отдел» (группировка по отделу/филиалу): менеджеры ЭТОГО отдела по ЭТОЙ группе.
+      productGroupId: srcRow.value,
+      ...(srcRow.teamId ? { teamId: srcRow.teamId } : {}),
       productGroupMode,
       departmentIds: departmentIds?.length ? departmentIds : undefined,
     } : {
@@ -1432,7 +1440,7 @@ function MiniReport(props: Props & { onCellDrill: (s: SubDrill) => void; sort: M
     ...baseDealParams(props),
     ...(dimensionType === 'period' ? { all: '1' }
       : dimensionType === 'manager' ? { managerId: target.id }
-      : dimensionType === 'product-group' ? { productGroup: target.id }
+      : dimensionType === 'product-group' ? productGroupRowDealParams(target.id)
       : sourceRowDealParams(mainDim, target.id)),
   });
   const { data: dealData } = useQuery({
@@ -1537,7 +1545,7 @@ function MiniReport(props: Props & { onCellDrill: (s: SubDrill) => void; sort: M
     } else if (dimensionType === 'manager') {
       onCellDrill({ ...base, managerId: target.id, ...(isTotal ? {} : { productGroup: dimensionId }) });
     } else if (dimensionType === 'product-group') {
-      onCellDrill({ ...base, productGroup: target.id, ...(isTotal ? {} : { managerId: dimensionId }) });
+      onCellDrill({ ...base, productGroup: srcRow.value, ...(srcRow.teamId ? { teamId: srcRow.teamId } : {}), ...(isTotal ? {} : { managerId: dimensionId }) });
     } else {
       onCellDrill({ ...base, sourceDim: mainDim, sourceVal: srcRow.value, ...(srcRow.teamId ? { teamId: srcRow.teamId } : {}), ...(isTotal ? {} : { managerId: dimensionId }) });
     }
@@ -1567,7 +1575,8 @@ function MiniReport(props: Props & { onCellDrill: (s: SubDrill) => void; sort: M
     const teamId = dimensionId.startsWith('__team__') ? dimensionId.slice('__team__'.length) : null;
     onRowTask({
       row: { kind: rowKind, id: dimensionId, name: dimensionName },
-      parent: { kind: parentKind, id: target.id, name: target.name },
+      // «группа@@отдел» → id группы (тема задачи); отдел уже в target.name («Группа · Отдел»).
+      parent: { kind: parentKind, id: parentKind === 'product-group' ? srcRow.value : target.id, name: target.name },
       teamManagerIds: teamId === null ? undefined
         : rawRows.filter(r => (r.teamId ?? '__no_team__') === teamId && !r.dimensionId.startsWith('__')).map(r => r.dimensionId),
       productGroupMode,
@@ -1826,6 +1835,8 @@ export function DrilldownDrawer(props: Props) {
                 renderDeals={q => <DealsListBody query={q} dealFields={viewProps.dealFields} onDealOpen={setOpenDealId} tableScale={viewProps.tableScale} />}
               />
             : dimensionType !== 'client'
+            // Строка «группа × отдел»: клиентский движок отдела не знает — показал бы клиентов всей группы.
+            && !(dimensionType === 'product-group' && target.id.includes('@@'))
             && (
               (target.metricId && CLIENT_FAMILY_METRIC_IDS.includes(target.metricId))
               || (!target.metricId && metricIds.length > 0 && metricIds.every(id => CLIENT_FAMILY_METRIC_IDS.includes(id)))
