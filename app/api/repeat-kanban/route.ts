@@ -563,7 +563,9 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
       // Массовая постановка (владелец 21.10): текста нет, есть шаблон — заполняем по заказчику.
       if (!comment && typeof body.templateId === 'number') {
         const tpl = (await listTemplates()).find(t => t.id === body.templateId);
-        if (tpl) comment = (await renderTemplate(tpl.body, { clientKey, managerId })).trim();
+        if (tpl) comment = (await renderTemplate(tpl.body, { clientKey,
+          // Массовая постановка со сменой менеджера — в тексте имя нового (22.12).
+          managerId: typeof body.newManagerId === 'string' && /^\d{1,10}$/.test(body.newManagerId) ? body.newManagerId : managerId })).trim();
       }
       return NextResponse.json(await runTask(comment));
     }

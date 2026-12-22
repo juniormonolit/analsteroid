@@ -381,12 +381,16 @@ export function TemplatePicker({ clientKey, managerId, value, onChange }: {
   // Свежие value/onChange — в ref, чтобы автоподстановка не перезапускалась от каждой буквы.
   const valueRef = useRef(value); valueRef.current = value;
   const onChangeRef = useRef(onChange); onChangeRef.current = onChange;
+  const managerRef = useRef(managerId); managerRef.current = managerId;
 
   const apply = async (templateId: number, onlyIfEmpty: boolean) => {
     const my = ++seq.current;
     setBusy(true); setErr(null);
     try {
-      const r = await renderText({ clientKey, managerId, templateId });
+      // Менеджера сменили, пока собирали текст, — собрать заново, уже с новым именем.
+      let r: RenderResult, forManager: string;
+      do { forManager = managerRef.current; r = await renderText({ clientKey, managerId: forManager, templateId }); }
+      while (my === seq.current && forManager !== managerRef.current);
       if (my !== seq.current) return;
       if (onlyIfEmpty && valueRef.current.trim()) return; // пока считали, РОП начал писать сам
       onChangeRef.current(r.text);
@@ -400,12 +404,12 @@ export function TemplatePicker({ clientKey, managerId, value, onChange }: {
   // Открыли окно (или сменился заказчик): выбран «по умолчанию»; пустое поле — подставляем.
   useEffect(() => {
     if (defaultId === null || !clientKey) return;
-    const key = `${clientKey}:${managerId}`;
-    if (autoFor.current === key) return;
-    autoFor.current = key;
+    // Смена менеджера шаблон не сбрасывает: имя в готовом тексте меняет окно (useManagerNameInText).
+    if (autoFor.current === clientKey) return;
+    autoFor.current = clientKey;
     setSelected(defaultId);
     if (!valueRef.current.trim()) void apply(defaultId, true);
-  }, [defaultId, clientKey, managerId]);
+  }, [defaultId, clientKey]);
 
   if (error || (data && templates.length === 0)) return null;
 

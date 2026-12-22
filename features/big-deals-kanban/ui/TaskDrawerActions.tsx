@@ -5,6 +5,7 @@
 // Закрытие задачи (перенос в AUTO_COMPLETE_COLUMNS, «Не продано → завершить») — только через ConfirmCloseModal.
 import { useState } from 'react';
 import { useStoredDraft } from '@/lib/hooks/useStoredDraft';
+import { NAME_SWAP_FAILED, useManagerNameInText } from '@/components/templates/useManagerNameInText';
 import { Modal } from '@/components/ui/Modal';
 import { ActionBar, primaryBtn, secondaryBtn, type ActionItem, type MoreItem } from '@/components/task-window/ActionBar';
 import { DealTaskButton } from '@/features/tasker/ui/create/DealTaskButton';
@@ -49,6 +50,8 @@ export function TaskActions({ card, managers, onChanged, questions, mock = false
   const setComment = (v: string) => patch({ comment: v });
   const setDeadline = (v: string) => patch({ deadline: v });
   const setTz = (f: (prev: string) => string) => setDraft(d => ({ ...d, tz: f(d.tz) }));
+  // Выбрали другого менеджера — имя в ТЗ (обращение из шаблона) тоже меняется, как в повторке (22.12).
+  const nameSync = useManagerNameInText({ managerId: manager || card.responsible.id, text: tz, onSwap: swap => setTz(swap), mock });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [warn, setWarn] = useState<string | null>(null);
@@ -131,9 +134,10 @@ export function TaskActions({ card, managers, onChanged, questions, mock = false
             <SearchSelect options={managerOptions} value={manager} onChange={setManager} placeholder="Выберите менеджера" searchable ariaLabel="Менеджер" className="min-h-11 w-full" />
             <TemplatePicker questions={questions} deal={card.deal} managerId={manager || card.responsible.id} mock={mock} onInsert={addTz} />
             <textarea value={tz} onChange={e => { const v = e.target.value; setTz(() => v); }} rows={4} placeholder="ТЗ менеджеру — уйдёт в чат задачи" className={input} />
+            {nameSync.failed && <p className="text-[12.5px] text-[var(--color-warning)]">{NAME_SWAP_FAILED}</p>}
             {/* Срок — здесь же (Осипов 25.11: выбирал менеджера, шёл в «Изменить срок» → «Сегодня», и выбор менеджера пропадал). */}
             <DeadlineField label={`Срок (необязательно${card.deadlineAt ? `, сейчас ${fmtDT(card.deadlineAt)}` : ''})`} value={deadline} onChange={setDeadline} />
-            <button type="button" className={`${primary} self-end`} disabled={busy || !manager} onClick={() => run({ type: 'reassign', responsibleId: manager, comment: tz.trim() || undefined, deadline: deadlineIso })}>
+            <button type="button" className={`${primary} self-end`} disabled={busy || nameSync.busy || !manager} onClick={() => run({ type: 'reassign', responsibleId: manager, comment: tz.trim() || undefined, deadline: deadlineIso })}>
               {busy ? 'Назначаю…' : 'Назначить'}
             </button>
           </div>

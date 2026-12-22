@@ -76,3 +76,26 @@ export function fillOrStrip(body: string, values: Record<string, string | null |
     return cut && t ? out.slice(0, out.length - t.length) + t[0].toUpperCase() + t.slice(1) : out;
   }).join('\n').trim();
 }
+
+/** Имена менеджера так, как их подставляют {{Менеджер}} и {{Имя менеджера}}; '' — имени нет (в тексте заглушка). */
+export interface ManagerNames { full: string; first: string }
+const NAME_EDGE = { before: '(?<![\\p{L}\\d])', after: '(?![\\p{L}\\d])' };
+const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Сменили менеджера в окне задачи (22.12): его имя в уже собранном тексте — на имя нового, остальной текст (правки РОПа)
+ *  не трогаем. Полное имя — везде. Одно только имя — лишь в обращении («Иван, сделай звонок») и в представлении
+ *  («это Иван»): заказчика могут звать так же. Чистая. */
+export function swapManagerName(text: string, from: ManagerNames, to: ManagerNames): string {
+  const a = { full: from.full || 'менеджер', first: from.first || 'Коллега' };
+  const b = { full: to.full || 'менеджер', first: to.first || 'Коллега' };
+  let out = text;
+  if (a.first !== b.first) {
+    out = out.replace(new RegExp(`^([\\s•\\-–—"«]*)${escRe(a.first)}(?=[ \\t]*[,!:])`, 'gmu'), (_m, lead: string) => lead + b.first);
+  }
+  if (a.full !== b.full) {
+    // Однословное человеческое имя неотличимо от имени заказчика; логин («manager147») — отличим.
+    const single = !/[\s\d]/.test(a.full);
+    out = out.replace(new RegExp(`${single ? '(?<=(?<!\\p{L})это[ \\t]+)' : NAME_EDGE.before}${escRe(a.full)}${NAME_EDGE.after}`, 'giu'), () => b.full);
+  }
+  return out;
+}

@@ -13,6 +13,7 @@ import { useQuery } from '@tanstack/react-query';
 import { CheckCircle2, History, Moon, RotateCcw, UserRoundCog, XCircle } from 'lucide-react';
 import { SearchSelect } from '@/components/ui/SearchSelect';
 import { useStoredDraft } from '@/lib/hooks/useStoredDraft';
+import { NAME_SWAP_FAILED, useManagerNameInText } from '@/components/templates/useManagerNameInText';
 import { BRAK_REASONS, LOST_STAGES, WON_STAGES, guessPostpone, postponePresets } from '../engine/config';
 import type { RepeatDealInfo } from '@/app/api/repeat-kanban/deal-info/route';
 import { PostponePicker } from './PostponePicker';
@@ -152,6 +153,9 @@ export function TaskDecision({ card, note, renderReassign, onDone, initialMode }
   const mode: Mode = draft.mode && MODES.some(m => m.key === draft.mode) ? draft.mode : MODES.some(m => m.key === defMode) ? defMode : MODES[0].key;
   const { until, newManager, reason, comment } = draft;
   const deadline = deadlineFromDraft(draft.deadline, draft.time);
+  // Сменили менеджера — имя в комментарии (обращение из шаблона) тоже. Вне возврата задача остаётся у текущего.
+  const target = (mode === 'return' || mode === 'rollback' || mode === 'reassign') && newManager ? newManager : card.managerId;
+  const nameSync = useManagerNameInText({ managerId: target, text: comment, onSwap: swap => setDraft(d => ({ ...d, comment: swap(d.comment) })) });
   const att = useAttachments();
   const [parts, setParts] = useState(initialParticipants);
   const [busy, setBusy] = useState(false);
@@ -198,7 +202,7 @@ export function TaskDecision({ card, note, renderReassign, onDone, initialMode }
     }
     setBusy(false);
   };
-  const tplCtx = { clientKey: card.clientKey, managerId: card.managerId };
+  const tplCtx = { clientKey: card.clientKey, managerId: target };
   const hint = returning ? 'Переведи сделку в стадию и поставь дату следующего звонка' : mode === 'close' ? '' : mode === 'postpone' ? '' : 'Молодец, всё по делу';
 
   return (
@@ -254,12 +258,13 @@ export function TaskDecision({ card, note, renderReassign, onDone, initialMode }
       </div>
       <AttachmentsRow a={att} />
       <p className="text-xs text-[var(--color-text-muted)]">Решение и комментарий уйдут в задачу от вашего имени. Черновик сохраняется сам — окно можно закрыть.</p>
+      {nameSync.failed && <p className="text-[var(--color-warning)]">{NAME_SWAP_FAILED}</p>}
       {err && <p role="alert" className="text-[var(--color-negative)]">{err}</p>}
       <div className="flex flex-wrap justify-end gap-2">
         {comment.trim() && comment !== init.comment && !busy && (
           <button type="button" onClick={clearDraft} className="min-h-11 rounded-lg px-3 text-[13px] text-[var(--color-text-muted)] underline hover:text-[var(--color-text)]">Сбросить черновик</button>
         )}
-        <button type="button" disabled={busy || !ready} onClick={submit}
+        <button type="button" disabled={busy || nameSync.busy || !ready} onClick={submit}
           className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 font-semibold text-[var(--color-text-inverse)] shadow-sm disabled:opacity-50">
           {busy ? 'Сохраняю…' : MODES.find(m => m.key === mode)?.title}
         </button>

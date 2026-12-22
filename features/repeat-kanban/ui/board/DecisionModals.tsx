@@ -13,6 +13,7 @@ import { PostponePicker } from '../PostponePicker';
 import { ReplyTemplateButton } from '../ReplyTemplates';
 import { BTN_ACTIVE, BTN_IDLE, dealUrl, fmtSec, cardName, fieldCls, fmtDT, fmtDay, keyLabel, plural, post } from './format';
 import { ReassignPicker, type ReassignOpts } from './TaskModals';
+import { NAME_SWAP_FAILED, useManagerNameInText } from '@/components/templates/useManagerNameInText';
 
 export function HideModal({ card, request = false, onClose, onSaved }: { card: KanbanCard; request?: boolean; onClose: () => void; onSaved: () => void }) {
   const plus = (m: number) => { const d = new Date(Date.now() + 3 * 3600_000); d.setUTCMonth(d.getUTCMonth() + m); return d.toISOString().slice(0, 10); };
@@ -207,6 +208,8 @@ export function ReviewModal({ card, reassign, onClose, onSaved }: { card: Kanban
   const [parts, setParts] = useState(initialParticipants);
   // «Вернуть менеджеру» — и сменить менеджера (17.11, владелец: «при возврате нужна возможность сменить менеджера»).
   const [newManager, setNewManager] = useState('');
+  const target = decision === 'return' && newManager ? newManager : card.managerId;
+  const nameSync = useManagerNameInText({ managerId: target, text: comment, onSwap: swap => setComment(swap) });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   // Правило: брак без дозвона и до трёх попыток — только с комментарием РОПа.
@@ -291,14 +294,15 @@ export function ReviewModal({ card, reassign, onClose, onSaved }: { card: Kanban
             </label>
             {/* Шаблоны — у всех решений (план шаблонов 18.12: пикер у каждого поля комментария; до того — только у «Вернуть»,
                 РОП 10.12). Подстановки ({{Менеджер}}, {{Имя менеджера}}) — по новому менеджеру, если его сменили. */}
-            {<ReplyTemplateButton ctx={{ clientKey: card.clientKey, managerId: newManager || card.managerId }} onInsert={addText} />}
+            {<ReplyTemplateButton ctx={{ clientKey: card.clientKey, managerId: target }} onInsert={addText} />}
           </div>
           <textarea id="review-comment" value={comment} onChange={e => setComment(e.target.value)} rows={3} className={fieldCls} />
+          {nameSync.failed && <p className="text-xs text-[var(--color-warning)]">{NAME_SWAP_FAILED}</p>}
         </div>
         {err && <p className="text-[var(--color-negative)]">{err}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="min-h-11 rounded-lg px-4 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">Отмена</button>
-          <button type="button" disabled={busy || ((needComment || decision === 'return' || decision === 'postpone') && comment.trim().length < 3) || (decision === 'postpone' && !until)} onClick={submit}
+          <button type="button" disabled={busy || nameSync.busy || ((needComment || decision === 'return' || decision === 'postpone') && comment.trim().length < 3) || (decision === 'postpone' && !until)} onClick={submit}
             className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[var(--color-text-inverse)] disabled:opacity-50">
             {busy ? 'Сохраняю…' : 'Сохранить решение'}
           </button>

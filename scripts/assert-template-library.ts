@@ -5,7 +5,7 @@ import {
   baseTagByName, baseTagFor, filterTemplates, insertText, orderTags, questionLines, suggestByStage,
   type LibTag, type LibTemplate,
 } from '../features/templates/engine/library.ts';
-import { fillOrStrip } from '../features/repeat-kanban/engine/templatePlaceholders.ts';
+import { fillOrStrip, swapManagerName } from '../features/repeat-kanban/engine/templatePlaceholders.ts';
 import { bigTemplatesToMigrate } from '../features/templates/engine/repo.ts';
 import { DEFAULT_TEMPLATES, TEMPLATES_REV } from '../features/big-deals-kanban/engine/templateDefaults.ts';
 
@@ -103,6 +103,21 @@ ok('перенос больших: стартовый набор не дубли
   const edited = [{ ...DEFAULT_TEMPLATES[0], questions: [...DEFAULT_TEMPLATES[0].questions, 'Мой вопрос'] }];
   assert.deepEqual(bigTemplatesToMigrate(edited, TEMPLATES_REV).map(t => t.name), [DEFAULT_TEMPLATES[0].name], 'правленый стартовый — свой');
   assert.deepEqual(bigTemplatesToMigrate('мусор', TEMPLATES_REV), []);
+});
+
+ok('смена менеджера: его имя в готовом тексте — на имя нового (22.12)', () => {
+  const slot = { full: 'manager147', first: 'manager147' }, sofia = { full: 'Софья Захарова', first: 'Софья' }, ivan = { full: 'Иван Петров', first: 'Иван' }, none = { full: '', first: '' };
+  const t = '- Здравствуйте, Иван, это manager147 из компании.. Правка РОПа.';
+  assert.equal(swapManagerName(t, slot, sofia), '- Здравствуйте, Иван, это Софья Захарова из компании.. Правка РОПа.');
+  assert.equal(swapManagerName(swapManagerName(t, slot, sofia), sofia, ivan), '- Здравствуйте, Иван, это Иван Петров из компании.. Правка РОПа.');
+  assert.equal(swapManagerName('manager147, сделай звонок', slot, sofia), 'Софья, сделай звонок');
+  assert.equal(swapManagerName('Текст\nИван, сделай звонок. Клиента зовут Иван, перезвони', ivan, sofia), 'Текст\nСофья, сделай звонок. Клиента зовут Иван, перезвони');
+  assert.equal(swapManagerName('manager1475 и manager147', slot, sofia), 'manager1475 и Софья Захарова', 'не кусок другого имени');
+  assert.equal(swapManagerName('Анна, это Анна из отдела, а Анна — заказчик', { full: 'Анна', first: 'Анна' }, sofia), 'Софья, это Софья Захарова из отдела, а Анна — заказчик');
+  assert.equal(swapManagerName('Коллега, позвони. Это менеджер из', none, sofia), 'Софья, позвони. Это Софья Захарова из');
+  assert.equal(swapManagerName('это Софья Захарова', sofia, none), 'это менеджер');
+  assert.equal(swapManagerName('а $& (x)', { full: 'а (x)', first: 'б' }, { full: '$&', first: 'в' }), 'а $& (x)');
+  assert.equal(swapManagerName(t, slot, slot), t);
 });
 
 console.log(`template-library: ${n} проверок пройдено`);

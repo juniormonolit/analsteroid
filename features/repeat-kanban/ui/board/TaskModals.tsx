@@ -9,6 +9,7 @@ import { AlertTriangle, ExternalLink } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { SearchSelect } from '@/components/ui/SearchSelect';
 import { useStoredDraft } from '@/lib/hooks/useStoredDraft';
+import { NAME_SWAP_FAILED, useManagerNameInText } from '@/components/templates/useManagerNameInText';
 import {
   taskUrl, LOST_STAGES, WON_STAGES } from '../../engine/config';
 import type { KanbanCard } from '../../engine/board';
@@ -167,10 +168,12 @@ export function QueueRuleFields({ rule, onRule, time, onTime }: { rule: 'today' 
 
 export function TaskModal({ card, load, limit, reassign, onClose, onSaved }: { card: KanbanCard; load: number; limit: number; reassign: ReassignOpts | null; onClose: () => void; onSaved: () => void }) {
   // Черновик текста постановки переживает закрытие окна (ТЗ 03.12 п. 10, как в больших).
-  const [draft, setDraft, clearText] = useStoredDraft<{ text: string }>(`repeat-task:${card.clientKey}:${card.managerId}`, { text: '' }, d => !d.text.trim());
+  const [draft, setDraft, clearText] = useStoredDraft<{ text: string; writtenFor?: string }>(`repeat-task:${card.clientKey}:${card.managerId}`, { text: '' }, d => !d.text.trim());
   const text = draft.text;
-  const setText = (t: string) => setDraft({ text: t });
+  const setText = (t: string) => setDraft(d => ({ ...d, text: t }));
+  const addText = (t: string) => setDraft(d => ({ ...d, text: d.text.trim() ? `${d.text.trimEnd()}\n${t}` : t }));
   const [newManager, setNewManager] = useState('');
+  const target = newManager || card.managerId;
   // «Сразу»: срок одной строкой МСК (общий пикер); «В очередь»: правило + время, считается в момент выдачи (как было).
   const [due, setDue] = useState(() => `${windowEnd(card)}T${END_OF_DAY}`);
   const deadline = due.slice(0, 10);
@@ -183,6 +186,12 @@ export function TaskModal({ card, load, limit, reassign, onClose, onSaved }: { c
   const [qTemplate, setQTemplate] = useState('');
   const qTid = qTemplate || String(templates.find(t => t.isDefault)?.id ?? templates[0]?.id ?? '');
   const [qComment, setQComment] = useState('');
+  // Сменили менеджера — имя в тексте тоже (22.12). writtenFor — в черновике: окно закрыли с другим менеджером, а
+  // открывается оно с текущим — имя вернётся.
+  const nameSync = useManagerNameInText({ managerId: target, writtenFor: draft.writtenFor ?? card.managerId, text: text + qComment, onSwap: (swap, id) => {
+    setDraft(d => ({ text: swap(d.text), writtenFor: id }));
+    setQComment(swap);
+  } });
   const [qRule, setQRule] = useState<'today' | 'window' | '3' | '7'>('window');
   const [notBefore, setNotBefore] = useState('');
   const [queued, setQueued] = useState<{ added: number; updated: number } | null>(null);
@@ -252,14 +261,14 @@ export function TaskModal({ card, load, limit, reassign, onClose, onSaved }: { c
             load={newManager && reassign ? reassign.loadOf(newManager) : load} limit={limit} />
           <ModeToggle mode={mode} onChange={setMode} />
           {reassign && <ReassignPicker opts={reassign} currentId={card.managerId} value={newManager} onChange={setNewManager} />}
-          <ParticipantsPicker value={parts} onChange={setParts} managerIds={[newManager || card.managerId]} />
+          <ParticipantsPicker value={parts} onChange={setParts} managerIds={[target]} />
           {mode === 'now' ? (
             <>
               {/* Шаблон (настройки канбана): по умолчанию подставляется отмеченный «по умолчанию»,
                   уже заполненный данными заказчика; текст можно править. */}
-              <TemplatePicker clientKey={card.clientKey} managerId={card.managerId} value={text} onChange={setText} />
+              <TemplatePicker clientKey={card.clientKey} managerId={target} value={text} onChange={setText} />
               {/* Общая библиотека «Мои шаблоны» (18.12) — рядом с шаблонами задачи из настроек канбана. */}
-              <ReplyTemplateButton ctx={{ clientKey: card.clientKey, managerId: newManager || card.managerId }} onInsert={t => setText(text.trim() ? `${text.trimEnd()}\n${t}` : t)} />
+              <ReplyTemplateButton ctx={{ clientKey: card.clientKey, managerId: target }} onInsert={addText} />
               <label className="flex flex-col gap-1 text-[var(--color-text-secondary)]">
                 Сообщение менеджеру
                 {/* Крупно (владелец 23.10: «сделай окно крупно, чтобы сообщение было видно целиком»):
@@ -291,19 +300,20 @@ export function TaskModal({ card, load, limit, reassign, onClose, onSaved }: { c
               </label>
               <label className="flex flex-col gap-1 text-[var(--color-text-secondary)]">
                 Добавка от РОПа (необязательно)
-                <ReplyTemplateButton ctx={{ clientKey: card.clientKey, managerId: card.managerId }} onInsert={t => setQComment(c => (c.trim() ? `${c.trimEnd()}\n${t}` : t))} />
+                <ReplyTemplateButton ctx={{ clientKey: card.clientKey, managerId: target }} onInsert={t => setQComment(c => (c.trim() ? `${c.trimEnd()}\n${t}` : t))} />
                 <textarea value={qComment} onChange={e => setQComment(e.target.value)} rows={4} placeholder="Добавится в конце сообщения" className={fieldCls} />
               </label>
               <NotBeforeField value={notBefore} onChange={v => { setNotBefore(v); if (v) setQRule('today'); }} />
               <QueueRuleFields rule={qRule} onRule={setQRule} time={deadlineTime} onTime={setDeadlineTime} />
             </>
           )}
+          {nameSync.failed && <p className="text-[var(--color-warning)]">{NAME_SWAP_FAILED}</p>}
           {err && <p className="text-[var(--color-negative)]">{err}</p>}
           <div className="flex justify-end gap-2">
             <button type="button" onClick={onClose} className="min-h-11 rounded-lg px-4 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">Отмена</button>
-            <button type="button" disabled={busy || (mode === 'now' && !due)} onClick={mode === 'queue' ? submitQueue : submit}
+            <button type="button" disabled={busy || nameSync.busy || (mode === 'now' && !due)} onClick={mode === 'queue' ? submitQueue : submit}
               className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-[var(--color-text-inverse)] disabled:opacity-50">
-              {busy ? 'Сохраняю…' : mode === 'queue' ? 'Поставить в очередь' : 'Поставить задачу'}
+              {busy ? 'Сохраняю…' : nameSync.busy ? 'Меняю имя…' : mode === 'queue' ? 'Поставить в очередь' : 'Поставить задачу'}
             </button>
           </div>
         </div>
