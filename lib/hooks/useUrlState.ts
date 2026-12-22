@@ -1,6 +1,7 @@
 'use client';
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useRouter, usePathname, useSearchParams } from 'next/navigation';
+import { navBase, navCancelled, navSettled, navStarted } from './urlNavBase';
 
 /**
  * Единый механизм «состояние экрана ⇄ URL» (задача 2824, план из аудита
@@ -34,7 +35,10 @@ import { useRouter, usePathname, useSearchParams } from 'next/navigation';
  *    в ОДНОМ синхронном обработчике не должны перезатирать друг друга — иначе
  *    каждый читает один и тот же снимок searchParams текущего рендера и
  *    последний вызов побеждает молча. Патчи копятся в микрозадаче и сбрасываются
- *    ОДНОЙ навигацией (см. `flushPendingNav` ниже).
+ *    ОДНОЙ навигацией (см. `scheduleFlush` ниже).
+ * 5. Правка одного параметра не трогает остальные (22.12). Патч накладывается на ЖИВОЙ
+ *    адрес (или на цель навигации, которая ещё в пути) — `urlNavBase.ts`, а не на снимок
+ *    из рендера. Сеттеры стабильны: их можно класть в useCallback(…, []) без потерь.
  */
 
 export type UrlStateMode = 'push' | 'replace';
@@ -57,7 +61,7 @@ export type SetUrlState<T> = (next: T | ((prev: T) => T)) => void;
 // патчи через React-контекст ради того же эффекта было бы лишней индирекцией.
 interface PendingNav {
   pathname: string;
-  base: URLSearchParams; // снимок searchParams на момент ПЕРВОГО вызова в батче
+  base: URLSearchParams; // запасная база — если адрес уже на другой странице (см. navBase)
   patch: Record<string, string | null>;
   mode: UrlStateMode;
   router: ReturnType<typeof useRouter>;
@@ -73,18 +77,34 @@ function scheduleFlush() {
     const nav = pending;
     pending = null;
     if (!nav) return;
-    const params = new URLSearchParams(nav.base.toString());
+    const params = new URLSearchParams(navBase(nav.pathname, window.location, nav.base.toString()));
     for (const [k, v] of Object.entries(nav.patch)) {
       if (v === null) params.delete(k);
       else params.set(k, v);
     }
     const qs = params.toString();
     const url = qs ? `${nav.pathname}?${qs}` : nav.pathname;
+    navStarted(nav.pathname, window.location, qs);
     // Прямой вызов метода (не через отдельную переменную-ссылку) — надёжнее
     // относительно возможного внутреннего `this`-биндинга router-объекта.
     if (nav.mode === 'push') nav.router.push(url, { scroll: false });
     else nav.router.replace(url, { scroll: false });
   });
+}
+
+// «Назад/вперёд» во время навигации: дальше верим адресу, а не её цели.
+if (typeof window !== 'undefined') window.addEventListener('popstate', navCancelled);
+
+/** Свежие router/pathname/searchParams для сеттеров — сеттер из старого рендера работает как новый. */
+function useNavRef() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const ref = useRef({ router, pathname, searchParams });
+  ref.current = { router, pathname, searchParams };
+  const qs = searchParams.toString();
+  useEffect(() => { navSettled(qs); }, [qs]);
+  return ref;
 }
 
 /**
@@ -120,12 +140,12 @@ function queuePatch(
  * default, как будто параметра не было.
  */
 export function useUrlState<T>(key: string, options: UrlStateOptions<T>): [T, SetUrlState<T>] {
-  const router = useRouter();
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
+  const nav = useNavRef();
   const mode = options.mode ?? 'replace';
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
 
-  const raw = searchParams.get(key);
+  const raw = nav.current.searchParams.get(key);
   const value = useMemo(() => {
     if (raw === null) return options.default;
     try {
@@ -147,12 +167,13 @@ export function useUrlState<T>(key: string, options: UrlStateOptions<T>): [T, Se
 
   const setValue = useCallback<SetUrlState<T>>((next) => {
     const resolved = typeof next === 'function' ? (next as (prev: T) => T)(valueRef.current) : next;
-    const defaultSerialized = options.serialize(options.default) ?? null;
-    const nextSerialized = options.serialize(resolved) ?? null;
+    const o = optionsRef.current;
+    const defaultSerialized = o.serialize(o.default) ?? null;
+    const nextSerialized = o.serialize(resolved) ?? null;
     const toWrite = nextSerialized === defaultSerialized ? null : nextSerialized;
+    const { router, pathname, searchParams } = nav.current;
     queuePatch(router, pathname, searchParams, key, toWrite, mode);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [router, pathname, searchParams, key, mode]);
+  }, [nav, key, mode]);
 
   return [value, setValue];
 }
@@ -164,11 +185,10 @@ export function useUrlState<T>(key: string, options: UrlStateOptions<T>): [T, Se
  * свободно смешивать оба вызова в одном обработчике.
  */
 export function useUrlStateBatch(mode: UrlStateMode = 'replace') {
-  const router = useRouter();
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
+  const nav = useNavRef();
 
   return useCallback((patch: Record<string, string | null | undefined>) => {
+    const { router, pathname, searchParams } = nav.current;
     if (!pending || pending.pathname !== pathname) {
       pending = { pathname, base: searchParams, patch: {}, mode, router };
     }
@@ -177,8 +197,7 @@ export function useUrlStateBatch(mode: UrlStateMode = 'replace') {
     }
     if (mode === 'push') pending.mode = 'push';
     scheduleFlush();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [router, pathname, searchParams, mode]);
+  }, [nav, mode]);
 }
 
 /**

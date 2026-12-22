@@ -128,6 +128,8 @@ export function RealizationsPage() {
   const curPage = Math.min(Math.max(1, page), pages);
   const pageRows = sorted.slice((curPage - 1) * PAGE_SIZE, curPage * PAGE_SIZE);
   const logistOpts = (q.data?.options.logists ?? []).filter(l => !regionOk || l.region === regionOk);
+  // Смена региона не сбрасывает логиста, если он работает в этом регионе (22.12); иначе список был бы пуст без видимой причины.
+  const logistInRegion = (id: string, reg: string) => !reg || id === '__none' || (q.data?.options.logists ?? []).some(l => String(l.id) === id && l.region === reg);
   const activeFilters = [regionOk, logist, status].filter(Boolean).length;
   const cardHref = (id: string) => { const n = new URLSearchParams(sp.toString()); n.set('request', id); return `${pathname}?${n}`; };
 
@@ -149,7 +151,7 @@ export function RealizationsPage() {
 
   const filters = (
     <>
-      <select aria-label="Регион" value={regionOk} onChange={e => patch({ region: e.target.value || null, logist: null, page: null })} className={selectCls}>
+      <select aria-label="Регион" value={regionOk} onChange={e => patch({ region: e.target.value || null, logist: logist && logistInRegion(logist, e.target.value) ? logist : null, page: null })} className={selectCls}>
         <option value="">Все регионы</option>
         {REGIONS.map(r => <option key={r} value={r}>{REGION_LABEL[r]}</option>)}
       </select>
@@ -300,7 +302,7 @@ export function RealizationsPage() {
       </div>
 
       {cardId && <RequestCardPanel key={cardId} id={cardId} onClose={() => setCardId(null)}
-        onPickLogist={id => { patch({ logist: id, region: null, page: null, request: null }); }} />}
+        onPickLogist={id => { patch({ logist: id, region: regionOk && logistInRegion(String(id), regionOk) ? regionOk : null, page: null, request: null }); }} />}
     </div>
   );
 }
