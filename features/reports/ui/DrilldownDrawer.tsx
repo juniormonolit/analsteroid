@@ -1,7 +1,7 @@
 'use client';
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { X, ArrowLeft, Copy, Check, MessageCircle, ChevronDown, ChevronRight, ListPlus, ListChecks, History } from 'lucide-react';
+import { X, ArrowLeft, ArrowUp, ArrowDown, Columns3, Copy, Check, MessageCircle, ChevronDown, ChevronRight, ListPlus, ListChecks, History } from 'lucide-react';
 import { format } from 'date-fns';
 import { ru } from 'date-fns/locale';
 import type { DateRange } from '@/lib/period';
@@ -10,6 +10,8 @@ import type { DealFilter } from '@/lib/metrics/dealFilters';
 import type { Metric, ComparisonDisplay, DealScope, ClientType, ProductGroupMode, AccountType, TotalsMetricValue, BorderMode, Grouping } from '@/lib/metrics/types';
 import type { MetricHighlightConfig } from '@/lib/saved-reports/types';
 import { DEAL_FIELDS, DEFAULT_DEAL_FIELDS } from '@/lib/reports/dealFields';
+import { KC_GOODS_COL, mergeDealColumnOrder, moveDealColumn, orderDealColumns } from '@/lib/reports/dealColumnOrder';
+import { useDealColumnOrder } from './useDealColumnOrder';
 import { ENTITY_COLOR } from '@/lib/metrics/entity-colors';
 import { dealsCountLabel } from '@/lib/format/pluralize';
 import { CLIENT_FAMILY_METRIC_IDS } from '@/features/reports/engine/clientDrilldownShared';
@@ -584,12 +586,59 @@ function dealCell(deal: Deal, key: string) {
   return v ?? '—';
 }
 
-function SortHead({ label, col, align, sortKey, sortDir, onSort }: {
-  label: string; col: string; align?: 'left' | 'right'; sortKey?: string; sortDir?: 'asc' | 'desc'; onSort?: (k: string) => void;
+/** Перетаскивание колонки за заголовок (22.12). Мышь; на тач-экранах — стрелки в «Порядок колонок». */
+interface HeadDrag { from: string | null; over: string | null; start: (k: string) => void; enter: (k: string) => void; drop: (k: string) => void; end: () => void }
+
+function headDragProps(drag: HeadDrag | undefined, col: string) {
+  if (!drag) return { className: '' };
+  const hot = drag.over === col && drag.from !== null && drag.from !== col;
+  return {
+    draggable: true,
+    title: 'Потяните, чтобы переставить колонку',
+    'data-deal-col': col,
+    onDragStart: (e: React.DragEvent) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', col); drag.start(col); },
+    onDragOver: (e: React.DragEvent) => { if (drag.from) { e.preventDefault(); if (drag.over !== col) drag.enter(col); } },
+    onDrop: (e: React.DragEvent) => { e.preventDefault(); drag.drop(col); },
+    onDragEnd: drag.end,
+    className: `${drag.from === col ? 'opacity-40' : ''} ${hot ? 'bg-[var(--color-bg-hover)] shadow-[inset_0_-2px_0_var(--color-accent)]' : ''}`,
+  };
+}
+
+/** «Порядок колонок» — то же, что перетаскивание, но стрелками (телефон, клавиатура) + сброс. */
+function ColumnOrderMenu({ cols, labelOf, onChange, onReset, custom, failed }: {
+  cols: string[]; labelOf: (k: string) => string; onChange: (next: string[]) => void; onReset: () => void; custom: boolean; failed: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const btn = 'tap-target p-1 rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-bg-hover)] disabled:opacity-30';
+  return (
+    <Popover open={open} onOpenChange={setOpen} align="start" className="w-72 max-w-[calc(100vw-16px)] p-1.5"
+      trigger={<button type="button" aria-label="Порядок колонок" title="Порядок колонок" className="tap-target align-middle p-0.5 rounded text-[var(--color-text-muted)] hover:text-[var(--color-accent)]"><Columns3 size={13} /></button>}>
+      <div className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs">
+        <span className="font-medium text-[var(--color-text)]">Порядок колонок</span>
+        {custom && <button type="button" onClick={onReset} className="text-[var(--color-accent)] hover:underline">Сбросить</button>}
+      </div>
+      {failed && <p role="alert" className="px-2 pb-1 text-xs text-[var(--color-negative)]">Не сохранилось — попробуйте ещё раз</p>}
+      <ul className="max-h-[50dvh] overflow-y-auto overflow-x-hidden">
+        {cols.map((k, i) => (
+          <li key={k} className="flex items-center gap-3 px-2 min-h-11 sm:min-h-8 text-sm text-[var(--color-text)]">
+            <span className="flex-1 min-w-0 truncate">{labelOf(k)}</span>
+            <button type="button" className={btn} disabled={i === 0} aria-label={`${labelOf(k)} — выше`} onClick={() => onChange(moveDealColumn(cols, k, cols[i - 1]))}><ArrowUp size={14} /></button>
+            <button type="button" className={btn} disabled={i === cols.length - 1} aria-label={`${labelOf(k)} — ниже`} onClick={() => onChange(moveDealColumn(cols, k, cols[i + 1]))}><ArrowDown size={14} /></button>
+          </li>
+        ))}
+      </ul>
+      <p className="px-2 py-1.5 text-[11px] text-[var(--color-text-muted)]">Сохраняется на вашем аккаунте для всех отчётов. На компьютере колонку можно перетащить за заголовок.</p>
+    </Popover>
+  );
+}
+
+function SortHead({ label, col, align, sortKey, sortDir, onSort, drag }: {
+  label: string; col: string; align?: 'left' | 'right'; sortKey?: string; sortDir?: 'asc' | 'desc'; onSort?: (k: string) => void; drag?: HeadDrag;
 }) {
   const active = sortKey === col;
+  const { className: dragCls, ...dragProps } = headDragProps(drag, col);
   return (
-    <th className={`px-3 py-2 font-medium text-[var(--color-text-muted)] whitespace-nowrap ${align === 'right' ? 'text-right' : 'text-left'} ${onSort ? 'cursor-pointer select-none hover:text-[var(--color-text)]' : ''}`}
+    <th {...dragProps} className={`px-3 py-2 font-medium text-[var(--color-text-muted)] whitespace-nowrap ${dragCls} ${align === 'right' ? 'text-right' : 'text-left'} ${onSort ? 'cursor-pointer select-none hover:text-[var(--color-text)]' : ''}`}
         onClick={onSort ? () => onSort(col) : undefined}>
       {label}{active && <span className="ml-0.5 text-[var(--color-accent)]">{sortDir === 'asc' ? '↑' : '↓'}</span>}
     </th>
@@ -613,10 +662,21 @@ export function DealsTable({ deals, fields, sortKey, sortDir, onSort, stickyHead
    *  вызывающих (авторизованные экраны отчётов) не меняется. */
   showChat?: boolean;
 }) {
-  // Column order follows the configured `fields` order.
-  const cols = fields.map(k => DEAL_FIELDS.find(f => f.key === k)).filter(Boolean) as typeof DEAL_FIELDS;
   // «Товары КЦ» — колонка появляется сама, когда роут прислал отметки (kcGoods=1 / метрика).
   const showKc = deals.some(d => d.kc_goods !== undefined);
+  // Набор колонок — из отчёта (`fields`), порядок — личный (22.12); не настраивал — порядок отчёта, «Товары КЦ» первой.
+  const { saved, ready, save, failed } = useDealColumnOrder(showChat);
+  const colKeys = orderDealColumns([...(showKc ? [KC_GOODS_COL] : []), ...fields.filter(k => DEAL_FIELDS.some(f => f.key === k))], saved);
+  const colLabel = (k: string) => (k === KC_GOODS_COL ? 'Товары КЦ' : DEAL_FIELDS.find(f => f.key === k)?.label ?? k);
+  const applyOrder = (next: string[]) => { if (next !== colKeys) save(mergeDealColumnOrder(next, saved)); };
+  const [dragFrom, setDragFrom] = useState<string | null>(null);
+  const [dragOver, setDragOver] = useState<string | null>(null);
+  const endDrag = () => { setDragFrom(null); setDragOver(null); };
+  const drag: HeadDrag | undefined = ready && colKeys.length > 1 ? {
+    from: dragFrom, over: dragOver, start: setDragFrom, enter: setDragOver, end: endDrag,
+    drop: k => { if (dragFrom) applyOrder(moveDealColumn(colKeys, dragFrom, k)); endDrag(); },
+  } : undefined;
+  const { className: kcDragCls, ...kcDragProps } = headDragProps(drag, KC_GOODS_COL);
 
   // Статусы чатов по видимым сделкам (индикация кнопки «Сообщение»). 403 = права
   // нет — statuses остаётся null и кнопка не рендерится вовсе; refetchInterval
@@ -684,12 +744,16 @@ export function DealsTable({ deals, fields, sortKey, sortDir, onSort, stickyHead
           <tr className="bg-[var(--color-table-header)]">
             {/* Колонка «№» (п.6 правок 09.07/2) — порядковый номер видимой строки,
                 отдельно от ID сделки (колонка «#» ниже — реальный ID из CRM). */}
-            <th className="px-2 py-2 font-medium text-[var(--color-text-muted)] text-right whitespace-nowrap">№</th>
+            <th className="px-2 py-2 font-medium text-[var(--color-text-muted)] text-right whitespace-nowrap">
+              {drag && <ColumnOrderMenu cols={colKeys} labelOf={colLabel} onChange={applyOrder} onReset={() => save(null)} custom={!!saved} failed={failed} />}
+              {' '}№
+            </th>
             <SortHead label="#" col="deal_id" sortKey={sortKey} sortDir={sortDir} onSort={onSort} />
-            {showKc && <th className="px-3 py-2 font-medium text-[var(--color-text-muted)] text-left whitespace-nowrap">Товары КЦ</th>}
-            {cols.map(c => (
-              <SortHead key={c.key} label={c.label} col={c.key} align={c.align} sortKey={sortKey} sortDir={sortDir} onSort={onSort} />
-            ))}
+            {colKeys.map(k => {
+              if (k === KC_GOODS_COL) return <th key={k} {...kcDragProps} className={`px-3 py-2 font-medium text-[var(--color-text-muted)] text-left whitespace-nowrap ${kcDragCls}`}>Товары КЦ</th>;
+              const c = DEAL_FIELDS.find(f => f.key === k)!;
+              return <SortHead key={k} label={c.label} col={k} align={c.align} sortKey={sortKey} sortDir={sortDir} onSort={onSort} drag={drag} />;
+            })}
             {/* Filler: absorbs remaining width so data columns pack left */}
             <th className="p-0 w-full" />
           </tr>
@@ -721,12 +785,14 @@ export function DealsTable({ deals, fields, sortKey, sortDir, onSort, stickyHead
                   {deal.deal_id}
                 </span>
               </td>
-              {showKc && (
-                <td className="px-3 py-[var(--deals-row-py)] whitespace-nowrap">
-                  <KcGoodsDealCell mark={deal.kc_goods} />
-                </td>
-              )}
-              {cols.map(c => (
+              {colKeys.map(k => {
+                if (k === KC_GOODS_COL) return (
+                  <td key={k} className="px-3 py-[var(--deals-row-py)] whitespace-nowrap">
+                    <KcGoodsDealCell mark={deal.kc_goods} />
+                  </td>
+                );
+                const c = DEAL_FIELDS.find(f => f.key === k)!;
+                return (
                 <td key={c.key}
                     className={`px-3 py-[var(--deals-row-py)] whitespace-nowrap ${c.align === 'right' ? 'text-right tabular-nums' : ''} ${c.kind !== 'text' ? 'text-[var(--color-text-muted)]' : ''} ${c.key === 'amount' ? 'font-medium !text-[var(--color-num,#000)]' : ''}`}>
                   {c.key === 'deal_name'
@@ -742,7 +808,8 @@ export function DealsTable({ deals, fields, sortKey, sortDir, onSort, stickyHead
                       </>
                     : dealCell(deal, c.key)}
                 </td>
-              ))}
+                );
+              })}
               <td className="p-0" />
             </tr>
             );

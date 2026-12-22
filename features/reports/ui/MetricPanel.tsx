@@ -8,6 +8,8 @@ import { normalizeSearchText, matchesSearchTokens } from '@/lib/metrics/searchTe
 import type { Metric } from '@/lib/metrics/types';
 import type { MetricHighlightConfig } from '@/lib/saved-reports/types';
 import { DEAL_FIELDS, DEFAULT_DEAL_FIELDS } from '@/lib/reports/dealFields';
+import { mergeDealColumnOrder, orderDealColumns } from '@/lib/reports/dealColumnOrder';
+import { useDealColumnOrder } from './useDealColumnOrder';
 
 const CATEGORY_ORDER = ['Сделки', 'Брони', 'Продажи', 'Отгрузки', 'Конверсии', 'Отказы', 'Планы', 'Дела и задачи', 'Прочее'];
 
@@ -345,7 +347,9 @@ export function MetricPanel(props: Props) {
   const fDrag = useRef<number | null>(null);
 
   const ddIds = (drilldownMetricIds && drilldownMetricIds.length) ? drilldownMetricIds : selectedIds;
-  const shownFields = dealFields ?? DEFAULT_DEAL_FIELDS;
+  // Порядок — личный (тот же, что перетаскиванием заголовков в списке сделок, 22.12), набор — отчёта.
+  const { saved: savedOrder, save: saveOrder } = useDealColumnOrder();
+  const shownFields = orderDealColumns(dealFields ?? DEFAULT_DEAL_FIELDS, savedOrder);
   const hiddenFields = DEAL_FIELDS.filter(f => !shownFields.includes(f.key));
   const labelOf = (k: string) => DEAL_FIELDS.find(f => f.key === k)?.label ?? k;
 
@@ -355,6 +359,7 @@ export function MetricPanel(props: Props) {
     const [m] = next.splice(fDrag.current, 1);
     next.splice(idx, 0, m);
     onDealFieldsChange?.(next);
+    if (savedOrder) saveOrder(mergeDealColumnOrder(next, savedOrder));
     fDrag.current = null; setFDragIdx(null); setFOverIdx(null);
   }
 

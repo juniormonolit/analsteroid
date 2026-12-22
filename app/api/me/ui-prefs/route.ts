@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
 import { systemDb } from '@/lib/db/clients';
+import { isDealColumnOrder } from '@/lib/reports/dealColumnOrder';
 
 // Личные настройки интерфейса на аккаунте (users.ui_prefs, миграция 258). Владелец 29.10: «выбранный в канбане
 // отдел должен сохраняться на аккаунте». Только свои (id из сессии). Ключи — белый список с проверкой значения;
@@ -15,6 +16,8 @@ const KEYS: Record<string, (v: unknown) => boolean> = {
   // Избранное пунктов «Ещё» в основном меню (27.11): href разделов по порядку, без дублей.
   navFavorites: v => Array.isArray(v) && v.length <= 60 && new Set(v).size === v.length
     && v.every(x => typeof x === 'string' && /^\/[a-z0-9/_-]{1,80}$/.test(x)),
+  // Порядок колонок списка сделок в отчётах (22.12): ключи lib/reports/dealFields.ts + 'kc_goods'.
+  dealColumnsOrder: isDealColumnOrder,
   // «Свои колонки» доски Задачника (ТЗ 08.12 «единый канбан», этап 2): до 5 штук { id, name, filters } — условия
   // считаются на клиенте по уже загруженным задачам (features/tasker/ui/board/customColumns.tsx), сервер их не трактует.
   taskerColumns: v => Array.isArray(v) && v.length <= 5 && JSON.stringify(v).length <= 8000

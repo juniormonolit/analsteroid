@@ -1,0 +1,21 @@
+import assert from 'node:assert/strict';
+import { isDealColumnOrder, mergeDealColumnOrder, moveDealColumn, orderDealColumns } from '../lib/reports/dealColumnOrder';
+
+const shown = ['kc_goods', 'deal_name', 'client_name', 'stage_name', 'amount'];
+assert.deepEqual(orderDealColumns(shown, null), shown, 'не настраивал — как в отчёте');
+assert.deepEqual(orderDealColumns(shown, []), shown);
+assert.deepEqual(moveDealColumn(shown, 'client_name', 'kc_goods'), ['client_name', 'kc_goods', 'deal_name', 'stage_name', 'amount']);
+assert.deepEqual(moveDealColumn(shown, 'kc_goods', 'client_name'), ['deal_name', 'client_name', 'kc_goods', 'stage_name', 'amount']);
+assert.equal(moveDealColumn(shown, 'kc_goods', 'kc_goods'), shown);
+const saved = ['client_name', 'kc_goods', 'deal_name', 'stage_name', 'amount'];
+assert.deepEqual(orderDealColumns(['deal_name', 'client_name', 'stage_name'], saved), ['client_name', 'deal_name', 'stage_name'], 'КЦ нет в выдаче');
+assert.deepEqual(orderDealColumns(['deal_name', 'client_name', 'sold_at', 'stage_name'], saved), ['client_name', 'sold_at', 'deal_name', 'stage_name'], 'новая — за соседкой слева');
+assert.deepEqual(orderDealColumns(['sold_at', 'deal_name'], saved), ['sold_at', 'deal_name']);
+const m = mergeDealColumnOrder(['stage_name', 'client_name', 'deal_name'], saved);
+assert.deepEqual(m, ['stage_name', 'amount', 'client_name', 'kc_goods', 'deal_name'], 'скрытые сохраняют место за соседкой');
+assert.deepEqual(orderDealColumns(['deal_name', 'client_name', 'stage_name'], m), ['stage_name', 'client_name', 'deal_name']);
+assert.equal(isDealColumnOrder(saved), true);
+assert.equal(isDealColumnOrder(['client_name', 'client_name']), false);
+assert.equal(isDealColumnOrder(['drop table']), false);
+assert.equal(isDealColumnOrder('client_name'), false);
+console.log('deal column order: ok');
