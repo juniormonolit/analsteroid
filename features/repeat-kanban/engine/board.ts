@@ -11,7 +11,7 @@ import { hayOf, matchCard, parseQuery } from './searchMatch';
 import { fetchSearchIndex, warmSearchKeys } from './searchIndex';
 import { analyticsDb, systemDb } from '@/lib/db/clients';
 import { CLIENT_KEY_SQL } from '@/features/customers/engine/clientKey';
-import { fetchManagerCustomers, fetchCustomersOfManagers, fetchCustomerMarks, type CustomerRow } from '@/features/customers/engine/customers';
+import { fetchManagerCustomers, fetchCustomerSnapshot, fetchCustomersOfManagers, fetchCustomerMarks, type CustomerRow } from '@/features/customers/engine/customers';
 import { getCachedClientNames, resolveClientNames, warmClientNames } from '@/lib/bitrix/clientNames';
 import { fetchAliasMap, type AliasInfo, type MergeSource } from '@/features/customers/engine/merge';
 import {
@@ -28,6 +28,8 @@ import { fetchKanbanSettings } from './settings';
 import { fetchOrphanDealClients, fetchStrayTaskDeals, fetchWrongFunnelDeals, type WrongFunnelDeal } from './dealFixes';
 import { fetchQueuedByClient } from './queueRead';
 import { fetchRecentReassigns, type Reassign } from './reassigns';
+import { fetchTaskClientKeys } from './taskOwners';
+import { pickTaskOwnerRows } from './taskOwnersShared';
 import { fetchShippedGroups, fetchShippedSums, resolvePeriod } from './shippedGroups';
 import { fetchCustomerTags } from './tags';
 import { AI_CANDIDATE_MIN, fetchAiMarks, fetchTranscribedCounts, type AiMark } from './aiMarks';
@@ -436,7 +438,23 @@ async function loadLiveRepeatRefs(cutIso: string): Promise<Set<string>> {
         AND (coalesce(s.event_type NOT IN ('lost', 'shipped'), false) OR d.created_at >= $2::timestamptz OR d.lost_at >= $2::timestamptz)`,
     [[...REPEAT_FUNNEL_IDS], cutIso],
   );
-  return new Set(r.rows.map(x => x.ref));
+  const out = new Set(r.rows.map(x => x.ref));
+  // Сделки, у которых синк потерял клиента (dealFixes.ts): без них живая повторная сделка не удерживала заказчика на доске
+  // «за год» — карточка со сданной задачей пропадала (22.12, сделки 286292 и 286299: последняя отгрузка 19.11.2025).
+  const fix = await fetchOrphanDealClients().catch(() => new Map<number, { contactId: number | null; companyId: number | null }>());
+  if (fix.size) {
+    const live = await analyticsDb().query<{ deal_id: string }>(
+      `SELECT d.deal_id::text AS deal_id FROM sa.deals d LEFT JOIN sa.stages s ON s.id = d.stage_id
+        WHERE d.deal_id = ANY($3::bigint[]) AND d.funnel_id = ANY($1::int[]) AND coalesce(d.company_id, 0) = 0 AND coalesce(d.contact_id, 0) = 0
+          AND (coalesce(s.event_type NOT IN ('lost', 'shipped'), false) OR d.created_at >= $2::timestamptz OR d.lost_at >= $2::timestamptz)`,
+      [[...REPEAT_FUNNEL_IDS], cutIso, [...fix.keys()]]);
+    for (const x of live.rows) {
+      const c = fix.get(Number(x.deal_id));
+      if (c?.companyId) out.add(`k${c.companyId}`);
+      if (c?.contactId) out.add(`p${c.contactId}`);
+    }
+  }
+  return out;
 }
 
 async function fetchDealCalls(dealIds: number[], sinceIso: string): Promise<Map<number, CallInfo[]>> {
@@ -621,6 +639,9 @@ export async function buildRepeatBoard(opts: {
   /** Период доски (собрание 10.12): только заказчики с отгрузкой за последние N мес. (+ с живой повторной сделкой —
    *  см. HORIZONS в config.ts). null/не задано — все, как раньше (ночной снимок, автобрак, аналитика). */
   horizonMonths?: number | null;
+  /** Добавить заказчиков чужих менеджеров, по которым у людей доски есть открытая задача (taskOwners.ts, 22.12). Только
+   *  живая доска: ночной снимок, очередь и автобрак считают заказчика один раз — у его менеджера. */
+  withTaskOwners?: boolean;
 }): Promise<RepeatBoard> {
   const now = Date.now();
   // Замер по этапам (собрание 10.12: «сначала замерь, что занимает время») — одна строка в app.log на сборку доски.
@@ -671,6 +692,16 @@ export async function buildRepeatBoard(opts: {
     }
   } else {
     return { ...base, columns: emptyCols(), warming: true, notice: 'Список заказчиков компании готовится — меньше минуты, доска обновится сама.' };
+  }
+  if (snap && opts.withTaskOwners) {
+    const [keysOfTasks, all] = await Promise.all([
+      fetchTaskClientKeys([...rosterIds]).catch(e => { console.warn('[repeat-kanban] заказчики по исполнителю задачи:', e instanceof Error ? e.message : e); return new Set<string>(); }),
+      fetchCustomerSnapshot(),
+    ]);
+    for (const { ownerId, row } of pickTaskOwnerRows(all ?? [], keysOfTasks, new Set(rows.map(r => r.clientKey)))) {
+      rows.push({ ...row, managerId: String(ownerId), managerName: opts.managers.find(m => m.id === String(ownerId))?.name
+        ?? row.managerHistory?.find(h => Number(h.managerId) === ownerId)?.name ?? `Менеджер #${ownerId}` });
+    }
   }
   lap('rows');
   // Период доски: режем ДО всех запросов по заказчикам — иначе ускорения нет (собрание 10.12).

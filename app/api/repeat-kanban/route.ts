@@ -19,6 +19,7 @@ import { dealClientKey, decideHideRequest, decideReview, hideFromPool, markBrakN
 import { fetchManagerLoad } from '@/features/repeat-kanban/engine/board';
 import { rememberDealClient } from '@/features/repeat-kanban/engine/dealFixes';
 import { isFeatureEnabled } from '@/lib/featureFlags';
+import { fetchTaskClientKeys } from '@/features/repeat-kanban/engine/taskOwners';
 import { fetchRecentReassigns, type Reassign } from '@/features/repeat-kanban/engine/reassigns';
 import { memberKeysOf, saveMerge, saveUnmerge } from '@/features/customers/engine/merge';
 import { refreshCompanyCustomers } from '@/features/customers/engine/customers';
@@ -205,6 +206,8 @@ export async function GET(req: NextRequest) {
       // Период доски (собрание 10.12): ?hz=1y|2y|3y|all, по умолчанию — год. Окно автобрака — по всем заказчикам колонки,
       // как ночной прогон и «Применить» (иначе предпросмотр разошёлся бы с тем, что уйдёт в брак).
       horizonMonths: abPreview ? null : horizonOf(sp.get('hz')).months,
+      // Карточки по исполнителю задачи (22.12). Автобрак считает заказчиков менеджера — в его предпросмотр не добавляем.
+      withTaskOwners: !abPreview,
     });
     if (preview) return NextResponse.json({ preview: board.preview ?? { total: 0, ltv: 0 } }, { headers: { 'Cache-Control': 'no-store' } });
     if (abPreview) return NextResponse.json({ brak: board.brak?.[`preview:${abPreview.column}`] ?? null }, { headers: { 'Cache-Control': 'no-store' } });
@@ -225,6 +228,16 @@ async function ownsClient(managerId: string, clientKey: string): Promise<boolean
   if (mv) return mv.to === managerId;
   const rows = await fetchManagerCustomers(Number(managerId));
   return rows.some(r => r.clientKey === clientKey);
+}
+
+/** Заказчик чужого менеджера, но с открытой задачей повторки у человека из зоны РОПа — на доске такая карточка есть
+ *  (taskOwners.ts, 22.12), значит и действия с ней доступны: принять задачу, вернуть, разобрать отказ. */
+async function clientByTaskInZone(managerId: string, clientKey: string, zoneIds: string[]): Promise<boolean> {
+  if (!/^\d{1,10}$/.test(managerId)) return false;
+  const row = (await fetchManagerCustomers(Number(managerId))).find(r => r.clientKey === clientKey);
+  if (!row) return false;
+  const keys = await fetchTaskClientKeys(zoneIds);
+  return (row.memberKeys ?? [row.clientKey]).some(k => keys.has(k));
 }
 
 /** Журнал действий (08.12 — отказы, 17.12 — все): «Сменить менеджера» у просроченной задачи не оставила в app.log ни строки,
@@ -383,7 +396,7 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
 
     const clientKey = String(body.clientKey ?? '');
     const managerId = String(body.managerId ?? '');
-    if (!KEY_RE.test(clientKey) || !managers.some(m => m.id === managerId)) {
+    if (!KEY_RE.test(clientKey) || !(managers.some(m => m.id === managerId) || await clientByTaskInZone(managerId, clientKey, managers.map(m => m.id)))) {
       return NextResponse.json({ error: 'Менеджер вне вашей зоны' }, { status: 403 });
     }
     if (!(await ownsClient(managerId, clientKey))) return NextResponse.json({ error: 'Заказчик не в списке менеджера' }, { status: 403 });

@@ -20,6 +20,7 @@ import { drainTask, type BxOp } from '@/features/tasker/engine/bitrix';
 import { markCreated } from '@/features/tasker/engine/deadlines';
 import { invalidateLive } from '@/features/tasker/engine/live';
 import { loadDealSnapshots, todoMessage, todoTag } from '@/features/tasker/engine/dealTasks';
+import { ropOfManager } from '@/features/repeat-kanban/engine/createDeal';
 import { dealUrl, taskUrl } from '../engine/config';
 import { fetchCreatedSince } from '../engine/load';
 import { crmReadWebhook } from '../engine/rest';
@@ -158,6 +159,8 @@ async function resolveExecutor(s: GasbetonSettings): Promise<GasbetonPerson | nu
 async function insertDealTask(o: {
   s: GasbetonSettings; marker: string; executor: GasbetonPerson; bigTaskId: number; dealId: number; title: string; body: string;
   description: (taskId: number) => string; deadlineIso: string; control: boolean; dealSnapshot: unknown; markColumn: 'manager_task_id' | 'tasker_task_id';
+  /** РОП менеджера — может закрыть задачу за него (22.12). У задачи отделу не ставим: её принимает постановщик. */
+  rop?: GasbetonPerson | null;
 }): Promise<{ taskId: number; inserted: boolean; groupId: number }> {
   const taskerSettings = await loadSettings();
   if (!taskerSettings.groupId) throw new Error('не настроен проект Задачника (tasker_settings.group_id)');
@@ -177,11 +180,12 @@ async function insertDealTask(o: {
       `INSERT INTO tasker_tasks (marker, manager_bitrix_id, manager_name, rop_bitrix_id, rop_name, director_bitrix_id, director_name,
           creator_bitrix_id, creator_user_id, creator_name, dept_name, metric_id, period_from, period_to, snapshot, target, template_id,
           title, body, deadline, duration_min, control_date, kind, executor_bitrix_id, executor_name, auditor_ids, deal_id, deal_snapshot)
-       VALUES ($1,$2,$3,NULL,NULL,$4,$5,$4,NULL,$5,$6,$7,$8,$8,$9::jsonb,NULL,NULL,$10,$11,$12,30,$13,'deal',$2,$3,$14::text[],$15,$16::jsonb)
+       VALUES ($1,$2,$3,$17,$18,$4,$5,$4,NULL,$5,$6,$7,$8,$8,$9::jsonb,NULL,NULL,$10,$11,$12,30,$13,'deal',$2,$3,$14::text[],$15,$16::jsonb)
        ON CONFLICT (marker) DO NOTHING
        RETURNING id`,
       [o.marker, o.executor.id, o.executor.name, o.s.creatorId, creatorName, null, topic.id, mskToday(), JSON.stringify(EMPTY_SNAPSHOT),
-        o.title, o.body, o.deadlineIso, controlDate, auditors, o.dealId, JSON.stringify(o.dealSnapshot ?? null)]);
+        o.title, o.body, o.deadlineIso, controlDate, auditors, o.dealId, JSON.stringify(o.dealSnapshot ?? null),
+        o.rop?.id ?? null, o.rop?.name ?? null]);
     if (ins.rows[0]) {
       taskId = Number(ins.rows[0].id);
       inserted = true;
@@ -232,8 +236,12 @@ function makeCreateManagerTask(s: GasbetonSettings): GasbetonDeps['createManager
     const prefill = c.dealId ? await dealAddress(c.dealId) : null;
     // Подсказка адреса — в снимке сделки задачи: окно Задачника подставит её в поле «Адрес объекта».
     const snapshot = c.dealSnapshot ? { ...(c.dealSnapshot as object), objectAddressPrefill: prefill } : null;
+    // РОП менеджера закрывает задачу с адресом наравне с ним (просьба 22.12). Не нашли — задача ставится без РОПа, как раньше.
+    const ropId = await ropOfManager(manager.id).catch(() => null);
+    const rop = ropId && ropId !== manager.id
+      ? { id: ropId, name: (await getEmployeeDirectory().catch(() => new Map())).get(Number(ropId))?.name ?? `#${ropId}` } : null;
     const r = await insertDealTask({
-      s, marker, executor: manager, bigTaskId: c.bigTaskId, dealId: c.dealId!, title: ADDRESS_TITLE, body: addressBody(facts, prefill),
+      rop, s, marker, executor: manager, bigTaskId: c.bigTaskId, dealId: c.dealId!, title: ADDRESS_TITLE, body: addressBody(facts, prefill),
       description: id => addressDescription(facts, { appTaskUrl: appTaskUrl(id), marker, prefill }), deadlineIso,
       // Без контроля: менеджер закрывает сам — но только с адресом (patch.ts); приёмка Осиповым не нужна.
       control: false, dealSnapshot: snapshot, markColumn: 'manager_task_id',

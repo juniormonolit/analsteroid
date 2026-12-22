@@ -760,6 +760,11 @@ export async function fetchCustomersOfManagers(managerIds: number[], waitMs = 40
   return { at: snap.at, byMgr: new Map(managerIds.map(id => [id, snap.byMgr.get(id) ?? []])) };
 }
 
+/** Весь снимок по менеджерам (канбан повторных: заказчики по исполнителю задачи). Не ждёт пересчёта; null — снимка нет. */
+export async function fetchCustomerSnapshot(): Promise<Map<number, CustomerRow[]> | null> {
+  return (await awaitSnapshot<CustomerRow>(computeAllCustomers, 0))?.byMgr ?? null;
+}
+
 /** Принудительный пересчёт общего снимка (ночной снимок канбана, ручная кнопка). */
 export function refreshCompanyCustomers(): Promise<void> {
   return refreshSnapshot<CustomerRow>(computeAllCustomers);
