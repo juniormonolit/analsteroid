@@ -1,3 +1,4 @@
+import { addComparisonOnlyRows } from '@/features/reports/engine/compOnlyRows';
 import { NextRequest, NextResponse } from 'next/server';
 import { reportFiltersError } from '@/lib/reports/requestValidation';
 import { getSession } from '@/lib/auth/session';
@@ -80,6 +81,8 @@ function refererSection(req: NextRequest): string | undefined {
 }
 
 // Журнал «Большого брата»: сбой расчёта → report_error (lib/activity/reports.ts); успех пишется в конце handle.
+const COMP_ONLY_SLUGS = new Set(['by-managers', 'by-product-groups', 'by-sources', 'by-deal-buckets', 'by-amount-buckets']);
+
 export async function POST(req: NextRequest) {
   return withReportErrorLog(req, handle);
 }
@@ -549,6 +552,12 @@ async function compute(req: NextRequest, box: { flight?: Flight }, prof: RunProf
   }
   currentRows = filterScopedRows(currentRows);
   compRows = filterScopedRows(compRows);
+  // Строки «только в прошлом периоде» (баг 22.12: «Итого · Пред.» ≠ сумме отделов) — ДО обогащений: звонки, планы
+  // и прочие дорисовки по id строки лягут и в них. «По клиентам» — нет: тысячи прошлогодних клиентов без сделок
+  // утопили бы таблицу (там «Итого» и так из общего итога движка). «Ответы»/«Реализации» — подытоги из своих срезов.
+  // Только по флагу запроса: его шлют таблица отчёта и дрилл (SalesReportPage, DrilldownDrawer). Снимки Задачника,
+  // ряды графиков и конструктор берут строки как раньше — им нулевые строки исказили бы средние отдела.
+  if (body.compOnlyRows === true && COMP_ONLY_SLUGS.has(reportSlug)) currentRows = addComparisonOnlyRows(currentRows, compRows, allMetrics);
 
   // Плановые метрики (план месяца/дневной/на текущий день/неделю, план периода,
   // факты фиксированных окон) — общий движок features/reports/engine/planMetrics.ts:

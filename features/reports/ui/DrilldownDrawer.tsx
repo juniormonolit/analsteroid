@@ -1419,6 +1419,7 @@ function MiniReport(props: Props & { onCellDrill: (s: SubDrill) => void; sort: M
           dealScope,
           clientType,
           dealFilters: dealFilters?.length ? dealFilters : undefined,
+          compOnlyRows: true,
         }),
       });
       if (!res.ok) throw new Error(await res.text());
@@ -1454,7 +1455,12 @@ function MiniReport(props: Props & { onCellDrill: (s: SubDrill) => void; sort: M
   );
 
   const metrics: Metric[] = runData?.metrics ?? [];
-  const rawRows: MiniGroupRow[] = runData?.rows ?? [];
+  // Строки «только в прошлом периоде» (баг 22.12) — только когда «Пред.» видно, как в основном отчёте.
+  const showsComparison = (props.comparisonDisplay ?? 'current') !== 'current'
+    || Object.values(props.metricDisplayModes ?? {}).some(v => v !== 'current');
+  const rawRows: MiniGroupRow[] = useMemo(
+    () => ((runData?.rows ?? []) as (MiniGroupRow & { compOnly?: boolean })[]).filter(r => showsComparison || !r.compOnly),
+    [runData, showsComparison]);
   const totals: Record<string, TotalsMetricValue> | null = runData?.totals ?? null;
   const deals: Deal[] = dealData?.deals ?? [];
 

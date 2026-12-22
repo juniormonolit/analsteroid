@@ -74,6 +74,8 @@ type MergedRow = {
   teamId: string | null;
   teamName: string | null;
   branchName?: string | null;
+  /** Только в периоде сравнения (сейчас сделок нет) — см. features/reports/engine/compOnlyRows.ts. */
+  compOnly?: boolean;
   deltas: Deltas;
   // Пользовательская группа (задача 2653): у синтетической строки — число
   // участников (для честного «N чел.» в подытогах при группировке).
@@ -1003,6 +1005,8 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
           accountType,
           sourceDimension: sourceMode ? sourceDimension : undefined,
           ...(sourceSplit ? { splitByTeam: true } : {}),
+          // Строки «только в прошлом периоде» (баг 22.12): сумма отделов = «Итого» и в «Пред.».
+          compOnlyRows: true,
           createdTimeFilter,
           firstTouchFilter,
           dealFilters: dealFilters.length ? dealFilters : undefined,
@@ -1215,6 +1219,14 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
   // Смена измерения (менеджеры ↔ товарные группы kc/by_max) — выбор неактуален.
   useEffect(() => { exitGroupSelect(); }, [userGroupsKey, exitGroupSelect]);
 
+  // Строки «только в прошлом периоде» (compOnly, баг 22.12) нужны, когда видно «Пред.»: тогда сумма отделов = «Итого».
+  // Без сравнения на экране это строки из одних нулей — прячем (на «Итого · Тек.» они не влияют: там нули).
+  const showsComparison = comparisonDisplay !== 'current' || Object.values(metricDisplayModes).some(v => v !== 'current');
+  const tableRows = useMemo<MergedRow[]>(() => {
+    const rows = (data?.rows as MergedRow[] | undefined) ?? [];
+    return showsComparison ? rows : rows.filter(r => !r.compOnly);
+  }, [data?.rows, showsComparison]);
+
   const displayRows = useMemo(() => {
     // Пользовательские группы (задача 2653, этап 2 — работают при ЛЮБОЙ
     // группировке): участники заранее схлопнуты в синтетические строки, поэтому
@@ -1224,7 +1236,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
     let grouped: GroupedMergedRow[];
     if (!sourceMode && !periodMode && !clientMode && activeUserGroups.length > 0) {
       // «Без группы» — только при grouping='none' (решение выше, у applyUserGroups).
-      const applied = applyUserGroups(data?.rows ?? [], activeUserGroups, groupingMetrics, grouping === 'none');
+      const applied = applyUserGroups(tableRows, activeUserGroups, groupingMetrics, grouping === 'none');
       if (grouping === 'none' || grouping === 'total') {
         grouped = grouping === 'none' ? applied : applyClientGrouping(applied, grouping, groupingMetrics);
       } else {
@@ -1239,7 +1251,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
       }
     } else {
       // Строки маркетингового отчёта — не люди: «N чел.» у подытога отдела не пишем.
-      grouped = applyClientGrouping(data?.rows ?? [], grouping, groupingMetrics, sourceMode ? null : 'чел.');
+      grouped = applyClientGrouping(tableRows, grouping, groupingMetrics, sourceMode ? null : 'чел.');
     }
     if (!search.trim()) return grouped;
     const q = search.trim().toLowerCase();
@@ -1260,7 +1272,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
         return { ...r, children: filteredChildren };
       })
       .filter(Boolean) as typeof grouped;
-  }, [data?.rows, grouping, search, groupingMetrics, sourceMode, activeUserGroups]);
+  }, [tableRows, grouping, search, groupingMetrics, sourceMode, activeUserGroups]);
 
   // Общее число отделов — только для диагноз-пилюли составного empty state (задача
   // 1698, кейс 10Б). Тот же queryKey, что у DepartmentPicker внутри FilterBar — React

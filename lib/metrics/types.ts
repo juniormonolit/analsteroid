@@ -92,6 +92,10 @@ export interface ReportRow {
   teamId: string | null;
   teamName: string | null;
   branchName?: string | null;
+  /** Строка есть только в периоде сравнения (сейчас сделок нет): текущие суммы 0, прошлые — на месте.
+   *  Нужна, чтобы сумма строк/отделов совпадала с «Итого · Пред.» (features/reports/engine/compOnlyRows.ts).
+   *  Без показа сравнения UI такие строки прячет. */
+  compOnly?: boolean;
   metrics: Record<string, number | null>;
 }
 
