@@ -24,7 +24,7 @@ const CustomerCardLoader = dynamic(
   { ssr: false },
 );
 import { UNDEFINED_LABEL, UNASSIGNED_LABEL, NO_SOURCE_LABEL, NO_PRODUCT_GROUP_LABEL, isCustomDimension, splitSourceRowId, type SourceDimension, type DrilldownDimension } from '@/lib/marketing/dimensions';
-import { sourceProject } from '@/lib/marketing/sourceAttrs';
+import { sourceProject, splitAttrRowId } from '@/lib/marketing/sourceAttrs';
 import { useMarketingCatalog, useSourceDimensionOptions } from '@/features/marketing/lib/useMarketingCatalog';
 import { SearchSelect } from '@/components/ui/SearchSelect';
 import { branchLabel } from '@/lib/org/branchLabel';
@@ -1224,8 +1224,10 @@ export function ClientDealsView({ target, dimensionType, period, dealScope, clie
 function flatDealQuery({ target, dimensionType, periodDimension, period, dealScope, clientType, productGroupMode, sourceDimension, departmentIds, accountType, dealFilters, batch }: Props): URLSearchParams {
   // Групповые цели: отдел → teamId; филиал → менеджерское измерение branch;
   // «Итого» → весь срез (фильтры отчёта по отделам/типу аккаунтов — в baseDealParams)
+  // Секция «По проекту / типу / виду» — тоже kind 'team', но отбор по источникам, а не по отделу.
   const dimensionParams: Record<string, string> =
-    target.kind === 'team'   ? { teamId: target.id }
+    target.kind === 'team' && splitAttrRowId(target.id).attr ? { sourceDim: sourceDimension ?? 'brand', sourceVal: target.id }
+    : target.kind === 'team'   ? { teamId: target.id }
     : target.kind === 'branch' ? { sourceDim: 'branch', sourceVal: target.id }
     : target.kind === 'total'  ? { all: '1' }
     // Пользовательская группа (задача 2653, этап 2): id = список id участников

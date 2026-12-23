@@ -172,6 +172,10 @@ async function compute(req: NextRequest, box: { flight?: Flight }, prof: RunProf
     batch: batchInput,
   } = body;
 
+  if (sourceFilter && (typeof sourceFilter.dimension !== 'string' || typeof sourceFilter.value !== 'string')) {
+    return NextResponse.json({ error: 'sourceFilter: dimension и value — строки' }, { status: 400 });
+  }
+
   // Сделочные фильтры отчёта для СПЕЦ-ДВИЖКОВ (аудит владельца 31.08: «все
   // метрики должны подчиняться фильтрации отчёта») — единый объект, чтобы ни
   // один инжектор не забыл кусок набора (ровно так прозвон броней потерял

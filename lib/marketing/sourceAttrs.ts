@@ -81,6 +81,8 @@ export function isAttrGrouping(g: string): g is AttrGrouping {
 // Строка отчёта при такой группировке — пара «значение измерения × проект/тип/вид»:
 // id = `значение##ключ##название`. Дрилл и список сделок получают id целиком и отбирают по обоим.
 const ATTR_SEP = '##';
+/** «Любое значение измерения»: id секции «По проекту / типу / виду» отбирает только по источникам. */
+export const ATTR_ANY = '*';
 export function attrRowId(value: string, key: SourceAttrKey, attr: string): string {
   return `${value}${ATTR_SEP}${key}${ATTR_SEP}${attr}`;
 }

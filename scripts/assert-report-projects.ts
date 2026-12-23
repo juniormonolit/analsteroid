@@ -1,8 +1,8 @@
 // Разрез «Проект» (задача 14085): правила соответствия и условия отбора сделок.
 import assert from 'node:assert/strict';
-import { sourceAttrs, sourceProject, sourceAttr, projectName, attrRowId, splitAttrRowId, isAttrGrouping, UNMAPPED_LABEL, PROJECT_NAMES } from '../lib/marketing/sourceAttrs';
+import { sourceAttrs, sourceProject, sourceAttr, projectName, attrRowId, splitAttrRowId, isAttrGrouping, UNMAPPED_LABEL, PROJECT_NAMES, ATTR_ANY } from '../lib/marketing/sourceAttrs';
 import { SOURCE_ATTRS, PROJECTS } from '../lib/marketing/sourceAttrsData';
-import { sourceIdsWhere, sourceIdMatcher, attrIdSet } from '../lib/marketing/sources';
+import { sourceIdsWhere, sourceIdMatcher, attrIdSet, dimensionWhere } from '../lib/marketing/sources';
 import { MARKETING_PRESETS } from '../lib/marketing/presets';
 
 assert.equal(Object.keys(MARKETING_PRESETS)[0], 'projects', 'отчёт первый в «Маркетинге»');
@@ -71,5 +71,21 @@ assert.deepEqual(splitAttrRowId(rowId), { value: 'Бренд @@ x', attr: { key:
 assert.deepEqual(splitAttrRowId('14|44A3B277'), { value: '14|44A3B277', attr: null });
 assert.equal(isAttrGrouping('team'), false);
 assert.equal(isAttrGrouping('src_kind'), true);
+
+// Клик по цифре секции: id секции отбирает только по источникам, при любом разрезе (без «1=0»).
+const sectionId = attrRowId(ATTR_ANY, 'channel', 'SEO');
+assert.deepEqual(splitAttrRowId(sectionId), { value: ATTR_ANY, attr: { key: 'channel', value: 'SEO' } });
+// Справочник источников и пулы БД заменены заглушками: запросы идут только за справочником.
+const stub = { query: async () => ({ rows: [] }) };
+Object.assign(globalThis, { __analsteroidSaPool: stub, __analsteroidYcPool: new Map([['sys', stub]]) });
+process.env.YC_SYSTEM_DB = 'sys';
+process.env.YC_ANALYTICS_DB = 'sys';
+for (const dim of ['project', 'branch', 'department', 'product_group', 'brand'] as const) {
+  const where = await dimensionWhere(dim, sectionId);
+  assert.match(where, /^d\.source_id IN \(/, dim);
+  assert.ok(where.includes("'255'"), dim);
+}
+// Строка внутри секции по-прежнему отбирает по обоим.
+assert.match(await dimensionWhere('product_group', attrRowId('Песок', 'channel', 'SEO')), /^\(d\.head_group_name = 'Песок'\) AND \(d\.source_id IN/);
 
 console.log('report-projects: ok');

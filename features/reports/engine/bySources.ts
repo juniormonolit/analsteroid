@@ -9,7 +9,7 @@ import {
   resolveDeptManagerIds, resolveTeamManagerIds, SOURCE_TEAM_SEP, dimensionWhere,
   NO_SOURCE_LABEL, UNDEFINED_LABEL, sourceLabel, attrSourceIds, type SourceDimension,
 } from '@/lib/marketing/sources';
-import { sourceAttr, attrLabel, projectName, attrRowId, splitAttrRowId, type SourceAttrKey } from '@/lib/marketing/sourceAttrs';
+import { sourceAttr, attrLabel, projectName, attrRowId, splitAttrRowId, ATTR_ANY, type SourceAttrKey } from '@/lib/marketing/sourceAttrs';
 import { isNonSourceDimension, NO_PRODUCT_GROUP_LABEL, NO_TEAM_LABEL } from '@/lib/marketing/dimensions';
 import type { DateRange } from '@/lib/period';
 import type { DealScope, ClientType, ReportRow, CreatedTimeFilter, FirstTouchFilter } from '@/lib/metrics/types';
@@ -292,7 +292,7 @@ export async function fetchBySources(opts: BySourcesOptions): Promise<ReportRow[
     }
     if (attrKey) {
       const attr = sourceAttr(attrKey, code === '__null__' ? null : code, sourceMap.get(code)?.name);
-      return { id: attrRowId(id, attrKey, attr), name, team: { id: `attr:${attr}`, name: attrLabel(attrKey, attr), branch: null } };
+      return { id: attrRowId(id, attrKey, attr), name, team: { id: attrRowId(ATTR_ANY, attrKey, attr), name: attrLabel(attrKey, attr), branch: null } };
     }
     return { id: team ? `${id}${SOURCE_TEAM_SEP}${team.id}` : id, name, team };
   }

@@ -5,7 +5,7 @@ import {
 } from './dimensions';
 import { loadGroupings, canonicalDimension } from './groupings';
 import { SOURCE_ATTRS } from './sourceAttrsData';
-import { sourceProject, sourceAttr, splitAttrRowId, projectName, unmappedValue, type SourceAttrKey } from './sourceAttrs';
+import { sourceProject, sourceAttr, splitAttrRowId, ATTR_ANY, projectName, unmappedValue, type SourceAttrKey } from './sourceAttrs';
 import { orhInSelectionSql } from '@/lib/org/deptSelection';
 
 export { UNDEFINED_LABEL, NO_SOURCE_LABEL, UNASSIGNED_LABEL, sourceLabel };
@@ -268,6 +268,8 @@ export { SOURCE_TEAM_SEP, splitSourceRowId } from './dimensions';
 export async function dimensionWhere(dim: SourceDimension, rowValue: string): Promise<string> {
   const { value, attr } = splitAttrRowId(rowValue);
   if (attr) {
+    // Секция группировки целиком («Авито» по всем значениям разреза).
+    if (value === ATTR_ANY) return sourceIdsWhere(await attrSourceIds(attr.key, attr.value));
     return `(${await dimensionWhere(dim, value)}) AND (${sourceIdsWhere(await attrSourceIds(attr.key, attr.value))})`;
   }
   if (dim === 'branch') return managerIdsWhere(await resolveBranchManagerIds(value));
