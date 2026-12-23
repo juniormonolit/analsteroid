@@ -10,5 +10,5 @@ export async function GET() {
   const session = await getSession();
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   const allowed = (await getSessionScope(session)).kind === 'all';
-  return NextResponse.json({ names: allowed ? SOURCE_NAMES : {} });
+  return NextResponse.json({ names: allowed ? SOURCE_NAMES : {} }, { headers: { 'Cache-Control': 'private, no-store' } });
 }

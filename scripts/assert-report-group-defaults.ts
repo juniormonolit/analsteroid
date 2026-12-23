@@ -1,10 +1,10 @@
-// Группы отчётов (#14208): свёрнуты по умолчанию, раскрытое сохраняется, «Скачать» берёт все строки,
+// Группы отчётов (#14208): свёрнуты по умолчанию, раскрытое сохраняется, «Скачать» берёт два уровня,
 // группировка по самой сущности отчёта — плоская. Запуск: npm run test:report-group-defaults
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { groupIds, toggleExpanded } from '../features/reports/lib/groupExpansion';
+import { groupIds, openWhileSearching, searchRows, toggleExpanded } from '../features/reports/lib/groupExpansion';
 import { buildExportTable } from '../features/reports/lib/tableExport';
 import { groupingRepeatsEntity } from '../lib/marketing/dimensions';
 
@@ -21,9 +21,9 @@ const rows = [group('__branch__СПб', 'Город-А', [group('__team__a', 'О
 ])])] as never[];
 const metrics = [{ id: 'deals', nameRu: 'Сделки', dataType: 'number', decimalPlaces: 0, metricType: 'collected', tags: [] }] as never[];
 
-const render = (grouping: string, expandAllGroups = false) => renderToStaticMarkup(createElement(ReportTable, {
+const render = (grouping: string, searchOpen: unknown = null) => renderToStaticMarkup(createElement(ReportTable, {
   rows, totals: null, metrics, comparisonDisplay: 'current', isLoading: false, grouping: grouping as never,
-  dimensionLabel: 'Строка', expandAllGroups,
+  dimensionLabel: 'Строка', searchOpen: searchOpen as never,
 }));
 
 // По умолчанию видна только верхняя группа — при любой группировке («none» — свои группы).
@@ -32,8 +32,24 @@ for (const grouping of ['team', 'branch', 'none']) {
   assert.ok(html.includes('Город-А'), grouping);
   for (const name of ['Отдел-А', 'Группа-А', 'Иванов', 'Петров']) assert.ok(!html.includes(name), `${grouping}: ${name}`);
 }
-// Снимок PDF/PNG раскрывает всё.
-for (const name of ['Отдел-А', 'Группа-А', 'Иванов', 'Петров']) assert.ok(render('branch', true).includes(name), name);
+// Поиск раскрывает путь до найденного на любой глубине; остальные строки отобраны.
+const match = (r: { dimensionName: string }) => r.dimensionName.includes('Иванов');
+for (const topByName of [true, false]) {
+  const found = searchRows(rows as never[], match as never, topByName);
+  assert.deepEqual([...found.ids].sort(), ['__branch__СПб', '__team__a', '__ugroup__1']);
+  const html = renderToStaticMarkup(createElement(ReportTable, {
+    rows: found.rows as never, totals: null, metrics, comparisonDisplay: 'current', isLoading: false, grouping: 'branch' as never,
+    dimensionLabel: 'Строка', searchOpen: { query: 'иванов', ids: found.ids },
+  }));
+  assert.ok(html.includes('Иванов') && !html.includes('Петров'));
+  assert.ok(html.includes('Развернуть всё'));
+}
+// Название верхней группы находится только среди своих групп без группировки.
+const byName = (r: { dimensionName: string }) => r.dimensionName === 'Город-А';
+assert.equal(searchRows(rows as never[], byName as never, true).rows.length, 1);
+assert.equal(searchRows(rows as never[], byName as never, false).rows.length, 0);
+assert.deepEqual([...openWhileSearching(new Set(['a', 'b']), new Set(['b', 'c']))], ['a', 'c']);
+assert.ok(render('none').includes('Развернуть всё'), 'свои группы без группировки');
 
 // Раскрытое хранится по id: новые строки после обновления или сортировки его не меняют, новые группы свёрнуты.
 let open = toggleExpanded(new Set<string>(), '__team__a');
@@ -44,9 +60,9 @@ assert.equal(open.has('__team__new'), false);
 // «Развернуть всё» берёт и вложенные группы.
 assert.deepEqual(groupIds(rows), ['__branch__СПб', '__team__a', '__ugroup__1']);
 
-// Excel и копирование: все строки по одному разу, свёрнутость на них не влияет.
+// Excel и копирование: два уровня, участники своей группы внутри отдела не задваивают сумму.
 const table = buildExportTable({ dimensionLabel: 'Строка', metrics, rows, totals: null, grouping: 'branch' });
-assert.deepEqual(table.rows.map(r => r.label), ['Город-А', 'Отдел-А', 'Группа-А', 'Иванов', 'Петров']);
+assert.deepEqual(table.rows.map(r => r.label), ['Город-А', 'Отдел-А']);
 // Плоские проекты не задваиваются.
 const flat = buildExportTable({ dimensionLabel: 'Проект', metrics, rows: [leaf('p1', 'Монолит', 1), leaf('p2', 'Атлант', 2)], totals: null, grouping: 'none' });
 assert.deepEqual(flat.rows.map(r => r.label), ['Монолит', 'Атлант']);

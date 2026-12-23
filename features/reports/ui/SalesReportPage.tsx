@@ -36,6 +36,7 @@ import { bucketRange, comparisonBucketOf } from '@/features/reports/lib/periodBu
 import type { MetricHighlightConfig, SavedReport, SavedReportInput } from '@/lib/saved-reports/types';
 import { resolveRelativePeriod, resolveComparison } from '@/lib/saved-reports/period';
 import type { MetricFilters, MetricConditionFilter } from '@/lib/reports/metricFilter';
+import { searchRows } from '@/features/reports/lib/groupExpansion';
 import { ATTR_GROUPING, isAttrGrouping, splitAttrRowId } from '@/lib/marketing/sourceAttrs';
 import { groupingRepeatsEntity, parseSourceDimension, splitSourceRowId, type SourceDimension, type DrilldownDimension } from '@/lib/marketing/dimensions';
 import { useSourceDimensionOptions } from '@/features/marketing/lib/useMarketingCatalog';
@@ -67,7 +68,6 @@ import type { SearchSelectOption } from '@/components/ui/SearchSelect';
 const ymdLocal = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 import { formatValue } from '@/lib/format';
 import { REALIZATION_SLUGS, REGIONS_SLUG, LOGIST_DRILL_STATUS, LOGIST_METRICS, needsCallUpgrade, upgradeLogistView } from '@/lib/realizations/logistMetrics';
-import { flushSync } from 'react-dom';
 
 
 type MergedRow = {
@@ -1272,7 +1272,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
     return showsComparison ? rows : rows.filter(r => !r.compOnly);
   }, [data?.rows, showsComparison]);
 
-  const displayRows = useMemo(() => {
+  const { displayRows, searchOpen } = useMemo(() => {
     // Пользовательские группы (задача 2653, этап 2 — работают при ЛЮБОЙ
     // группировке): участники заранее схлопнуты в синтетические строки, поэтому
     // подытоги отделов/филиалов их НЕ задваивают (участник живёт только внутри
@@ -1300,7 +1300,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
       // Строки маркетингового отчёта — не люди: «N чел.» у подытога отдела не пишем.
       grouped = applyClientGrouping(tableRows, viewGrouping, groupingMetrics, sourceMode || pgSplit ? null : 'чел.');
     }
-    if (!search.trim()) return grouped;
+    if (!search.trim()) return { displayRows: grouped, searchOpen: null };
     const q = search.trim().toLowerCase();
     // Поиск и по короткому логину менеджера (п.3 правок 09.07/2): dimensionSubtitle
     // хранит short_login ТОЛЬКО в отчёте по менеджерам (см. byManagers.ts) — для
@@ -1308,17 +1308,8 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
     const matchesSearch = (r: { dimensionName: string; dimensionSubtitle?: string; responsibleName?: string | null }) =>
       r.dimensionName.toLowerCase().includes(q) || (r.dimensionSubtitle ?? '').toLowerCase().includes(q)
       || (r.responsibleName ?? '').toLowerCase().includes(q);
-    if (grouping === 'none') {
-      return grouped.filter(matchesSearch);
-    }
-    return grouped
-      .map(r => {
-        if (!r.isGroup) return matchesSearch(r) ? r : null;
-        const filteredChildren = (r.children ?? []).filter(matchesSearch);
-        if (filteredChildren.length === 0) return null;
-        return { ...r, children: filteredChildren };
-      })
-      .filter(Boolean) as typeof grouped;
+    const found = searchRows(grouped, matchesSearch, grouping === 'none');
+    return { displayRows: found.rows, searchOpen: { query: q, ids: found.ids } };
   }, [tableRows, grouping, viewGrouping, search, groupingMetrics, sourceMode, pgSplit, activeUserGroups]);
 
   // Общее число отделов — только для диагноз-пилюли составного empty state (задача
@@ -1759,28 +1750,17 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
     await exportTableToExcel(table, exportFilenameBase);
   }, [buildCurrentExportTable, exportFilenameBase]);
 
-  // PDF/PNG — снимок экрана: на время снимка раскрываем все группы, иначе строки пропадут из файла.
-  const [capturing, setCapturing] = useState(false);
-  const withAllGroups = useCallback(async (capture: (node: HTMLDivElement) => Promise<void>) => {
-    flushSync(() => setCapturing(true));
-    try {
-      const node = tableContainerRef.current;
-      if (!node) throw new Error('Таблица ещё не отрисована');
-      await capture(node);
-    } finally {
-      setCapturing(false);
-    }
-  }, []);
+  const handleExportPng = useCallback(async () => {
+    const node = tableContainerRef.current;
+    if (!node) throw new Error('Таблица ещё не отрисована');
+    await exportNodeToPng(node, exportFilenameBase);
+  }, [exportFilenameBase]);
 
-  const handleExportPng = useCallback(
-    () => withAllGroups(node => exportNodeToPng(node, exportFilenameBase)),
-    [withAllGroups, exportFilenameBase],
-  );
-
-  const handleExportPdf = useCallback(
-    () => withAllGroups(node => exportNodeToPdf(node, exportFilenameBase)),
-    [withAllGroups, exportFilenameBase],
-  );
+  const handleExportPdf = useCallback(async () => {
+    const node = tableContainerRef.current;
+    if (!node) throw new Error('Таблица ещё не отрисована');
+    await exportNodeToPdf(node, exportFilenameBase);
+  }, [exportFilenameBase]);
 
   const selectedMetricIds = metricIds.includes('all_core')
     ? availableMetrics.map((m: { id: string }) => m.id)
@@ -2275,7 +2255,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
             comparisonThreshold={comparisonThreshold}
             isLoading={isLoading}
             grouping={viewGrouping}
-            expandAllGroups={capturing}
+            searchOpen={searchOpen}
             highlights={effectiveHighlights}
             dimensionLabel={dimensionColumnLabel}
             secondColumn={clientMode ? { label: 'Менеджер' } : undefined}

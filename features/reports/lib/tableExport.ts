@@ -77,15 +77,12 @@ export function buildExportTable(params: {
       values: columns.map(c => c.id === 'manager_login' ? (r.managerLogin ?? null) : (r.deltas[c.id]?.current ?? null)),
     });
   };
-  // Выгружаются все строки, свёрнуты группы на экране или нет; вложенность — любой глубины
-  // (отдел → своя группа → участники).
-  const walk = (list: ExportSourceRow[]) => {
-    for (const r of list) {
-      pushRow(r);
-      if (r.children) walk(r.children);
-    }
-  };
-  walk(params.rows);
+  // Два уровня, свёрнуты группы на экране или нет. Участников своей группы внутри отдела в файл не
+  // добавляем: их числа уже в строке группы, иначе сумма колонки задвоится.
+  for (const r of params.rows) {
+    pushRow(r);
+    if (r.children) for (const c of r.children) pushRow(c);
+  }
 
   // «Итого» уже присутствует как собственная строка при grouping === 'total' (см.
   // applyClientGrouping в SalesReportPage.tsx) — отдельную строку totals добавлять не надо,

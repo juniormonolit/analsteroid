@@ -22,7 +22,7 @@ import { ColResizeHandle } from './ColResizeHandle';
 import { KcGoodsMetricCell } from './KcGoodsMark';
 import { kcGoodsParts } from '@/lib/reports/kcGoods';
 import { deptSelectionLabel, isManagerToken } from '@/lib/org/deptSelection';
-import { groupIds, toggleExpanded } from '@/features/reports/lib/groupExpansion';
+import { groupIds, openWhileSearching, toggleExpanded, type SearchOpen } from '@/features/reports/lib/groupExpansion';
 
 // Ручной режим подсветки значений (п.9 спеки analsteroid-edits-spec-agreed-20260708.md):
 // пороги (значение+цвет, любое количество ≥1) + aboveColor — цвет «выше последнего порога»
@@ -135,8 +135,8 @@ interface Props {
   comparisonThreshold?: number;
   isLoading: boolean;
   grouping?: Grouping;
-  /** Все группы раскрыты, пока идёт снимок таблицы для PDF/PNG; выбор пользователя не меняется. */
-  expandAllGroups?: boolean;
+  /** Идёт поиск по таблице: группы с найденным внутри раскрыты, выбор пользователя не меняется. */
+  searchOpen?: SearchOpen | null;
   dimensionLabel?: string;
   /** Вторая закреплённая колонка после измерения (отчёты по клиентам: «Менеджер», #11255). */
   secondColumn?: { label: string };
@@ -323,7 +323,7 @@ export function ReportTable({
   comparisonThreshold = 5,
   isLoading,
   grouping = 'none',
-  expandAllGroups = false,
+  searchOpen = null,
   dimensionLabel = 'Менеджер',
   secondColumn,
   highlights = {},
@@ -365,11 +365,19 @@ export function ReportTable({
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   // Любые группы (отдел, филиал, проект, тип, вид, свои группы, «Без группы») по умолчанию
   // свёрнуты — см. groupExpansion. Раскрытое переживает обновление данных, поиск и сортировку.
+  // Во время поиска действует временный набор поверх найденного: очистили поиск — всё как было.
+  const [searchToggled, setSearchToggled] = useState<{ query: string; ids: Set<string> }>({ query: '', ids: new Set() });
+  const toggledNow = searchOpen && searchToggled.query === searchOpen.query ? searchToggled.ids : new Set<string>();
+  const openIds = searchOpen ? openWhileSearching(searchOpen.ids, toggledNow) : expanded;
+  function setOpen(next: Set<string>) {
+    if (!searchOpen) return setExpanded(next);
+    setSearchToggled({ query: searchOpen.query, ids: openWhileSearching(searchOpen.ids, next) });
+  }
   function collapseAll() {
-    setExpanded(new Set());
+    setOpen(new Set());
   }
   function expandAll() {
-    setExpanded(new Set(groupIds(rows)));
+    setOpen(new Set(groupIds(rows)));
   }
   const [draggedMetricId, setDraggedMetricId] = useState<string | null>(null);
   const [dragOverMetricId, setDragOverMetricId] = useState<string | null>(null);
@@ -462,7 +470,7 @@ export function ReportTable({
   }
 
   function toggleCollapse(id: string) {
-    setExpanded(prev => toggleExpanded(prev, id));
+    setOpen(toggleExpanded(openIds, id));
   }
 
   // Pinned metrics float to the left
@@ -1147,7 +1155,7 @@ export function ReportTable({
 
   function renderRow(row: RowDeltas, i: number, isChild = false): React.ReactNode {
     const isGroupRow = row.isGroup;
-    const isCollapsed = !expandAllGroups && !expanded.has(row.dimensionId);
+    const isCollapsed = !openIds.has(row.dimensionId);
     const hasChildren = isGroupRow && row.children && row.children.length > 0;
     const canClickRow = !isGroupRow && !!onRowClick;
     // Групповая строка: клик по названию сворачивает/разворачивает группу
@@ -1694,7 +1702,7 @@ export function ReportTable({
                   <span className="w-5 flex-shrink-0" aria-hidden />
                   {dimensionLabel}
                 </span>
-                {(grouping === 'team' || grouping === 'branch') && (
+                {rows.some(r => r.isGroup) && (
                   <span className="flex items-center gap-0.5 flex-shrink-0">
                     <button
                       onClick={expandAll}
