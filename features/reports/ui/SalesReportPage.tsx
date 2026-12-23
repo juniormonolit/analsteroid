@@ -2587,7 +2587,8 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
           metricIds={selectedMetricIds}
           dealScope={dealScope}
           clientType={clientType}
-          grouping={viewGrouping}
+          // В отчёт пишется выбранная группировка: viewGrouping — лишь то, как её собирает таблица.
+          grouping={grouping}
           comparisonDisplay={comparisonDisplay}
           metricDisplayModes={metricDisplayModes}
           comparisonThreshold={comparisonThreshold}
