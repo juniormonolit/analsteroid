@@ -102,7 +102,8 @@ function DeptCheckbox({ state, onChange, label }: { state: CheckState; onChange:
       checked={state === 'all'}
       onChange={onChange}
       aria-label={label}
-      className="accent-[var(--color-accent)] w-4 h-4 sm:w-3.5 sm:h-3.5 flex-shrink-0 cursor-pointer"
+      // relative z-10: 44px-зона стрелки (.tap-target) накрывала галочку, и клик по ней раскрывал строку.
+      className="relative z-10 accent-[var(--color-accent)] w-4 h-4 sm:w-3.5 sm:h-3.5 flex-shrink-0 cursor-pointer"
     />
   );
 }
