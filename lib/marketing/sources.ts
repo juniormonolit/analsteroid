@@ -70,28 +70,37 @@ export async function loadDimensionResolver(rawDim: Exclude<SourceDimension, 'br
     };
   }
   const map = await loadSourceMap();
-  // «Проект» — из соответствия в коде, значение — id проекта; сделки без источника — «Не разнесено».
+  // «Проект» — из соответствия в коде, значение — id проекта; сделки без источника — «САРАФАН».
   if (dim === 'project') return (sid) => sourceProject(sid === '__null__' ? null : sid, map.get(sid)?.name);
   return (sid) => dimensionValue(map.get(sid), dim);
 }
 
 /**
- * Набор source_id значения измерения: список, «сделки без source_id» ('null') или
+ * Набор source_id значения измерения: список, список вместе со сделками без source_id (orNull),
+ * «сделки без source_id» ('null') или
  * «все непустые, кроме перечисленных» (exclude) — так выражается «Не распределено»
  * пользовательской группировки, куда попадают и источники, которых нет в справочнике.
  */
-export type SourceIdSet = string[] | 'null' | { exclude: string[]; withNull?: boolean };
+export type SourceIdSet = string[] | 'null' | { orNull: string[] } | { exclude: string[] };
+
+/** Значение проекта/типа/вида → набор source_id. Чистая часть attrSourceIds (для тестов). */
+export function attrIdSet(
+  key: SourceAttrKey, value: string, catalog: ReadonlyMap<string, { name: string }>,
+): SourceIdSet {
+  // Коды из соответствия + новые источники справочника, которые берут правила (Wappi и т.п.).
+  const all = [...new Set([...Object.keys(SOURCE_ATTRS), ...catalog.keys()])];
+  const of = (id: string) => sourceAttr(key, id, catalog.get(id)?.name);
+  // «Не разнесено» — всё остальное заполненное, включая коды, которых нет нигде.
+  const unmapped = unmappedValue(key);
+  if (value === unmapped) return { exclude: all.filter(id => of(id) !== unmapped) };
+  const ids = all.filter(id => of(id) === value);
+  // Сделки без источника идут туда же, куда их относит sourceAttr (в «САРАФАН»).
+  return sourceAttr(key, null) === value ? { orNull: ids } : ids;
+}
 
 /** source_id'ы, попадающие в значение измерения (для фильтров WHERE/дрилл-даунов). */
 export async function attrSourceIds(key: SourceAttrKey, value: string): Promise<SourceIdSet> {
-  const map = await loadSourceMap();
-  // Коды из соответствия + новые источники справочника, которые берут правила (Wappi и т.п.).
-  const all = [...new Set([...Object.keys(SOURCE_ATTRS), ...map.keys()])];
-  const of = (id: string) => sourceAttr(key, id, map.get(id)?.name);
-  // «Не разнесено» — всё остальное, включая сделки без источника и коды, которых нет нигде.
-  const unmapped = unmappedValue(key);
-  if (value === unmapped) return { exclude: all.filter(id => of(id) !== unmapped), withNull: true };
-  return all.filter(id => of(id) === value);
+  return attrIdSet(key, value, await loadSourceMap());
 }
 
 export async function resolveSourceIds(rawDim: SourceDimension, value: string): Promise<SourceIdSet> {
@@ -130,8 +139,10 @@ function quoteIds(ids: string[]): string {
 export function sourceIdsWhere(ids: SourceIdSet): string {
   if (ids === 'null') return 'd.source_id IS NULL';
   if (!Array.isArray(ids)) {
+    if ('orNull' in ids) {
+      return ids.orNull.length === 0 ? 'd.source_id IS NULL' : `(d.source_id IS NULL OR d.source_id IN (${quoteIds(ids.orNull)}))`;
+    }
     const outside = ids.exclude.length === 0 ? null : `d.source_id NOT IN (${quoteIds(ids.exclude)})`;
-    if (ids.withNull) return outside ? `(d.source_id IS NULL OR ${outside})` : '1=1';
     return outside ? `(d.source_id IS NOT NULL AND ${outside})` : 'd.source_id IS NOT NULL';
   }
   if (ids.length === 0) return '1=0';
@@ -142,8 +153,12 @@ export function sourceIdsWhere(ids: SourceIdSet): string {
 export function sourceIdMatcher(ids: SourceIdSet): (rid: string) => boolean {
   if (ids === 'null') return rid => rid === '__null__';
   if (!Array.isArray(ids)) {
+    if ('orNull' in ids) {
+      const inc = new Set(ids.orNull);
+      return rid => rid === '__null__' || inc.has(rid);
+    }
     const ex = new Set(ids.exclude);
-    return rid => (rid === '__null__' ? !!ids.withNull : !ex.has(rid));
+    return rid => rid !== '__null__' && !ex.has(rid);
   }
   const set = new Set(ids);
   return rid => set.has(rid);

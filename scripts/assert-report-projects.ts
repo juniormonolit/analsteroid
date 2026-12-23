@@ -1,8 +1,8 @@
 // Разрез «Проект» (задача 14085): правила соответствия и условия отбора сделок.
 import assert from 'node:assert/strict';
-import { sourceAttrs, sourceProject, sourceAttr, projectName, attrRowId, splitAttrRowId, isAttrGrouping, UNMAPPED_LABEL } from '../lib/marketing/sourceAttrs';
+import { sourceAttrs, sourceProject, sourceAttr, projectName, attrRowId, splitAttrRowId, isAttrGrouping, UNMAPPED_LABEL, PROJECT_NAMES } from '../lib/marketing/sourceAttrs';
 import { SOURCE_ATTRS, PROJECTS } from '../lib/marketing/sourceAttrsData';
-import { sourceIdsWhere, sourceIdMatcher } from '../lib/marketing/sources';
+import { sourceIdsWhere, sourceIdMatcher, attrIdSet } from '../lib/marketing/sources';
 import { MARKETING_PRESETS } from '../lib/marketing/presets';
 
 assert.equal(Object.keys(MARKETING_PRESETS)[0], 'projects', 'отчёт первый в «Маркетинге»');
@@ -15,15 +15,50 @@ for (const code of ['CALL', 'RECOMMENDATION', '6714', '']) assert.equal(sourcePr
 assert.equal(sourceProject('999|NEW', 'MAX Wappi: manager1'), 'sarafan', 'новый Wappi');
 assert.equal(project('999999', 'Номер свободный'), 'Свободный - не занятый источник');
 assert.equal(project('999999', 'Новый сайт'), UNMAPPED_LABEL);
-assert.equal(sourceProject(null), 'unmapped');
+// Совсем без источника — САРАФАН (решение Стаса 23.12); заполненный неизвестный — «Не разнесено».
+assert.equal(sourceProject(null), 'sarafan');
+assert.equal(sourceAttr('channel', null), 'САРАФАН');
+assert.equal(sourceAttr('kind', undefined), 'Единый источник САРАФАН');
+assert.equal(sourceProject('999999'), 'unmapped');
 // Все коды соответствия ведут в существующий проект.
-for (const [code, [pid]] of Object.entries(SOURCE_ATTRS)) assert.ok(Object.hasOwn(PROJECTS, pid), code);
+for (const [code, [pid]] of Object.entries(SOURCE_ATTRS)) {
+  assert.ok(Object.hasOwn(PROJECTS, pid), code);
+  assert.ok(PROJECT_NAMES.has(sourceProject(code)), code);
+}
+// Различия только регистром букв — один проект (решение Стаса 23.12); других склеек нет.
+assert.equal(PROJECT_NAMES.size, 182);
+for (const [pid, name] of [
+  ['stroymarket-msk-seo-msk', 'СтройМаркет МСК | SEO | МСК'],
+  ['torgovo-stroitelnaya-kompaniya-seo-krd', 'Торгово Строительная компания | SEO | КРД'],
+  ['torgovo-stroitelnaya-kompaniya-direkt-spb', 'Торгово Строительная компания | Директ | СПб'],
+  ['torgovo-stroitelnaya-kompaniya-seo-spb', 'Торгово Строительная компания | SEO | СПб'],
+]) {
+  assert.equal(PROJECT_NAMES.get(pid), name);
+  assert.equal(PROJECT_NAMES.has(`${pid}-2`), false);
+  // Отбор берёт источники обеих записей.
+  const codes = Object.entries(SOURCE_ATTRS).filter(([, [p]]) => p === pid || p === `${pid}-2`);
+  assert.ok(new Set(codes.map(([, [p]]) => p)).size === 2, name);
+  const has = sourceIdMatcher(attrIdSet('project', pid, new Map()));
+  for (const [code] of codes) assert.ok(has(code), `${name}: ${code}`);
+}
 assert.equal(sourceAttrs('toString'), null);
 
-// «Не разнесено» забирает и сделки без источника, и неизвестные коды.
-const rest = { exclude: ['255'], withNull: true };
-assert.equal(sourceIdsWhere(rest), "(d.source_id IS NULL OR d.source_id NOT IN ('255'))");
-assert.deepEqual(['__null__', 'zzz', '255'].map(sourceIdMatcher(rest)), [true, true, false]);
+// Отбор (дрилл, группировки, фильтр): сделки без источника входят в САРАФАН и только в него.
+const catalog = new Map([['999|NEW', { name: 'MAX Wappi: manager1' }], ['999999', { name: 'Новый сайт' }]]);
+for (const [key, sarafan, other, unmapped] of [
+  ['project', 'sarafan', 'monolit-seo-spb', 'unmapped'],
+  ['channel', 'САРАФАН', 'SEO', UNMAPPED_LABEL],
+  ['kind', 'Единый источник САРАФАН', 'Телефон / звонок', UNMAPPED_LABEL],
+] as const) {
+  const rids = ['__null__', 'CALL', '999|NEW', '255', '999999', 'zzz'];
+  assert.deepEqual(rids.map(sourceIdMatcher(attrIdSet(key, sarafan, catalog))), [true, true, true, false, false, false], key);
+  assert.deepEqual(rids.map(sourceIdMatcher(attrIdSet(key, other, catalog))), [false, false, false, true, false, false], key);
+  assert.deepEqual(rids.map(sourceIdMatcher(attrIdSet(key, unmapped, catalog))), [false, false, false, false, true, true], key);
+  assert.match(sourceIdsWhere(attrIdSet(key, sarafan, catalog)), /^\(d\.source_id IS NULL OR d\.source_id IN \(/);
+  assert.match(sourceIdsWhere(attrIdSet(key, other, catalog)), /^d\.source_id IN \(/);
+  assert.match(sourceIdsWhere(attrIdSet(key, unmapped, catalog)), /^\(d\.source_id IS NOT NULL AND d\.source_id NOT IN \(/);
+}
+assert.equal(sourceIdsWhere({ orNull: [] }), 'd.source_id IS NULL');
 // Прежнее условие «Не распределено» группировок не изменилось.
 assert.equal(sourceIdsWhere({ exclude: ['255'] }), "(d.source_id IS NOT NULL AND d.source_id NOT IN ('255'))");
 assert.equal(sourceIdMatcher({ exclude: ['255'] })('__null__'), false);
@@ -31,7 +66,6 @@ assert.equal(sourceIdMatcher({ exclude: ['255'] })('__null__'), false);
 // 14087: строка «значение × проект/тип/вид».
 assert.equal(sourceAttr('channel', '255'), 'SEO');
 assert.equal(sourceAttr('kind', '255'), 'Телефон / звонок');
-assert.equal(sourceAttr('channel', null), UNMAPPED_LABEL);
 const rowId = attrRowId('Бренд @@ x', 'channel', 'SEO ФИД');
 assert.deepEqual(splitAttrRowId(rowId), { value: 'Бренд @@ x', attr: { key: 'channel', value: 'SEO ФИД' } });
 assert.deepEqual(splitAttrRowId('14|44A3B277'), { value: '14|44A3B277', attr: null });

@@ -5,18 +5,43 @@ import { SOURCE_ATTRS, PROJECTS, SARAFAN, FREE, type SourceAttrs } from './sourc
 export const UNMAPPED_LABEL = 'Не разнесено';
 export const UNMAPPED_PROJECT_ID = 'unmapped';
 
+// Названия, различающиеся только регистром букв и пробелами, — один проект (решение Стаса 23.12).
+// Файл соответствия не правим: id — первой записи, название — вариант с большим числом заглавных.
+const canonicalId = new Map<string, string>();
+const names = new Map<string, string>();
+const byName = new Map<string, string>();
+const capitals = (s: string) => s.match(/\p{Lu}/gu)?.length ?? 0;
+for (const [id, raw] of Object.entries(PROJECTS)) {
+  const name = raw.trim().replace(/\s+/g, ' ');
+  const key = name.toLowerCase();
+  const first = byName.get(key) ?? id;
+  byName.set(key, first);
+  canonicalId.set(id, first);
+  const prev = names.get(first);
+  if (prev === undefined || capitals(name) > capitals(prev)) names.set(first, name);
+}
+
+/** id проекта → название, без дублей: этим списком выбирают проекты. */
+export const PROJECT_NAMES: ReadonlyMap<string, string> = names;
+
 export function projectName(projectId: string): string {
-  return Object.hasOwn(PROJECTS, projectId) ? PROJECTS[projectId] : UNMAPPED_LABEL;
+  return names.get(projectId) ?? UNMAPPED_LABEL;
+}
+
+function canonical(attrs: SourceAttrs): SourceAttrs {
+  const id = canonicalId.get(attrs[0])!;
+  return id === attrs[0] ? attrs : [id, attrs[1], attrs[2]];
 }
 
 /**
- * Проект (id) / тип / вид источника; null — источника нет в файле и правила его не берут.
+ * Проект (id) / тип / вид источника; null — источник заполнен, но его нет в файле и правила
+ * его не берут. Сделка совсем без источника — «САРАФАН» (решение Стаса 23.12).
  * Правила файла для новых источников (по названию из справочника): любой Wappi — «САРАФАН»,
  * «свободный» — общий проект свободных.
  */
 export function sourceAttrs(sourceId: string | null | undefined, name?: string | null): SourceAttrs | null {
-  if (sourceId === null || sourceId === undefined) return null;
-  if (Object.hasOwn(SOURCE_ATTRS, sourceId)) return SOURCE_ATTRS[sourceId];
+  if (sourceId === null || sourceId === undefined) return SARAFAN;
+  if (Object.hasOwn(SOURCE_ATTRS, sourceId)) return canonical(SOURCE_ATTRS[sourceId]);
   const n = (name ?? '').toLowerCase();
   if (n.includes('wappi')) return SARAFAN;
   if (n.includes('свободный')) return FREE;
