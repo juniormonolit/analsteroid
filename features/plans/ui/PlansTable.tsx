@@ -1,6 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { Check, X, ChevronDown, ChevronRight } from 'lucide-react';
+import { toggleExpanded } from '@/features/reports/lib/groupExpansion';
 
 interface Employee {
   login: string;
@@ -103,7 +104,8 @@ interface TeamGroup {
 }
 
 export function PlansTable({ employees, months, plans, grouping, search, currentPlanN, canEdit, onSaveCell }: Props) {
-  const [collapsedTeams, setCollapsedTeams] = useState<Set<string>>(new Set());
+  // Отделы по умолчанию свёрнуты (Стас 23.12) — храним раскрытые.
+  const [expandedTeams, setExpandedTeams] = useState<Set<string>>(new Set());
 
   const filtered = employees.filter(e => {
     if (!search) return true;
@@ -112,11 +114,7 @@ export function PlansTable({ employees, months, plans, grouping, search, current
   });
 
   function toggleTeam(teamId: string) {
-    setCollapsedTeams(prev => {
-      const next = new Set(prev);
-      if (next.has(teamId)) next.delete(teamId); else next.add(teamId);
-      return next;
-    });
+    setExpandedTeams(prev => toggleExpanded(prev, teamId));
   }
 
   const colWidth = 90;
@@ -165,7 +163,7 @@ export function PlansTable({ employees, months, plans, grouping, search, current
 
     return order.map(key => {
       const group = groupMap.get(key)!;
-      const collapsed = collapsedTeams.has(key);
+      const collapsed = !expandedTeams.has(key);
       return (
         <>
           <tr

@@ -81,3 +81,13 @@ export function splitSourceRowId(id: string): { value: string; teamId: string | 
   return i < 0 ? { value: id, teamId: null } : { value: id.slice(0, i), teamId: id.slice(i + SOURCE_TEAM_SEP.length) };
 }
 
+
+// Группировка, совпадающая с сущностью отчёта: в каждой группе была бы одна строка с тем же
+// названием (а у «Филиала» — по строке на отдел, все с именем города). Такой отчёт — плоский
+// (Стас 23.12: «максимум сами проекты и то дрилл даун»). «Тип» и «вид» сущностями не бывают.
+const ENTITY_GROUPING: Partial<Record<string, SourceDimension>> = {
+  src_project: 'project', team: 'department', branch: 'branch',
+};
+export function groupingRepeatsEntity(grouping: string, dimension: SourceDimension): boolean {
+  return ENTITY_GROUPING[grouping] === dimension;
+}

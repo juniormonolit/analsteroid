@@ -23,6 +23,7 @@
     "test:report-project-filter": "node --experimental-strip-types --import ./scripts/test-stubs/register.mjs scripts/assert-report-project-filter.ts && node --experimental-strip-types --import ./scripts/test-stubs/register.mjs scripts/assert-report-project-brands.ts && node --experimental-strip-types --import ./scripts/test-stubs/register.mjs scripts/assert-report-project-search.ts",
     "test:report-comp-only": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-report-comp-only-rows.ts",
     "test:report-pg-team-split": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-report-pg-team-split.ts",
+    "test:report-group-defaults": "STUB_REDIS=1 node --experimental-strip-types --import ./scripts/test-stubs/register.mjs scripts/assert-report-group-defaults.ts",
     "test:reports": "node --import ./scripts/ts-resolve-register.mjs scripts/assert-report-engine.ts",
     "test:unsell-deal": "node --import ./scripts/ts-resolve-register.mjs scripts/assert-unsell-deal.ts",
     "test:rop-scope": "node --import ./scripts/ts-resolve-register.mjs scripts/assert-rop-scope.ts",

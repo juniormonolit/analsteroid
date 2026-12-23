@@ -37,7 +37,7 @@ import type { MetricHighlightConfig, SavedReport, SavedReportInput } from '@/lib
 import { resolveRelativePeriod, resolveComparison } from '@/lib/saved-reports/period';
 import type { MetricFilters, MetricConditionFilter } from '@/lib/reports/metricFilter';
 import { ATTR_GROUPING, isAttrGrouping, splitAttrRowId } from '@/lib/marketing/sourceAttrs';
-import { parseSourceDimension, splitSourceRowId, type SourceDimension, type DrilldownDimension } from '@/lib/marketing/dimensions';
+import { groupingRepeatsEntity, parseSourceDimension, splitSourceRowId, type SourceDimension, type DrilldownDimension } from '@/lib/marketing/dimensions';
 import { useSourceDimensionOptions } from '@/features/marketing/lib/useMarketingCatalog';
 import { useIsMobile } from '@/lib/hooks/useMediaQuery';
 import { branchLabel } from '@/lib/org/branchLabel';
@@ -67,6 +67,7 @@ import type { SearchSelectOption } from '@/components/ui/SearchSelect';
 const ymdLocal = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 import { formatValue } from '@/lib/format';
 import { REALIZATION_SLUGS, REGIONS_SLUG, LOGIST_DRILL_STATUS, LOGIST_METRICS, needsCallUpgrade, upgradeLogistView } from '@/lib/realizations/logistMetrics';
+import { flushSync } from 'react-dom';
 
 
 type MergedRow = {
@@ -1009,15 +1010,17 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
     if (v.on) setShowComparison(false);
   };
   // Группировка маркетингового отчёта по отделам/филиалам — строки «значение × отдел» с сервера.
-  const sourceSplit = sourceMode && (grouping === 'team' || grouping === 'branch');
+  // Группировка по самой сущности отчёта — плоские строки, без второго уровня (#14208).
+  const flatGrouping = sourceMode && groupingRepeatsEntity(grouping, sourceDimension);
+  const sourceSplit = sourceMode && !flatGrouping && (grouping === 'team' || grouping === 'branch');
   // То же у «Товарных групп» (баг 22.12: «при объединении схлопывается в Без отдела и в Санкт-Петербург»):
   // строки «группа × отдел менеджера», дальше обычная группировка (byProductGroups.ts, splitByTeam).
   const pgSplit = reportSlug === 'by-product-groups' && (grouping === 'team' || grouping === 'branch');
   // Вторая строка группировок (14087) — только отчёты по источникам: строки «значение × проект/тип/вид».
-  const attrSplit = sourceMode && isAttrGrouping(grouping) ? ATTR_GROUPING[grouping] : null;
+  const attrSplit = sourceMode && !flatGrouping && isAttrGrouping(grouping) ? ATTR_GROUPING[grouping] : null;
   const teamSplit = sourceSplit || pgSplit;
   // Секции по проекту/типу/виду таблица собирает и показывает так же, как «По отделу».
-  const viewGrouping: Grouping = !isAttrGrouping(grouping) ? grouping : attrSplit ? 'team' : 'none';
+  const viewGrouping: Grouping = flatGrouping ? 'none' : !isAttrGrouping(grouping) ? grouping : attrSplit ? 'team' : 'none';
   const queryKey = ['report', reportSlug, batchActive ? batchMode : null, period, comparison, dealScope, clientType, metricIdsForQuery, departmentIds, productGroupMode, accountType, sourceMode ? sourceDimension : null, teamSplit, attrSplit, createdTimeFilter, firstTouchFilter, reportDealFilters,
     periodMode ? periodUnit : null, periodMode ? periodDimension : null, periodMode ? compareMode : null];
 
@@ -1756,17 +1759,28 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
     await exportTableToExcel(table, exportFilenameBase);
   }, [buildCurrentExportTable, exportFilenameBase]);
 
-  const handleExportPng = useCallback(async () => {
-    const node = tableContainerRef.current;
-    if (!node) throw new Error('Таблица ещё не отрисована');
-    await exportNodeToPng(node, exportFilenameBase);
-  }, [exportFilenameBase]);
+  // PDF/PNG — снимок экрана: на время снимка раскрываем все группы, иначе строки пропадут из файла.
+  const [capturing, setCapturing] = useState(false);
+  const withAllGroups = useCallback(async (capture: (node: HTMLDivElement) => Promise<void>) => {
+    flushSync(() => setCapturing(true));
+    try {
+      const node = tableContainerRef.current;
+      if (!node) throw new Error('Таблица ещё не отрисована');
+      await capture(node);
+    } finally {
+      setCapturing(false);
+    }
+  }, []);
 
-  const handleExportPdf = useCallback(async () => {
-    const node = tableContainerRef.current;
-    if (!node) throw new Error('Таблица ещё не отрисована');
-    await exportNodeToPdf(node, exportFilenameBase);
-  }, [exportFilenameBase]);
+  const handleExportPng = useCallback(
+    () => withAllGroups(node => exportNodeToPng(node, exportFilenameBase)),
+    [withAllGroups, exportFilenameBase],
+  );
+
+  const handleExportPdf = useCallback(
+    () => withAllGroups(node => exportNodeToPdf(node, exportFilenameBase)),
+    [withAllGroups, exportFilenameBase],
+  );
 
   const selectedMetricIds = metricIds.includes('all_core')
     ? availableMetrics.map((m: { id: string }) => m.id)
@@ -2261,6 +2275,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
             comparisonThreshold={comparisonThreshold}
             isLoading={isLoading}
             grouping={viewGrouping}
+            expandAllGroups={capturing}
             highlights={effectiveHighlights}
             dimensionLabel={dimensionColumnLabel}
             secondColumn={clientMode ? { label: 'Менеджер' } : undefined}
