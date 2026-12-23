@@ -11,7 +11,7 @@ import { hasPerm } from '@/lib/auth/perms';
 import type { SessionUser } from '@/lib/auth/session';
 import { defaultPeriod, defaultComparison } from '@/lib/period';
 import { useAccountDepartments } from '@/lib/hooks/useAccountDepartments';
-import { FilterBar, countAllDepartmentIds } from './FilterBar';
+import { FilterBar, countAllDepartmentIds, GROUPING_LABELS } from './FilterBar';
 import { ReportToolbar } from './ReportToolbar';
 import { MobileReportBar } from './MobileReportBar';
 import { ReportTable } from './ReportTable';
@@ -34,6 +34,7 @@ import { bucketRange, comparisonBucketOf } from '@/features/reports/lib/periodBu
 import type { MetricHighlightConfig, SavedReport, SavedReportInput } from '@/lib/saved-reports/types';
 import { resolveRelativePeriod, resolveComparison } from '@/lib/saved-reports/period';
 import type { MetricFilters, MetricConditionFilter } from '@/lib/reports/metricFilter';
+import { ATTR_GROUPING, isAttrGrouping, splitAttrRowId } from '@/lib/marketing/sourceAttrs';
 import { parseSourceDimension, splitSourceRowId, type SourceDimension, type DrilldownDimension } from '@/lib/marketing/dimensions';
 import { useSourceDimensionOptions } from '@/features/marketing/lib/useMarketingCatalog';
 import { useIsMobile } from '@/lib/hooks/useMediaQuery';
@@ -429,7 +430,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
   const [comparison, setComparison]     = useUrlState<DateRange>('cmp', dateRangeParam(initialComparison));
   const [dealScope, setDealScope]       = useUrlState<DealScope>('dealScope', enumParam(['primary', 'repeat', 'all'], 'all'));
   const [clientType, setClientType]     = useUrlState<ClientType>('clientType', enumParam(['all', 'b2c', 'b2b'], 'all'));
-  const [grouping, setGrouping]         = useUrlState<Grouping>('grouping', enumParam(['none', 'team', 'branch', 'total'], 'none'));
+  const [grouping, setGrouping]         = useUrlState<Grouping>('grouping', enumParam(['none', 'team', 'branch', 'total', 'src_project', 'src_channel', 'src_kind'], 'none'));
   // Отчёт «По периодам» (задача владельца 09.08): шаг группировки, разрез дрилла и
   // база сравнения. Все три определяют «какой это отчёт» — значит в URL, как период
   // и срез (та же граница, что описана выше). В остальных отчётах не используются.
@@ -982,8 +983,12 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
   // То же у «Товарных групп» (баг 22.12: «при объединении схлопывается в Без отдела и в Санкт-Петербург»):
   // строки «группа × отдел менеджера», дальше обычная группировка (byProductGroups.ts, splitByTeam).
   const pgSplit = reportSlug === 'by-product-groups' && (grouping === 'team' || grouping === 'branch');
+  // Вторая строка группировок (14087) — только отчёты по источникам: строки «значение × проект/тип/вид».
+  const attrSplit = sourceMode && isAttrGrouping(grouping) ? ATTR_GROUPING[grouping] : null;
   const teamSplit = sourceSplit || pgSplit;
-  const queryKey = ['report', reportSlug, batchActive ? batchMode : null, period, comparison, dealScope, clientType, metricIdsForQuery, departmentIds, productGroupMode, accountType, sourceMode ? sourceDimension : null, teamSplit, createdTimeFilter, firstTouchFilter, dealFilters,
+  // Секции по проекту/типу/виду таблица собирает и показывает так же, как «По отделу».
+  const viewGrouping: Grouping = !isAttrGrouping(grouping) ? grouping : attrSplit ? 'team' : 'none';
+  const queryKey = ['report', reportSlug, batchActive ? batchMode : null, period, comparison, dealScope, clientType, metricIdsForQuery, departmentIds, productGroupMode, accountType, sourceMode ? sourceDimension : null, teamSplit, attrSplit, createdTimeFilter, firstTouchFilter, dealFilters,
     periodMode ? periodUnit : null, periodMode ? periodDimension : null, periodMode ? compareMode : null];
 
   // «Обновить» пробивает серверный кэш отчёта (/api/reports/run, задача 08.12): флаг
@@ -1009,6 +1014,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
           accountType,
           sourceDimension: sourceMode ? sourceDimension : undefined,
           ...(teamSplit ? { splitByTeam: true } : {}),
+          ...(attrSplit ? { splitByAttr: attrSplit } : {}),
           // Строки «только в прошлом периоде» (баг 22.12): сумма отделов = «Итого» и в «Пред.».
           compOnlyRows: true,
           createdTimeFilter,
@@ -1257,7 +1263,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
       }
     } else {
       // Строки маркетингового отчёта — не люди: «N чел.» у подытога отдела не пишем.
-      grouped = applyClientGrouping(tableRows, grouping, groupingMetrics, sourceMode || pgSplit ? null : 'чел.');
+      grouped = applyClientGrouping(tableRows, viewGrouping, groupingMetrics, sourceMode || pgSplit ? null : 'чел.');
     }
     if (!search.trim()) return grouped;
     const q = search.trim().toLowerCase();
@@ -1278,7 +1284,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
         return { ...r, children: filteredChildren };
       })
       .filter(Boolean) as typeof grouped;
-  }, [tableRows, grouping, search, groupingMetrics, sourceMode, pgSplit, activeUserGroups]);
+  }, [tableRows, grouping, viewGrouping, search, groupingMetrics, sourceMode, pgSplit, activeUserGroups]);
 
   // Общее число отделов — только для диагноз-пилюли составного empty state (задача
   // 1698, кейс 10Б). Тот же queryKey, что у DepartmentPicker внутри FilterBar — React
@@ -1314,10 +1320,10 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
   // Строка маркетингового отчёта «значение × отдел» (группировка по отделам) — в заголовке
   // дрилла добавляем отдел, иначе «Авито» из разных отделов не различить.
   const drillName = useCallback((id: string, name: string) => {
-    if (!teamSplit || !id.includes('@@')) return name;
+    if (!(teamSplit && id.includes('@@')) && !(attrSplit && id.includes('##'))) return name;
     const team = (data?.rows as MergedRow[] | undefined)?.find(r => r.dimensionId === id)?.teamName;
     return team ? `${name} · ${team}` : name;
-  }, [teamSplit, data]);
+  }, [teamSplit, attrSplit, data]);
 
   const applyRowClick = useCallback(
     (id: string, name: string) => {
@@ -1395,7 +1401,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
     const row = rows.find(r => r.dimensionId === id);
     const team = id.startsWith('__team__') ? id.slice('__team__'.length) : null;
     // «группа@@отдел» (группировка по отделу у товарных групп/источников): тема — сама группа, отдел — в путь описания.
-    const split = splitSourceRowId(id);
+    const split = splitSourceRowId(splitAttrRowId(id).value);
     const splitTeam = split.teamId ? row?.teamName ?? 'Без отдела' : null;
     const scope = [splitTeam ? `отдел «${splitTeam}»` : null, departmentIds.length ? 'выбранные отделы' : null].filter(Boolean).join(', ');
     openRowTask({
@@ -1534,7 +1540,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
       } else if (REALIZATION_SLUGS.includes(reportSlug)) {
         if (id !== '__total__') { alert('График по строке логиста пока не поддержан — используйте иконку в заголовке метрики («Итого»)'); return; }
       } else if (reportSlug === 'by-product-groups') {
-        if (id.includes('@@')) {
+        if (id.includes('@@') || id.includes('##')) {
           // «группа × отдел»: серия графика отдел не режет — показала бы всю группу.
           alert('График по строке «группа × отдел» пока не поддержан — снимите группировку по отделам или используйте «Итого»');
           return;
@@ -1697,10 +1703,10 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
       metrics: orderedMetrics as Metric[],
       rows: displayRows as unknown as ExportSourceRow[],
       totals: (data?.totals ?? null) as ExportTotals | null,
-      grouping,
+      grouping: viewGrouping,
       metricDecimalOverrides,
     });
-  }, [dimensionColumnLabel, orderedMetrics, displayRows, data?.totals, grouping, metricDecimalOverrides]);
+  }, [dimensionColumnLabel, orderedMetrics, displayRows, data?.totals, viewGrouping, metricDecimalOverrides]);
 
   const exportFilenameBase = useMemo(
     () => buildExportFilename(title, period),
@@ -1998,6 +2004,8 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
             ? [{ value: 'none' as Grouping, label: 'Без групп.' }, { value: 'total' as Grouping, label: 'Итого' }]
             : reportSlug === RESPONSE_SLUG
               ? [{ value: 'none' as Grouping, label: 'Без групп.' }, { value: 'branch' as Grouping, label: 'По региону' }, { value: 'team' as Grouping, label: 'По департаменту' }, { value: 'total' as Grouping, label: 'Итого' }]
+            : sourceMode
+              ? (['none', 'team', 'branch', 'total', 'src_project', 'src_channel', 'src_kind'] as Grouping[]).map(value => ({ value, label: GROUPING_LABELS[value] }))
             : REALIZATION_SLUGS.includes(reportSlug)
               ? [{ value: 'none' as Grouping, label: 'Без групп.' }, { value: 'team' as Grouping, label: 'По региону' }, { value: 'total' as Grouping, label: 'Итого' }]
               : undefined,
@@ -2215,7 +2223,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
             metricDisplayModes={metricDisplayModes}
             comparisonThreshold={comparisonThreshold}
             isLoading={isLoading}
-            grouping={grouping}
+            grouping={viewGrouping}
             highlights={effectiveHighlights}
             dimensionLabel={dimensionColumnLabel}
             secondColumn={clientMode ? { label: 'Менеджер' } : undefined}
@@ -2527,7 +2535,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
           metricIds={selectedMetricIds}
           dealScope={dealScope}
           clientType={clientType}
-          grouping={grouping}
+          grouping={viewGrouping}
           comparisonDisplay={comparisonDisplay}
           metricDisplayModes={metricDisplayModes}
           comparisonThreshold={comparisonThreshold}

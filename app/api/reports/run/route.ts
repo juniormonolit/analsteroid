@@ -6,6 +6,7 @@ import { loadMetrics, resolveMetricIds, withDependencies } from '@/lib/metrics/c
 import { fetchByManagers } from '@/features/reports/engine/byManagers';
 import { fetchByProductGroups } from '@/features/reports/engine/byProductGroups';
 import { fetchBySources } from '@/features/reports/engine/bySources';
+import { parseSourceAttrKey } from '@/lib/marketing/sourceAttrs';
 import { fetchByDealBuckets } from '@/features/reports/engine/byDealBuckets';
 import { fetchByClients } from '@/features/reports/engine/byClients';
 import { fetchManagerActivity, getCalendarWorkingDaysInPeriod } from '@/features/reports/engine/managerActivity';
@@ -152,6 +153,7 @@ async function compute(req: NextRequest, box: { flight?: Flight }, prof: RunProf
     // Маркетинговые отчёты (владелец 27.10, «группировка по отделам как в основных»):
     // splitByTeam — строки «значение × отдел»; teamId — дрилл такой строки (uuid отдела).
     splitByTeam,
+    splitByAttr,     // by-sources: группировка «По проекту / По типу / По виду» (14087)
     teamId: requestedTeamId,
     // Задача 1569: экспериментальные фильтры по нерабочему времени (сегментация,
     // НЕ персистится в SavedReport — см. FiltersMenu.tsx/SalesReportPage.tsx).
@@ -496,8 +498,8 @@ async function compute(req: NextRequest, box: { flight?: Flight }, prof: RunProf
     ]));
   } else if (reportSlug === 'by-sources') {
     [currentRows, compRows] = await prof.time('base', () => Promise.all([
-      fetchBySources({ period: opts.period, dealScope, clientType, sourceDimension, sourceFilter, createdTimeFilter, firstTouchFilter, dealFilters, departmentIds, teamId: srcTeamId, splitByTeam: splitByTeam === true }),
-      fetchBySources({ period: compOpts.period, dealScope, clientType, sourceDimension, sourceFilter, createdTimeFilter, firstTouchFilter, dealFilters, departmentIds, teamId: srcTeamId, splitByTeam: splitByTeam === true }),
+      fetchBySources({ period: opts.period, dealScope, clientType, sourceDimension, sourceFilter, createdTimeFilter, firstTouchFilter, dealFilters, departmentIds, teamId: srcTeamId, splitByTeam: splitByTeam === true, splitByAttr: parseSourceAttrKey(splitByAttr) ?? undefined }),
+      fetchBySources({ period: compOpts.period, dealScope, clientType, sourceDimension, sourceFilter, createdTimeFilter, firstTouchFilter, dealFilters, departmentIds, teamId: srcTeamId, splitByTeam: splitByTeam === true, splitByAttr: parseSourceAttrKey(splitByAttr) ?? undefined }),
     ]));
   } else if (reportSlug === 'by-clients') {
     // Четвёртая стартовая сущность (задача 10.08): строка = клиент.

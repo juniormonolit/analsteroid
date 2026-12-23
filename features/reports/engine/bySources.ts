@@ -7,8 +7,9 @@ import {
   loadSourceMap, loadDimensionResolver, resolveSourceIds, sourceIdMatcher,
   loadManagerBranchMap, loadManagerInfoMap, managerIdsWhere,
   resolveDeptManagerIds, resolveTeamManagerIds, SOURCE_TEAM_SEP, dimensionWhere,
-  NO_SOURCE_LABEL, UNDEFINED_LABEL, sourceLabel, type SourceDimension,
+  NO_SOURCE_LABEL, UNDEFINED_LABEL, sourceLabel, attrSourceIds, type SourceDimension,
 } from '@/lib/marketing/sources';
+import { sourceAttr, attrLabel, projectName, attrRowId, splitAttrRowId, type SourceAttrKey } from '@/lib/marketing/sourceAttrs';
 import { isNonSourceDimension, NO_PRODUCT_GROUP_LABEL, NO_TEAM_LABEL } from '@/lib/marketing/dimensions';
 import type { DateRange } from '@/lib/period';
 import type { DealScope, ClientType, ReportRow, CreatedTimeFilter, FirstTouchFilter } from '@/lib/metrics/types';
@@ -46,7 +47,9 @@ const SNAPSHOT_TTL = 2 * 60 * 1000;
 
 // Ключ строки SQL: источник / менеджер / товарная группа (головная, как «по наибольшей»), а при
 // группировке «По отделам/филиалам» (владелец 27.10) — ещё и «| менеджер сделки» (отдел — по нему).
-type GroupBy = 'source' | 'manager' | 'source_manager' | 'product' | 'product_manager';
+// «…_src» — группировка по проекту/типу/виду (14087) у разрезов не по источнику: ещё и код источника.
+type GroupBy = 'source' | 'manager' | 'source_manager' | 'product' | 'product_manager' | 'manager_src' | 'product_src';
+const SRC_SEP = '\u001f';
 
 function dimForGroupBy(groupBy: GroupBy, whereExtra: string | undefined) {
   const base = groupBy.startsWith('source')
@@ -55,9 +58,12 @@ function dimForGroupBy(groupBy: GroupBy, whereExtra: string | undefined) {
     ? { expr: `COALESCE(d.head_group_name, '${NO_PRODUCT_GROUP_LABEL}')`, cols: 'd.head_group_name' }
     : { expr: `COALESCE(d.current_manager_id::text, '__null__')`, cols: 'd.current_manager_id' };
   const withMgr = groupBy.endsWith('_manager');
+  const withSrc = groupBy.endsWith('_src');
   return {
-    idExpr:          withMgr ? `${base.expr} || '|' || COALESCE(d.current_manager_id::text, '__null__')` : base.expr,
-    groupBy:         `GROUP BY ${base.cols}${withMgr ? ', d.current_manager_id' : ''}, d.funnel_id`,
+    idExpr:          withMgr ? `${base.expr} || '|' || COALESCE(d.current_manager_id::text, '__null__')`
+                   : withSrc ? `${base.expr} || chr(31) || COALESCE(d.source_id, '__null__')`
+                   : base.expr,
+    groupBy:         `GROUP BY ${base.cols}${withMgr ? ', d.current_manager_id' : ''}${withSrc ? ', d.source_id' : ''}, d.funnel_id`,
     notNullWhere:    whereExtra,
     funnelBreakdown: true as const,
   };
@@ -126,6 +132,11 @@ export interface BySourcesOptions {
    * teamId/teamName/branchName — дальше клиент группирует её тем же applyClientGrouping.
    */
   splitByTeam?: boolean;
+  /**
+   * Группировка «По проекту / По типу / По виду» (14087): строка — пара «значение измерения ×
+   * проект/тип/вид источника», teamId/teamName несут это название — клиент группирует как «По отделу».
+   */
+  splitByAttr?: SourceAttrKey;
 }
 
 export async function fetchBySources(opts: BySourcesOptions): Promise<ReportRow[]> {
@@ -137,7 +148,8 @@ export async function fetchBySources(opts: BySourcesOptions): Promise<ReportRow[
   // «Филиал»/«Отдел» — по менеджеру сделки; «Товарная группа» — по головной группе сделки.
   const isManagerDim = isBranchDim || dim === 'department';
   const isProductDim = dim === 'product_group';
-  const split      = !!opts.splitByTeam;
+  const attrKey    = opts.splitByAttr;
+  const split      = !!opts.splitByTeam && !attrKey;
   const createdTimeFilter = opts.createdTimeFilter ?? 'all';
   const firstTouchFilter  = opts.firstTouchFilter  ?? 'all';
 
@@ -190,9 +202,11 @@ export async function fetchBySources(opts: BySourcesOptions): Promise<ReportRow[
   const groupBy: GroupBy = isManagerDim ? 'manager'
     : isProductDim ? (split ? 'product_manager' : 'product')
     : split ? 'source_manager' : 'source';
-  const rows = await getRows(groupBy, fromIso, toExclIso, whereExtra, cacheSuffix);
+  const sqlGroupBy: GroupBy = attrKey && (isManagerDim || isProductDim)
+    ? (isManagerDim ? 'manager_src' : 'product_src') : groupBy;
+  const rows = await getRows(sqlGroupBy, fromIso, toExclIso, whereExtra, cacheSuffix);
   // Снимок «Стадии (сейчас)» (задача 2059) — БЕЗ периода, отдельный кэш.
-  const snap = await getSnapshot(groupBy, whereExtra, cacheSuffix);
+  const snap = await getSnapshot(sqlGroupBy, whereExtra, cacheSuffix);
   const { pillRows, workByDim } = snap;
   const allRows      = [...rows, ...pillRows] as FlatRow[];
   const allMetricIds = [...metricIds, ...STAGE_SNAPSHOT_METRIC_IDS];
@@ -227,11 +241,19 @@ export async function fetchBySources(opts: BySourcesOptions): Promise<ReportRow[
   // In-memory фильтр по source_id (source-измерение + source-фильтр)
   let allowed: ((rid: string) => boolean) | null = null;
   if (filter && !sqlFilter) {
-    allowed = sourceIdMatcher(await resolveSourceIds(filter.dimension, filter.value));
+    // Дрилл строки «значение × проект/тип/вид» отбирает по обоим.
+    const { value, attr } = splitAttrRowId(filter.value);
+    const main = sourceIdMatcher(await resolveSourceIds(filter.dimension, value));
+    const extra = attr ? sourceIdMatcher(await attrSourceIds(attr.key, attr.value)) : null;
+    allowed = extra ? (rid) => main(rid) && extra(rid) : main;
   }
 
   // raw dimension_id → { источник/менеджер, менеджер для отдела }
-  function parseRid(rid: string): { src: string; mgr: string | null } {
+  function parseRid(rid: string): { src: string; mgr: string | null; code?: string } {
+    if (sqlGroupBy.endsWith('_src')) {
+      const [src, code] = rid.split(SRC_SEP);
+      return { src, mgr: isManagerDim ? src : null, code };
+    }
     if (isManagerDim) return { src: rid, mgr: rid };
     if (!groupBy.endsWith('_manager')) return { src: rid, mgr: null };
     const i = rid.lastIndexOf('|');
@@ -249,7 +271,7 @@ export async function fetchBySources(opts: BySourcesOptions): Promise<ReportRow[
   // Резолвинг raw dimension_id → { groupId, groupName } (одна логика для метрик и для
   // «Сделок в работе» — workByDim, у которой своя, НЕ funnel-пилюльная агрегация).
   function resolveGroup(rid: string): { id: string; name: string; team: Team | null } | null {
-    const { src, mgr } = parseRid(rid);
+    const { src, mgr, code = src } = parseRid(rid);
     const team = teamOf(mgr);
     let id: string, name: string;
     if (isBranchDim) {
@@ -265,7 +287,12 @@ export async function fetchBySources(opts: BySourcesOptions): Promise<ReportRow[
       if (allowed !== null && !allowed(src)) return null;
       if (src === '__null__' && dim !== 'project') { id = '__null__'; name = NO_SOURCE_LABEL; }
       else if (dim === 'source') { id = src; name = sourceLabel(sourceMap.get(src)?.name, src); }
+      else if (dim === 'project') { id = dimResolve!(src); name = projectName(id); }
       else { name = dimResolve!(src); id = name; }
+    }
+    if (attrKey) {
+      const attr = sourceAttr(attrKey, code === '__null__' ? null : code, sourceMap.get(code)?.name);
+      return { id: attrRowId(id, attrKey, attr), name, team: { id: `attr:${attr}`, name: attrLabel(attrKey, attr), branch: null } };
     }
     return { id: team ? `${id}${SOURCE_TEAM_SEP}${team.id}` : id, name, team };
   }

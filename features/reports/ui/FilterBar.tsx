@@ -17,7 +17,7 @@ import {
 } from '@/lib/org/deptSelection';
 import { groupByCity } from '@/lib/org/deptCities';
 
-const GROUPING_LABELS: Record<Grouping, string> = { none: 'Без групп.', team: 'По отделу', branch: 'По филиалу', total: 'Итого' };
+export const GROUPING_LABELS: Record<Grouping, string> = { none: 'Без групп.', team: 'По отделу', branch: 'По филиалу', total: 'Итого', src_project: 'По проекту', src_channel: 'По типу', src_kind: 'По виду' };
 
 interface DeptNode {
   id: string;
@@ -667,31 +667,35 @@ export function GroupingSelector({ grouping, onGroupingChange, stacked = false, 
   options?: { value: Grouping; label: string }[];
 }) {
   const opts = options ?? (['none', 'team', 'branch', 'total'] as Grouping[]).map(g => ({ value: g, label: GROUPING_LABELS[g] }));
-  const segs = (
-    <div className={`flex border border-[var(--color-border)] rounded-lg overflow-hidden text-sm ${stacked ? 'w-full' : ''}`}>
-      {opts.map(({ value: g, label }) => (
+  // Вторая строка (задача 14087) — значения `src_*` из options; повторный клик снимает выбор.
+  const rows = [opts.filter(o => !o.value.startsWith('src_')), opts.filter(o => o.value.startsWith('src_'))];
+  const [segs, attrSegs] = rows.map((row, i) => row.length === 0 ? null : (
+    <div key={i} className={`flex border border-[var(--color-border)] rounded-lg overflow-hidden text-sm ${stacked ? 'w-full' : 'justify-self-start'}`}>
+      {row.map(({ value: g, label }) => (
         <button
           key={g}
-          onClick={() => onGroupingChange(g)}
+          onClick={() => onGroupingChange(i === 1 && grouping === g ? 'none' : g)}
           className={`${stacked ? 'flex-1' : 'px-3'} py-1.5 transition-colors ${grouping === g ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]' : 'text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]'}`}
         >
           {label}
         </button>
       ))}
     </div>
-  );
+  ));
   if (stacked) {
     return (
       <div className="flex flex-col gap-2">
         <div className="text-[11px] font-bold text-[var(--color-text-muted)] uppercase tracking-wide">Группировка</div>
         {segs}
+        {attrSegs}
       </div>
     );
   }
   return (
-    <div className="ml-auto flex items-center gap-2">
+    <div className="ml-auto grid grid-cols-[auto_auto] items-center gap-x-2 gap-y-1.5">
       <span className="text-sm text-[var(--color-text-muted)]">Группировка</span>
       {segs}
+      {attrSegs && <div className="col-start-2">{attrSegs}</div>}
     </div>
   );
 }

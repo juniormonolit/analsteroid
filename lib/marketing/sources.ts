@@ -5,7 +5,7 @@ import {
 } from './dimensions';
 import { loadGroupings, canonicalDimension } from './groupings';
 import { SOURCE_ATTRS } from './sourceAttrsData';
-import { sourceProject, UNMAPPED_LABEL } from './sourceAttrs';
+import { sourceProject, sourceAttr, splitAttrRowId, projectName, unmappedValue, type SourceAttrKey } from './sourceAttrs';
 import { orhInSelectionSql } from '@/lib/org/deptSelection';
 
 export { UNDEFINED_LABEL, NO_SOURCE_LABEL, UNASSIGNED_LABEL, sourceLabel };
@@ -49,7 +49,7 @@ type SourceColumnDimension = 'brand' | 'platform' | 'contact_type' | 'ad_channel
 export function dimensionValue(info: SourceInfo | undefined, dim: BuiltinSourceDimension): string {
   if (!info) return UNDEFINED_LABEL; // source_id есть в deals, но нет в справочнике
   if (dim === 'source') return sourceLabel(info.name, info.source_id);
-  if (dim === 'project') return sourceProject(info.source_id, info.name);
+  if (dim === 'project') return projectName(sourceProject(info.source_id, info.name));
   if (dim === 'department' || dim === 'product_group') return UNDEFINED_LABEL; // не из справочника
   return info[dim] ?? UNDEFINED_LABEL;
 }
@@ -70,7 +70,7 @@ export async function loadDimensionResolver(rawDim: Exclude<SourceDimension, 'br
     };
   }
   const map = await loadSourceMap();
-  // «Проект» — из соответствия в коде; сделки без источника — тоже «Не разнесено».
+  // «Проект» — из соответствия в коде, значение — id проекта; сделки без источника — «Не разнесено».
   if (dim === 'project') return (sid) => sourceProject(sid === '__null__' ? null : sid, map.get(sid)?.name);
   return (sid) => dimensionValue(map.get(sid), dim);
 }
@@ -83,6 +83,17 @@ export async function loadDimensionResolver(rawDim: Exclude<SourceDimension, 'br
 export type SourceIdSet = string[] | 'null' | { exclude: string[]; withNull?: boolean };
 
 /** source_id'ы, попадающие в значение измерения (для фильтров WHERE/дрилл-даунов). */
+export async function attrSourceIds(key: SourceAttrKey, value: string): Promise<SourceIdSet> {
+  const map = await loadSourceMap();
+  // Коды из соответствия + новые источники справочника, которые берут правила (Wappi и т.п.).
+  const all = [...new Set([...Object.keys(SOURCE_ATTRS), ...map.keys()])];
+  const of = (id: string) => sourceAttr(key, id, map.get(id)?.name);
+  // «Не разнесено» — всё остальное, включая сделки без источника и коды, которых нет нигде.
+  const unmapped = unmappedValue(key);
+  if (value === unmapped) return { exclude: all.filter(id => of(id) !== unmapped), withNull: true };
+  return all.filter(id => of(id) === value);
+}
+
 export async function resolveSourceIds(rawDim: SourceDimension, value: string): Promise<SourceIdSet> {
   if (value === NO_SOURCE_LABEL || value === '__null__') return 'null'; // сделки без source_id
   const dim = await canonicalDimension(rawDim);
@@ -98,17 +109,8 @@ export async function resolveSourceIds(rawDim: SourceDimension, value: string): 
     if (!grp) return [];
     return [...g.assign].filter(([, gid]) => gid === grp.id).map(([sid]) => sid);
   }
+  if (dim === 'project') return attrSourceIds('project', value);
   const map = await loadSourceMap();
-  if (dim === 'project') {
-    // Коды из соответствия + новые источники справочника, которые берут правила (Wappi и т.п.).
-    const all = new Set([...Object.keys(SOURCE_ATTRS), ...map.keys()]);
-    const projectOf = (id: string) => sourceProject(id, map.get(id)?.name);
-    if (value === UNMAPPED_LABEL) {
-      // Всё остальное, включая сделки без источника и коды, которых нет нигде.
-      return { exclude: [...all].filter(id => projectOf(id) !== UNMAPPED_LABEL), withNull: true };
-    }
-    return [...all].filter(id => projectOf(id) === value);
-  }
   if (dim === 'source') {
     // value = source_id
     return map.has(value) ? [value] : [];
@@ -248,7 +250,11 @@ export { SOURCE_TEAM_SEP, splitSourceRowId } from './dimensions';
  * менеджеру сделки; «Товарная группа» — по головной группе сделки. Одна точка для движков
  * (bySources/byManagers) и списка сделок, чтобы дрилл сходился с ячейкой.
  */
-export async function dimensionWhere(dim: SourceDimension, value: string): Promise<string> {
+export async function dimensionWhere(dim: SourceDimension, rowValue: string): Promise<string> {
+  const { value, attr } = splitAttrRowId(rowValue);
+  if (attr) {
+    return `(${await dimensionWhere(dim, value)}) AND (${sourceIdsWhere(await attrSourceIds(attr.key, attr.value))})`;
+  }
   if (dim === 'branch') return managerIdsWhere(await resolveBranchManagerIds(value));
   if (dim === 'department') {
     if (value === '__no_team__') return '1=0'; // «Без отдела»: менеджеров без отдела не адресуем

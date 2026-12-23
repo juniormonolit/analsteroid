@@ -1,6 +1,7 @@
 import type { Grouping, Metric, ReportRow } from '@/lib/metrics/types';
 import { computeTotals } from './calculated';
 import { branchLabel } from '@/lib/org/branchLabel';
+import { isAttrGrouping } from '@/lib/marketing/sourceAttrs';
 
 export interface GroupedRow extends ReportRow {
   isGroup?: boolean;
@@ -8,7 +9,8 @@ export interface GroupedRow extends ReportRow {
 }
 
 export function applyGrouping(rows: ReportRow[], grouping: Grouping, allMetrics: Metric[]): GroupedRow[] {
-  if (grouping === 'none') return rows;
+  // src_* режет строки только в отчётах по источникам, секции собирает браузер.
+  if (grouping === 'none' || isAttrGrouping(grouping)) return rows;
 
   if (grouping === 'total') {
     const totals = computeTotals(rows, allMetrics);

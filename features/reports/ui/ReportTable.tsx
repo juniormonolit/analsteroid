@@ -4,6 +4,7 @@ import { ArrowUp, ArrowDown, ChartLine, ChevronDown, ChevronRight, ChevronsDown,
 import { Popover } from '@/components/ui/Popover';
 import { MetricInfoBody } from './MetricInfoBody';
 import { NO_DEAL_LIST_METRIC_IDS } from '@/features/reports/engine/drillRules';
+import { splitAttrRowId } from '@/lib/marketing/sourceAttrs';
 import { format } from 'date-fns';
 import { ru } from 'date-fns/locale';
 import { formatValue, formatDelta, formatDeltaPct } from '@/lib/format';
@@ -819,7 +820,7 @@ export function ReportTable({
   function collectLeafIds(list: RowDeltas[], into: Set<string>): Set<string> {
     for (const r of list) {
       if (r.isGroup) collectLeafIds(r.children ?? [], into);
-      else { const i = r.dimensionId.lastIndexOf('@@'); into.add(i < 0 ? r.dimensionId : r.dimensionId.slice(0, i)); }
+      else { const id = splitAttrRowId(r.dimensionId).value; const i = id.lastIndexOf('@@'); into.add(i < 0 ? id : id.slice(0, i)); }
     }
     return into;
   }

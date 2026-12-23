@@ -5,7 +5,8 @@ export type AggFn = 'count_distinct' | 'sum' | 'avg' | 'count_all';
 export type MetricSource = 'deals' | 'deal_events';
 export type DealScope = 'primary' | 'repeat' | 'all';
 export type ClientType = 'all' | 'b2c' | 'b2b';
-export type Grouping = 'none' | 'team' | 'branch' | 'total';
+// src_* — вторая строка группировок маркетинговых отчётов (lib/marketing/sourceAttrs.ts).
+export type Grouping = 'none' | 'team' | 'branch' | 'total' | 'src_project' | 'src_channel' | 'src_kind';
 export type ProductGroupMode = 'kc' | 'by_max';
 export type ComparisonDisplay = 'full' | 'partial' | 'compact' | 'current';
 export type AccountType = 'managers' | 'logists' | 'all';
