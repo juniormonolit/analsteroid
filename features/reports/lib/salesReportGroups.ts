@@ -41,3 +41,8 @@ export function groupSalesReports(saved: SavedReport[], login: string): SalesRep
     { key: 'own', title: 'Избранное', alwaysShow: true, empty: 'Нет сохранённых', reports: saved.filter(r => !r.isShared && r.userLogin === login) },
   ];
 }
+
+/** Свои личные маркетинговые отчёты — меню «Маркетинг» (14090). Порядок — как в списке с сервера. */
+export function ownMarketingReports(saved: SavedReport[], login: string): SavedReport[] {
+  return saved.filter(r => r.reportSlug === 'by-sources' && !r.isShared && r.userLogin === login);
+}

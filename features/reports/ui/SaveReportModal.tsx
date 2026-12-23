@@ -81,6 +81,8 @@ interface Props {
     opts: { mode: 'create' | 'update' | 'copy'; targetId?: string }
   ) => Promise<{ ok: boolean; error?: string; name?: string } | void>;
   onClose: () => void;
+  /** Выбор фильтра «Проекты» условиями src_* (lib/marketing/sourceFilter.ts). */
+  attrDealFilters?: import('@/lib/metrics/dealFilters').DealFilter[];
 }
 
 export function SaveReportModal({
@@ -90,7 +92,7 @@ export function SaveReportModal({
   pinnedMetricIds, metricDecimalOverrides, metricBorders, metricThresholdOverrides,
   accentedMetricIds, barMetricIds, heatmapMetricIds, heatmapInvertedIds, colorizeMetrics, zebra, borderMode, themeAccent, numberAlign, accountType,
   drilldownDuplicate, drilldownMetricIds, dealFields, drilldownGrouped,
-  sourceDimension, drilldownDimension,
+  sourceDimension, drilldownDimension, attrDealFilters,
   periodUnit, periodDimension, compareMode,
   sortBy, sortDir, columnGroups,
   currentPeriod, currentComparison,
@@ -207,6 +209,8 @@ export function SaveReportModal({
       drilldownGrouped,
       sourceDimension,
       drilldownDimension,
+      // Только выбор «Проектов» (14090). Обычный «Фильтр сделок» модалка не сохраняет, как и раньше.
+      ...(attrDealFilters?.length ? { dealFilters: attrDealFilters } : {}),
       periodUnit,
       periodDimension,
       compareMode,

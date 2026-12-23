@@ -10,6 +10,7 @@ import {
   MetricsButton, SearchField, GroupingSelector, SourceDimensionSelector,
   type FilterBarProps,
 } from './FilterBar';
+import { SourceAttrPicker } from './SourceAttrPicker';
 import {
   SettingsPanelButton, ComparisonTriggerButton, SaveButton, RefreshButton,
   type ReportToolbarProps,
@@ -140,6 +141,9 @@ export function MobileReportBar(props: Props) {
                 )}
                 {showDepartments && (
                   <DepartmentPicker departmentIds={departmentIds} onDepartmentIdsChange={onDepartmentIdsChange} withManagers />
+                )}
+                {props.attrFilter && props.onAttrFilterChange && (
+                  <SourceAttrPicker value={props.attrFilter} onChange={props.onAttrFilterChange} />
                 )}
                 {onOpenMetricPanel && (
                   <MetricsButton onOpenMetricPanel={onOpenMetricPanel} metricsBadge={metricsBadge} />

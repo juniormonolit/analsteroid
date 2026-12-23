@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { resolveSourceAttrFilters } from '@/lib/marketing/sources';
 import { getSession } from '@/lib/auth/session';
 import { fetchClientMetricDeals, CLIENT_DRILL_METRIC_IDS } from '@/features/reports/engine/clientDrilldown';
 import { CLIENT_FAMILY_METRIC_IDS, CLIENT_DRILL_FALLBACK_ID } from '@/features/reports/engine/clientDrilldownShared';
@@ -44,6 +45,7 @@ export async function GET(req: NextRequest) {
       if (Array.isArray(parsed)) dealFilters = parsed as DealFilter[];
     } catch { /* битый параметр — игнорируем, как в deals/route.ts */ }
   }
+  await resolveSourceAttrFilters(dealFilters);
 
   // dimValues: НЕ '(…)?.split… || undefined' — пустой массив truthy, уезжал в опции
   // как dimValues=[] и глушил dimValue в движке (инцидент 03.09).

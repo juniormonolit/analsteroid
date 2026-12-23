@@ -7,6 +7,7 @@ import { loadGroupings, canonicalDimension } from './groupings';
 import { SOURCE_ATTRS } from './sourceAttrsData';
 import { sourceProject, sourceAttr, splitAttrRowId, ATTR_ANY, projectName, unmappedValue, type SourceAttrKey } from './sourceAttrs';
 import { orhInSelectionSql } from '@/lib/org/deptSelection';
+import { DEAL_FILTER_FIELDS, RESOLVED_SQL, type DealFilter } from '@/lib/metrics/dealFilters';
 
 export { UNDEFINED_LABEL, NO_SOURCE_LABEL, UNASSIGNED_LABEL, sourceLabel };
 export type { SourceDimension, DrilldownDimension } from './dimensions';
@@ -147,6 +148,21 @@ export function sourceIdsWhere(ids: SourceIdSet): string {
   }
   if (ids.length === 0) return '1=0';
   return `d.source_id IN (${quoteIds(ids)})`;
+}
+
+/**
+ * Фильтр «Проекты» (14090): дописывает условиям src_* их SQL по source_id (значения раздела — «или»,
+ * разделы между собой «и» — как остальные условия). Вызывается роутом до движков.
+ */
+export async function resolveSourceAttrFilters(filters: unknown): Promise<void> {
+  if (!Array.isArray(filters)) return;
+  for (const f of filters as (DealFilter & { [RESOLVED_SQL]?: string })[]) {
+    const def = f && Object.hasOwn(DEAL_FILTER_FIELDS, f.field) ? DEAL_FILTER_FIELDS[f.field] : undefined;
+    if (!def?.sourceAttr || !Array.isArray(f.value)) continue;
+    const parts: string[] = [];
+    for (const v of f.value) parts.push(sourceIdsWhere(await attrSourceIds(def.sourceAttr, String(v))));
+    if (parts.length) f[RESOLVED_SQL] = `(${parts.join(' OR ')})`;
+  }
 }
 
 /** То же условие в памяти: rid — source_id или '__null__' для сделок без источника. */

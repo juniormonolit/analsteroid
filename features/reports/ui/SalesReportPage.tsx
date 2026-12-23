@@ -4,7 +4,7 @@ import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { useRouter, usePathname, useSearchParams } from 'next/navigation';
 import { DealFilterButton, DealFilterChips } from './DealFilterButton';
 import type { DealFilter } from '@/lib/metrics/dealFilters';
-import { useUrlState, useUrlStateBatch, dateRangeParam, enumParam, stringParam, type UrlDateRange } from '@/lib/hooks/useUrlState';
+import { useUrlState, useUrlStateBatch, dateRangeParam, enumParam, stringParam, type UrlDateRange, listParam } from '@/lib/hooks/useUrlState';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Pencil, Trash2, Info, Filter } from 'lucide-react';
 import { hasPerm } from '@/lib/auth/perms';
@@ -19,6 +19,8 @@ import { MetricPanel, getHighlightDockLeft } from './MetricPanel';
 import { ViewSettings, loadViewPrefs, saveViewPrefs, DEFAULT_VIEW_PREFS, type ViewPrefs } from './ViewSettings';
 import { HighlightEditor } from './HighlightEditor';
 import { SaveReportModal } from './SaveReportModal';
+import { SourceAttrChips } from './SourceAttrPicker';
+import { ATTR_FILTER_SLUGS, attrToDealFilters, splitDealFilters, type AttrSelection } from '@/lib/marketing/sourceFilter';
 import { DrilldownDrawer } from './DrilldownDrawer';
 import { ClientCardDrawer } from '@/features/client-module/ui/ClientCardDrawer';
 import { MetricChartModal, type MetricChartTarget } from './MetricChartModal';
@@ -573,6 +575,26 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
     serialize: (v) => (v.length ? JSON.stringify(v) : null),
     default: [],
   });
+  // Фильтр «Проекты» (14090): в URL — устойчивые значения, в запросах — условия src_* того же
+  // «Фильтра сделок»: так он действует на строки, итоги, сравнение, график и проваливание.
+  const [attrProject, setAttrProject] = useUrlState<string[]>('project', listParam());
+  const [attrChannel, setAttrChannel] = useUrlState<string[]>('ptype', listParam());
+  const [attrKind, setAttrKind]       = useUrlState<string[]>('pkind', listParam());
+  const attrOn = ATTR_FILTER_SLUGS.has(reportSlug);
+  const attrKey = JSON.stringify([attrProject, attrChannel, attrKind]);
+  const attrFilter = useMemo<AttrSelection>(
+    () => ({ project: attrProject, channel: attrChannel, kind: attrKind }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [attrKey],
+  );
+  const setAttrFilter = useCallback((v: AttrSelection) => {
+    setAttrProject(v.project); setAttrChannel(v.channel); setAttrKind(v.kind);
+  }, [setAttrProject, setAttrChannel, setAttrKind]);
+  const attrDealFilters = useMemo(() => (attrOn ? attrToDealFilters(attrFilter) : []), [attrOn, attrFilter]);
+  const reportDealFilters = useMemo(
+    () => (attrDealFilters.length ? [...dealFilters, ...attrDealFilters] : dealFilters),
+    [dealFilters, attrDealFilters],
+  );
   const [columnGroups, setColumnGroups] = useState<{ name: string; metricIds: string[] }[]>(defaultColumnGroups ?? []);
   const [viewPrefs, setViewPrefs] = useState<ViewPrefs>(DEFAULT_VIEW_PREFS);
 
@@ -637,7 +659,11 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
     if (!keep('cmpMode')) setCompareMode(p.compareMode ?? 'prev');
     // Фильтр сделок хранится в отчёте — раньше не применялся вовсе (а
     // /sales/saved/[id] даже не выбирал deal_filters из БД).
-    if (!keep('dealFilters')) setDealFilters(p.dealFilters ?? []);
+    const saved = splitDealFilters(p.dealFilters);
+    if (!keep('dealFilters')) setDealFilters(saved.rest);
+    if (!keep('project')) setAttrProject(saved.attr.project);
+    if (!keep('ptype')) setAttrChannel(saved.attr.channel);
+    if (!keep('pkind')) setAttrKind(saved.attr.kind);
     if (!keep('q')) setSearch('');
     if (!keep('createdTime')) setCreatedTimeFilter('all');
     if (!keep('firstTouch')) setFirstTouchFilter('all');
@@ -756,10 +782,10 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
     drilldownDuplicate, drilldownMetricIds, dealFields, drilldownGrouped,
     sourceDimension, drilldownDimension, sortBy, sortDir, columnGroups,
     metricFilters: metricFilters as Record<string, unknown>,
-    dealFilters,
+    dealFilters: reportDealFilters,
     createdTimeFilter, firstTouchFilter, search,
     periodUnit, periodDimension, compareMode,
-  }), [period, comparison, dealScope, clientType, grouping, metricIds, comparisonDisplay, metricDisplayModes, comparisonThreshold, productGroupMode, highlights, pinnedMetricIds, metricDecimalOverrides, metricBorders, metricThresholdOverrides, accentedMetricIds, barMetricIds, heatmapMetricIds, heatmapInvertedIds, colorizeMetrics, zebra, borderMode, numberAlign, accountType, drilldownDuplicate, drilldownMetricIds, dealFields, drilldownGrouped, sourceDimension, drilldownDimension, sortBy, sortDir, columnGroups, metricFilters, createdTimeFilter, firstTouchFilter, search, periodUnit, periodDimension, compareMode]);
+  }), [period, comparison, dealScope, clientType, grouping, metricIds, comparisonDisplay, metricDisplayModes, comparisonThreshold, productGroupMode, highlights, pinnedMetricIds, metricDecimalOverrides, metricBorders, metricThresholdOverrides, accentedMetricIds, barMetricIds, heatmapMetricIds, heatmapInvertedIds, colorizeMetrics, zebra, borderMode, numberAlign, accountType, drilldownDuplicate, drilldownMetricIds, dealFields, drilldownGrouped, sourceDimension, drilldownDimension, sortBy, sortDir, columnGroups, metricFilters, reportDealFilters, createdTimeFilter, firstTouchFilter, search, periodUnit, periodDimension, compareMode]);
 
   // Задача 2824: respectUrl=true — только для ПЕРВОГО restore на монтировании
   // (см. вызов ниже) — там URL-параметр диплинка должен победить сохранённую
@@ -812,7 +838,11 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
     // «Фильтр сделок» — как и остальные настройки отчёта, применяется из пресета,
     // но keep() уважает уже стоящий в URL фильтр: ссылка с фильтром важнее
     // сохранённого в отчёте (человек прислал конкретный срез — показываем его).
-    if (!keep('dealFilters')) setDealFilters((s.dealFilters ?? []) as DealFilter[]);
+    const tabFilters = splitDealFilters((s.dealFilters ?? []) as DealFilter[]);
+    if (!keep('dealFilters')) setDealFilters(tabFilters.rest);
+    if (!keep('project')) setAttrProject(tabFilters.attr.project);
+    if (!keep('ptype')) setAttrChannel(tabFilters.attr.channel);
+    if (!keep('pkind')) setAttrKind(tabFilters.attr.kind);
     if (!keep('createdTime')) setCreatedTimeFilter((s.createdTimeFilter ?? 'all') as CreatedTimeFilter);
     if (!keep('firstTouch')) setFirstTouchFilter((s.firstTouchFilter ?? 'all') as FirstTouchFilter);
     if (!keep('q')) setSearch(s.search ?? '');
@@ -988,7 +1018,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
   const teamSplit = sourceSplit || pgSplit;
   // Секции по проекту/типу/виду таблица собирает и показывает так же, как «По отделу».
   const viewGrouping: Grouping = !isAttrGrouping(grouping) ? grouping : attrSplit ? 'team' : 'none';
-  const queryKey = ['report', reportSlug, batchActive ? batchMode : null, period, comparison, dealScope, clientType, metricIdsForQuery, departmentIds, productGroupMode, accountType, sourceMode ? sourceDimension : null, teamSplit, attrSplit, createdTimeFilter, firstTouchFilter, dealFilters,
+  const queryKey = ['report', reportSlug, batchActive ? batchMode : null, period, comparison, dealScope, clientType, metricIdsForQuery, departmentIds, productGroupMode, accountType, sourceMode ? sourceDimension : null, teamSplit, attrSplit, createdTimeFilter, firstTouchFilter, reportDealFilters,
     periodMode ? periodUnit : null, periodMode ? periodDimension : null, periodMode ? compareMode : null];
 
   // «Обновить» пробивает серверный кэш отчёта (/api/reports/run, задача 08.12): флаг
@@ -1019,7 +1049,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
           compOnlyRows: true,
           createdTimeFilter,
           firstTouchFilter,
-          dealFilters: dealFilters.length ? dealFilters : undefined,
+          dealFilters: reportDealFilters.length ? reportDealFilters : undefined,
           ...(batchActive ? { batch: { size: batchMode.size, useZombies: batchMode.useZombies } } : {}),
           ...(periodMode ? { unit: periodUnit, dimension: periodDimension, compareMode } : {}),
           ...(fresh ? { fresh: true } : {}),
@@ -1122,6 +1152,8 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
       }
       const data = await res.json().catch(() => ({}));
       setShowSaveModal(false);
+      // Списки сохранённых отчётов в меню («Продажи», «Маркетинг»).
+      qc.invalidateQueries({ queryKey: ['saved-reports'] });
       return { ok: true, name: data.name };
     } catch {
       return { ok: false, error: 'Сетевая ошибка при сохранении' };
@@ -1315,7 +1347,8 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
     setCreatedTimeFilter('all');
     setFirstTouchFilter('all');
     setMetricFilters({});
-  }, []);
+    setAttrFilter({ project: [], channel: [], kind: [] });
+  }, [setAttrFilter]);
 
   // Строка маркетингового отчёта «значение × отдел» (группировка по отделам) — в заголовке
   // дрилла добавляем отдел, иначе «Авито» из разных отделов не различить.
@@ -1880,11 +1913,11 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
   const breakdownCtx = useMemo<Omit<BreakdownReportContext, 'openBreakdown'>>(() => ({
     dimensionType,
     periodDimension: periodMode ? periodDimension : undefined,
-    period, dealScope, clientType, productGroupMode, departmentIds, dealFilters, accountType, dealFields,
+    period, dealScope, clientType, productGroupMode, departmentIds, dealFilters: reportDealFilters, accountType, dealFields,
     rows: breakdownRows,
     totalRowIds: breakdownTotalRowIds,
     getCellValue: getBreakdownCellValue,
-  }), [dimensionType, periodMode, periodDimension, period, dealScope, clientType, productGroupMode, departmentIds, dealFilters, accountType, dealFields, breakdownRows, breakdownTotalRowIds, getBreakdownCellValue]);
+  }), [dimensionType, periodMode, periodDimension, period, dealScope, clientType, productGroupMode, departmentIds, reportDealFilters, accountType, dealFields, breakdownRows, breakdownTotalRowIds, getBreakdownCellValue]);
 
   return (
     <MetricBreakdownProvider value={breakdownCtx}>
@@ -1991,6 +2024,8 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
           onPeriodChange: handlePeriodChange,
           onComparisonChange: setComparison,
           onDepartmentIdsChange: setDepartmentIds,
+          attrFilter: attrOn ? attrFilter : undefined,
+          onAttrFilterChange: attrOn ? setAttrFilter : undefined,
           onSearchChange: setSearch,
           onGroupingChange: periodMode || clientMode ? undefined : setGrouping,
           // Сводка логистов: отделы оргструктуры к логистам не относятся (#8126).
@@ -2171,6 +2206,8 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
         </div>
       )}
 
+      {attrOn && <SourceAttrChips value={attrFilter} onChange={setAttrFilter} />}
+
       {isNew && selectedMetricIds.length === 0 && (
         <div className="mx-6 mt-3 flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3 rounded-lg border border-dashed border-[var(--color-accent)] bg-[var(--color-bg-surface)] px-4 py-3">
           <div className="flex-1 min-w-0">
@@ -2297,7 +2334,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
             period={period}
             comparison={comparison}
             hasComparison={comparisonDisplay !== 'current'}
-            filters={{ dealScope, clientType, productGroupMode, departmentIds, createdTimeFilter, firstTouchFilter, dealFilters }}
+            filters={{ dealScope, clientType, productGroupMode, departmentIds, createdTimeFilter, firstTouchFilter, dealFilters: reportDealFilters }}
             batch={batchActive ? { size: batchMode.size, useZombies: batchMode.useZombies } : null}
             onClose={closeChartUrl}
           />
@@ -2348,7 +2385,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
           departmentIds={departmentIds}
           accountType={accountType}
           dealFields={dealFields}
-          dealFilters={dealFilters}
+          dealFilters={reportDealFilters}
           batch={batchActive ? { size: batchMode.size, useZombies: batchMode.useZombies } : null}
           sortBy={sortBy}
           sortDir={sortDir}
@@ -2560,6 +2597,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
           drilldownMetricIds={drilldownMetricIds}
           dealFields={dealFields}
           drilldownGrouped={drilldownGrouped}
+          attrDealFilters={attrDealFilters}
           sourceDimension={sourceMode ? sourceDimension : undefined}
           drilldownDimension={sourceMode ? drilldownDimension : undefined}
           periodUnit={periodMode ? periodUnit : undefined}

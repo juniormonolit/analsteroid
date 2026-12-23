@@ -1,4 +1,5 @@
 import { addComparisonOnlyRows } from '@/features/reports/engine/compOnlyRows';
+import { resolveSourceAttrFilters } from '@/lib/marketing/sources';
 import { NextRequest, NextResponse } from 'next/server';
 import { reportFiltersError } from '@/lib/reports/requestValidation';
 import { getSession } from '@/lib/auth/session';
@@ -205,6 +206,7 @@ async function compute(req: NextRequest, box: { flight?: Flight }, prof: RunProf
 
   const dealFiltersError = validateDealFilters(dealFilters);
   if (dealFiltersError) return NextResponse.json({ error: dealFiltersError }, { status: 400 });
+  await resolveSourceAttrFilters(dealFilters);
 
   const start = Date.now();
 

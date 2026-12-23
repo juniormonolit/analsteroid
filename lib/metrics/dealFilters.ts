@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import type { SourceAttrKey } from '@/lib/marketing/sourceAttrs';
 
 // «Фильтр сделок» (задача владельца 07.08.2026) — условия, которые режут САМ
 // НАБОР СДЕЛОК, попадающих в отчёт, до расчёта любых метрик.
@@ -60,7 +61,13 @@ interface FieldDef {
   customSql?: (op: DealFilterOp, values: string[], ctx: FilterCtx) => string;
   /** Операторы поля, если их нельзя вывести из kind/customSql. */
   ops?: DealFilterOp[];
+  /** Поле фильтра «Проекты» (lib/marketing/sourceFilter.ts): SQL готовит сервер заранее
+   *  (resolveSourceAttrFilters). В списке полей «Фильтра сделок» не показывается. */
+  sourceAttr?: SourceAttrKey;
 }
+
+/** Готовое условие по источникам. Ключ-символ: из JSON запроса такое поле прийти не может. */
+export const RESOLVED_SQL = Symbol('resolvedSourceSql');
 
 /** Контекст набора фильтров: условия, которые смотрят друг на друга. */
 export interface FilterCtx {
@@ -134,6 +141,9 @@ function cmpAgg(field: 'sum' | 'quantity', op: DealFilterOp, values: string[], l
 }
 
 export const DEAL_FILTER_FIELDS: Record<string, FieldDef> = {
+  src_project: { column: 'source_id', kind: 'text', label: 'Проект', ops: ['in'], sourceAttr: 'project' },
+  src_channel: { column: 'source_id', kind: 'text', label: 'Тип',    ops: ['in'], sourceAttr: 'channel' },
+  src_kind:    { column: 'source_id', kind: 'text', label: 'Вид',    ops: ['in'], sourceAttr: 'kind' },
   amount:          { column: 'amount',          kind: 'number', label: 'Сумма сделки, ₽' },
   head_group_name: { column: 'head_group_name', kind: 'text',   label: 'Товарная группа', options: 'head_groups' },
   funnel_id:       { column: 'funnel_id',       kind: 'int',    label: 'Воронка',         options: 'funnels' },
@@ -321,6 +331,13 @@ function clauseFor(f: DealFilter, ctx: FilterCtx = EMPTY_CTX): string {
   if (!def) return '';
   if (!opsForField(f.field).includes(f.op)) return '';
   const col = `d.${def.column}`;
+
+  // Не разрешённое заранее условие не пропускает ничего: молча показать все сделки хуже.
+  if (def.sourceAttr) {
+    const list = Array.isArray(f.value) ? f.value : [f.value];
+    if (!list.length || !list.every(v => typeof v === 'string' && v !== '')) return '';
+    return (f as DealFilter & { [RESOLVED_SQL]?: string })[RESOLVED_SQL] ?? '1=0';
+  }
 
   if (def.customSql) {
     const vals = (Array.isArray(f.value) ? f.value : [f.value]).map(v => String(v ?? ''));

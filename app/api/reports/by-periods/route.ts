@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { resolveSourceAttrFilters } from '@/lib/marketing/sources';
 import { reportFiltersError } from '@/lib/reports/requestValidation';
 import { getSession } from '@/lib/auth/session';
 import { getSessionScope, scopeDeptIdsBitrix, canSeeManager } from '@/lib/org/sessionScope';
@@ -147,6 +148,7 @@ async function handle(req: NextRequest) {
   }
   const dealFiltersError = validateDealFilters(dealFilters);
   if (dealFiltersError) return NextResponse.json({ error: dealFiltersError }, { status: 400 });
+  await resolveSourceAttrFilters(dealFilters);
 
   const start = Date.now();
 

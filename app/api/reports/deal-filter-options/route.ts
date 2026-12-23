@@ -43,7 +43,7 @@ export async function GET() {
   }
   // Каталог полей отдаём отсюда же — UI не дублирует список полей и операторов,
   // источник правды один (lib/metrics/dealFilters.ts).
-  const fields = Object.entries(DEAL_FILTER_FIELDS).map(([key, def]) => ({
+  const fields = Object.entries(DEAL_FILTER_FIELDS).filter(([, def]) => !def.sourceAttr).map(([key, def]) => ({
     key,
     label: def.label,
     // 'enum' = «есть справочник значений», а не «есть своё SQL-выражение»:

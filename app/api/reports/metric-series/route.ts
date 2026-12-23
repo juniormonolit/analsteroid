@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { resolveSourceAttrFilters } from '@/lib/marketing/sources';
 import { getSession } from '@/lib/auth/session';
 import { reportFiltersError } from '@/lib/reports/requestValidation';
 import { getSessionScope, scopeDeptIdsBitrix, canSeeManager } from '@/lib/org/sessionScope';
@@ -85,6 +86,7 @@ export async function POST(req: NextRequest) {
   };
   const dfError = validateDealFilters(body.dealFilters);
   if (dfError) return NextResponse.json({ error: dfError }, { status: 400 });
+  await resolveSourceAttrFilters(common.dealFilters);
 
   // «Доля прозвона броней / подтв. броней» — свой движок (bookingCallRate, вне
   // сделочного SQL), но тенденцию по времени он строить умеет: перебирает сделки

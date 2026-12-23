@@ -31,7 +31,7 @@ import { useChangelogQuery } from '@/features/changelog/ui/useChangelogQuery';
 import { IdeasPanel } from '@/features/ideas/ui/IdeasPanel';
 import { useTheme } from '@/lib/hooks/useTheme';
 import { CreateReportButton } from '@/features/reports/ui/CreateReportButton';
-import { useSavedReports, groupSalesReports, type SalesReportGroupKey } from '@/features/reports/lib/salesReportGroups';
+import { useSavedReports, groupSalesReports, ownMarketingReports, type SalesReportGroupKey } from '@/features/reports/lib/salesReportGroups';
 import { canViewRealizations } from '@/lib/realizations/access';
 import { canUseDismissal } from '@/features/dismissal/access';
 import { canSeeLogistCalls } from '@/features/logist-calls/access';
@@ -643,6 +643,13 @@ function SidebarBody({
   // клик открывает Radix-поповер справа от иконки с ТЕМ ЖЕ списком. Открыт максимум
   // один флайаут; закрывается по переходу (pathname), по клику на ссылку внутри,
   // при разворачивании рельсы. Esc/клик вне/стрелки/фокус — штатно у Radix.
+  // «Маркетинг»: после пресетов — свои сохранённые отчёты по источникам (14090), без права на «Продажи».
+  const { data: savedForNav = [] } = useSavedReports();
+  const ownMarketing = ownMarketingReports(savedForNav, user.login);
+  const nav = NAV.map(item => (item.perm === 'section.marketing' && ownMarketing.length > 0
+    ? { ...item, children: [...(item.children ?? []), ...ownMarketing.map(r => ({ label: r.name, href: `/marketing/saved/${r.id}` }))] }
+    : item));
+
   const [flyout, setFlyout] = useState('');
   useEffect(() => { setFlyout(''); }, [pathname, collapsed]);
   const closeOnLink = (e: React.MouseEvent<HTMLElement>) => {
@@ -660,7 +667,7 @@ function SidebarBody({
               (у него своя прокрутка, см. ниже), а «Продажи / Реализация / Графики»
               остаются видны. Когда места хватает, раскладка прежняя. */}
           <nav ref={navRef} onDragOver={handleNavDragOverAutoScroll} className="flex-1 min-h-36 overflow-y-auto py-2 px-2">
-            {NAV.filter(item => (!item.perm || hasPerm(user, item.perm)) && (!item.visible || item.visible(user))).map(item => (
+            {nav.filter(item => (!item.perm || hasPerm(user, item.perm)) && (!item.visible || item.visible(user))).map(item => (
               <div key={item.label}>
                 {item.disabled ? (
                   <RailTooltip collapsed={collapsed} label={`${item.label} · скоро`}>

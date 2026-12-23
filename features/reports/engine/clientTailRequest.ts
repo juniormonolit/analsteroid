@@ -1,4 +1,5 @@
 import type { SessionUser } from '@/lib/auth/session';
+import { resolveSourceAttrFilters } from '@/lib/marketing/sources';
 import { hasPerm } from '@/lib/auth/perms';
 import { hasFullManagerAccess } from '@/lib/org/managerAccess';
 import { resolveMatrixRequest } from './productMatrixRequest';
@@ -22,6 +23,7 @@ export async function resolveClientTailRequest(session: SessionUser, body: Recor
 
   const dfError = validateDealFilters(body.dealFilters);
   if (dfError) return { ok: false, error: dfError, status: 400 };
+  await resolveSourceAttrFilters(body.dealFilters);
 
   const productGroupMode: ProductGroupMode = body.productGroupMode === 'kc' ? 'kc' : 'by_max';
   const productGroupIds = Array.isArray(body.productGroupIds)

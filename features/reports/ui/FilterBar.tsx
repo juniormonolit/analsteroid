@@ -15,6 +15,8 @@ import { DateRangePicker, type PeriodChangeMeta } from './DateRangePicker';
 import {
   allSelectionIds, normalizeSelection, expandSelection, compressSelection, deptSelectionLabel, managerToken,
 } from '@/lib/org/deptSelection';
+import { SourceAttrPicker } from './SourceAttrPicker';
+import type { AttrSelection } from '@/lib/marketing/sourceFilter';
 import { groupByCity } from '@/lib/org/deptCities';
 
 export const GROUPING_LABELS: Record<Grouping, string> = { none: 'Без групп.', team: 'По отделу', branch: 'По филиалу', total: 'Итого', src_project: 'По проекту', src_channel: 'По типу', src_kind: 'По виду' };
@@ -48,6 +50,9 @@ export interface FilterBarProps {
   onOpenMetricPanel?: () => void;
   metricsBadge?: number;
   showDepartments?: boolean; // false = скрыть выбор отделов (маркетинг)
+  /** Фильтр «Проекты» (14090) — только отчёты, где он есть (маркетинг, товарные группы). */
+  attrFilter?: AttrSelection;
+  onAttrFilterChange?: (v: AttrSelection) => void;
   /** Свой набор кнопок группировки (сводка логистов: «Без групп.» / «По региону» / «Итого», #8126). */
   groupingOptions?: { value: Grouping; label: string }[];
   // false = скрыть второй диапазон «Сравнение» (отчёт «По периодам», 09.08:
@@ -701,7 +706,7 @@ export function GroupingSelector({ grouping, onGroupingChange, stacked = false, 
   );
 }
 
-export function FilterBar({ period, comparison, departmentIds, search = '', grouping, onPeriodChange, onComparisonChange, onDepartmentIdsChange, onSearchChange, onGroupingChange, onOpenMetricPanel, metricsBadge, showDepartments = true, showComparison = true, sourceDimension, onSourceDimensionChange, groupingOptions }: Props) {
+export function FilterBar({ period, comparison, departmentIds, search = '', grouping, onPeriodChange, onComparisonChange, onDepartmentIdsChange, onSearchChange, onGroupingChange, onOpenMetricPanel, metricsBadge, showDepartments = true, showComparison = true, sourceDimension, onSourceDimensionChange, groupingOptions, attrFilter, onAttrFilterChange }: Props) {
   return (
     <div className="flex items-center gap-2 px-3 sm:px-6 py-2.5 bg-[var(--color-bg-surface)] border-b border-[var(--color-border)] flex-wrap">
 
@@ -717,6 +722,7 @@ export function FilterBar({ period, comparison, departmentIds, search = '', grou
       {showDepartments && (
         <DepartmentPicker departmentIds={departmentIds} onDepartmentIdsChange={onDepartmentIdsChange} withManagers />
       )}
+      {attrFilter && onAttrFilterChange && <SourceAttrPicker value={attrFilter} onChange={onAttrFilterChange} />}
 
       {/* ── Metrics (legacy "Показатели") ── */}
       {onOpenMetricPanel && (

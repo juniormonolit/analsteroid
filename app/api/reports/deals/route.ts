@@ -5,7 +5,7 @@ import { getCallControlManagedDepts } from '@/lib/org/callControlScope';
 import { analyticsDb, systemDb } from '@/lib/db/clients';
 import { loadMetrics } from '@/lib/metrics/catalog';
 import { resolveFilterClause, dateFieldBatchCond, dateFieldInPeriod } from '@/lib/metrics/sqlGen';
-import { dimensionWhere, resolveBranchManagerIds, managerIdsWhere, loadManagerInfoMap, loadSourceMap, sourceLabel, type SourceDimension } from '@/lib/marketing/sources';
+import { dimensionWhere, resolveSourceAttrFilters, resolveBranchManagerIds, managerIdsWhere, loadManagerInfoMap, loadSourceMap, sourceLabel, type SourceDimension } from '@/lib/marketing/sources';
 import { STAGE_SNAPSHOT_GROUPS, DEALS_IN_WORK_METRIC_IDS } from '@/features/reports/engine/stageSnapshot';
 import { STAGE_ENTERED_GROUP_KEYS, stageEnteredMetricIds } from '@/features/reports/engine/stageEntered';
 import { DRILL_RULES, NO_DEAL_LIST_METRIC_IDS } from '@/features/reports/engine/drillRules';
@@ -176,6 +176,7 @@ export async function GET(req: NextRequest) {
     // проверяет, из чего сложилось число в ячейке.
     if (err) return NextResponse.json({ error: err }, { status: 400 });
   }
+  await resolveSourceAttrFilters(dealFilters);
   const dealFilterSql = buildDealFilterWhere(dealFilters).sql;
   const dealFilterWhere = dealFilterSql ? `AND ${dealFilterSql}` : '';
 
