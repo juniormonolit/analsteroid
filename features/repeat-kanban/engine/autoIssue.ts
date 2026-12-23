@@ -2,7 +2,8 @@
 // (queue.ts::runQueueIssue) после выдачи позиций РОПа, в рабочие часы МСК.
 //
 // Отдел с включённым правилом: каждому активному менеджеру (rop_bitrix_user_id = РОП отдела), у кого
-// активных задач повторки меньше minTasks, очередь РОПа пуста и сегодня выдано меньше dailyLimit, ставится
+// мало работы — сделок с делами на сегодня меньше minToday (by = 'today', собрание 23.12) или активных задач
+// повторки меньше minTasks (by = 'tasks') — очередь РОПа пуста и сегодня выдано меньше dailyLimit, ставится
 // ОДНА задача за прогон по «самому сладкому» заказчику его пула (autoIssueRule.ts::pickSweetest).
 // Путь постановки — тот же, что у очереди: строка repeat_task_queue (source='auto', постановщик — РОП)
 // → issueItem → createRepeatTask (сделка в повторной воронке + задача + дело «Позвонить»). Так автозадача
@@ -16,8 +17,11 @@
 // deal_task_created/task_created с via='auto'.
 import { analyticsDb, systemDb } from '@/lib/db/clients';
 import { fetchManagerLoad } from './board';
+import { fetchDueToday } from './dueToday';
 import { REPEAT_PROJECT_GROUP_ID } from './config';
 import { autoIssueBlock, autoIssueNote, pickSweetest, type AutoIssueDept } from './autoIssueRule';
+import { notWorkingCheck } from './orphans';
+import { isHumanName } from './orphansShared';
 import { boardCardsOf, fetchQueueItem, issueItem, logQueue } from './queue';
 
 /** Менеджер без подходящего заказчика — не пересобираем его доску каждые 2 минуты. */
@@ -28,16 +32,18 @@ const TASK_EVENTS = ['deal_task_created', 'deal_returned_from_reject', 'task_cre
 
 export interface AutoRunResult { issued: number; failed: number }
 
-/** Менеджеры отделов: id менеджера → { РОП, имя, активен }. Сам РОП из списка исключён. */
+/** Менеджеры отделов: id менеджера → { РОП, имя, активен }. Исключены сам РОП, другие РОПы, что числятся под ним, и пустые
+ *  аккаунты без человека («manager2908» — в оргструктуре они активны: в отделе Коваленко таких 41 из 63). */
 async function deptManagers(ropIds: string[]): Promise<Map<string, { ropId: string; name: string; active: boolean }>> {
-  const r = await analyticsDb().query<{ id: string; rop: string; name: string; active: boolean }>(
+  const r = await analyticsDb().query<{ id: string; rop: string; name: string; active: boolean; is_rop: boolean }>(
     `SELECT DISTINCT ON (manager_bitrix_user_id) manager_bitrix_user_id::text AS id, rop_bitrix_user_id::text AS rop,
-            manager_name AS name, coalesce(is_active, false) AS active
+            manager_name AS name, coalesce(is_active, false) AS active,
+            manager_bitrix_user_id IN (SELECT rop_bitrix_user_id FROM sa.org_resolved_hierarchy WHERE rop_bitrix_user_id IS NOT NULL) AS is_rop
        FROM sa.org_resolved_hierarchy
       WHERE rop_bitrix_user_id::text = ANY($1::text[]) AND manager_bitrix_user_id IS NOT NULL
       ORDER BY manager_bitrix_user_id, is_active DESC NULLS LAST`, [ropIds],
   );
-  return new Map(r.rows.filter(x => x.id !== x.rop).map(x => [x.id, { ropId: x.rop, name: x.name, active: x.active }]));
+  return new Map(r.rows.filter(x => x.id !== x.rop && !x.is_rop && isHumanName(x.name)).map(x => [x.id, { ropId: x.rop, name: x.name, active: x.active }]));
 }
 
 /** Задачи, поставленные из канбана за сутки, которых ещё нет в sa.bitrix_task_current, — по менеджерам. */
@@ -86,18 +92,26 @@ export async function runAutoIssue(opts: { depts: AutoIssueDept[]; readyQueue: R
   const mgrs = await deptManagers([...deptOf.keys()]);
   const ids = [...mgrs.keys()];
   if (!ids.length) return res;
-  const [load, pending, today, recent] = await Promise.all([fetchManagerLoad(ids), pendingIssued(ids), issuedToday(ids), recentlyTasked(ids)]);
+  const todayIds = ids.filter(id => deptOf.get(mgrs.get(id)!.ropId)?.by === 'today');
+  const [load, pending, today, recent, due] = await Promise.all([fetchManagerLoad(ids), pendingIssued(ids), issuedToday(ids), recentlyTasked(ids), fetchDueToday(todayIds)]);
   const now = Date.now();
 
   // Сначала самые «пустые» менеджеры — если бюджета прогона не хватит на всех.
   const order = ids.sort((a, b) => ((load[a] ?? 0) + (pending.get(a) ?? 0)) - ((load[b] ?? 0) + (pending.get(b) ?? 0)) || a.localeCompare(b));
-  for (const mid of order) {
+  const stateOf = (mid: string) => {
+    const m = mgrs.get(mid)!;
+    return { load: load[mid] ?? 0, dueToday: due ? due.get(mid) ?? 0 : null, pendingIssued: pending.get(mid) ?? 0, issuedToday: today.get(mid) ?? 0, hasReadyQueue: opts.readyQueue.has(mid), inactive: !m.active };
+  };
+  const ready = order.filter(mid => !autoIssueBlock(stateOf(mid), deptOf.get(mgrs.get(mid)!.ropId)!) && (emptyUntil.get(mid) ?? 0) <= now);
+  if (!ready.length) return res;
+  // Оргструктура уволенных не снимает — задачу ушедшему не ставим (Увольнятор и живой Битрикс).
+  const gone = await notWorkingCheck(ready);
+  for (const mid of ready) {
+    if (gone(mid)) continue;
     if (res.issued >= opts.budget) break;
     const m = mgrs.get(mid)!;
     const dept = deptOf.get(m.ropId)!;
-    const state = { load: load[mid] ?? 0, pendingIssued: pending.get(mid) ?? 0, issuedToday: today.get(mid) ?? 0, hasReadyQueue: opts.readyQueue.has(mid), inactive: !m.active };
-    if (autoIssueBlock(state, dept)) continue;
-    if ((emptyUntil.get(mid) ?? 0) > now) continue;
+    const state = stateOf(mid);
 
     const cards = await boardCardsOf(mid, m.name).catch(e => { console.warn('[repeat-auto] доска менеджера', mid, e instanceof Error ? e.message : e); return null; });
     if (!cards) continue;
@@ -115,14 +129,15 @@ export async function runAutoIssue(opts: { depts: AutoIssueDept[]; readyQueue: R
     const item = await fetchQueueItem(Number(ins.rows[0].id));
     if (!item) continue;
     await logQueue('auto_issue', item, { payload: {
-      queueId: item.id, ropId: dept.ropId, load: state.load, pendingIssued: state.pendingIssued, minTasks: dept.minTasks,
+      queueId: item.id, ropId: dept.ropId, by: dept.by, load: state.load, dueToday: dept.by === 'today' ? state.dueToday : null, pendingIssued: state.pendingIssued,
+      minTasks: dept.minTasks, minToday: dept.minToday,
       issuedToday: state.issuedToday, dailyLimit: dept.dailyLimit, score: pick.score, column: pick.card.column,
     } });
     const r = await issueItem(item, pick.card);
     if (r.ok) {
       res.issued++;
       recent.add(pick.card.clientKey);
-      console.log(`[repeat-auto] менеджер ${mid} (${m.name}): задача ${r.taskId} по ${pick.card.clientKey}, score ${pick.score}, было ${state.load}+${state.pendingIssued} < ${dept.minTasks}`);
+      console.log(`[repeat-auto] менеджер ${mid} (${m.name}): задача ${r.taskId} по ${pick.card.clientKey}, score ${pick.score}, было ${dept.by === 'today' ? `дел на сегодня ${state.dueToday}+${state.pendingIssued} < ${dept.minToday}` : `${state.load}+${state.pendingIssued} < ${dept.minTasks}`}`);
     } else {
       res.failed++;
       recent.add(pick.card.clientKey); // в этом прогоне по нему больше не пробуем

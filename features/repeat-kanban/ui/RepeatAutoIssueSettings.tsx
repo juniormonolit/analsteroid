@@ -8,7 +8,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Plus, Save, Trash2 } from 'lucide-react';
 import { SearchSelect } from '@/components/ui/SearchSelect';
 import type { KanbanSettings, MessageTemplate } from '../engine/settings';
-import { AUTO_DAILY_DEFAULT, AUTO_MIN_DEFAULT, type AutoIssueDept } from '../engine/autoIssueRule';
+import { AUTO_DAILY_DEFAULT, AUTO_MIN_DEFAULT, AUTO_TODAY_DEFAULT, type AutoIssueBy, type AutoIssueDept } from '../engine/autoIssueRule';
 
 export interface RopOption { id: string; name: string; managers: number }
 
@@ -17,8 +17,13 @@ const fieldCls = 'w-full rounded-lg border border-[var(--color-border)] bg-[var(
 const BTN = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border px-3 text-sm transition-colors disabled:opacity-50';
 const BTN_PRIMARY = `${BTN} border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-text-inverse)] hover:opacity-90`;
 
-interface Row { ropId: string; enabled: boolean; minTasks: string; dailyLimit: string; templateId: string }
-const toRow = (d: AutoIssueDept): Row => ({ ropId: d.ropId, enabled: d.enabled, minTasks: String(d.minTasks), dailyLimit: String(d.dailyLimit), templateId: d.templateId ? String(d.templateId) : '' });
+const BY_OPTIONS: { by: AutoIssueBy; label: string; hint: string }[] = [
+  { by: 'today', label: 'Дел на сегодня', hint: 'Открытые сделки менеджера, где ближайшее дело — на сегодня или просрочено. Задачи, перенесённые на другой день, место не занимают. Очередь РОПа этого отдела выдаётся по тому же правилу.' },
+  { by: 'tasks', label: 'Активных задач', hint: 'Все открытые задачи повторки, вместе с перенесёнными на будущее.' },
+];
+
+interface Row { ropId: string; enabled: boolean; by: AutoIssueBy; minTasks: string; minToday: string; dailyLimit: string; templateId: string }
+const toRow = (d: AutoIssueDept): Row => ({ ropId: d.ropId, enabled: d.enabled, by: d.by, minTasks: String(d.minTasks), minToday: String(d.minToday), dailyLimit: String(d.dailyLimit), templateId: d.templateId ? String(d.templateId) : '' });
 const key = (rows: Row[]) => JSON.stringify(rows);
 
 export function RepeatAutoIssueTab({ settings, templates, rops }: { settings: KanbanSettings; templates: MessageTemplate[]; rops: RopOption[] }) {
@@ -37,7 +42,7 @@ export function RepeatAutoIssueTab({ settings, templates, rops }: { settings: Ka
   const save = async () => {
     setBusy(true); setMsg(null);
     try {
-      const autoIssue = rows.map(r => ({ ropId: r.ropId, enabled: r.enabled, minTasks: Number(r.minTasks), dailyLimit: Number(r.dailyLimit), templateId: r.templateId ? Number(r.templateId) : null }));
+      const autoIssue = rows.map(r => ({ ropId: r.ropId, enabled: r.enabled, by: r.by, minTasks: Number(r.minTasks), minToday: Number(r.minToday), dailyLimit: Number(r.dailyLimit), templateId: r.templateId ? Number(r.templateId) : null }));
       const res = await fetch('/api/repeat-kanban/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings: { autoIssue } }) });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error((j as { error?: string }).error || `Ошибка ${res.status}`);
@@ -52,7 +57,7 @@ export function RepeatAutoIssueTab({ settings, templates, rops }: { settings: Ka
   return (
     <div className="flex min-w-0 flex-col gap-3 text-sm">
       <p className="text-xs text-[var(--color-text-muted)]">
-        Если у менеджера отдела активных задач повторки меньше минимума, а очередь РОПа пуста, система сама ставит задачу
+        Если у менеджера отдела мало работы, а очередь РОПа пуста, система сама ставит задачу
         по самому перспективному заказчику его пула (тот же порядок, что у очереди: окно, потенциал, тип заказчика).
         Постановщик — РОП отдела, в описании пометка «Автопостановка». По будням с 9 до 18 МСК, одна задача за проход.
       </p>
@@ -69,10 +74,23 @@ export function RepeatAutoIssueTab({ settings, templates, rops }: { settings: Ka
               <Trash2 size={14} />
             </button>
           </div>
+          <div className="flex flex-col gap-1">
+            <span>Ставить, когда у менеджера мало</span>
+            <div role="radiogroup" aria-label="Чем мерить занятость" className="flex min-w-0 flex-wrap gap-1.5">
+              {BY_OPTIONS.map(o => (
+                <button key={o.by} type="button" role="radio" aria-checked={r.by === o.by} onClick={() => patch(i, { by: o.by })}
+                  className={`${BTN} ${r.by === o.by ? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] font-medium text-[var(--color-accent)]' : 'border-[var(--color-border)] hover:bg-[var(--color-bg-hover)]'}`}>
+                  {o.label}
+                </button>
+              ))}
+            </div>
+            <span className="text-xs text-[var(--color-text-muted)]">{BY_OPTIONS.find(o => o.by === r.by)!.hint}</span>
+          </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <label className="flex flex-col gap-1">
-              <span>Минимум активных задач</span>
-              <input type="number" inputMode="numeric" min={1} max={50} step={1} value={r.minTasks} onChange={e => patch(i, { minTasks: e.target.value })} className={fieldCls} />
+              <span>{r.by === 'today' ? 'Меньше стольких сделок с делами' : 'Минимум активных задач'}</span>
+              <input type="number" inputMode="numeric" min={1} max={50} step={1} value={r.by === 'today' ? r.minToday : r.minTasks}
+                onChange={e => patch(i, r.by === 'today' ? { minToday: e.target.value } : { minTasks: e.target.value })} className={fieldCls} />
             </label>
             <label className="flex flex-col gap-1">
               <span>Не больше новых в день</span>
@@ -91,7 +109,7 @@ export function RepeatAutoIssueTab({ settings, templates, rops }: { settings: Ka
           <span className="inline-flex items-center gap-1"><Plus size={14} /> Добавить отдел</span>
           <SearchSelect options={free.map(r => ({ value: r.id, label: r.name, hint: `менеджеров: ${r.managers}` }))} value=""
             placeholder="Выберите РОПа…" className="w-full" ariaLabel="Добавить отдел"
-            onChange={v => { if (v) { setRows(rs => [...rs, { ropId: v, enabled: true, minTasks: String(AUTO_MIN_DEFAULT), dailyLimit: String(AUTO_DAILY_DEFAULT), templateId: '' }]); setMsg(null); } }} />
+            onChange={v => { if (v) { setRows(rs => [...rs, { ropId: v, enabled: true, by: 'today', minTasks: String(AUTO_MIN_DEFAULT), minToday: String(AUTO_TODAY_DEFAULT), dailyLimit: String(AUTO_DAILY_DEFAULT), templateId: '' }]); setMsg(null); } }} />
         </div>
       )}
       <div className="flex flex-wrap items-center gap-2">

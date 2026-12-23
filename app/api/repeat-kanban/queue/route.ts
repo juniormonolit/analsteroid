@@ -3,8 +3,9 @@ import { getSession } from '@/lib/auth/session';
 import { hasPerm } from '@/lib/auth/perms';
 import { ropScope } from '@/features/tv/engine/access';
 import { scopeManagers } from '@/features/rop-kanban/engine/kanban';
-import { fetchQueue, managerDirectory, REMOVED_LABEL, inWorkHours } from '@/features/repeat-kanban/engine/queue';
+import { fetchQueue, managerDirectory, todayRuleDepts, REMOVED_LABEL, inWorkHours } from '@/features/repeat-kanban/engine/queue';
 import { fetchManagerLoad } from '@/features/repeat-kanban/engine/board';
+import { fetchDueToday } from '@/features/repeat-kanban/engine/dueToday';
 import { fetchKanbanSettings } from '@/features/repeat-kanban/engine/settings';
 import { getCachedClientNames } from '@/lib/bitrix/clientNames';
 import { systemDb } from '@/lib/db/clients';
@@ -34,12 +35,17 @@ export async function GET() {
             AND manager_id = ANY($1::text[]) GROUP BY 1`, [mgrIds],
       ).then(r => new Map(r.rows.map(x => [x.m, Number(x.n)]))),
     ]);
+    const todayDept = await todayRuleDepts(mgrIds, settings.autoIssue);
+    const due = await fetchDueToday([...todayDept.keys()]);
     const managers = mgrIds.map(id => {
       const mine = items.filter(i => i.managerId === id);
       const queued = mine.filter(i => i.status === 'queued').length;
       return {
         id, name: dir.get(id)?.name ?? id, active: dir.get(id)?.active ?? false,
-        load: load[id] ?? 0, queued, issuedToday: today.get(id) ?? 0,
+        load: load[id] ?? 0, queued,
+        // Отдел на правиле «дела на сегодня»: выдачу держат они, а не норма активных задач.
+        due: todayDept.has(id) && due ? { n: due.get(id) ?? 0, min: todayDept.get(id)!.minToday } : null,
+        issuedToday: today.get(id) ?? 0,
         failed: mine.filter(i => i.status === 'failed').length,
         forecastDays: queued ? Math.ceil(queued / settings.queueDailyLimit) : 0,
       };

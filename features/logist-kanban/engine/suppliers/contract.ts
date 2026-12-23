@@ -66,6 +66,8 @@ export interface SupPosition {
   source: 'task' | 'deal';
   kind: 'product' | 'service';
   qtyText: string | null;
+  /** Цена конкурента за единицу из таблицы запроса — ставит карточка на клиенте (SuppliersSlot), API не отдаёт. */
+  competitorPrice?: number | null;
   match: SupMatchKind;
   products: SupProductRef[];
   /** Свой регион первым, дальше — свежие и дешёвые. Не больше 30. */

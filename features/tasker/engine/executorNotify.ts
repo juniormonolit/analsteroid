@@ -4,7 +4,9 @@
 //   unplanned  — на следующий день после постановки (и позже, до 3 дней), если у «Практики» нет времени: «когда возьмёшь
 //                в работу?» — один раз на задачу;
 //   today_list — утром (с 09:00 МСК) список «сегодня с кем работа» (задачи со слотом на сегодня) — раз в день;
-//   due_today  — в день срока с 15:00 МСК, если задача не закрыта — раз в день на задачу.
+//   due_today  — в день срока с 15:00 МСК, если задача не закрыта — раз в день на задачу. Менеджер уже отмечен «был» на
+//                занятии (жалоба тренера 23.12: «задачи не закрыты, хотя закрывал их на прошлой неделе») — не «сегодня
+//                срок», а что осталось: нажать «Проведено» на занятии, оно закроет задачи всех отмеченных.
 // Только будни. Журнал «что уже отправили» — tasker_executor_notices (повторов нет даже после рестарта).
 // Задачи, где исполнитель — сам менеджер (старые) и задачи по сделке — не трогаем: это не работа РОПа.
 // Выключенная функция бота — тик ничего не делает (включение пришлёт актуальное, без лавины старого: окна узкие —
@@ -13,6 +15,7 @@ import 'server-only';
 import { systemDb } from '@/lib/db/clients';
 import { channelEnabled, sendBitrixBotMessage } from '@/lib/bitrix/notify';
 import { appBaseUrl, loadMetricDefs } from './config';
+import { heldMessage, splitDue } from './executorDueShared';
 
 const CHANNEL = 'tasker_executor_notify' as const;
 const EVERY_MS = 10 * 60_000;
@@ -21,6 +24,8 @@ let lastRun = 0;
 interface Row {
   id: string; executor_bitrix_id: string; manager_name: string | null; manager_bitrix_id: string; metric_id: string;
   kind: string | null; slot_start: Date | null; deadline: Date;
+  /** Отмечен «был» на занятии задачи: id, тема и начало занятия (null — не отмечен или занятия нет). */
+  attended_event: string | null; event_title: string | null; event_start: Date | null;
 }
 
 type Kind = 'unplanned' | 'today_list' | 'due_today';
@@ -40,9 +45,11 @@ async function rows(where: string, params: unknown[]): Promise<Row[]> {
     // Задача записана на занятие тренера — время берём у занятия (его переносят в расписании, а не в задаче;
     // жалоба Будковского 02.12: перенёс на четверг, а утром в среду пришло «09:30 Махина»).
     `SELECT t.id, t.executor_bitrix_id, t.manager_name, t.manager_bitrix_id, t.metric_id, t.kind,
-            CASE WHEN t.training_event_id IS NOT NULL THEN ev.start_at ELSE t.slot_start END AS slot_start, t.deadline
+            CASE WHEN t.training_event_id IS NOT NULL THEN ev.start_at ELSE t.slot_start END AS slot_start, t.deadline,
+            CASE WHEN x.attended THEN ev.id END AS attended_event, ev.title AS event_title, ev.start_at AS event_start
        FROM tasker_tasks t
        LEFT JOIN tasker_training_events ev ON ev.id = t.training_event_id AND ev.cancelled_at IS NULL
+       LEFT JOIN tasker_training_enrollments x ON x.event_id = ev.id AND x.manager_bitrix_user_id = t.manager_bitrix_id
       WHERE ${OPEN} AND ${where}
       ORDER BY t.executor_bitrix_id, COALESCE(CASE WHEN t.training_event_id IS NOT NULL THEN ev.start_at ELSE t.slot_start END, t.deadline), t.id`, params);
   return r.rows;
@@ -96,9 +103,9 @@ export async function remindExecutors(force = false): Promise<{ sent: number } |
     time: withTime && r.slot_start ? hm(r.slot_start) : null,
   });
   let sent = 0;
-  const send = async (kind: Kind, executor: string, list: Row[], withTime = false) => {
+  const send = async (kind: Kind, executor: string, list: Row[], withTime = false, text?: string) => {
     if (!list.length) return;
-    const ok = await sendBitrixBotMessage(executor, executorMessage(kind, list.map(r => item(r, withTime))), undefined, CHANNEL,
+    const ok = await sendBitrixBotMessage(executor, text ?? executorMessage(kind, list.map(r => item(r, withTime))), undefined, CHANNEL,
       { kind: `tasker_executor_${kind}`, entityType: 'tasker_task', entityId: list.map(r => r.id).join(',') })
       .catch(e => { console.warn('[tasker/executor]', kind, executor, e instanceof Error ? e.message : e); return -1; });
     if (ok < 0) return; // сбой — повторим следующим тиком
@@ -126,7 +133,11 @@ export async function remindExecutors(force = false): Promise<{ sent: number } |
       const due = await rows(
         `(t.deadline AT TIME ZONE 'Europe/Moscow')::date = $1::date
          AND NOT EXISTS (SELECT 1 FROM tasker_executor_notices n WHERE n.task_id = t.id AND n.kind = 'due_today' AND n.day = $1::date)`, [today]);
-      for (const [ex, list] of byExecutor(due)) await send('due_today', ex, list);
+      for (const [ex, list] of byExecutor(due)) {
+        const { open, held, events } = splitDue(list);
+        await send('due_today', ex, open);
+        await send('due_today', ex, held, false, heldMessage(events, appBaseUrl()));
+      }
     }
   } catch (e) {
     const code = (e as { code?: string }).code;

@@ -5,7 +5,7 @@ import { canManageRepeatKanbanSettings, canSeeRepeatKanbanAnalytics } from '@/li
 import { ropScope, type RopScope } from '@/features/tv/engine/access';
 import { scopeManagers } from '@/features/rop-kanban/engine/kanban';
 import { fetchManagerCustomers } from '@/features/customers/engine/customers';
-import { zoneAccounts } from '@/features/repeat-kanban/engine/orphans';
+import { notWorkingCheck, zoneAccounts } from '@/features/repeat-kanban/engine/orphans';
 import { buildRepeatBoard, type BoardSort, type TaskBucket } from '@/features/repeat-kanban/engine/board';
 
 const TASK_BUCKETS = ['none', 'unread', 'work', 'overdue', 'control', 'done'] as const;
@@ -50,7 +50,8 @@ async function isActiveManager(id: string): Promise<boolean> {
   const { analyticsDb } = await import('@/lib/db/clients');
   const r = await analyticsDb().query(`SELECT 1 FROM sa.org_resolved_hierarchy WHERE is_active AND manager_bitrix_user_id = $1 LIMIT 1`, [id])
     .catch(e => { console.warn('[repeat-kanban] isActiveManager: база недоступна, проверяю по Битриксу:', e instanceof Error ? e.message : e); return null; });
-  if (r) return r.rows.length > 0;
+  // Оргструктура уволенных не снимает (23.12: задачу поставили на уволенную Ефимову) — ещё Увольнятор и живой Битрикс.
+  if (r) return r.rows.length > 0 && !(await notWorkingCheck([id]))(id);
   // База не ответила (17.12): раньше это молча становилось «Новый менеджер не найден» — как в БЧ, спрашиваем Битрикс.
   const u = await bxRead<{ ACTIVE?: boolean | string }[]>('user.get', { ID: id }).catch(() => null);
   return u?.[0]?.ACTIVE === true || u?.[0]?.ACTIVE === 'Y';
@@ -208,6 +209,7 @@ export async function GET(req: NextRequest) {
       horizonMonths: abPreview ? null : horizonOf(sp.get('hz')).months,
       // Карточки по исполнителю задачи (22.12). Автобрак считает заказчиков менеджера — в его предпросмотр не добавляем.
       withTaskOwners: !abPreview,
+      orphansOnly: canManage && sp.get('orphans') === '1',
     });
     if (preview) return NextResponse.json({ preview: board.preview ?? { total: 0, ltv: 0 } }, { headers: { 'Cache-Control': 'no-store' } });
     if (abPreview) return NextResponse.json({ brak: board.brak?.[`preview:${abPreview.column}`] ?? null }, { headers: { 'Cache-Control': 'no-store' } });

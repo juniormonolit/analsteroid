@@ -173,7 +173,9 @@ export function TaskModal({ card, load, limit, reassign, onClose, onSaved }: { c
   const setText = (t: string) => setDraft(d => ({ ...d, text: t }));
   const addText = (t: string) => setDraft(d => ({ ...d, text: d.text.trim() ? `${d.text.trimEnd()}\n${t}` : t }));
   const [newManager, setNewManager] = useState('');
-  const target = newManager || card.managerId;
+  // Сделку уже ведёт другой (продавец на карточке заморожен) — задача уйдёт ему, и имя в тексте его.
+  const owner = card.currentManager ?? { id: card.managerId, name: card.managerName };
+  const target = newManager || owner.id;
   // «Сразу»: срок одной строкой МСК (общий пикер); «В очередь»: правило + время, считается в момент выдачи (как было).
   const [due, setDue] = useState(() => `${windowEnd(card)}T${END_OF_DAY}`);
   const deadline = due.slice(0, 10);
@@ -188,7 +190,7 @@ export function TaskModal({ card, load, limit, reassign, onClose, onSaved }: { c
   const [qComment, setQComment] = useState('');
   // Сменили менеджера — имя в тексте тоже (22.12). writtenFor — в черновике: окно закрыли с другим менеджером, а
   // открывается оно с текущим — имя вернётся.
-  const nameSync = useManagerNameInText({ managerId: target, writtenFor: draft.writtenFor ?? card.managerId, text: text + qComment, onSwap: (swap, id) => {
+  const nameSync = useManagerNameInText({ managerId: target, writtenFor: draft.writtenFor ?? owner.id, text: text + qComment, onSwap: (swap, id) => {
     setDraft(d => ({ text: swap(d.text), writtenFor: id }));
     setQComment(swap);
   } });
@@ -257,10 +259,10 @@ export function TaskModal({ card, load, limit, reassign, onClose, onSaved }: { c
             {what} Исполнитель — ответственный за сделку, закрыть задачу может только постановщик.
             В описание сами добавятся отгрузки заказчика со ссылками и анкета последней отгрузки; сообщение ниже уйдёт и первым сообщением в чат задачи.
           </p>
-          <OverloadNote name={newManager ? reassign?.managers.find(m => m.id === newManager)?.name ?? card.managerName : card.managerName}
+          <OverloadNote name={newManager ? reassign?.managers.find(m => m.id === newManager)?.name ?? owner.name : owner.name}
             load={newManager && reassign ? reassign.loadOf(newManager) : load} limit={limit} />
           <ModeToggle mode={mode} onChange={setMode} />
-          {reassign && <ReassignPicker opts={reassign} currentId={card.managerId} value={newManager} onChange={setNewManager} />}
+          {reassign && <ReassignPicker opts={reassign} currentId={owner.id} value={newManager} onChange={setNewManager} />}
           <ParticipantsPicker value={parts} onChange={setParts} managerIds={[target]} />
           {mode === 'now' ? (
             <>

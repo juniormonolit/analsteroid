@@ -133,6 +133,7 @@ export function TrainingDetails({
             </p>
           ) : (
             <p className="text-[var(--color-text-secondary)]">
+              {event.attendees.some(a => a.attended !== null) && <b className="text-[var(--color-text)]">Отметки стоят, но задачи ещё открыты. </b>}
               Отметьте, кто был, и нажмите «Проведено»: задачи всех отмеченных закроются успешно — от всех РОПов, кто ставил.
               Кого не отметили — станут «не был», их задачи не закроются и вернутся в очередь тренера.
             </p>

@@ -7,7 +7,7 @@
  * Запуск: npm run test:logist-description
  */
 import assert from 'node:assert/strict';
-import { descriptionText, parseMoney, parseQty, parseTaskDescription, productRows } from '../description';
+import { competitorSummary, descriptionText, logistBrief, parseMoney, parseQty, parseTaskDescription, productRows } from '../description';
 
 let n = 0;
 const t = (name: string, fn: () => void) => { try { fn(); n++; } catch (e) { console.error(`✗ ${name}`); throw e; } };
@@ -154,6 +154,22 @@ t('«Описание целиком»: таблица строками, не с
   assert.ok(txt.includes('Бой кирпича фр. 20-40 · 200 м3 · 100 руб · 20 000.00 руб · не указана'));
   assert.ok(!/ТоварКол-во|20-40200/.test(txt));
   assert.ok(!/\[\/?(b|table|tr|td|url)/i.test(descriptionText(D186748)));
+});
+
+t('карточка логиста: комментарий сверху, без менеджера, сумм и прочерков', () => {
+  const src = '[B]Менеджер:[/B] Имя\n[B]Населенный пункт:[/B] г Город\n[B]Для каких целей:[/B] -\n[B]Форма оплаты:[/B] Безнал\n'
+    + '[B]Продукция из товаров:[/B]\n[TABLE][TR][TD]Товар[/TD][TD]Кол-во[/TD][TD]Наша цена[/TD][TD]Сумма[/TD][TD]Цена конкурента[/TD][/TR]'
+    + '[TR][TD]А[/TD][TD]10 шт[/TD][TD]100 руб[/TD][TD]1000 руб[/TD][TD]90 руб[/TD][/TR]'
+    + '[TR][TD]Б[/TD][TD]5 шт[/TD][TD]200 руб[/TD][TD]1000 руб[/TD][TD]Нет цены[/TD][/TR][/TABLE]\n'
+    + '[B]Комментарий:[/B] пришли сертификат\n[B]Общая сумма по всем товарам:[/B] 2000 руб\n[B]Общая сумма по сделке:[/B] 2000 руб';
+  const fs = parseTaskDescription(src);
+  const b = logistBrief(fs);
+  assert.equal(b.comment, 'пришли сертификат');
+  assert.deepEqual(b.terms.map(f => f.label), ['Населенный пункт', 'Форма оплаты']);
+  const c = competitorSummary(productRows(fs))!;
+  assert.deepEqual([c.rows, c.of, c.ours, c.theirs, c.diff, c.pct], [1, 2, 1000, 900, 100, 10]);
+  assert.equal(competitorSummary(productRows(parseTaskDescription(src.replace('90 руб', 'Нет цены')))), null);
+  assert.deepEqual(logistBrief([]), { comment: null, terms: [] });
 });
 
 console.log(`✓ assert-description: ${n} проверок`);

@@ -76,6 +76,9 @@ export const fetchClosures = (from: string, to: string) =>
 export const createClosure = (input: TrainingClosureInput) =>
   call<{ closure: TrainingClosure }>('/api/tasker/trainings/closures', { method: 'POST', body: JSON.stringify(input) });
 
+export const updateClosure = (id: number, input: TrainingClosureInput) =>
+  call<{ closure: TrainingClosure }>(`/api/tasker/trainings/closures/${id}`, { method: 'PATCH', body: JSON.stringify(input) });
+
 export const deleteClosure = (id: number) =>
   call<{ ok: true }>(`/api/tasker/trainings/closures/${id}`, { method: 'DELETE' });
 

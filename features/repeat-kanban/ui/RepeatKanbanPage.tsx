@@ -505,7 +505,7 @@ export function RepeatKanbanPage() {
             sidePrimary={openCard ? <KanbanPrimary c={openCard} h={sideHandlers} /> : undefined}
             sideActions={openCard ? <BoardExtrasProvider value={extras}><KanbanSideActions c={openCard} h={sideHandlers} /></BoardExtrasProvider> : undefined} />
         )}
-        {taskFor && <TaskModal card={taskFor} load={loadOf(taskFor.managerId)} limit={taskLimit} reassign={reassignOpts} onClose={() => setTaskFor(null)} onSaved={refresh} />}
+        {taskFor && <TaskModal card={taskFor} load={loadOf(taskFor.currentManager?.id ?? taskFor.managerId)} limit={taskLimit} reassign={reassignOpts} onClose={() => setTaskFor(null)} onSaved={refresh} />}
         {reviewFor && <ReviewModal card={reviewFor} reassign={reassignOpts} onClose={() => setReviewFor(null)} onSaved={refresh} />}
         {hideFor && <HideModal card={hideFor} onClose={() => setHideFor(null)} onSaved={refresh} />}
         {hideReqFor && <HideModal card={hideReqFor} request onClose={() => setHideReqFor(null)} onSaved={refresh} />}

@@ -16,6 +16,7 @@ import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, ChevronRight, Mail, Phone } from 'lucide-react';
 import { Section } from '@/components/task-window/Section';
 import type { LogistTask, LogistViewer } from '../../engine/tasks/contract';
+import type { DescProductRow } from '../../engine/tasks/description';
 import type { LogistSuppliersResponse, SupContact, SupPosition, SupPurchase, SupQuote } from '../../engine/suppliers/contract';
 import { buildBasket, type BasketResult, type BasketSupplier, type BasketVariant } from '../../engine/suppliers/basket';
 import { LogistV2Error, V2, qk, v2Fetch } from './api';
@@ -32,7 +33,11 @@ const qty = (n: number) => n.toLocaleString('ru-RU', { maximumFractionDigits: 2 
 const MUTED = 'text-[11.5px] text-[var(--color-text-muted)]';
 const ALL_TAB = 'all';
 
-export function SuppliersSlot({ task, viewer }: { task: LogistTask; viewer: LogistViewer | null }) {
+export function SuppliersSlot({ task, viewer, products }: {
+  task: LogistTask; viewer: LogistViewer | null;
+  /** Строки товаров из описания — ради «Цены конкурента»: сравнить с ней закупку. */
+  products?: DescProductRow[];
+}) {
   const allowed = !!viewer && (viewer.isLogist || viewer.isLogistLead);
   const q = useQuery<LogistSuppliersResponse, LogistV2Error>({
     queryKey: qk.suppliers(task.id),
@@ -41,9 +46,13 @@ export function SuppliersSlot({ task, viewer }: { task: LogistTask; viewer: Logi
     staleTime: 5 * 60_000,
     retry: (n, e) => n < 1 && !(e instanceof LogistV2Error && [403, 404].includes(e.status)),
   });
+  const raw = q.data;
+  const d = useMemo(() => {
+    const rivals = new Map((products ?? []).filter(p => (p.competitorPrice ?? 0) > 0).map(p => [p.name, p.competitorPrice]));
+    return raw && rivals.size ? { ...raw, positions: raw.positions.map(p => ({ ...p, competitorPrice: rivals.get(p.name) ?? null })) } : raw;
+  }, [raw, products]);
   if (!allowed) return null;
   if (q.error?.status === 403) return null;
-  const d = q.data;
 
   return (
     <Section title="Поставщики и закупки"
@@ -216,6 +225,7 @@ function SupplierCard({ s, positions }: { s: BasketSupplier; positions: SupPosit
       )}
       <ul className="flex min-w-0 flex-col divide-y divide-[var(--color-border)] text-[12.5px]">
         {s.lines.map(l => {
+          const rival = positions[l.pos]?.competitorPrice ?? null;
           const qtyText = l.qtyAssumed ? '1 (кол-во не указано)' : (positions[l.pos]?.qtyText ?? qty(l.qty));
           return (
             <li key={l.pos} className="flex min-w-0 flex-wrap items-baseline gap-x-2 py-1">
@@ -228,6 +238,11 @@ function SupplierCard({ s, positions }: { s: BasketSupplier; positions: SupPosit
               <span className="flex w-full flex-wrap items-center gap-x-2 text-[11px] text-[var(--color-text-muted)]">
                 <span className={l.stale ? 'text-[var(--color-warning)]' : ''}>{l.source === 'quote' ? 'котировка' : 'закупка'} {day(l.date)}{l.stale ? ' · старая' : ''}</span>
                 {l.cash && <span>нал</span>}
+                {rival != null && (
+                  <span className={`font-medium ${l.price < rival ? 'text-[var(--color-positive)]' : 'text-[var(--color-negative)]'}`} title={`Цена конкурента — ${price(rival)} за единицу`}>
+                    {l.price < rival ? `ниже цены конкурента на ${price(rival - l.price)}` : l.price > rival ? `выше цены конкурента на ${price(l.price - rival)}` : 'как у конкурента'}
+                  </span>
+                )}
                 {l.taskUrl && (
                   <a href={l.taskUrl} target="_blank" rel="noreferrer" className={`${LINK} whitespace-nowrap`} title="Задача Битрикса, по которой собрана котировка">
                     задача № {l.taskId}<span aria-hidden>↗</span>

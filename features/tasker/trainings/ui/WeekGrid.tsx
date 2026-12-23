@@ -6,9 +6,9 @@ import { Drawer } from '@/components/ui/Drawer';
 import { Modal } from '@/components/ui/Modal';
 import { useIsTouch } from '@/lib/hooks/useMediaQuery';
 import { canDragEvent, dropVerdict, movedEnough, type DropVerdict } from '../dragRules';
-import type { TrainingEvent, TrainingQueueResponse, TrainingSlot, TrainingSlotsResponse, TrainingsResponse } from '../types';
+import type { TrainingClosure, TrainingEvent, TrainingQueueResponse, TrainingSlot, TrainingSlotsResponse, TrainingsResponse } from '../types';
 import { CLOSURES_KEY, QUEUE_KEY, SLOTS_KEY, TRAININGS_KEY, fetchClosures, getJson, updateTraining } from './api';
-import { ClosureForm, ClosureList, closuresAt } from './Closures';
+import { ClosureEditDrawer, ClosureForm, ClosureList, closuresAt } from './Closures';
 import { addDaysKey, ddmm, endOf, isoWeekday, mskDateKey, mskTime, plural, surname, weekStart, WEEKDAYS_SHORT } from './format';
 import type { TrainingFormPreset } from './TrainingForm';
 import { SlotAssemble, type SlotPick } from './SlotAssemble';
@@ -65,6 +65,7 @@ export function WeekGrid({ canManage, canEnroll, onOpen, onCreate, onOpenQueue, 
   const closQ = useQuery({ queryKey: [...CLOSURES_KEY, 'week', monday], queryFn: () => fetchClosures(monday, sunday), retry: false });
   const closures = closQ.data?.closures ?? [];
   const [closing, setClosing] = useState(false);
+  const [editClosure, setEditClosure] = useState<TrainingClosure | null>(null);
   const queueQ = useQuery({
     queryKey: QUEUE_KEY,
     queryFn: () => getJson<TrainingQueueResponse>('/api/tasker/trainings/queue'),
@@ -250,12 +251,13 @@ export function WeekGrid({ canManage, canEnroll, onOpen, onCreate, onOpenQueue, 
     const closed = past ? [] : closuresAt(closures, startMsOf(day, time), startMsOf(day, time) + slot.durationMin * 60_000);
     if (closed.length) {
       const why = closed.map(c => c.reason).filter(Boolean).join('; ');
-      return (
-        <span title={why ? `Закрыто: ${why}` : 'Тренер закрыл запись'}
-          className="inline-flex min-h-11 w-full min-w-0 items-center gap-1 rounded-lg bg-[var(--color-bg-hover)] px-2 text-[12px] text-[var(--color-text-muted)]">
-          <Ban size={12} className="shrink-0" /><span className="min-w-0 truncate">Закрыто{why ? `: ${why}` : ''}</span>
-        </span>
-      );
+      const cls = 'inline-flex min-h-11 w-full min-w-0 items-center gap-1 rounded-lg bg-[var(--color-bg-hover)] px-2 text-[12px] text-[var(--color-text-muted)]';
+      const body = <><Ban size={12} className="shrink-0" /><span className="min-w-0 truncate">Закрыто{why ? `: ${why}` : ''}</span></>;
+      // Тренеру — кнопка: клик открывает правку (23.12). Закрытий в ячейке несколько — остальные в списке над сеткой.
+      return canManage ? (
+        <button type="button" onClick={() => setEditClosure(closed[0])} title={`${why ? `Закрыто: ${why}` : 'Запись закрыта'} — нажмите, чтобы изменить`}
+          className={`${cls} text-left hover:text-[var(--color-text)] hover:ring-1 hover:ring-[var(--color-border-strong)]`}>{body}</button>
+      ) : <span title={why ? `Закрыто: ${why}` : 'Тренер закрыл запись'} className={cls}>{body}</span>;
     }
     // Подпись, которой нет в заголовке строки, — чипом (закрепление за отделом и т.п.).
     const tag = showMeta || !grid.rowInfo.get(time)?.uniform ? (slot.departmentLabel || slot.label) : null;
@@ -572,6 +574,7 @@ export function WeekGrid({ canManage, canEnroll, onOpen, onCreate, onOpenQueue, 
         )}
       </Modal>
 
+      <ClosureEditDrawer closure={editClosure} onClose={() => setEditClosure(null)} />
       <Drawer open={closing} onOpenChange={setClosing} title="Закрыть запись">
         {closing && <ClosureForm initialDate={!asTable ? shownPhone : undefined} onDone={() => setClosing(false)} />}
       </Drawer>

@@ -16,7 +16,7 @@ interface QItem {
   score: number | null; position: number | null; lastError: string | null; comment: string | null;
   issuedTaskId: number | null; issuedDealId: number | null; issuedAt: string | null; removedLabel: string | null; removedAt: string | null; createdAt: string;
 }
-interface QManager { id: string; name: string; active: boolean; load: number; queued: number; issuedToday: number; failed: number; forecastDays: number }
+interface QManager { id: string; name: string; active: boolean; load: number; due?: { n: number; min: number } | null; queued: number; issuedToday: number; failed: number; forecastDays: number }
 interface QData { settings: { managerTaskLimit: number; queueDailyLimit: number; workHoursNow: boolean }; managers: QManager[]; items: QItem[] }
 
 const RULE: Record<string, string> = { window: 'до конца окна', today: 'в день выдачи', '3': '+3 дня', '7': '+7 дней' };
@@ -65,7 +65,7 @@ export function QueueView({ onChanged }: { onChanged: () => void }) {
   return (
     <div className="flex min-w-0 flex-none flex-col gap-4 px-4 pb-6 pt-3 sm:min-h-0 sm:flex-1 sm:overflow-y-auto sm:overflow-x-hidden sm:px-6">
       <p className="text-sm text-[var(--color-text-secondary)]">
-        Задачи из очереди выдаются по срочности, пока у менеджера активных меньше {s.managerTaskLimit}, — не больше {s.queueDailyLimit} в день каждому,
+        Задачи из очереди выдаются по срочности, пока у менеджера активных меньше {s.managerTaskLimit}{data!.managers.some(m => m.due) ? ' (в отделах с правилом «дела на сегодня» — пока сделок с делами на сегодня меньше минимума)' : ''}, — не больше {s.queueDailyLimit} в день каждому,
         по будням с 9 до 18 МСК{s.workHoursNow ? '' : ' (сейчас нерабочее время — выдача на паузе)'}. Сообщение собирается в момент выдачи.
       </p>
       {data!.managers.length === 0 ? (
@@ -81,7 +81,7 @@ export function QueueView({ onChanged }: { onChanged: () => void }) {
                 <span className="truncate font-semibold text-[var(--color-text)]">{m.name}</span>
                 {!m.active && <span className="text-xs font-semibold text-[var(--color-negative)]">Неактивен — очередь заморожена, переназначьте</span>}
                 <span className="text-xs text-[var(--color-text-secondary)]">
-                  в работе {m.load}/{s.managerTaskLimit} · в очереди {m.queued} · сегодня выдано {m.issuedToday}/{s.queueDailyLimit}
+                  {m.due ? `дел на сегодня ${m.due.n}/${m.due.min} · в работе ${m.load}` : `в работе ${m.load}/${s.managerTaskLimit}`} · в очереди {m.queued} · сегодня выдано {m.issuedToday}/{s.queueDailyLimit}
                 </span>
                 <span className="text-xs text-[var(--color-text-muted)]">{m.queued ? `очередь примерно на ${m.forecastDays} раб. ${m.forecastDays === 1 ? 'день' : m.forecastDays < 5 ? 'дня' : 'дней'}` : 'очередь пуста'}{m.failed ? ` · ошибок ${m.failed}` : ''}</span>
               </button>
