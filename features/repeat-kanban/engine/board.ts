@@ -30,6 +30,10 @@ import { fetchQueuedByClient } from './queueRead';
 import { fetchRecentReassigns, type Reassign } from './reassigns';
 import { fetchTaskClientKeys } from './taskOwners';
 import { pickTaskOwnerRows } from './taskOwnersShared';
+import { fetchCurrentManagers } from './currentManagers';
+import { notWorkingCheck } from './orphans';
+import { isOrphanCard } from './orphansShared';
+import { getEmployeeDirectory } from '@/lib/org/employeeDirectory';
 import { fetchShippedGroups, fetchShippedSums, resolvePeriod } from './shippedGroups';
 import { fetchCustomerTags } from './tags';
 import { AI_CANDIDATE_MIN, fetchAiMarks, fetchTranscribedCounts, type AiMark } from './aiMarks';
@@ -88,6 +92,8 @@ export interface KanbanCard {
   name: string | null;
   managerId: string;
   managerName: string;
+  /** Сделку в Битриксе ведёт уже другой (currentManagers.ts, 23.12): managerId — продавец, заморожен. Нет — тот же. */
+  currentManager: { id: string; name: string } | null;
   purchases: number;
   sumDelivered: number;
   lastDeliveredAt: string | null;
@@ -642,6 +648,8 @@ export async function buildRepeatBoard(opts: {
   /** Добавить заказчиков чужих менеджеров, по которым у людей доски есть открытая задача (taskOwners.ts, 22.12). Только
    *  живая доска: ночной снимок, очередь и автобрак считают заказчика один раз — у его менеджера. */
   withTaskOwners?: boolean;
+  /** Доска «Ничьих»: убрать карточки, чья задача (а без задачи — сам заказчик) уже у работающего (orphansShared.ts). */
+  orphansOnly?: boolean;
 }): Promise<RepeatBoard> {
   const now = Date.now();
   // Замер по этапам (собрание 10.12: «сначала замерь, что занимает время») — одна строка в app.log на сборку доски.
@@ -866,13 +874,40 @@ export async function buildRepeatBoard(opts: {
   const tagCounts: Record<string, number> = {};
   const buckets = new Map<ColumnKey, KanbanCard[]>(COLUMNS.map(c => [c.key, []]));
 
+  // Своя задача закрыта/нет — показываем открытую задачу проекта со сделки, уведённой в другую воронку (её надо принять).
+  const taskOf = (r: Row): RepeatTask | null => {
+    const deal = deals.get(r.clientKey);
+    const ownTask = deal ? tasks.get(deal.dealId) ?? null : null;
+    return ownTask && ownTask.state !== 'done' && ownTask.state !== 'deferred' ? ownTask
+      : membersOf(r).map(k => strayTasks.get(refOfKey(k))).find(Boolean) ?? ownTask;
+  };
+  // Кто ведёт сейчас: последняя повторная сделка, а нет её — сделка последней отгрузки (currentManagers.ts).
+  const ownDealOf = (r: Row): number | null => deals.get(r.clientKey)?.dealId ?? r.lastDeliveredDealId ?? lastDelivered.get(r.clientKey) ?? null;
+  const curByDeal = opts.skipNames ? new Map<number, string>()
+    : await fetchCurrentManagers([...new Set(rows.map(ownDealOf).filter((x): x is number => !!x))])
+      .catch(e => { console.warn('[repeat-kanban] действующие менеджеры:', e instanceof Error ? e.message : e); return new Map<number, string>(); });
+  const curNames = curByDeal.size ? await getEmployeeDirectory().catch(() => null) : null;
+  const currentOf = (r: Row): { id: string; name: string } | null => {
+    const id = curByDeal.get(ownDealOf(r) ?? 0);
+    return id && id !== r.managerId ? { id, name: curNames?.get(Number(id))?.name ?? opts.managers.find(m => m.id === id)?.name ?? `Менеджер #${id}` } : null;
+  };
+  if (opts.orphansOnly) {
+    const refs = new Map(rows.map(r => {
+      const t = taskOf(r);
+      return [r, { managerId: r.managerId, currentManagerId: currentOf(r)?.id ?? null,
+        openTaskOwnerId: t && t.state !== 'done' ? t.responsibleId : null }] as const;
+    }));
+    const gone = await notWorkingCheck([...refs.values()].flatMap(x => [x.managerId, x.currentManagerId, x.openTaskOwnerId]).filter((x): x is string => !!x));
+    // Человека, выбранного в фильтре вручную («уходит», работающий), не прячем: его карточки просили показать.
+    rows = rows.filter(r => isOrphanCard(refs.get(r)!, id => gone(id) || pick.has(id)));
+    horizon.shown = rows.length;
+    lap('orphans');
+  }
+
   for (const r of rows) {
     const deal = deals.get(r.clientKey) ?? null;
     const mark = marks.get(r.clientKey);
-    const ownTask = deal ? tasks.get(deal.dealId) ?? null : null;
-    // Своя задача закрыта/нет — показываем открытую задачу проекта со сделки, уведённой в другую воронку (её надо принять).
-    const task = ownTask && ownTask.state !== 'done' && ownTask.state !== 'deferred' ? ownTask
-      : membersOf(r).map(k => strayTasks.get(refOfKey(k))).find(Boolean) ?? ownTask;
+    const task = taskOf(r);
     const profileType = profileTypes.get(r.clientKey) ?? null;
     const review = deal ? reviews.get(deal.dealId) ?? null : null;
 
@@ -988,7 +1023,7 @@ export async function buildRepeatBoard(opts: {
       const hay = hayOf([
         ...mem.map(k => searchNames?.get(k)), ...cardTags.map(t => tagName.get(t)),
         ...mem.flatMap(k => searchGroups?.get(k) ?? []), r.lastDeliveredGroup,
-        r.managerName, sIx?.org.get(r.managerId),
+        r.managerName, currentOf(r)?.name, sIx?.org.get(r.managerId),
         task ? `#${task.id} ${task.title}` : null, task ? sIx?.notes.get(task.id) : null,
         ...mem.map(k => sIx?.text.get(k)),
       ]);
@@ -1058,7 +1093,7 @@ export async function buildRepeatBoard(opts: {
     buckets.get(col)!.push({
       column: col,
       clientKey: r.clientKey, clientType: r.clientType, clientId: r.clientId, name: null,
-      managerId: r.managerId, managerName: r.managerName, periodShipSum,
+      managerId: r.managerId, managerName: r.managerName, currentManager: currentOf(r), periodShipSum,
       purchases: r.purchasesDelivered, sumDelivered: r.sumDelivered,
       lastDeliveredAt: r.lastDeliveredAt, lastDeliveredGroup: r.lastDeliveredGroup,
       lastDeliveredDealId: lastDelDealId,

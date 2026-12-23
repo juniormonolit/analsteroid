@@ -28,7 +28,7 @@ import type { RopScope } from '@/features/tv/engine/access';
 import { REPEAT_PROJECT_GROUP_ID } from './config';
 import { DealCreateError, postToTaskChat, read, startReassign, taskWebhook, writeOnce } from './createDeal';
 
-import { isGone, orphanReason, type OrphanList, type OrphanOwner, type OrphanTask, type PersonSignals, type ZoneAccount } from './orphansShared';
+import { isGone, orphanReason, reoccupied, type OrphanList, type OrphanOwner, type OrphanTask, type PersonSignals, type ZoneAccount } from './orphansShared';
 export { orphanReason, type OrphanList, type OrphanOwner, type OrphanReason, type OrphanTask } from './orphansShared';
 
 /** Открытые статусы: новая, ждёт, выполняется, ждёт приёмки (4 — с пометкой), отложена. */
@@ -73,18 +73,28 @@ async function bitrixDir(): Promise<Map<string, { active: boolean; name: string 
 async function loadSignals(ids: string[]): Promise<(id: string) => PersonSignals> {
   const want = [...new Set(ids.filter(x => /^\d{1,10}$/.test(x)))];
   const [runs, bx] = await Promise.all([
-    systemDb().query<{ id: string; done: boolean; open: boolean }>(
-      `SELECT id, bool_or(done) AS done, bool_or(open) AS open FROM (
-         SELECT source_bitrix_id::text AS id, status = 'done' AS done, status <> 'done' AND status <> 'failed' AS open
+    systemDb().query<{ id: string; done: boolean; open: boolean; done_at: Date | null }>(
+      `SELECT id, bool_or(done) AS done, bool_or(open) AS open, max(done_at) AS done_at FROM (
+         SELECT source_bitrix_id::text AS id, status = 'done' AS done, status <> 'done' AND status <> 'failed' AS open,
+                CASE WHEN status = 'done' THEN finished_at END AS done_at
            FROM dismissal_runs WHERE source_bitrix_id::text = ANY($1::text[])
          UNION ALL
-         SELECT source_bitrix_id::text, false, true FROM dismissal_watch_cases WHERE source_bitrix_id::text = ANY($1::text[])
+         SELECT source_bitrix_id::text, false, true, NULL::timestamptz FROM dismissal_watch_cases WHERE source_bitrix_id::text = ANY($1::text[])
        ) x GROUP BY 1`, [want],
-    ).then(r => new Map(r.rows.map(x => [x.id, x]))).catch(e => { console.warn('[repeat-kanban] ничьи: Увольнятор:', e instanceof Error ? e.message : e); return new Map<string, { done: boolean; open: boolean }>(); }),
+    ).then(r => new Map(r.rows.map(x => [x.id, x]))).catch(e => { console.warn('[repeat-kanban] ничьи: Увольнятор:', e instanceof Error ? e.message : e); return new Map<string, { done: boolean; open: boolean; done_at: Date | null }>(); }),
     bitrixDir(),
   ]);
+  // Уволенный аккаунт отдали новому человеку — он работает (имя сменилось на человеческое после прогона).
+  const doneIds = [...runs].filter(([, x]) => x.done).map(([id]) => id);
+  const taken = new Set<string>();
+  if (doneIds.length) {
+    const h = await analyticsDb().query<{ id: string; name: string; from: Date }>(
+      `SELECT bitrix_user_id::text AS id, name, valid_from AS "from" FROM sa.employee_name_history WHERE bitrix_user_id::text = ANY($1::text[])`, [doneIds],
+    ).then(r => r.rows).catch(e => { console.warn('[repeat-kanban] ничьи: история имён:', e instanceof Error ? e.message : e); return []; });
+    for (const id of doneIds) if (reoccupied(runs.get(id)!.done_at, h.filter(x => x.id === id))) taken.add(id);
+  }
   return (id: string) => ({
-    runDone: !!runs.get(id)?.done,
+    runDone: !!runs.get(id)?.done && !taken.has(id),
     leaving: !!runs.get(id)?.open,
     // Нет в справочнике Битрикса вовсе (удалён) — тоже «отключён».
     bitrixActive: bx ? (bx.get(id)?.active ?? false) : undefined,

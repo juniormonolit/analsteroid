@@ -117,10 +117,13 @@ export async function fetchTasksForDeals(dealIds: number[]): Promise<Map<number,
     }
     const r = await analyticsDb().query(
       `SELECT t.task_id, t.deal_id, t.title, t.status, t.status_view, t.created_by, t.responsible_id,
-              t.responsible_name, t.created_at, t.deadline_at, t.changed_at, t.closed_at, t.accomplices, t.auditors, org.manager_name AS created_by_name
+              t.responsible_name, t.created_at, t.deadline_at, t.changed_at, t.closed_at, t.accomplices, t.auditors, org.manager_name AS created_by_name,
+              CASE WHEN resp.manager_name !~ '^User [0-9]+$' THEN resp.manager_name END AS resp_org_name
          FROM sa.bitrix_task_current t
          LEFT JOIN LATERAL (SELECT manager_name FROM sa.org_resolved_hierarchy o
                              WHERE o.manager_bitrix_user_id = t.created_by::text LIMIT 1) org ON true
+         LEFT JOIN LATERAL (SELECT manager_name FROM sa.org_resolved_hierarchy o
+                             WHERE o.manager_bitrix_user_id = t.responsible_id::text LIMIT 1) resp ON true
         WHERE t.group_id = $2 AND NOT t.is_deleted AND (t.deal_id = ANY($1::bigint[]) OR t.task_id = ANY($3::bigint[]))`,
       [dealIds, REPEAT_PROJECT_GROUP_ID, [...links.keys()]],
     );
@@ -143,7 +146,9 @@ export async function fetchTasksForDeals(dealIds: number[]): Promise<Map<number,
         id: Number(x.task_id), dealId, title: String(x.title ?? ''),
         state: stateOf(x.status !== null ? Number(x.status) : null, x.status_view !== null ? Number(x.status_view) : null),
         createdById: x.created_by !== null ? String(x.created_by) : null, createdByName: x.created_by_name ?? null,
-        responsibleId: x.responsible_id !== null ? String(x.responsible_id) : null, responsibleName: x.responsible_name ?? null,
+        responsibleId: x.responsible_id !== null ? String(x.responsible_id) : null, // Имя — по id из оргструктуры: в копии задач responsible_name бывает прежнего владельца аккаунта (23.12: у задачи
+        // Меморской стояла «Миронова Ирина», у Ефимовой — «Полянский Денис»).
+        responsibleName: x.resp_org_name ?? x.responsible_name ?? null,
         createdAt: iso(x.created_at)!, deadlineAt: iso(x.deadline_at), changedAt: iso(x.changed_at), closedAt: iso(x.closed_at),
         participants: idsOf(x.accomplices, x.auditors, links.get(Number(x.task_id))?.participants, live?.get(Number(x.task_id))),
       };

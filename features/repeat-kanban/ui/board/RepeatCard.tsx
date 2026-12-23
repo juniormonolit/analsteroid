@@ -270,7 +270,9 @@ function Card({ c, col, canManage, canMerge, onUnmerge, isOwn, selected, onSelec
       {/* A. Менеджер и номер заказчика (имя, разбор, тип, «спит», ⋯ — в шапке корпуса). Номер — идентификатор, не действие:
           цветом текста, ↗ по наведению (на таче виден всегда). */}
       <div className="flex min-w-0 items-baseline justify-between gap-2 text-[11.5px] text-[var(--color-text-muted)]">
-        <span className="min-w-0 truncate">{c.managerName}</span>
+        <span className="min-w-0 truncate" title={c.currentManager ? `Сделку сейчас ведёт ${c.currentManager.name}. Продал — ${c.managerName}: заказчик числится за продавцом` : undefined}>
+          {c.currentManager ? c.currentManager.name : c.managerName}
+        </span>
         <a href={c.clientType === 'company' ? `https://td.monolit-crm.ru/crm/company/details/${c.clientId}/` : `https://td.monolit-crm.ru/crm/contact/details/${c.clientId}/`}
           target="_blank" rel="noreferrer" className={`${FOCUS} inline-flex shrink-0 items-center gap-0.5 hover:text-[var(--color-text)] hover:underline`}
           title={`${c.clientType === 'company' ? 'Компания' : 'Контакт'} #${c.clientId} в Битриксе${c.members.length ? ` (склеен с ${c.members.map(m => `#${m.key.slice(1)}`).join(', ')})` : ''} — по этому номеру заказчик ищется в канбане`}>

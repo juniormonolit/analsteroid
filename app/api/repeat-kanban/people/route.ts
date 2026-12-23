@@ -3,6 +3,7 @@ import { getSession } from '@/lib/auth/session';
 import { hasPerm } from '@/lib/auth/perms';
 import { analyticsDb } from '@/lib/db/clients';
 import { cached } from '@/lib/cache/redis';
+import { notWorkingCheck } from '@/features/repeat-kanban/engine/orphans';
 import { getEmployeeDirectory } from '@/lib/org/employeeDirectory';
 
 // Сотрудники для «Участники задачи» (соисполнители / наблюдатели, владелец 23.10): менеджеры, РОПы и директора из
@@ -17,7 +18,7 @@ export async function GET() {
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   if (!hasPerm(session, 'section.repeat_kanban')) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   try {
-    const payload = await cached<Payload>('repeat-kanban:people:v4', 600, async () => {
+    const payload = await cached<Payload>('repeat-kanban:people:v5', 600, async () => {
       const r = await analyticsDb().query<{ id: string; name: string; dept: string | null; pr: number }>(
         `SELECT DISTINCT ON (id) id, name, dept, pr FROM (
            SELECT manager_bitrix_user_id::text AS id, manager_name AS name, department_name AS dept, 0 AS pr FROM sa.org_resolved_hierarchy WHERE is_active AND manager_name IS NOT NULL
@@ -45,8 +46,10 @@ export async function GET() {
         const name = dir?.get(Number(h.id))?.name;
         if (!byId.has(h.id) && name && !/^User \d+$/.test(name)) byId.set(h.id, { id: h.id, name, dept: `руководитель · ${h.dept}` });
       }
+      // Уволенных не предлагаем (23.12: задачу поставили на уволенную Ефимову) — оргструктура их не снимает.
+      const gone = await notWorkingCheck([...byId.keys()]).catch(e => { console.warn('[repeat-kanban/people] кто не работает:', e instanceof Error ? e.message : e); return () => false; });
       return {
-        people: [...byId.values()].sort((a, b) => a.name.localeCompare(b.name, 'ru')),
+        people: [...byId.values()].filter(p => !gone(p.id)).sort((a, b) => a.name.localeCompare(b.name, 'ru')),
         ropOf: Object.fromEntries(rops.rows.map(x => [x.m, x.rop])),
       };
     });

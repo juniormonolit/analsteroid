@@ -526,7 +526,12 @@ async function isActiveManager(id: string): Promise<boolean> {
   const { analyticsDb } = await import('@/lib/db/clients');
   const r = await analyticsDb().query(`SELECT 1 FROM sa.org_resolved_hierarchy WHERE is_active AND manager_bitrix_user_id = $1 LIMIT 1`, [id])
     .catch(e => { console.warn('[big-deals] isActiveManager: база недоступна, проверяю по Битриксу:', e instanceof Error ? e.message : e); return null; });
-  if (r) return r.rows.length > 0;
+  // Оргструктура уволенных не снимает — ещё Увольнятор и живой Битрикс (как в повторке, 23.12).
+  if (r) {
+    if (!r.rows.length) return false;
+    const { notWorkingCheck } = await import('@/features/repeat-kanban/engine/orphans');
+    return !(await notWorkingCheck([id]))(id);
+  }
   const u = await read<{ ACTIVE?: boolean | string }[]>('user.get', { ID: id }).catch(() => null);
   return u?.[0]?.ACTIVE === true || u?.[0]?.ACTIVE === 'Y';
 }

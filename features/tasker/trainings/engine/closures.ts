@@ -61,8 +61,10 @@ export async function listClosures(actor: TrainingActor, from: string | null, to
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
 const HM = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
-export async function createClosure(actor: TrainingActor, raw: unknown): Promise<TrainingClosure> {
-  if (!actor.canManage) throw new TrainingError('Закрывать запись может только тренер', 403);
+interface ClosureSpan { start: number; end: number; allDay: boolean; reason: string | null }
+
+/** Разбор формы «Закрыть запись» — общий для создания и правки. */
+function parseClosure(raw: unknown): ClosureSpan {
   const b = (raw ?? {}) as Partial<Record<keyof TrainingClosureInput, unknown>>;
   const date = String(b.date ?? '');
   if (!YMD.test(date)) throw new TrainingError('Укажите дату');
@@ -86,12 +88,30 @@ export async function createClosure(actor: TrainingActor, raw: unknown): Promise
     if (end <= start) throw new TrainingError('«По» должно быть позже «с»');
   }
   if (end <= Date.now()) throw new TrainingError('Это время уже прошло');
+  return { start, end, allDay, reason };
+}
+
+export async function createClosure(actor: TrainingActor, raw: unknown): Promise<TrainingClosure> {
+  if (!actor.canManage) throw new TrainingError('Закрывать запись может только тренер', 403);
+  const { start, end, allDay, reason } = parseClosure(raw);
   const trainer = await defaultTrainerId();
   const r = await systemDb().query<Row>(
     `INSERT INTO tasker_training_closures (trainer_bitrix_user_id, starts_at, ends_at, all_day, reason, created_by)
      VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, trainer_bitrix_user_id, starts_at, ends_at, all_day, reason`,
     [trainer, new Date(start).toISOString(), new Date(end).toISOString(), allDay, reason, actor.session.id],
   ).catch(e => { if (missing(e)) throw new TrainingError('Закрытие записи ещё не развёрнуто: не применена миграция 299', 503); throw e; });
+  return toClosure(r.rows[0]);
+}
+
+/** Поправить закрытое время: дату, часы, причину (просьба тренера 23.12 — раньше только удалить и завести заново). */
+export async function updateClosure(actor: TrainingActor, id: number, raw: unknown): Promise<TrainingClosure> {
+  if (!actor.canManage) throw new TrainingError('Менять закрытое время может только тренер', 403);
+  const { start, end, allDay, reason } = parseClosure(raw);
+  const r = await systemDb().query<Row>(
+    `UPDATE tasker_training_closures SET starts_at = $2, ends_at = $3, all_day = $4, reason = $5 WHERE id = $1
+     RETURNING id, trainer_bitrix_user_id, starts_at, ends_at, all_day, reason`,
+    [id, new Date(start).toISOString(), new Date(end).toISOString(), allDay, reason]);
+  if (!r.rows[0]) throw new TrainingError('Закрытие не найдено — возможно, его уже открыли', 404);
   return toClosure(r.rows[0]);
 }
 

@@ -56,6 +56,7 @@
     "test:repeat-task-owners": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-repeat-task-owners.ts",
     "test:url-nav-base": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-url-nav-base.ts",
     "test:deal-column-order": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-deal-column-order.ts",
+    "test:tasker-executor-due": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-tasker-executor-due.ts",
     "test:repeat-orphans": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-repeat-orphans.ts",
     "test:repeat-task-origin": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-repeat-task-origin.ts",
     "test:repeat-live-participants": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-repeat-live-participants.ts",

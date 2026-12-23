@@ -30,6 +30,23 @@ export function orphanReason(x: PersonSignals): OrphanReason | null {
   return null;
 }
 
+/** Аккаунты переиспользуют: уволенному слоту потом дают нового человека. Имя, появившееся после прогона Увольнятора и
+ *  похожее на человеческое (не «manager116», не «User 17717»), — на аккаунте снова работают, прогон о прежнем. */
+export function isHumanName(name: string | null | undefined): boolean {
+  const n = (name ?? '').trim();
+  return /[а-яё]{2,}\s+[а-яё]{2,}/i.test(n) && !/^(user|manager|logist)\s*\d+$/i.test(n);
+}
+export const reoccupied = (finishedAt: Date | string | null, names: { name: string; from: Date | string }[]): boolean =>
+  !!finishedAt && names.some(x => isHumanName(x.name) && new Date(x.from).getTime() > new Date(finishedAt).getTime());
+
+/** Доска «Ничьих» (жалоба РОПа 23.12: «перекинули на других менеджеров, а они всё ещё висят»): карточке здесь место,
+ *  пока её открытая задача — на неработающем, а без открытой задачи — пока неработающий ведёт заказчика. */
+export function isOrphanCard(
+  c: { managerId: string; currentManagerId: string | null; openTaskOwnerId: string | null }, gone: (id: string) => boolean,
+): boolean {
+  return gone(c.openTaskOwnerId ?? c.currentManagerId ?? c.managerId);
+}
+
 /** Аккаунт для пикера менеджеров доски: off — почему не работает (нет — работает). */
 export interface ZoneAccount { id: string; name: string; off?: OrphanReason }
 

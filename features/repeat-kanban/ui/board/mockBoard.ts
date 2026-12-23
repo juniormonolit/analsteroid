@@ -48,7 +48,7 @@ function card(column: ColumnKey, n: number): KanbanCard {
   const touches = column === 'touch_1' ? 1 : column === 'touch_2' ? 2 : column === 'touch_3' ? 3 : 0;
   return {
     column, clientKey: `${n % 5 === 0 ? 'k' : 'c'}${100_000 + n}`, clientType: n % 5 === 0 ? 'company' : 'contact', clientId: 100_000 + n,
-    name: n % 11 === 10 ? null : NAMES[n % NAMES.length], managerId: mgr.id, managerName: mgr.name,
+    name: n % 11 === 10 ? null : NAMES[n % NAMES.length], managerId: mgr.id, managerName: mgr.name, currentManager: null,
     purchases, sumDelivered: 80_000 + ((n * 211_000) % 4_800_000), lastDeliveredAt: iso(lastDelivered), lastDeliveredGroup: GROUPS[n % GROUPS.length],
     lastDeliveredDealId: 600_000 + n, repeatChance: 0.3, expectedValue: 120_000, potential: 90_000 + ((n * 53_000) % 900_000), potentialInfo: null,
     profileType: TYPES[n % TYPES.length],
