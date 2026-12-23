@@ -4,6 +4,8 @@ import {
   type SourceDimension, type BuiltinSourceDimension,
 } from './dimensions';
 import { loadGroupings, canonicalDimension } from './groupings';
+import { SOURCE_ATTRS } from './sourceAttrsData';
+import { sourceProject, UNMAPPED_LABEL } from './sourceAttrs';
 import { orhInSelectionSql } from '@/lib/org/deptSelection';
 
 export { UNDEFINED_LABEL, NO_SOURCE_LABEL, UNASSIGNED_LABEL, sourceLabel };
@@ -47,6 +49,7 @@ type SourceColumnDimension = 'brand' | 'platform' | 'contact_type' | 'ad_channel
 export function dimensionValue(info: SourceInfo | undefined, dim: BuiltinSourceDimension): string {
   if (!info) return UNDEFINED_LABEL; // source_id есть в deals, но нет в справочнике
   if (dim === 'source') return sourceLabel(info.name, info.source_id);
+  if (dim === 'project') return sourceProject(info.source_id, info.name);
   if (dim === 'department' || dim === 'product_group') return UNDEFINED_LABEL; // не из справочника
   return info[dim] ?? UNDEFINED_LABEL;
 }
@@ -67,6 +70,8 @@ export async function loadDimensionResolver(rawDim: Exclude<SourceDimension, 'br
     };
   }
   const map = await loadSourceMap();
+  // «Проект» — из соответствия в коде; сделки без источника — тоже «Не разнесено».
+  if (dim === 'project') return (sid) => sourceProject(sid === '__null__' ? null : sid, map.get(sid)?.name);
   return (sid) => dimensionValue(map.get(sid), dim);
 }
 
@@ -75,7 +80,7 @@ export async function loadDimensionResolver(rawDim: Exclude<SourceDimension, 'br
  * «все непустые, кроме перечисленных» (exclude) — так выражается «Не распределено»
  * пользовательской группировки, куда попадают и источники, которых нет в справочнике.
  */
-export type SourceIdSet = string[] | 'null' | { exclude: string[] };
+export type SourceIdSet = string[] | 'null' | { exclude: string[]; withNull?: boolean };
 
 /** source_id'ы, попадающие в значение измерения (для фильтров WHERE/дрилл-даунов). */
 export async function resolveSourceIds(rawDim: SourceDimension, value: string): Promise<SourceIdSet> {
@@ -94,6 +99,16 @@ export async function resolveSourceIds(rawDim: SourceDimension, value: string): 
     return [...g.assign].filter(([, gid]) => gid === grp.id).map(([sid]) => sid);
   }
   const map = await loadSourceMap();
+  if (dim === 'project') {
+    // Коды из соответствия + новые источники справочника, которые берут правила (Wappi и т.п.).
+    const all = new Set([...Object.keys(SOURCE_ATTRS), ...map.keys()]);
+    const projectOf = (id: string) => sourceProject(id, map.get(id)?.name);
+    if (value === UNMAPPED_LABEL) {
+      // Всё остальное, включая сделки без источника и коды, которых нет нигде.
+      return { exclude: [...all].filter(id => projectOf(id) !== UNMAPPED_LABEL), withNull: true };
+    }
+    return [...all].filter(id => projectOf(id) === value);
+  }
   if (dim === 'source') {
     // value = source_id
     return map.has(value) ? [value] : [];
@@ -113,9 +128,9 @@ function quoteIds(ids: string[]): string {
 export function sourceIdsWhere(ids: SourceIdSet): string {
   if (ids === 'null') return 'd.source_id IS NULL';
   if (!Array.isArray(ids)) {
-    return ids.exclude.length === 0
-      ? 'd.source_id IS NOT NULL'
-      : `(d.source_id IS NOT NULL AND d.source_id NOT IN (${quoteIds(ids.exclude)}))`;
+    const outside = ids.exclude.length === 0 ? null : `d.source_id NOT IN (${quoteIds(ids.exclude)})`;
+    if (ids.withNull) return outside ? `(d.source_id IS NULL OR ${outside})` : '1=1';
+    return outside ? `(d.source_id IS NOT NULL AND ${outside})` : 'd.source_id IS NOT NULL';
   }
   if (ids.length === 0) return '1=0';
   return `d.source_id IN (${quoteIds(ids)})`;
@@ -126,7 +141,7 @@ export function sourceIdMatcher(ids: SourceIdSet): (rid: string) => boolean {
   if (ids === 'null') return rid => rid === '__null__';
   if (!Array.isArray(ids)) {
     const ex = new Set(ids.exclude);
-    return rid => rid !== '__null__' && !ex.has(rid);
+    return rid => (rid === '__null__' ? !!ids.withNull : !ex.has(rid));
   }
   const set = new Set(ids);
   return rid => set.has(rid);

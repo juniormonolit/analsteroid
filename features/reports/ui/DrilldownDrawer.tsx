@@ -24,6 +24,7 @@ const CustomerCardLoader = dynamic(
   { ssr: false },
 );
 import { UNDEFINED_LABEL, UNASSIGNED_LABEL, NO_SOURCE_LABEL, NO_PRODUCT_GROUP_LABEL, isCustomDimension, splitSourceRowId, type SourceDimension, type DrilldownDimension } from '@/lib/marketing/dimensions';
+import { sourceProject } from '@/lib/marketing/sourceAttrs';
 import { useMarketingCatalog, useSourceDimensionOptions } from '@/features/marketing/lib/useMarketingCatalog';
 import { SearchSelect } from '@/components/ui/SearchSelect';
 import { branchLabel } from '@/lib/org/branchLabel';
@@ -1561,6 +1562,7 @@ function MiniReport(props: Props & { onCellDrill: (s: SubDrill) => void; sort: M
       else if (dim === 'department') key = d.team_id ?? '__no_team__';
       else if (dim === 'product_group') key = d.head_group_name ?? NO_PRODUCT_GROUP_LABEL;
       else if (dim === 'source') key = d.source_id ?? '__null__';
+      else if (dimC === 'project') key = sourceProject(d.source_id, srcMap.get(d.source_id ?? '')?.name);
       else if (!d.source_id) key = NO_SOURCE_LABEL;
       else if (isCustomDimension(dimC)) key = customAssign?.[d.source_id] ?? UNASSIGNED_LABEL;
       else {

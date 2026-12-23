@@ -57,6 +57,8 @@ export interface MarketingPreset {
 export const CUSTOM_GROUPING_DIMENSION = 'custom';
 
 export const MARKETING_PRESETS: Record<string, MarketingPreset> = {
+  // Задача 14085: проекты из соответствия lib/marketing/sourceAttrs, раскрытие — источники проекта.
+  'projects':          { title: 'По проектам',             sourceDimension: 'project',     drilldownDimension: 'source',        metricIds: ['primary_deals_count'] },
   'general':           { title: 'Общий отчёт',             sourceDimension: CUSTOM_GROUPING_DIMENSION, drilldownDimension: 'source', metricIds: BASE_METRICS },
   'brand-contacts':    { title: 'Бренды: типы контактов',  sourceDimension: 'brand',         drilldownDimension: 'contact_type',  metricIds: BASE_METRICS },
   'channel-brands':    { title: 'Каналы: бренды',          sourceDimension: 'channel_group', drilldownDimension: 'brand',         metricIds: BASE_METRICS },

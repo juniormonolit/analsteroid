@@ -4,7 +4,7 @@
 // 'department' и 'product_group' (владелец/маркетолог 11.11: «отдел», «сколько сделок по газобетону
 // пришло с авито») — не про источник, а про менеджера сделки и её товарную группу (головная группа,
 // как «по наибольшей» в основном отчёте); в маркетинговых отчётах они такие же разрезы, как «Филиал».
-export type BuiltinSourceDimension = 'brand' | 'platform' | 'contact_type' | 'ad_channel' | 'channel_group' | 'branch' | 'source' | 'department' | 'product_group';
+export type BuiltinSourceDimension = 'brand' | 'platform' | 'contact_type' | 'ad_channel' | 'channel_group' | 'branch' | 'source' | 'department' | 'product_group' | 'project';
 /** Разрезы, которые считаются по менеджеру сделки, а не по source_id. */
 export const MANAGER_DIMENSIONS: readonly string[] = ['branch', 'department'];
 /** Разрезы не по источнику (менеджер / товарная группа): фильтр по ним — всегда SQL. */
@@ -24,7 +24,7 @@ export function isCustomDimension(d: string | null | undefined): d is CustomSour
 export function customDimensionId(d: CustomSourceDimension): number {
   return Number(d.slice(2));
 }
-export const BUILTIN_SOURCE_DIMENSION_KEYS: BuiltinSourceDimension[] = ['brand', 'platform', 'contact_type', 'ad_channel', 'channel_group', 'branch', 'source', 'department', 'product_group'];
+export const BUILTIN_SOURCE_DIMENSION_KEYS: BuiltinSourceDimension[] = ['brand', 'platform', 'contact_type', 'ad_channel', 'channel_group', 'branch', 'source', 'department', 'product_group', 'project'];
 /** Ключ измерения из URL/тела запроса: встроенный или `g:<id>`; иначе null. */
 export function parseSourceDimension(raw: unknown): SourceDimension | null {
   if (typeof raw !== 'string') return null;
@@ -41,6 +41,7 @@ export const SOURCE_DIMENSIONS: { key: BuiltinSourceDimension; label: string }[]
   { key: 'branch',        label: 'Филиал' },
   { key: 'department',    label: 'Отдел' },
   { key: 'product_group', label: 'Товарная группа' },
+  { key: 'project',       label: 'Проект' },
   { key: 'source',        label: 'Источник' },
 ];
 

@@ -263,7 +263,7 @@ export async function fetchBySources(opts: BySourcesOptions): Promise<ReportRow[
       id = src; name = src;
     } else {
       if (allowed !== null && !allowed(src)) return null;
-      if (src === '__null__') { id = '__null__'; name = NO_SOURCE_LABEL; }
+      if (src === '__null__' && dim !== 'project') { id = '__null__'; name = NO_SOURCE_LABEL; }
       else if (dim === 'source') { id = src; name = sourceLabel(sourceMap.get(src)?.name, src); }
       else { name = dimResolve!(src); id = name; }
     }
