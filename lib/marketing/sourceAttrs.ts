@@ -1,6 +1,6 @@
 // Разрез «Проект» и группировки «По проекту / По типу / По виду» маркетинговых отчётов (задачи
 // 14085, 14087). Клиентски-безопасный модуль: им пользуются и движок, и браузер.
-import { SOURCE_ATTRS, PROJECTS, SARAFAN, FREE, type SourceAttrs } from './sourceAttrsData';
+import { SOURCE_ATTRS, PROJECTS, BRANDS, SARAFAN, FREE, type SourceAttrs } from './sourceAttrsData';
 
 export const UNMAPPED_LABEL = 'Не разнесено';
 export const UNMAPPED_PROJECT_ID = 'unmapped';
@@ -23,6 +23,22 @@ for (const [id, raw] of Object.entries(PROJECTS)) {
 
 /** id проекта → название, без дублей: этим списком выбирают проекты. */
 export const PROJECT_NAMES: ReadonlyMap<string, string> = names;
+
+// ── Бренды (14090) ──
+// Значение фильтра «Проект» — id проекта либо `brand:<id>`: весь бренд, включая его будущие проекты.
+export const BRAND_PREFIX = 'brand:';
+const normalize = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
+const brandByName = new Map(Object.entries(BRANDS).map(([id, name]) => [normalize(name), id]));
+const brandOfProject = new Map<string, string>();
+for (const [id, name] of names) {
+  const brand = brandByName.get(normalize(name.split('|')[0]));
+  if (brand) brandOfProject.set(id, BRAND_PREFIX + brand);
+}
+
+/** Значение `brand:<id>` бренда проекта; undefined — проект вне брендов («Не разнесено»). */
+export function projectBrand(projectId: string): string | undefined {
+  return brandOfProject.get(projectId);
+}
 
 export function projectName(projectId: string): string {
   return names.get(projectId) ?? UNMAPPED_LABEL;
@@ -64,7 +80,10 @@ export function unmappedValue(key: SourceAttrKey): string {
 }
 
 export function attrLabel(key: SourceAttrKey, value: string): string {
-  return key === 'project' ? projectName(value) : value;
+  if (key !== 'project') return value;
+  if (!value.startsWith(BRAND_PREFIX)) return projectName(value);
+  const brand = value.slice(BRAND_PREFIX.length);
+  return Object.hasOwn(BRANDS, brand) ? BRANDS[brand] : value;
 }
 
 export function sourceProject(sourceId: string | null | undefined, name?: string | null): string {

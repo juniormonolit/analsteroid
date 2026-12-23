@@ -5,7 +5,7 @@ import {
 } from './dimensions';
 import { loadGroupings, canonicalDimension } from './groupings';
 import { SOURCE_ATTRS } from './sourceAttrsData';
-import { sourceProject, sourceAttr, splitAttrRowId, ATTR_ANY, projectName, unmappedValue, type SourceAttrKey } from './sourceAttrs';
+import { sourceProject, sourceAttr, splitAttrRowId, ATTR_ANY, projectName, unmappedValue, projectBrand, type SourceAttrKey } from './sourceAttrs';
 import { orhInSelectionSql } from '@/lib/org/deptSelection';
 import { DEAL_FILTER_FIELDS, RESOLVED_SQL, type DealFilter } from '@/lib/metrics/dealFilters';
 
@@ -94,9 +94,11 @@ export function attrIdSet(
   // «Не разнесено» — всё остальное заполненное, включая коды, которых нет нигде.
   const unmapped = unmappedValue(key);
   if (value === unmapped) return { exclude: all.filter(id => of(id) !== unmapped) };
-  const ids = all.filter(id => of(id) === value);
+  // У проекта значением может быть весь бренд (`brand:<id>`).
+  const hit = (v: string) => v === value || (key === 'project' && projectBrand(v) === value);
+  const ids = all.filter(id => hit(of(id)));
   // Сделки без источника идут туда же, куда их относит sourceAttr (в «САРАФАН»).
-  return sourceAttr(key, null) === value ? { orNull: ids } : ids;
+  return hit(sourceAttr(key, null)) ? { orNull: ids } : ids;
 }
 
 /** source_id'ы, попадающие в значение измерения (для фильтров WHERE/дрилл-даунов). */

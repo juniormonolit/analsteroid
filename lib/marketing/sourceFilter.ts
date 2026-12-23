@@ -4,7 +4,7 @@
 // В запросах, URL-снимках вкладок и сохранённых отчётах это обычные условия «Фильтра сделок»
 // (src_project | src_channel | src_kind, оператор in): так их применяют все движки, дрилл и
 // список сделок без отдельной проводки. Набор source_id на сервере даёт resolveSourceAttrFilters.
-import { PROJECT_NAMES, UNMAPPED_LABEL, UNMAPPED_PROJECT_ID, attrLabel, type SourceAttrKey } from './sourceAttrs';
+import { PROJECT_NAMES, UNMAPPED_LABEL, UNMAPPED_PROJECT_ID, attrLabel, projectBrand, type SourceAttrKey } from './sourceAttrs';
 import { SOURCE_ATTRS } from './sourceAttrsData';
 import type { DealFilter } from '@/lib/metrics/dealFilters';
 
@@ -54,6 +54,52 @@ export const ATTR_OPTIONS: Record<SourceAttrKey, { value: string; label: string 
   channel: textOptions(1),
   kind: textOptions(2),
 };
+
+// ── Дерево «бренд → проекты» ──
+type Option = { value: string; label: string };
+export interface ProjectNode extends Option { projects: Option[] }
+
+function projectTree(): ProjectNode[] {
+  const nodes = new Map<string, ProjectNode>();
+  for (const project of ATTR_OPTIONS.project) {
+    const value = projectBrand(project.value) ?? project.value;
+    const node = nodes.get(value)
+      ?? { value, label: value === project.value ? project.label : attrLabel('project', value), projects: [] };
+    node.projects.push(project);
+    nodes.set(value, node);
+  }
+  return [...nodes.values()].sort((a, b) =>
+    Number(a.value === UNMAPPED_PROJECT_ID) - Number(b.value === UNMAPPED_PROJECT_ID) || byName(a, b));
+}
+
+/** Бренды по алфавиту, «Не разнесено» — в конце. */
+export const PROJECT_TREE: readonly ProjectNode[] = projectTree();
+
+/** Выбранные значения → id проектов (галочки дерева). Незнакомое значение остаётся как есть. */
+export function expandProjects(values: readonly string[]): string[] {
+  return [...new Set(values.flatMap(v => PROJECT_TREE.find(n => n.value === v)?.projects.map(p => p.value) ?? [v]))];
+}
+
+/** Обратно: все проекты бренда отмечены — хранится бренд, а не список. */
+export function compressProjects(ids: readonly string[]): string[] {
+  const rest = new Set(ids);
+  const brands: string[] = [];
+  for (const node of PROJECT_TREE) {
+    if (!node.projects.every(p => rest.has(p.value))) continue;
+    brands.push(node.value);
+    node.projects.forEach(p => rest.delete(p.value));
+  }
+  return [...brands, ...rest];
+}
+
+/** Поиск: совпал бренд — он со всеми проектами; совпали проекты — бренд с ними. `q` — в нижнем регистре. */
+export function searchProjectTree(q: string): { node: ProjectNode; shown: Option[] }[] {
+  const hit = (o: Option) => o.label.toLowerCase().includes(q);
+  return PROJECT_TREE.flatMap(node => {
+    const shown = !q || hit(node) ? node.projects : node.projects.filter(hit);
+    return shown.length ? [{ node, shown }] : [];
+  });
+}
 
 export function attrChips(sel: AttrSelection): { key: SourceAttrKey; value: string; text: string }[] {
   return ATTR_SECTIONS.flatMap(({ key, label }) =>

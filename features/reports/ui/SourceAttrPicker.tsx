@@ -2,10 +2,14 @@
 
 // «Проекты» (задача 14090): проект / тип / вид источника сделки. Вид и поведение — как у
 // DepartmentPicker (FilterBar.tsx): поповер, поиск, галочки, «Очистить», «Отмена»/«Применить».
+// «Проект» — дерево «бренд → проекты» на тех же строках, что у отделов (TreeRow).
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, FolderKanban, X } from 'lucide-react';
 import { Popover } from '@/components/ui/Popover';
-import { ATTR_OPTIONS, ATTR_SECTIONS, attrChips, type AttrSelection } from '@/lib/marketing/sourceFilter';
+import {
+  ATTR_OPTIONS, ATTR_SECTIONS, attrChips, compressProjects, expandProjects, searchProjectTree, type AttrSelection,
+} from '@/lib/marketing/sourceFilter';
+import { TreeRow } from './TreeRow';
 import type { SourceAttrKey } from '@/lib/marketing/sourceAttrs';
 
 const NONE: AttrSelection = { project: [], channel: [], kind: [] };
@@ -17,13 +21,26 @@ export function SourceAttrPicker({ value, onChange }: { value: AttrSelection; on
   const [search, setSearch] = useState('');
   const [expanded, setExpanded] = useState<Set<SourceAttrKey>>(new Set());
   const q = search.trim().toLowerCase();
+  // Проекты в черновике — по одному (как галочки отделов), в бренды сворачиваются при «Применить».
+  const brands = searchProjectTree(q);
+  const checked = new Set(draft.project);
   const sections = ATTR_SECTIONS.map(s => ({
-    ...s, options: q ? ATTR_OPTIONS[s.key].filter(o => o.label.toLowerCase().includes(q)) : ATTR_OPTIONS[s.key],
-  })).filter(s => !q || s.options.length > 0);
+    ...s,
+    options: s.key === 'project' ? [] : q ? ATTR_OPTIONS[s.key].filter(o => o.label.toLowerCase().includes(q)) : ATTR_OPTIONS[s.key],
+  })).filter(s => !q || (s.key === 'project' ? brands.length > 0 : s.options.length > 0));
   const selected = count(value);
 
   function toggle(key: SourceAttrKey, v: string) {
     setDraft(d => ({ ...d, [key]: d[key].includes(v) ? d[key].filter(x => x !== v) : [...d[key], v] }));
+  }
+
+  function toggleProjects(ids: string[], forceOn?: boolean) {
+    setDraft(d => {
+      const next = new Set(d.project);
+      const on = forceOn ?? !ids.every(id => next.has(id));
+      ids.forEach(id => { if (on) next.add(id); else next.delete(id); });
+      return { ...d, project: [...next] };
+    });
   }
 
   return (
@@ -31,7 +48,7 @@ export function SourceAttrPicker({ value, onChange }: { value: AttrSelection; on
       open={open}
       onOpenChange={(o) => {
         if (o) {
-          setDraft(value);
+          setDraft({ ...value, project: expandProjects(value.project) });
           setSearch('');
           setExpanded(new Set(ATTR_SECTIONS.filter(s => value[s.key].length).map(s => s.key)));
         }
@@ -73,6 +90,7 @@ export function SourceAttrPicker({ value, onChange }: { value: AttrSelection; on
         {sections.length === 0 && <div className="px-3 py-4 text-xs text-[var(--color-text-muted)]">Ничего не нашлось</div>}
         {sections.map(s => {
           const isOpen = !!q || expanded.has(s.key);
+          const picked = s.key === 'project' ? compressProjects(draft.project).length : draft[s.key].length;
           return (
             <div key={s.key}>
               <button
@@ -89,8 +107,26 @@ export function SourceAttrPicker({ value, onChange }: { value: AttrSelection; on
                   {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                 </span>
                 <span className="flex-1 text-sm text-[var(--color-text)]">{s.label}</span>
-                {draft[s.key].length > 0 && <span className="text-xs text-[var(--color-accent)] tabular-nums">{draft[s.key].length}</span>}
+                {picked > 0 && <span className="text-xs text-[var(--color-accent)] tabular-nums">{picked}</span>}
               </button>
+              {isOpen && s.key === 'project' && brands.map(({ node, shown }) => (
+                // key с признаком поиска: при поиске бренд сразу раскрыт, без него — свёрнут.
+                <TreeRow
+                  key={`${q ? 'q:' : ''}${node.value}`}
+                  name={node.label}
+                  ids={node.projects.map(p => p.value)}
+                  selected={checked}
+                  onToggle={toggleProjects}
+                  depth={1}
+                  defaultExpanded={!!q}
+                >
+                  {node.projects.length > 1
+                    ? shown.map(p => (
+                        <TreeRow key={p.value} name={p.label} ids={[p.value]} selected={checked} onToggle={toggleProjects} depth={2} />
+                      ))
+                    : null}
+                </TreeRow>
+              ))}
               {isOpen && s.options.map(o => (
                 <label
                   key={o.value}
@@ -111,7 +147,7 @@ export function SourceAttrPicker({ value, onChange }: { value: AttrSelection; on
       </div>
       <div className="flex items-center justify-end gap-2 px-3 py-2 border-t border-[var(--color-border)] flex-shrink-0">
         <button onClick={() => setOpen(false)} className="px-3 min-h-11 sm:min-h-0 sm:py-1.5 text-sm text-[var(--color-text-muted)] hover:text-[var(--color-text)] transition-colors">Отмена</button>
-        <button onClick={() => { onChange(draft); setOpen(false); }} className="px-4 min-h-11 sm:min-h-0 sm:py-1.5 text-sm bg-[var(--color-accent)] text-[var(--color-text-inverse)] rounded-lg hover:opacity-90 transition-opacity">Применить</button>
+        <button onClick={() => { onChange({ ...draft, project: compressProjects(draft.project) }); setOpen(false); }} className="px-4 min-h-11 sm:min-h-0 sm:py-1.5 text-sm bg-[var(--color-accent)] text-[var(--color-text-inverse)] rounded-lg hover:opacity-90 transition-opacity">Применить</button>
       </div>
     </Popover>
   );
