@@ -6,6 +6,7 @@ import {
   allSelectionIds, normalizeSelection, expandSelection, compressSelection, deptSelectionLabel,
   splitDeptSelection, orhInSelectionSql, managerToken, isManagerToken, type DeptSelectionNode,
 } from '../lib/org/deptSelection.ts';
+import { assignCities, groupByCity, type CityTreeNode } from '../lib/org/deptCities.ts';
 
 let passed = 0;
 const ok = (cond: boolean, label: string) => { assert.ok(cond, label); passed++; };
@@ -67,5 +68,59 @@ const sql = orhInSelectionSql('orh', '$1');
 ok(sql.includes('orh.department_id IN (SELECT id FROM sa.departments WHERE bitrix_department_id::text = ANY($1))'), 'SQL: ветка отделов');
 ok(sql.includes("('m_' || orh.manager_bitrix_user_id::text) = ANY($1)"), 'SQL: ветка менеджеров');
 ok(orhInSelectionSql(null, '$3::text[]').startsWith('(department_id IN') && orhInSelectionSql(null, '$3::text[]').includes('ANY($3::text[])'), 'SQL: без алиаса, типизированный параметр');
+
+// ── Город — первый уровень показа (задача #14083) ────────────────────────────
+type Node = DeptSelectionNode & CityTreeNode & { children?: Node[] };
+const unit = (bitrixId: string, managerIds: string[] = [], children: Node[] = []): Node =>
+  ({ id: `u${bitrixId}`, bitrixId, managers: managerIds.map(id => ({ id })), children });
+// Шесть подразделений под «Отделом продаж», как в оргструктуре, плюс пустое.
+const org: Node[] = [
+  unit('20', ['1'], [unit('28', ['2', '3'])]),      // Департамент НЦ
+  unit('21', ['4'], [unit('63', ['5'])]),           // Департамент ОС
+  unit('23', ['6'], [unit('33', ['7'])]),           // Департамент ЮЛ
+  unit('24', ['8'], [unit('35', ['9', '10'], [unit('611')]), unit('36')]), // Московский филиал
+  unit('22', [], [unit('31', ['11'])]),             // Отдел стажировки
+  unit('25', ['12'], [unit('414', ['13'])]),        // Филиал Краснодар
+  unit('99'),                                       // без людей
+];
+const counts = (ids: string[], branch: string, count = 1) => ids.map(id => ({ departmentId: `u${id}`, branch, count }));
+assignCities(org, [
+  ...counts(['20', '28', '21', '63', '23', '33', '31'], 'СПб'),
+  ...counts(['24', '35'], 'Москва/МО', 5),
+  ...counts(['25', '414'], 'Краснодар'),
+  ...counts(['35'], 'СПб'), // одиночка с чужим филиалом не переносит подразделение
+]);
+const grouped = groupByCity(org);
+assert.deepEqual(grouped.cities.map(c => c.name), ['Санкт-Петербург', 'Москва', 'Краснодар']); passed++;
+assert.deepEqual(grouped.cities.map(c => c.nodes.map(n => n.bitrixId)), [['20', '21', '23', '22'], ['24'], ['25']]); passed++;
+assert.deepEqual(grouped.rest.map(n => n.bitrixId), ['99']); passed++;
+ok(org[3].children![0].children![0].city === 'Москва', 'город на всём поддереве, включая пустые отделы');
+
+// Галочка города (все id его узлов разом) = ручной выбор всех его отделов по одному.
+for (const city of grouped.cities) {
+  const byCity = normalizeSelection(org, new Set(city.nodes.flatMap(allSelectionIds)));
+  let byHand = new Set<string>();
+  for (const n of city.nodes) byHand = normalizeSelection(org, new Set([...byHand, ...allSelectionIds(n)]));
+  assert.deepEqual(sorted(compressSelection(org, byCity)), sorted(compressSelection(org, byHand))); passed++;
+  assert.deepEqual(sorted([...byCity].filter(isManagerToken)), sorted([...byHand].filter(isManagerToken))); passed++;
+}
+const spb = grouped.cities[0].nodes.flatMap(allSelectionIds);
+assert.deepEqual(sorted(compressSelection(org, new Set(spb))), sorted(['20', '28', '21', '63', '23', '33', '22', '31'])); passed++;
+
+// Сохранённый выбор и ссылки: тот же набор, что без городов; id города в него не попадает.
+for (const saved of [['20', '28'], ['25', '414', 'm_5'], ['m_9', 'm_10'], ['611']]) {
+  const out = compressSelection(org, expandSelection(org, saved));
+  ok(out.every(id => /^(m_)?\d+$/.test(id)), 'в выборе только отделы и менеджеры');
+  assert.deepEqual(sorted(expandSelection(org, out)), sorted(expandSelection(org, saved))); passed++;
+}
+assert.deepEqual(sorted(compressSelection(org, expandSelection(org, ['25', '414', 'm_5']))), ['25', '414', '63']); passed++;
+
+// Частичный выбор города: часть id выбрана, не все.
+const part = expandSelection(org, ['20', '28']);
+ok(spb.some(id => part.has(id)) && !spb.every(id => part.has(id)), 'город выбран частично');
+
+// Срез прав: вложенный отдел верхней строкой остаётся в своём городе; пустое дерево — пусто.
+assert.deepEqual(groupByCity([org[3].children![0]]).cities.map(c => c.name), ['Москва']); passed++;
+assert.deepEqual(groupByCity([]), { cities: [], rest: [] }); passed++;
 
 console.log(`OK dept selection: ${passed} проверок`);

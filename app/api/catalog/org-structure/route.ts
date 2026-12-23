@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { getSession } from '@/lib/auth/session';
 import { analyticsDb } from '@/lib/db/clients';
 import { getSessionScope, type SessionScope } from '@/lib/org/sessionScope';
+import { assignCities } from '@/lib/org/deptCities';
 
 interface DeptNode {
   id: string;
@@ -9,6 +10,8 @@ interface DeptNode {
   name: string;
   parentBitrixId: string | null;
   children: DeptNode[];
+  /** Город — первый уровень пикера (задача #14083, lib/org/deptCities). */
+  city?: string;
   /** Только с ?withManagers=1 (задача 19.12): активные люди отдела — для выбора поштучно. */
   managers?: { id: string; name: string }[];
 }
@@ -82,6 +85,14 @@ export async function GET(req: NextRequest) {
   const salesRoot = roots.flatMap(r => r.children).find(n => n.name === 'Отдел продаж')
     ?? roots.find(n => n.name === 'Отдел продаж');
   const salesTree = salesRoot ? salesRoot.children : roots;
+
+  // Город считается по всем людям подразделения и до среза прав — он не зависит от того, кто смотрит.
+  const branches = await db.query<{ department_id: string; branch: string | null; count: number }>(
+    `SELECT department_id::text AS department_id, branch, count(DISTINCT manager_bitrix_user_id)::int AS count
+       FROM sa.org_resolved_hierarchy
+      WHERE is_active = true AND department_id IS NOT NULL
+      GROUP BY 1, 2`);
+  assignCities(salesTree, branches.rows.map(b => ({ departmentId: b.department_id, branch: b.branch, count: b.count })));
 
   return NextResponse.json({ tree: pruneToScope(salesTree, scope) });
 }

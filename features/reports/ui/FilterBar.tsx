@@ -15,6 +15,7 @@ import { DateRangePicker, type PeriodChangeMeta } from './DateRangePicker';
 import {
   allSelectionIds, normalizeSelection, expandSelection, compressSelection, deptSelectionLabel, managerToken,
 } from '@/lib/org/deptSelection';
+import { groupByCity } from '@/lib/org/deptCities';
 
 const GROUPING_LABELS: Record<Grouping, string> = { none: 'Без групп.', team: 'По отделу', branch: 'По филиалу', total: 'Итого' };
 
@@ -25,6 +26,8 @@ interface DeptNode {
   children?: DeptNode[];
   /** Только у пикера с withManagers (задача 19.12). */
   managers?: { id: string; name: string }[];
+  /** Город для первого уровня дерева (задача #14083). */
+  city?: string;
 }
 
 // Экспортируется как FilterBarProps (задача 1714, мобильный тулбар) — MobileReportBar
@@ -80,8 +83,7 @@ type CheckState = 'none' | 'some' | 'all';
 // Правило «родитель в выборе ⇔ выбраны ВСЕ потомки» (13.11, живой баг канбана повторных) —
 // normalizeSelection в lib/org/deptSelection, теперь с менеджерами третьим уровнем.
 
-function getCheckState(node: DeptNode, selected: Set<string>): CheckState {
-  const ids = allSelectionIds(node);
+function getCheckState(ids: string[], selected: Set<string>): CheckState {
   const count = ids.filter(id => selected.has(id)).length;
   if (count === 0) return 'none';
   if (count === ids.length) return 'all';
@@ -105,19 +107,21 @@ function DeptCheckbox({ state, onChange, label }: { state: CheckState; onChange:
   );
 }
 
-function DeptTreeNode({
-  node, selected, onToggle, depth = 0,
+// Строка дерева с галочкой и раскрытием — общая для города и отдела.
+function TreeRow({
+  name, ids, selected, onToggle, depth, defaultExpanded = false, children,
 }: {
-  node: DeptNode; selected: Set<string>;
+  name: string; ids: string[]; selected: Set<string>;
   onToggle: (ids: string[], forceOn?: boolean) => void;
-  depth?: number;
+  depth: number; defaultExpanded?: boolean;
+  /** Нет детей — нет и стрелки. */
+  children?: React.ReactNode;
 }) {
-  const managers = node.managers ?? [];
-  const hasChildren = (node.children ?? []).length > 0 || managers.length > 0;
-  const [expanded, setExpanded] = useState(false); // collapsed to first level by default
-  const state = getCheckState(node, selected);
+  const hasChildren = !!children;
+  const [expanded, setExpanded] = useState(defaultExpanded); // collapsed to first level by default
+  const state = getCheckState(ids, selected);
 
-  function handleCheck() { onToggle(allSelectionIds(node), state !== 'all'); }
+  function handleCheck() { onToggle(ids, state !== 'all'); }
 
   // Строки ≥44px на телефоне (CLAUDE.md, правило 6), на десктопе — прежняя плотность.
   return (
@@ -138,25 +142,41 @@ function DeptTreeNode({
             : <span className="w-3" />
           }
         </button>
-        <DeptCheckbox state={state} onChange={handleCheck} label={node.name} />
+        <DeptCheckbox state={state} onChange={handleCheck} label={name} />
         <span
           className={`text-sm truncate flex-1 ${depth === 0 ? 'font-medium text-[var(--color-accent)]' : 'text-[var(--color-text)]'}`}
           onClick={handleCheck}
         >
-          {node.name}
+          {name}
         </span>
       </div>
-      {hasChildren && expanded && (
-        <div>
+      {hasChildren && expanded && <div>{children}</div>}
+    </div>
+  );
+}
+
+function DeptTreeNode({
+  node, selected, onToggle, depth = 0,
+}: {
+  node: DeptNode; selected: Set<string>;
+  onToggle: (ids: string[], forceOn?: boolean) => void;
+  depth?: number;
+}) {
+  const managers = node.managers ?? [];
+  const hasChildren = (node.children ?? []).length > 0 || managers.length > 0;
+  return (
+    <TreeRow name={node.name} ids={allSelectionIds(node)} selected={selected} onToggle={onToggle} depth={depth}>
+      {hasChildren ? (
+        <>
           {node.children?.map(child => (
             <DeptTreeNode key={child.id} node={child} selected={selected} onToggle={onToggle} depth={depth + 1} />
           ))}
           {managers.map(m => (
             <ManagerRow key={m.id} id={m.id} name={m.name} selected={selected} onToggle={onToggle} depth={depth + 1} />
           ))}
-        </div>
-      )}
-    </div>
+        </>
+      ) : null}
+    </TreeRow>
   );
 }
 
@@ -339,6 +359,7 @@ export function DepartmentPicker({ departmentIds, onDepartmentIdsChange, trigger
     staleTime: 5 * 60 * 1000,
   });
   const tree: DeptNode[] = useMemo(() => orgData?.tree ?? [], [orgData]);
+  const { cities, rest } = useMemo(() => groupByCity(tree), [tree]);
 
   // Плоский список менеджеров для поиска (имя + отдел).
   const flatManagers = useMemo(() => {
@@ -421,9 +442,29 @@ export function DepartmentPicker({ departmentIds, onDepartmentIdsChange, trigger
             : found.map(m => (
                 <ManagerRow key={m.id} id={m.id} name={m.name} hint={m.dept} selected={draft} onToggle={toggleIds} depth={-1} />
               ))
-        ) : tree.map(node => (
-          <DeptTreeNode key={node.id} node={node} selected={draft} onToggle={toggleIds} depth={0} />
-        ))}
+        ) : (
+          <>
+            {cities.map(city => (
+              <TreeRow
+                key={city.name}
+                name={city.name}
+                ids={city.nodes.flatMap(allSelectionIds)}
+                selected={draft}
+                onToggle={toggleIds}
+                depth={0}
+                // Единственная строка (срез прав в одном городе) — сразу раскрыта, чтобы не добавлять клик.
+                defaultExpanded={cities.length === 1 && rest.length === 0}
+              >
+                {city.nodes.map(node => (
+                  <DeptTreeNode key={node.id} node={node} selected={draft} onToggle={toggleIds} depth={1} />
+                ))}
+              </TreeRow>
+            ))}
+            {rest.map(node => (
+              <DeptTreeNode key={node.id} node={node} selected={draft} onToggle={toggleIds} depth={0} />
+            ))}
+          </>
+        )}
       </div>
       <div className="flex items-center justify-end gap-2 px-3 py-2 border-t border-[var(--color-border)] flex-shrink-0">
         <button onClick={cancelDepts} className="px-3 min-h-11 sm:min-h-0 sm:py-1.5 text-sm text-[var(--color-text-muted)] hover:text-[var(--color-text)] transition-colors">Отмена</button>
