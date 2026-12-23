@@ -36,8 +36,9 @@ import { bucketRange, comparisonBucketOf } from '@/features/reports/lib/periodBu
 import type { MetricHighlightConfig, SavedReport, SavedReportInput } from '@/lib/saved-reports/types';
 import { resolveRelativePeriod, resolveComparison } from '@/lib/saved-reports/period';
 import type { MetricFilters, MetricConditionFilter } from '@/lib/reports/metricFilter';
+import { searchRows } from '@/features/reports/lib/groupExpansion';
 import { ATTR_GROUPING, isAttrGrouping, splitAttrRowId } from '@/lib/marketing/sourceAttrs';
-import { parseSourceDimension, splitSourceRowId, type SourceDimension, type DrilldownDimension } from '@/lib/marketing/dimensions';
+import { groupingRepeatsEntity, parseSourceDimension, splitSourceRowId, type SourceDimension, type DrilldownDimension } from '@/lib/marketing/dimensions';
 import { useSourceDimensionOptions } from '@/features/marketing/lib/useMarketingCatalog';
 import { useIsMobile } from '@/lib/hooks/useMediaQuery';
 import { branchLabel } from '@/lib/org/branchLabel';
@@ -1009,15 +1010,17 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
     if (v.on) setShowComparison(false);
   };
   // Группировка маркетингового отчёта по отделам/филиалам — строки «значение × отдел» с сервера.
-  const sourceSplit = sourceMode && (grouping === 'team' || grouping === 'branch');
+  // Группировка по самой сущности отчёта — плоские строки, без второго уровня (#14208).
+  const flatGrouping = sourceMode && groupingRepeatsEntity(grouping, sourceDimension);
+  const sourceSplit = sourceMode && !flatGrouping && (grouping === 'team' || grouping === 'branch');
   // То же у «Товарных групп» (баг 22.12: «при объединении схлопывается в Без отдела и в Санкт-Петербург»):
   // строки «группа × отдел менеджера», дальше обычная группировка (byProductGroups.ts, splitByTeam).
   const pgSplit = reportSlug === 'by-product-groups' && (grouping === 'team' || grouping === 'branch');
   // Вторая строка группировок (14087) — только отчёты по источникам: строки «значение × проект/тип/вид».
-  const attrSplit = sourceMode && isAttrGrouping(grouping) ? ATTR_GROUPING[grouping] : null;
+  const attrSplit = sourceMode && !flatGrouping && isAttrGrouping(grouping) ? ATTR_GROUPING[grouping] : null;
   const teamSplit = sourceSplit || pgSplit;
   // Секции по проекту/типу/виду таблица собирает и показывает так же, как «По отделу».
-  const viewGrouping: Grouping = !isAttrGrouping(grouping) ? grouping : attrSplit ? 'team' : 'none';
+  const viewGrouping: Grouping = flatGrouping ? 'none' : !isAttrGrouping(grouping) ? grouping : attrSplit ? 'team' : 'none';
   const queryKey = ['report', reportSlug, batchActive ? batchMode : null, period, comparison, dealScope, clientType, metricIdsForQuery, departmentIds, productGroupMode, accountType, sourceMode ? sourceDimension : null, teamSplit, attrSplit, createdTimeFilter, firstTouchFilter, reportDealFilters,
     periodMode ? periodUnit : null, periodMode ? periodDimension : null, periodMode ? compareMode : null];
 
@@ -1269,7 +1272,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
     return showsComparison ? rows : rows.filter(r => !r.compOnly);
   }, [data?.rows, showsComparison]);
 
-  const displayRows = useMemo(() => {
+  const { displayRows, searchOpen } = useMemo(() => {
     // Пользовательские группы (задача 2653, этап 2 — работают при ЛЮБОЙ
     // группировке): участники заранее схлопнуты в синтетические строки, поэтому
     // подытоги отделов/филиалов их НЕ задваивают (участник живёт только внутри
@@ -1297,7 +1300,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
       // Строки маркетингового отчёта — не люди: «N чел.» у подытога отдела не пишем.
       grouped = applyClientGrouping(tableRows, viewGrouping, groupingMetrics, sourceMode || pgSplit ? null : 'чел.');
     }
-    if (!search.trim()) return grouped;
+    if (!search.trim()) return { displayRows: grouped, searchOpen: null };
     const q = search.trim().toLowerCase();
     // Поиск и по короткому логину менеджера (п.3 правок 09.07/2): dimensionSubtitle
     // хранит short_login ТОЛЬКО в отчёте по менеджерам (см. byManagers.ts) — для
@@ -1305,17 +1308,8 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
     const matchesSearch = (r: { dimensionName: string; dimensionSubtitle?: string; responsibleName?: string | null }) =>
       r.dimensionName.toLowerCase().includes(q) || (r.dimensionSubtitle ?? '').toLowerCase().includes(q)
       || (r.responsibleName ?? '').toLowerCase().includes(q);
-    if (grouping === 'none') {
-      return grouped.filter(matchesSearch);
-    }
-    return grouped
-      .map(r => {
-        if (!r.isGroup) return matchesSearch(r) ? r : null;
-        const filteredChildren = (r.children ?? []).filter(matchesSearch);
-        if (filteredChildren.length === 0) return null;
-        return { ...r, children: filteredChildren };
-      })
-      .filter(Boolean) as typeof grouped;
+    const found = searchRows(grouped, matchesSearch, grouping === 'none');
+    return { displayRows: found.rows, searchOpen: { query: q, ids: found.ids } };
   }, [tableRows, grouping, viewGrouping, search, groupingMetrics, sourceMode, pgSplit, activeUserGroups]);
 
   // Общее число отделов — только для диагноз-пилюли составного empty state (задача
@@ -2261,8 +2255,10 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
             comparisonThreshold={comparisonThreshold}
             isLoading={isLoading}
             grouping={viewGrouping}
+            searchOpen={searchOpen}
             highlights={effectiveHighlights}
             dimensionLabel={dimensionColumnLabel}
+            wrapNames={sourceMode && sourceDimension === 'project'}
             secondColumn={clientMode ? { label: 'Менеджер' } : undefined}
             onRowClick={handleRowClick}
             onCellClick={handleCellClick}
@@ -2572,7 +2568,8 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
           metricIds={selectedMetricIds}
           dealScope={dealScope}
           clientType={clientType}
-          grouping={viewGrouping}
+          // В отчёт пишется выбранная группировка: viewGrouping — лишь то, как её собирает таблица.
+          grouping={grouping}
           comparisonDisplay={comparisonDisplay}
           metricDisplayModes={metricDisplayModes}
           comparisonThreshold={comparisonThreshold}

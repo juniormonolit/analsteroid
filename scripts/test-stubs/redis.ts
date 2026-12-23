@@ -8,3 +8,6 @@ const fake = {
 };
 export async function redisReady() { return fake; }
 export function getRedis() { return fake; }
+// Кэш отчётов в тестах не нужен: считаем каждый раз.
+export const cached = async <T>(_key: string, _ttl: number, load: () => Promise<T>) => load();
+export const reportTtl = () => 1;

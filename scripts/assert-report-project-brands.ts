@@ -11,8 +11,12 @@ import { BRANDS, PROJECTS, SOURCE_ATTRS, type SourceAttrs } from '../lib/marketi
 const { attrIdSet, sourceIdMatcher } = await import('../lib/marketing/sources');
 const { projectBrand, projectName, attrLabel, PROJECT_NAMES } = await import('../lib/marketing/sourceAttrs');
 const {
-  PROJECT_TREE, expandProjects, compressProjects, searchProjectTree, attrChips, attrToDealFilters, splitDealFilters,
+  PROJECT_TREE, PROJECT_LIST, expandProjects, applyProjects, projectSummary, attrChips, attrToDealFilters, splitDealFilters,
 } = await import('../lib/marketing/sourceFilter');
+
+const { createProjectSearch } = await import('../lib/marketing/projectSearch');
+const { SOURCE_NAMES } = await import('../lib/marketing/sourceNamesData');
+const searchProjectTree = createProjectSearch([], SOURCE_NAMES);
 
 const BRAND = 'brand:velesark';
 const node = PROJECT_TREE.find(n => n.value === BRAND)!;
@@ -28,18 +32,31 @@ assert.equal(PROJECT_TREE.flatMap(n => n.projects).length, PROJECT_NAMES.size + 
 assert.equal(PROJECT_TREE.filter(n => n.label.toLowerCase() === 'строймаркет').length, 1);
 assert.equal(PROJECT_TREE.at(-1)!.value, 'unmapped');
 
-// ── Галочки ──
+// ── Плоский список и галочки ──
 const ids = node.projects.map(p => p.value);
-assert.deepEqual(compressProjects(ids), [BRAND], 'все проекты — хранится бренд');
-assert.deepEqual(compressProjects(ids.slice(1)), ids.slice(1), 'часть бренда — перечнем');
-assert.deepEqual(expandProjects([BRAND]), ids);
+assert.equal(PROJECT_LIST.length, PROJECT_NAMES.size + 1, 'каждый проект — отдельная строка');
+const titles = PROJECT_LIST.map(p => p.label);
+for (const t of ['Велесарк · СПб · SEO', 'Велесарк · МСК · SEO']) assert.ok(titles.includes(t), t);
+const rows = PROJECT_LIST.flatMap((p, i) => ids.includes(p.value) ? [i] : []);
+assert.equal(rows.at(-1)! - rows[0], ids.length - 1, 'проекты бренда стоят рядом');
+assert.deepEqual(expandProjects([BRAND]).sort(), [...ids].sort());
 assert.deepEqual(expandProjects(['brand:gone', 'x']), ['brand:gone', 'x'], 'незнакомое не теряется');
+assert.deepEqual(applyProjects([], ids), ids, 'новый выбор всех городов — перечнем, не брендом');
+assert.deepEqual(applyProjects([BRAND], ids), [BRAND], 'старая ссылка без изменений');
+assert.deepEqual(applyProjects([BRAND], ids.slice(1)), ids.slice(1), 'сняли один — остаётся перечень');
+assert.deepEqual(applyProjects([BRAND], [...ids, 'sarafan']), [BRAND, 'sarafan']);
 
 // ── Поиск ──
-const found = searchProjectTree('велесарк');
-assert.deepEqual(found.map(f => [f.node.value, f.shown.length]), [[BRAND, 10]]);
-const msk = searchProjectTree('велесарк | seo | мск');
-assert.deepEqual([msk.length, msk[0].shown.length, msk[0].node.projects.length], [1, 1, 10], 'галочка бренда — всё равно весь бренд');
+const spb = searchProjectTree('велесарк спб сео');
+assert.equal(spb[0].project.label, 'Велесарк · СПб · SEO');
+assert.ok(spb.every(f => f.project.label.startsWith('Велесарк · СПб · ')), 'другие города не попали');
+for (const q of ['Велесарк СПБ СЕО', 'велесарк питер seo', 'seo спб велесарк', 'Велесарк · СПб · SEO']) {
+  assert.deepEqual(searchProjectTree(q).map(f => f.project.value), spb.map(f => f.project.value), q);
+}
+for (const [q, title] of [['велесарк москва сео', 'Велесарк · МСК · SEO'], ['велесарк краснодар', 'Велесарк · КРД · SEO']]) {
+  assert.ok(searchProjectTree(q).some(f => f.project.label === title), q);
+}
+assert.equal(searchProjectTree('велесарк').filter(f => !f.sources).length, ids.length);
 
 // ── Отбор: бренд = объединению своих проектов ──
 const codes = [...Object.keys(SOURCE_ATTRS), 'zzz'];
@@ -48,6 +65,8 @@ const picks = (...values: string[]) => {
   return [...codes, '__null__'].filter(code => matchers.some(m => m(code)));
 };
 assert.deepEqual(picks(BRAND), picks(...ids));
+// Старая ссылка с брендом: для каждого бренда тот же набор источников, что и перечень проектов.
+for (const n of PROJECT_TREE) assert.deepEqual(picks(n.value), picks(...expandProjects([n.value])), n.label);
 assert.ok(picks(BRAND).includes('999001'), 'новый проект попал в сохранённый бренд');
 assert.ok(picks('brand:sarafan').includes('__null__'), 'САРАФАН — вместе со сделками без источника');
 assert.ok(!picks(BRAND).includes('__null__'));
@@ -65,7 +84,17 @@ const selection = { project: [BRAND], channel: [], kind: [] };
 const stored = JSON.parse(JSON.stringify(attrToDealFilters(selection)));
 assert.deepEqual(stored, [{ field: 'src_project', op: 'in', value: [BRAND] }]);
 assert.deepEqual(splitDealFilters(stored).attr, selection);
-assert.deepEqual(attrChips(selection).map(c => c.text), ['Проект: Велесарк']);
+const chips = attrChips(selection).map(c => c.text);
+assert.equal(chips.length, ids.length, 'бренд из старой ссылки показан отдельными проектами');
+assert.ok(chips.includes('Проект: Велесарк · СПб · SEO'));
+
+// ── Подпись кнопки ──
+assert.equal(projectSummary([]), null);
+assert.deepEqual(projectSummary(['velesark-seo-spb']), { main: 'Велесарк · СПб · SEO', more: '', full: 'Велесарк · СПб · SEO' });
+const two = projectSummary(['velesark-seo-spb', 'velesark-seo-msk'])!;
+assert.equal(two.main + two.more, 'Велесарк · МСК · SEO +1');
+assert.equal(projectSummary([BRAND])!.more, ` +${ids.length - 1}`);
+assert.equal(projectSummary([BRAND])!.full.split('\n').length, ids.length);
 assert.equal(attrLabel('project', 'velesark-seo-spb'), 'Велесарк | SEO | СПб');
 
 console.log('report-project-brands: ok');

@@ -75,33 +75,54 @@ function projectTree(): ProjectNode[] {
 /** Бренды по алфавиту, «Не разнесено» — в конце. */
 export const PROJECT_TREE: readonly ProjectNode[] = projectTree();
 
-/** Выбранные значения → id проектов (галочки дерева). Незнакомое значение остаётся как есть. */
-export function expandProjects(values: readonly string[]): string[] {
-  return [...new Set(values.flatMap(v => PROJECT_TREE.find(n => n.value === v)?.projects.map(p => p.value) ?? [v]))];
+// ── Плоский список: каждый проект отдельно (14199), проекты одного бренда рядом ──
+/** «Велесарк · СПб · SEO»: бренд, город, канал. */
+export function projectTitle(id: string): string {
+  const [brand, channel, city] = attrLabel('project', id).split('|').map(s => s.trim());
+  return [brand, city, channel].filter(Boolean).join(' · ');
 }
 
-/** Обратно: все проекты бренда отмечены — хранится бренд, а не список. */
-export function compressProjects(ids: readonly string[]): string[] {
+export const PROJECT_LIST: readonly Option[] = PROJECT_TREE.flatMap(node =>
+  node.projects.map(p => ({ value: p.value, label: projectTitle(p.value) })).sort(byName));
+
+const listIndex = new Map(PROJECT_LIST.map((p, i) => [p.value, i]));
+const order = (id: string) => listIndex.get(id) ?? PROJECT_LIST.length;
+
+/**
+ * Выбранные значения → id проектов (галочки). `brand:<id>` из прежних ссылок и сохранённых
+ * отчётов раскладывается в свои проекты; незнакомое значение остаётся как есть.
+ */
+export function expandProjects(values: readonly string[]): string[] {
+  return [...new Set(values.flatMap(v => PROJECT_TREE.find(n => n.value === v)?.projects.map(p => p.value) ?? [v]))]
+    .sort((a, b) => order(a) - order(b));
+}
+
+/**
+ * Галочки → значения фильтра при «Применить» и снятии чипа. Выбирают проекты по одному; прежнее
+ * `brand:<id>` сохраняется, только пока отмечены все его проекты, — отчёт остаётся тем же.
+ * Ничего не меняли — значения и их порядок (а значит и URL) прежние.
+ */
+export function applyProjects(previous: readonly string[], ids: readonly string[]): string[] {
+  const before = expandProjects(previous);
+  if (before.length === ids.length && before.every(id => ids.includes(id))) return [...previous];
   const rest = new Set(ids);
-  const brands: string[] = [];
-  for (const node of PROJECT_TREE) {
-    if (!node.projects.every(p => rest.has(p.value))) continue;
-    brands.push(node.value);
+  const brands = previous.filter(v => {
+    const node = PROJECT_TREE.find(n => n.value === v);
+    if (!node || !node.projects.every(p => ids.includes(p.value))) return false;
     node.projects.forEach(p => rest.delete(p.value));
-  }
+    return true;
+  });
   return [...brands, ...rest];
 }
 
-/** Поиск: совпал бренд — он со всеми проектами; совпали проекты — бренд с ними. `q` — в нижнем регистре. */
-export function searchProjectTree(q: string): { node: ProjectNode; shown: Option[] }[] {
-  const hit = (o: Option) => o.label.toLowerCase().includes(q);
-  return PROJECT_TREE.flatMap(node => {
-    const shown = !q || hit(node) ? node.projects : node.projects.filter(hit);
-    return shown.length ? [{ node, shown }] : [];
-  });
+/** Подпись кнопки: полное имя первого проекта, « +N» и весь список для подсказки. */
+export function projectSummary(values: readonly string[]): { main: string; more: string; full: string } | null {
+  const titles = expandProjects(values).map(projectTitle);
+  if (!titles.length) return null;
+  return { main: titles[0], more: titles.length > 1 ? ` +${titles.length - 1}` : '', full: titles.join('\n') };
 }
 
 export function attrChips(sel: AttrSelection): { key: SourceAttrKey; value: string; text: string }[] {
-  return ATTR_SECTIONS.flatMap(({ key, label }) =>
-    sel[key].map(value => ({ key, value, text: `${label}: ${attrLabel(key, value)}` })));
+  return ATTR_SECTIONS.flatMap(({ key, label }) => (key === 'project' ? expandProjects(sel[key]) : sel[key])
+    .map(value => ({ key, value, text: `${label}: ${key === 'project' ? projectTitle(value) : value}` })));
 }

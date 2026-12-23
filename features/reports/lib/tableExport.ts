@@ -77,6 +77,8 @@ export function buildExportTable(params: {
       values: columns.map(c => c.id === 'manager_login' ? (r.managerLogin ?? null) : (r.deltas[c.id]?.current ?? null)),
     });
   };
+  // Два уровня, свёрнуты группы на экране или нет. Участников своей группы внутри отдела в файл не
+  // добавляем: их числа уже в строке группы, иначе сумма колонки задвоится.
   for (const r of params.rows) {
     pushRow(r);
     if (r.children) for (const c of r.children) pushRow(c);

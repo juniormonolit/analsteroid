@@ -22,6 +22,7 @@ import { ColResizeHandle } from './ColResizeHandle';
 import { KcGoodsMetricCell } from './KcGoodsMark';
 import { kcGoodsParts } from '@/lib/reports/kcGoods';
 import { deptSelectionLabel, isManagerToken } from '@/lib/org/deptSelection';
+import { groupIds, openWhileSearching, toggleExpanded, type SearchOpen } from '@/features/reports/lib/groupExpansion';
 
 // Ручной режим подсветки значений (п.9 спеки analsteroid-edits-spec-agreed-20260708.md):
 // пороги (значение+цвет, любое количество ≥1) + aboveColor — цвет «выше последнего порога»
@@ -134,9 +135,8 @@ interface Props {
   comparisonThreshold?: number;
   isLoading: boolean;
   grouping?: Grouping;
-  /** Группы, свёрнутые при первом появлении строк (многоуровневые деревья вне отчётов: «Висяки» — филиалы раскрыты,
-   *  отделы свёрнуты). Для grouping team/branch не нужен — там свой дефолт. */
-  initialCollapsedIds?: string[];
+  /** Идёт поиск по таблице: группы с найденным внутри раскрыты, выбор пользователя не меняется. */
+  searchOpen?: SearchOpen | null;
   dimensionLabel?: string;
   /** Вторая закреплённая колонка после измерения (отчёты по клиентам: «Менеджер», #11255). */
   secondColumn?: { label: string };
@@ -242,6 +242,8 @@ interface Props {
     busy: Map<string, string>;
     onToggle: (id: string) => void;
   };
+  // «Сущность: Проект» (#14208): имя «проект | канал | город» переносится, а не обрезается.
+  wrapNames?: boolean;
 }
 
 function fmtEmptyStateDate(d: Date): string {
@@ -323,8 +325,9 @@ export function ReportTable({
   comparisonThreshold = 5,
   isLoading,
   grouping = 'none',
-  initialCollapsedIds,
+  searchOpen = null,
   dimensionLabel = 'Менеджер',
+  wrapNames = false,
   secondColumn,
   highlights = {},
   onRowClick, onCellClick, onSubtitleClick, onCreateTask, teamRowTask = true, onMetricChart,
@@ -362,7 +365,23 @@ export function ReportTable({
   const controlled = onSortChange !== undefined;
   const sortBy = controlled ? (sortByProp ?? null) : sortByInner;
   const sortDir = controlled ? (sortDirProp ?? 'desc') : sortDirInner;
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  // Любые группы (отдел, филиал, проект, тип, вид, свои группы, «Без группы») по умолчанию
+  // свёрнуты — см. groupExpansion. Раскрытое переживает обновление данных, поиск и сортировку.
+  // Во время поиска действует временный набор поверх найденного: очистили поиск — всё как было.
+  const [searchToggled, setSearchToggled] = useState<{ query: string; ids: Set<string> }>({ query: '', ids: new Set() });
+  const toggledNow = searchOpen && searchToggled.query === searchOpen.query ? searchToggled.ids : new Set<string>();
+  const openIds = searchOpen ? openWhileSearching(searchOpen.ids, toggledNow) : expanded;
+  function setOpen(next: Set<string>) {
+    if (!searchOpen) return setExpanded(next);
+    setSearchToggled({ query: searchOpen.query, ids: openWhileSearching(searchOpen.ids, next) });
+  }
+  function collapseAll() {
+    setOpen(new Set());
+  }
+  function expandAll() {
+    setOpen(new Set(groupIds(rows)));
+  }
   const [draggedMetricId, setDraggedMetricId] = useState<string | null>(null);
   const [dragOverMetricId, setDragOverMetricId] = useState<string | null>(null);
 
@@ -420,61 +439,6 @@ export function ReportTable({
     return leafKinds(toMode).includes(kind) ? 'metric-compare-col-enter' : 'metric-compare-col-exit';
   }
 
-  // При группировке по отделу/филиалу группы свёрнуты по умолчанию. Флаг взводится
-  // при смене группировки и гасится, когда пришли строки с группами — так дефолт
-  // срабатывает и для сохранённых отчётов (данные приходят позже маунта), а поиск
-  // и смена периода не сбрасывают раскрытое пользователем состояние.
-  const needInitialCollapseRef = useRef(true);
-  useEffect(() => {
-    if (!initialCollapsedIds || !needInitialCollapseRef.current || !rows.some(r => r.isGroup)) return;
-    needInitialCollapseRef.current = false;
-    setCollapsed(new Set(initialCollapsedIds));
-  }, [rows, initialCollapsedIds]);
-  const needCollapseRef = useRef(false);
-  useEffect(() => {
-    needCollapseRef.current = grouping === 'team' || grouping === 'branch';
-  }, [grouping]);
-  useEffect(() => {
-    if (!needCollapseRef.current) return;
-    const ids = rows.filter(r => r.isGroup).map(r => r.dimensionId);
-    if (!ids.length) return;
-    needCollapseRef.current = false;
-    setCollapsed(new Set(ids));
-  }, [rows, grouping]);
-
-  // Авто-«Без группы» (правка Серёги 31.07 №1): строка свёрнута ПО УМОЛЧАНИЮ —
-  // юзкейс «создал группу → сразу два компактных ряда „Группа“ vs „Без группы“»
-  // (в отличие от обычных user-групп, раскрытых по умолчанию — осознанная
-  // асимметрия: в «Без группы» обычно десятки участников). Сворачиваем при
-  // каждом ПОЯВЛЕНИИ строки (ушла при сбросе групп → пришла снова = снова
-  // свёрнута), ручное раскрытие пользователем при живой строке не трогаем.
-  const NOGROUP_ID = '__ugroup__nogroup__';
-  // Пер-отдельные «Без группы» (18.08) вложены в строки отделов и имеют id с
-  // суффиксом `:<teamKey>` — ищем префиксом и на верхнем уровне, и в детях.
-  const nogroupSeenRef = useRef<Set<string>>(new Set());
-  useEffect(() => {
-    const present = new Set<string>();
-    const scan = (rs: typeof rows) => {
-      for (const r of rs) {
-        if (r.dimensionId.startsWith(NOGROUP_ID)) present.add(r.dimensionId);
-        if (r.children?.length) scan(r.children as typeof rows);
-      }
-    };
-    scan(rows);
-    const fresh = [...present].filter(id => !nogroupSeenRef.current.has(id));
-    if (fresh.length > 0) {
-      setCollapsed(prev => { const n = new Set(prev); for (const id of fresh) n.add(id); return n; });
-    }
-    nogroupSeenRef.current = present;
-  }, [rows]);
-
-  function collapseAll() {
-    setCollapsed(new Set(rows.filter(r => r.isGroup).map(r => r.dimensionId)));
-  }
-  function expandAll() {
-    setCollapsed(new Set());
-  }
-
   // Сортировка по колонкам сравнения (задача Серёги «сортировка по пред./перв./дельте/
   // проценту»): sortBy остаётся ПЛОСКОЙ строкой (persist в saved_reports.sort_by как и
   // раньше), но для под-колонок «Пред./Δ/Δ%» кодируется составным ключом
@@ -509,12 +473,7 @@ export function ReportTable({
   }
 
   function toggleCollapse(id: string) {
-    setCollapsed(prev => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+    setOpen(toggleExpanded(openIds, id));
   }
 
   // Pinned metrics float to the left
@@ -1199,7 +1158,7 @@ export function ReportTable({
 
   function renderRow(row: RowDeltas, i: number, isChild = false): React.ReactNode {
     const isGroupRow = row.isGroup;
-    const isCollapsed = collapsed.has(row.dimensionId);
+    const isCollapsed = !openIds.has(row.dimensionId);
     const hasChildren = isGroupRow && row.children && row.children.length > 0;
     const canClickRow = !isGroupRow && !!onRowClick;
     // Групповая строка: клик по названию сворачивает/разворачивает группу
@@ -1323,9 +1282,9 @@ export function ReportTable({
                   мобильном — flex-col (имя жирным первой строкой, #id мельче серым под
                   ним), на десктопе (md:) поведение НЕ меняется: та же однострочная
                   раскладка item-baseline+gap, что была всегда. */}
-              <span className="min-w-0 flex-1 flex flex-col md:flex-row md:items-baseline md:gap-1.5 md:truncate">
+              <span className={`min-w-0 flex-1 flex flex-col md:flex-row md:items-baseline md:gap-1.5 ${wrapNames ? '' : 'md:truncate'}`}>
                 <span
-                  className={`truncate ${isGroupRow ? 'font-semibold' : 'font-semibold md:font-normal'} ${canClickRow ? 'hover:text-[var(--color-accent)] hover:underline transition-colors' : ''}`}
+                  className={`${wrapNames ? 'min-w-0 whitespace-normal break-words' : 'truncate'} ${isGroupRow ? 'font-semibold' : 'font-semibold md:font-normal'} ${canClickRow ? 'hover:text-[var(--color-accent)] hover:underline transition-colors' : ''}`}
                   title={row.dimensionName}
                 >
                   {row.dimensionName}
@@ -1746,7 +1705,7 @@ export function ReportTable({
                   <span className="w-5 flex-shrink-0" aria-hidden />
                   {dimensionLabel}
                 </span>
-                {(grouping === 'team' || grouping === 'branch') && (
+                {rows.some(r => r.isGroup) && (
                   <span className="flex items-center gap-0.5 flex-shrink-0">
                     <button
                       onClick={expandAll}
