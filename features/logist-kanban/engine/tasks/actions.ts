@@ -12,6 +12,7 @@
 //    addfromchatmessage НЕ идемпотентен: сетевой сбой (UserCallUnsure) — стоп и «обновите карточку», без повторов.
 //  • Взять / вернуть / принять / переназначить — токен нажавшего, отказ — вебхук (как в больших) + предупреждение
 //    и подпись нажавшего в чате.
+//  • Цена конкурента (менеджер, 23.12) — tasks.task.update DESCRIPTION: в свежем описании меняются только ячейки этой колонки.
 //  • Сообщение / вопрос менеджеру — как в больших: task.commentitem.add с AUTHOR_ID нажавшего (вебхук), файлы —
 //    im.disk.file.commit в чат задачи с подписью. Вопрос статус не меняет.
 // В логи — только id задачи, тип действия и методы; тексты и заголовки не пишем (ПДн клиентов).
@@ -20,6 +21,7 @@ import { read } from '@/features/repeat-kanban/engine/createDeal';
 import type { LogistActionResponse, LogistActionType, LogistErrorCode, LogistTaskAction } from './contract';
 export { noopReason };
 import { noopReason } from './mapper';
+import { parseTaskDescription, productRows, setCompetitorPrices, type CompetitorEdit } from './description';
 import { refreshLiveTask } from './load';
 import { loadVisibleTask, TaskReadError } from './details';
 import { withCan, type Viewer } from './board';
@@ -38,8 +40,20 @@ const UNSURE_MESSAGE = 'Битрикс не ответил вовремя — д
 export interface ActionActor extends Viewer { name: string; login: string }
 export interface ActionFile { diskId: number; name: string }
 
-const TYPES = new Set<LogistActionType>(['take', 'message', 'answer', 'ask', 'return', 'accept', 'reassign']);
+const TYPES = new Set<LogistActionType>(['take', 'message', 'answer', 'ask', 'return', 'accept', 'reassign', 'competitor']);
 export const isActionType = (x: unknown): x is LogistActionType => typeof x === 'string' && TYPES.has(x as LogistActionType);
+
+/** Цены из запроса: целый номер строки, цена > 0 с копейками или null. Мусор — ошибка, а не молчаливый пропуск. */
+function cleanEdits(v: unknown): CompetitorEdit[] {
+  const list = Array.isArray(v) ? v.slice(0, 200) : [];
+  if (!list.length) throw new LogistActionError('Впишите хотя бы одну цену');
+  return list.map((x: Partial<CompetitorEdit> | null) => {
+    const price = x?.price ?? null;
+    if (!x || !Number.isInteger(x.index) || x.index! < 0 || typeof x.name !== 'string') throw new LogistActionError('Некорректная строка товара');
+    if (price !== null && !(typeof price === 'number' && price > 0 && price < 1e9)) throw new LogistActionError('Цена конкурента — число больше нуля');
+    return { index: x.index!, name: x.name, price: price === null ? null : Math.round(price * 100) / 100 };
+  });
+}
 
 function humanBx(e: unknown): string {
   const m = e instanceof Error ? e.message : String(e);
@@ -221,6 +235,19 @@ export async function runAction(taskId: number, action: LogistTaskAction, actor:
       await run.userOrWebhook('tasks.task.update', { taskId, fields: { RESPONSIBLE_ID: rid } });
       const name = [user.NAME, user.LAST_NAME].filter(Boolean).join(' ') || 'Логист';
       await run.comment(`[USER=${rid}]${name}[/USER], запрос переназначен на вас из Монолитики${who}.${text ? `\n${text}` : ''}`, false);
+      break;
+    }
+    case 'competitor': {
+      if (!can.competitor) deny('Цену конкурента вписывает менеджер, поставивший запрос');
+      const desc = String(raw.description ?? '');
+      const rows = productRows(parseTaskDescription(desc)).filter(r => r.kind === 'product');
+      const edits = cleanEdits(action.prices).filter(e => rows[e.index]?.name !== e.name || (rows[e.index].competitorPrice ?? null) !== e.price);
+      if (!edits.length) return done('Цены конкурента уже такие');
+      const next = setCompetitorPrices(desc, edits);
+      if (!next) throw new LogistActionError('Таблица товаров в задаче изменилась — обновите карточку и впишите цену ещё раз', 409, 'invalid');
+      await run.userOrWebhook('tasks.task.update', { taskId, fields: { DESCRIPTION: next } });
+      const lines = edits.map(e => `• ${e.name} — ${e.price == null ? 'цены нет' : `${e.price.toLocaleString('ru-RU')} ₽`}`);
+      await run.comment(`${run.viaWebhook ? `Изменено из Монолитики${who}.\n` : ''}Цена конкурента за единицу:\n${lines.join('\n')}`, false);
       break;
     }
   }

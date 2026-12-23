@@ -114,6 +114,7 @@ export function canOf(t: CanTask, v: CanViewer): LogistCan {
     ask: mine && isWorkable(t.status),
     return: creator && t.status === 4,
     accept: creator && t.status === 4,
+    competitor: request && creator && !isClosed(t.status),
     reassign: request && lead && !isClosed(t.status),
   };
 }
@@ -185,6 +186,7 @@ export function noopReason(type: LogistActionType, t: { bxStatus: BxTaskStatus; 
     case 'ask': return isClosed(s) ? 'Задача уже завершена в Битриксе' : null;
     case 'accept': return isClosed(s) ? 'Задача уже принята и закрыта' : isWorkable(s) ? 'Задачу уже вернули в работу' : null;
     case 'return': return isClosed(s) ? 'Задача уже закрыта — вернуть можно в Битриксе (возобновить)' : isWorkable(s) ? 'Задача уже в работе' : null;
+    case 'competitor':
     case 'reassign': return isClosed(s) ? 'Задача уже завершена в Битриксе' : null;
     default: return null;
   }

@@ -9,14 +9,14 @@ import type {
 import { LOGIST_BOARD_COLUMNS, LOGIST_COLUMNS, LOGIST_DEAL_COLUMNS } from '../../engine/tasks/contract';
 import { boardColumnOf } from '../../engine/tasks/mapper';
 import { matchLogistQuery } from '../../engine/tasks/search';
-import { parseTaskDescription, productRows } from '../../engine/tasks/description';
+import { parseTaskDescription, productRows, setCompetitorPrices } from '../../engine/tasks/description';
 import type { LogistSuppliersResponse, SupPosition, SupPurchase, SupplierSettingsResponse } from '../../engine/suppliers/contract';
 import type {
   AnswerMargins, AnswerNomenclature, AnswerOpenResponse, AnswerProduction, AnswerSendResponse, AnswerStatusResponse,
 } from '../../engine/answer/contract';
 
 // Описание как его пишет БП (BB, таблицы товаров и услуг) — разбор тот же, что на сервере (engine/tasks/description.ts).
-const MOCK_DESC = `[B]Менеджер:[/B] [URL=${'https://td.monolit-crm.ru'}/company/personal/user/1/]Иван Гаврилов[/URL]
+let MOCK_DESC = `[B]Менеджер:[/B] [URL=${'https://td.monolit-crm.ru'}/company/personal/user/1/]Иван Гаврилов[/URL]
 [B]Населенный пункт:[/B] 143500, Московская обл, г Истра
 [B]Форма оплаты:[/B] Безнал с НДС
 [B]Дата поставки материала:[/B] 12.12.2026
@@ -30,7 +30,7 @@ const MOCK_DESC = `[B]Менеджер:[/B] [URL=${'https://td.monolit-crm.ru'}/
 [B]Комментарий:[/B] клиент сравнивает с конкурентом, у него 5 400 ₽/м3
 
 [B]Общая сумма по всем товарам:[/B] 153 300.00 руб`;
-const MOCK_FIELDS = parseTaskDescription(MOCK_DESC);
+let MOCK_FIELDS = parseTaskDescription(MOCK_DESC);
 
 // «Поставщики и закупки» — вымышленные поставщики и контакты (форма ответа — engine/suppliers/contract.ts).
 const MOCK_CONTACT = { name: 'Отдел продаж', phone: '+7 900 000-00-00', email: 'sales@example.ru' };
@@ -98,7 +98,7 @@ function canFor(t: Pick<LogistTask, 'bxStatus' | 'logist' | 'manager'>): LogistC
   const lead = viewer().isLogistLead;
   return {
     take: !mine && workable && viewer().isLogist, message: true, answer: mine && workable, ask: mine && workable,
-    return: creator && t.bxStatus === 4, accept: creator && t.bxStatus === 4, reassign: lead && t.bxStatus !== 5 && t.bxStatus !== 7,
+    return: creator && t.bxStatus === 4, accept: creator && t.bxStatus === 4, competitor: creator && t.bxStatus !== 5 && t.bxStatus !== 7, reassign: lead && t.bxStatus !== 5 && t.bxStatus !== 7,
   };
 }
 
@@ -116,7 +116,7 @@ function mk(o: Partial<LogistTask> & { id: number; bxStatus: BxTaskStatus; title
     deadlineAt: ago(-6), overdue: false, createdAt: ago(30), changedAt: ago(1), closedAt: null, activityAt: ago(1),
     cycles: { n: 1, returns: 0, firstAnswerAt: null, lastAnswerAt: null },
     waitingManager: false, result: null, source: 'live',
-    can: { take: false, message: true, answer: false, ask: false, return: false, accept: false, reassign: false },
+    can: { take: false, message: true, answer: false, ask: false, return: false, accept: false, competitor: false, reassign: false },
     ...rest,
   };
   return t;
@@ -197,6 +197,11 @@ function act(id: number, a: LogistTaskAction): { status: number; body: unknown }
       push(a.text, true); t.result = { text: a.text, at: new Date().toISOString(), authorId: me }; t.bxStatus = 4; break;
     case 'accept': t.bxStatus = 5; t.closedAt = new Date().toISOString(); if (a.text) push(a.text); break;
     case 'return': t.bxStatus = 3; t.cycles = { ...t.cycles, n: t.cycles.n + 1, returns: (t.cycles.returns ?? 0) + 1 }; if (a.text) push(a.text); break;
+    case 'competitor': {
+      const next = setCompetitorPrices(MOCK_DESC, a.prices);
+      if (!next) return { status: 409, body: { error: 'Таблица товаров изменилась', code: 'invalid' } };
+      MOCK_DESC = next; MOCK_FIELDS = parseTaskDescription(next); push('Цена конкурента обновлена'); break;
+    }
     case 'reassign': t.logist = [LOG, LOG2].find(l => l.id === a.logistId) ?? t.logist; break;
   }
   return { status: 200, body: { ok: true, task: withCan(t) } };

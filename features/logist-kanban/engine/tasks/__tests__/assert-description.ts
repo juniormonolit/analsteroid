@@ -7,7 +7,7 @@
  * Запуск: npm run test:logist-description
  */
 import assert from 'node:assert/strict';
-import { competitorSummary, descriptionText, logistBrief, parseMoney, parseQty, parseTaskDescription, productRows } from '../description';
+import { competitorSummary, descriptionText, logistBrief, parseMoney, parseQty, parseTaskDescription, productRows, setCompetitorPrices } from '../description';
 
 let n = 0;
 const t = (name: string, fn: () => void) => { try { fn(); n++; } catch (e) { console.error(`✗ ${name}`); throw e; } };
@@ -170,6 +170,28 @@ t('карточка логиста: комментарий сверху, без 
   assert.deepEqual([c.rows, c.of, c.ours, c.theirs, c.diff, c.pct], [1, 2, 1000, 900, 100, 10]);
   assert.equal(competitorSummary(productRows(parseTaskDescription(src.replace('90 руб', 'Нет цены')))), null);
   assert.deepEqual(logistBrief([]), { comment: null, terms: [] });
+});
+
+t('цена конкурента: меняются только нужные ячейки, остальное — байт в байт', () => {
+  for (const src of [D186766, D186748]) {
+    const rows = productRows(parseTaskDescription(src)).filter(r => r.kind === 'product');
+    if (!rows.length || !/конкурент/i.test(src)) continue;
+    const next = setCompetitorPrices(src, [{ index: 0, name: rows[0].name, price: 87.5 }])!;
+    assert.ok(next, 'переписано');
+    assert.equal(productRows(parseTaskDescription(next)).filter(r => r.kind === 'product')[0].competitorPrice, 87.5);
+    // Общие начало и конец: разница — одна ячейка.
+    let a = 0; while (src[a] === next[a]) a++;
+    let z = 0; while (src[src.length - 1 - z] === next[next.length - 1 - z]) z++;
+    assert.ok(src.length - a - z < 25, `изменился кусок ${src.length - a - z}`);
+  }
+  const two = '[b]Продукция из товаров:[/b][table][tr][td][b]Товар[/b][/td][td]Кол-во[/td][td]Наша цена[/td][td]Цена конкурента[/td][/tr]'
+    + '[tr][td]А "$1" &#91;x&#93; [/td][td]1 шт[/td][td]10 руб[/td][td]не указана [/td][/tr][tr][td]Б[/td][td]1 шт[/td][td]20 руб[/td][td]Нет цены[/td][/tr][/table]'
+    + '[b]Доставка и услуги:[/b][table][tr][td]Наименование[/td][td]Кол-во[/td][td]Цена[/td][/tr][tr][td]Б[/td][td]1[/td][td]5 руб[/td][/tr][/table][b]Комментарий:[/b] А "1" & [i]ж[/i]';
+  assert.equal(setCompetitorPrices(two, [{ index: 1, name: 'Б', price: 18 }]), two.replace('Нет цены', '18 руб'));
+  assert.equal(setCompetitorPrices(two.replace('Нет цены', '18 руб'), [{ index: 1, name: 'Б', price: null }]), two.replace('Нет цены', 'не указана'));
+  assert.equal(setCompetitorPrices(two, [{ index: 0, name: 'Б', price: 18 }]), null, 'строка не та — не пишем');
+  assert.equal(setCompetitorPrices(two, [{ index: 5, name: 'Б', price: 18 }]), null);
+  assert.equal(setCompetitorPrices('просто текст', [{ index: 0, name: 'А', price: 1 }]), null);
 });
 
 console.log(`✓ assert-description: ${n} проверок`);

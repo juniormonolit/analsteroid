@@ -169,3 +169,38 @@ export function competitorSummary(rows: DescProductRow[]): CompetitorSummary | n
   const ours = sum(r => r.price!), theirs = sum(r => r.competitorPrice!);
   return { rows: cmp.length, of: goods.length, ours, theirs, diff: ours - theirs, pct: ((ours - theirs) / ours) * 100 };
 }
+
+/** Правка «Цены конкурента» менеджером (владелец 23.12). index — номер строки среди товаров (kind = product),
+ *  name — страховка: таблицу успели поменять в Битриксе → строка не та, не пишем. price null — цены нет. */
+export interface CompetitorEdit { index: number; name: string; price: number | null }
+
+/** Переписать в описании только ячейки «Цена конкурента»; всё остальное — байт в байт. null — таблица не та, что видел
+ *  менеджер, или колонки нет. Результат перечитывается тем же разбором: не сошлось — тоже null. */
+export function setCompetitorPrices(raw: string, edits: readonly CompetitorEdit[]): string | null {
+  const before = productRows(parseTaskDescription(raw)).filter(r => r.kind === 'product');
+  if (!edits.length || edits.some(e => before[e.index]?.name !== e.name)) return null;
+  const want = new Map(edits.map(e => [e.index, e.price]));
+  let n = 0;
+  const field = /(\[b\]\s*([^\[\]:]{2,60}):\s*\[\/b\])([\s\S]*?)(?=\[b\]\s*[^\[\]:]{2,60}:\s*\[\/b\]|$)/gi;
+  const next = raw.replace(field, (whole, head: string, label: string, body: string) => {
+    if (!/(продукция|товар)/i.test(label) || !/\[table\]/i.test(body)) return whole;
+    let nameCol = -1, col = -1;
+    return head + body.replace(/\[tr\]([\s\S]*?)\[\/tr\]/gi, (tr: string) => {
+      const cells = [...tr.matchAll(/(\[td\])([\s\S]*?)(\[\/td\])/gi)];
+      const texts = cells.map(c => plain(c[2]).replace(/\s+/g, ' ').trim());
+      const heads = texts.map(colOf);
+      if (heads.includes('name') && heads.includes('competitor')) { nameCol = heads.indexOf('name'); col = heads.indexOf('competitor'); return tr; }
+      if (col < 0 || !texts[nameCol]) return tr;
+      const i = n++;
+      const cellAt = cells[col];
+      if (!want.has(i) || !cellAt) return tr;
+      const price = want.get(i)!;
+      const at = cellAt.index! + cellAt[1].length;
+      return tr.slice(0, at) + (price == null ? 'не указана' : `${price} руб`) + tr.slice(at + cellAt[2].length);
+    });
+  });
+  const after = productRows(parseTaskDescription(next)).filter(r => r.kind === 'product');
+  const same = after.length === before.length && after.every((r, i) => r.name === before[i].name && r.price === before[i].price
+    && r.competitorPrice === (want.has(i) ? want.get(i) : before[i].competitorPrice));
+  return same ? next : null;
+}

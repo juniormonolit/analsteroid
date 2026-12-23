@@ -4,7 +4,7 @@ import { isActionType, runAction } from '@/features/logist-kanban/engine/tasks/a
 import { err, NO_STORE, parseId, withViewer } from '@/features/logist-kanban/engine/tasks/http';
 import type { LogistActionResponse, LogistTaskAction } from '@/features/logist-kanban/engine/tasks/contract';
 
-// Действие над задачей-запросом (engine/tasks/actions.ts): take | message | answer | ask | return | accept | reassign.
+// Действие над задачей-запросом (engine/tasks/actions.ts): take | message | answer | ask | return | accept | reassign | competitor.
 // Права и видимость — в движке (перечитывает задачу). attachments — токены POST /v2/upload.
 // Лог — только логин, тип, id и методы Битрикса (без текстов: ПДн клиентов).
 export const dynamic = 'force-dynamic';

@@ -19,7 +19,7 @@
 // ── статусы Битрикса и колонки ───────────────────────────────────────────────
 
 /** STATUS задачи Битрикса: 1 новая, 2 ждёт выполнения, 3 выполняется, 4 ждёт контроля, 5 завершена, 6 отложена, 7 отклонена. */
-import type { DescField, DescProductRow } from './description';
+import type { CompetitorEdit, DescField, DescProductRow } from './description';
 
 export type BxTaskStatus = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 
@@ -152,6 +152,8 @@ export interface LogistCan {
   return: boolean;
   /** Принять ответ (закрыть): постановщик, задача «ждёт контроля». */
   accept: boolean;
+  /** Вписать «Цену конкурента» в таблицу товаров: постановщик (менеджер), запрос не завершён. */
+  competitor: boolean;
   /** Переназначить на другого логиста: руководитель логистов, задача не завершена. */
   reassign: boolean;
 }
@@ -348,7 +350,9 @@ export type LogistTaskAction =
   | { type: 'ask'; text: string; attachments?: string[] }
   | { type: 'return'; text?: string; attachments?: string[] }
   | { type: 'accept'; text?: string }
-  | { type: 'reassign'; logistId: string; text?: string };
+  | { type: 'reassign'; logistId: string; text?: string }
+  /** Цены конкурента по строкам товаров (engine/tasks/description.ts setCompetitorPrices). */
+  | { type: 'competitor'; prices: CompetitorEdit[] };
 
 export type LogistActionType = LogistTaskAction['type'];
 

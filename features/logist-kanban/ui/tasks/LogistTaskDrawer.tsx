@@ -42,7 +42,7 @@ import { REQUEST_KIND_LABEL } from '../../engine/tasks/contract';
 import { SuppliersSlot } from './SuppliersSlot';
 import { AnswerForm, answerKey } from './AnswerForm';
 import type { AnswerStatusResponse } from '../../engine/answer/contract';
-import { competitorSummary, logistBrief, type DescProductRow, type DescTable } from '../../engine/tasks/description';
+import { competitorSummary, logistBrief, parseMoney, type CompetitorEdit, type DescProductRow, type DescTable } from '../../engine/tasks/description';
 
 type Mode = 'message' | 'ask' | 'answer';
 type Notice = { tone: 'ok' | 'info' | 'warn' | 'error'; text: string } | null;
@@ -97,7 +97,7 @@ export function LogistTaskDrawer({ taskId, hint = null, logists = [], navSection
   const nav = useTaskWindowNav(hint?.can.accept ? 'task' : 'chat');
   const [notice, setNotice] = useState<Notice>(null);
   const [noToken, setNoToken] = useState(false);
-  const [dialog, setDialog] = useState<null | 'accept' | 'return' | 'reassign'>(null);
+  const [dialog, setDialog] = useState<null | 'accept' | 'return' | 'reassign' | 'competitor'>(null);
   const [busy, setBusy] = useState(false);
   const [modeRaw, setMode] = useState<Mode>('message');
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -162,6 +162,8 @@ export function LogistTaskDrawer({ taskId, hint = null, logists = [], navSection
   const modes: Mode[] = ['message', ...(c.ask ? ['ask' as const] : []), ...(c.answer ? ['answer' as const] : [])];
   const mode: Mode = modes.includes(modeRaw) ? modeRaw : 'message';
   const toChat = (m: Mode) => { setMode(m); nav.setPane('work'); nav.setSeg('chat'); };
+  // Колонка «Цена конкурента» есть в таблице товаров описания (у задач, поставленных руками, её нет).
+  const canPrice = !!d?.products.some(p => p.kind === 'product') && !!d?.fields.some(f => f.table?.head.some(h => /конкурент/i.test(h)));
   const canReassign = c.reassign && logists.some(l => l.id !== t.logist?.id);
   const closed = t.bxStatus === 5 || t.bxStatus === 7;
   const days = Math.max(0, Math.floor((Date.now() - Date.parse(t.createdAt)) / 86_400_000));
@@ -192,6 +194,8 @@ export function LogistTaskDrawer({ taskId, hint = null, logists = [], navSection
       },
       title: answerStatus.data?.formEnabled ? 'Цены по позициям → комментарий в задачу и сделку, товары сделки, дело менеджеру, база ответов'
         : 'Откроет задачу в Битриксе — там кнопка «Ответить на запрос» сервиса ответов' },
+    { key: 'competitor', label: 'Цена конкурента', hidden: !c.competitor || !canPrice, onClick: () => setDialog('competitor'),
+      title: 'Вписать или изменить цену конкурента по позициям — логист увидит сравнение' },
     { key: 'reassign', label: 'Переназначить', hidden: !canReassign, onClick: () => setDialog('reassign'),
       title: t.logist ? `Сейчас: ${t.logist.name}. Выбрать другого логиста` : 'Назначить логиста' },
   ];
@@ -263,12 +267,16 @@ export function LogistTaskDrawer({ taskId, hint = null, logists = [], navSection
           </div>
         ) : null}
         actions={actions}
-        left={<Context task={t} d={d} loading={details.isLoading} slot={isReq ? <SuppliersSlot task={t} viewer={d?.viewer ?? null} products={d?.products} /> : null} />}
+        left={<Context task={t} d={d} loading={details.isLoading} onCompetitor={c.competitor ? () => setDialog('competitor') : null} slot={isReq ? <SuppliersSlot task={t} viewer={d?.viewer ?? null} products={d?.products} /> : null} />}
         chat={<ChatPane task={t} d={d} me={me} loading={details.isLoading} mode={mode} modes={modes} setMode={setMode}
           askConfirm={() => new Promise<boolean>(res => { confirmRes.current = res; setConfirmOpen(true); })}
           onSent={after} onFail={fail} />} />
       {answerAllowed && answerOpen && <AnswerForm taskId={t.id} open={answerOpen} onClose={() => setAnswerOpen(false)} />}
-      <ActionDialogs task={t} kind={dialog} logists={logists} busy={busy} onClose={() => setDialog(null)}
+      {dialog === 'competitor' && d && (
+        <CompetitorDialog products={d.products} busy={busy} error={notice?.tone === 'error' ? notice.text : null} onClose={() => setDialog(null)}
+          onSubmit={async prices => { if (await run({ type: 'competitor', prices }, 'Цена конкурента записана в задачу.')) setDialog(null); }} />
+      )}
+      <ActionDialogs task={t} kind={dialog === 'competitor' ? null : dialog} logists={logists} busy={busy} onClose={() => setDialog(null)}
         onSubmit={async a => {
           const ok = await run(a, a.type === 'accept' ? 'Ответ принят, задача закрыта.' : a.type === 'return' ? 'Задача возвращена логисту на доработку.' : 'Задача переназначена.');
           if (ok) setDialog(null);
@@ -328,6 +336,47 @@ function ActionDialogs({ task: t, kind, logists, busy, onClose, onSubmit }: {
   );
 }
 
+// ── цена конкурента (вписывает менеджер, владелец 23.12) ─────────────────────
+
+function CompetitorDialog({ products, busy, error, onClose, onSubmit }: {
+  products: DescProductRow[]; busy: boolean; error: string | null; onClose: () => void; onSubmit: (prices: CompetitorEdit[]) => Promise<void>;
+}) {
+  // Номер строки — среди товаров, как считает сервер (setCompetitorPrices).
+  const [goods] = useState(() => products.filter(p => p.kind === 'product'));
+  const [vals, setVals] = useState(() => goods.map(p => (p.competitorPrice ? String(p.competitorPrice).replace('.', ',') : '')));
+  const parsed = vals.map(v => (v.trim() ? parseMoney(v) : null));
+  const bad = vals.map((v, i) => !!v.trim() && !(parsed[i] != null && parsed[i]! > 0));
+  const edits = goods.flatMap((p, i) => ((p.competitorPrice || null) !== parsed[i] ? [{ index: i, name: p.name, price: parsed[i] }] : []));
+  const can = !busy && edits.length > 0 && !bad.some(Boolean);
+  return (
+    <Modal open onOpenChange={o => { if (!o) onClose(); }} title="Цена конкурента" desktopWidth="sm:max-w-lg">
+      <form className="flex min-w-0 flex-col gap-3" onSubmit={e => { e.preventDefault(); if (can) void onSubmit(edits); }}>
+        <p className="text-[13px] text-[var(--color-text-secondary)]">За единицу товара, в рублях. Запишется в задачу Битрикса, логисту уйдёт сообщение в чат. Пустое поле — цены нет.</p>
+        <ul className="flex min-w-0 flex-col gap-3">
+          {goods.map((p, i) => (
+            <li key={i} className="min-w-0">
+              <label className="flex min-w-0 flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
+                <span className="min-w-0 flex-1 break-words text-[13px]">{p.name}
+                  <span className="block text-[12px] text-[var(--color-text-muted)]">{p.qtyText}{p.price ? ` · наша цена ${p.price.toLocaleString('ru-RU')} ₽` : ''}</span>
+                </span>
+                <input inputMode="decimal" value={vals[i]} placeholder="нет цены" aria-invalid={bad[i]} aria-label={`Цена конкурента: ${p.name}`}
+                  onChange={e => setVals(v => v.map((x, j) => (j === i ? e.target.value : x)))}
+                  className={`min-h-11 w-full rounded-lg border bg-[var(--color-bg)] px-3 text-base text-[var(--color-text)] outline-none focus:border-[var(--color-border-focus)] sm:w-36 sm:text-sm ${bad[i] ? 'border-[var(--color-negative)]' : 'border-[var(--color-border)]'}`} />
+              </label>
+              {bad[i] && <p className="mt-1 text-[12px] text-[var(--color-negative)]">Нужно число больше нуля</p>}
+            </li>
+          ))}
+        </ul>
+        {error && <p role="alert" className="text-[12.5px] text-[var(--color-negative)]">{error}</p>}
+        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <button type="button" onClick={onClose} className={BTN_GHOST}>Отмена</button>
+          <button type="submit" disabled={!can} className={BTN_PRIMARY}>{busy ? 'Сохраняю…' : 'Сохранить'}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 // ── нет входа через Битрикс (409 no_token) ─────────────────────────────────
 
 function NoTokenBanner({ taskUrl, onHide }: { taskUrl: string; onHide: () => void }) {
@@ -367,7 +416,11 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
-function Context({ task: t, d, loading, slot }: { task: LogistTask; d: LogistTaskDetailsResponse | undefined; loading: boolean; slot?: React.ReactNode }) {
+function Context({ task: t, d, loading, slot, onCompetitor }: {
+  task: LogistTask; d: LogistTaskDetailsResponse | undefined; loading: boolean; slot?: React.ReactNode;
+  /** Менеджер вписывает цену конкурента; null — нельзя (не постановщик, запрос закрыт). */
+  onCompetitor: (() => void) | null;
+}) {
   const [full, setFull] = useState(false);
   const deal = t.deal;
   const isReq = t.section === 'request';
@@ -378,9 +431,20 @@ function Context({ task: t, d, loading, slot }: { task: LogistTask; d: LogistTas
   // в строку «ТоварКол-воНаша цена…»).
   const tableFields = d?.fields.filter(f => f.table) ?? [];
   const isGoods = (label: string) => /продукц|товар/i.test(label);
-  const tablesOf = (goods: boolean) => tableFields.filter(f => isGoods(f.label) === goods).map((f, i) => (
-    <Section key={`${f.label}:${i}`} title={f.label}><DescTableView table={f.table!} /></Section>
-  ));
+  const tablesOf = (goods: boolean) => tableFields.filter(f => isGoods(f.label) === goods).map((f, i) => {
+    const canPrice = goods && i === 0 && !!onCompetitor && !!d?.products.some(p => p.kind === 'product') && f.table!.head.some(h => /конкурент/i.test(h));
+    return (
+      <Section key={`${f.label}:${i}`} title={f.label}>
+        <DescTableView table={f.table!} />
+        {goods && i === 0 && <CompetitorLine products={d!.products} />}
+        {canPrice && (
+          <button type="button" onClick={onCompetitor!} className={`${BTN_GHOST} mt-2`}>
+            {d!.products.some(p => p.kind === 'product' && p.competitorPrice) ? 'Изменить цену конкурента' : 'Указать цену конкурента'}
+          </button>
+        )}
+      </Section>
+    );
+  });
   const fullText = d?.description ? (
     <div className="mt-1.5">
       <button type="button" onClick={() => setFull(v => !v)} aria-expanded={full}
@@ -409,12 +473,7 @@ function Context({ task: t, d, loading, slot }: { task: LogistTask; d: LogistTas
     const text = comment ?? (d.fields.length ? null : d.description || null);
     return (
       <>
-        {tableFields.filter(f => isGoods(f.label)).map((f, i) => (
-          <Section key={`${f.label}:${i}`} title={f.label}>
-            <DescTableView table={f.table!} />
-            {i === 0 && <CompetitorLine products={d.products} />}
-          </Section>
-        ))}
+        {tablesOf(true)}
         <Section title={comment || d.fields.length ? 'Комментарий менеджера' : 'Текст задачи'}>
           {text
             ? <p className="min-w-0 whitespace-pre-wrap break-words text-[15px] font-medium leading-snug">{text}</p>

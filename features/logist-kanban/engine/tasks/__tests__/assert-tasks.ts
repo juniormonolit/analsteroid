@@ -110,6 +110,13 @@ t('руководитель логистов переназначает и бе�
   assert.equal(canOf(task(5), lead).reassign, false);
   assert.equal(canOf(task(5), lead).take, false);
 });
+t('цену конкурента вписывает только постановщик, пока запрос не закрыт', () => {
+  assert.equal(canOf(task(3), manager).competitor, true);
+  assert.equal(canOf(task(4), manager).competitor, true);
+  assert.equal(canOf(task(5), manager).competitor, false);
+  assert.equal(canOf(task(3), logist).competitor, false);
+  assert.equal(canOf(task(3), lead).competitor, false);
+});
 t('без Bitrix id ничего не берёт', () => {
   const c = canOf(task(2, '99'), { ...lead, me: null });
   assert.equal(c.take, false);
