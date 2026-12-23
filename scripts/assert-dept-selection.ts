@@ -6,7 +6,7 @@ import {
   allSelectionIds, normalizeSelection, expandSelection, compressSelection, deptSelectionLabel,
   splitDeptSelection, orhInSelectionSql, managerToken, isManagerToken, type DeptSelectionNode,
 } from '../lib/org/deptSelection.ts';
-import { assignCities, groupByCity, type CityTreeNode } from '../lib/org/deptCities.ts';
+import { assignCities, assignCitiesSafe, groupByCity, type CityTreeNode } from '../lib/org/deptCities.ts';
 
 let passed = 0;
 const ok = (cond: boolean, label: string) => { assert.ok(cond, label); passed++; };
@@ -122,5 +122,26 @@ ok(spb.some(id => part.has(id)) && !spb.every(id => part.has(id)), 'город �
 // Срез прав: вложенный отдел верхней строкой остаётся в своём городе; пустое дерево — пусто.
 assert.deepEqual(groupByCity([org[3].children![0]]).cities.map(c => c.name), ['Москва']); passed++;
 assert.deepEqual(groupByCity([]), { cities: [], rest: [] }); passed++;
+
+// Поровну людей в двух филиалах — город один и тот же при любом порядке строк.
+const tie = [...counts(['1'], 'Краснодар', 3), ...counts(['1'], 'Москва/МО', 3), ...counts(['1'], 'Екатеринбург', 3)];
+for (const rows of [tie, [...tie].reverse()]) {
+  const node = unit('1');
+  assignCities([node], rows);
+  assert.equal(node.city, 'Москва'); passed++;
+}
+
+// Сбой запроса филиалов: не бросает, дерево целиком без городов, ошибка в логе.
+const broken = [unit('20', ['1']), unit('25', ['2'])];
+const logged: unknown[][] = [];
+const realError = console.error;
+console.error = (...args: unknown[]) => { logged.push(args); };
+try {
+  await assignCitiesSafe(broken, () => Promise.reject(new Error('permission denied for table org_resolved_hierarchy')));
+} finally {
+  console.error = realError;
+}
+assert.deepEqual(groupByCity(broken), { cities: [], rest: broken }); passed++;
+ok(logged.length === 1 && String(logged[0][1]).includes('permission denied'), 'ошибка записана в лог');
 
 console.log(`OK dept selection: ${passed} проверок`);

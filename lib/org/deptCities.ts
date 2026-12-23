@@ -21,6 +21,11 @@ export interface CityTreeNode {
 
 export interface BranchCount { departmentId: string; branch: string | null; count: number }
 
+const rank = (branch: string) => {
+  const i = CITIES.findIndex(c => c.branch === branch);
+  return i < 0 ? CITIES.length : i;
+};
+
 /** Проставляет `city` узлам. `units` — подразделения прямо под «Отделом продаж», ДО среза прав. */
 export function assignCities(units: CityTreeNode[], counts: readonly BranchCount[]): void {
   const byDept = new Map<string, BranchCount[]>();
@@ -36,9 +41,22 @@ export function assignCities(units: CityTreeNode[], counts: readonly BranchCount
         if (c.branch) total.set(c.branch, (total.get(c.branch) ?? 0) + c.count);
       }
     }
-    const main = [...total].sort((a, b) => b[1] - a[1])[0]?.[0];
+    // Поровну людей — берём филиал, стоящий раньше в CITIES: порядок строк из БД на город не влияет.
+    const main = [...total].sort((a, b) => b[1] - a[1] || rank(a[0]) - rank(b[0]))[0]?.[0];
     const city = CITIES.find(c => c.branch === main)?.name;
     if (city) nodes.forEach(n => { n.city = city; });
+  }
+}
+
+/**
+ * Загрузка филиалов + `assignCities`. Город — лишь уровень показа, поэтому сбой запроса (например,
+ * нет прав у прод-роли) не роняет фильтр: дерево остаётся без городов, ошибка — в лог сервера.
+ */
+export async function assignCitiesSafe(units: CityTreeNode[], loadCounts: () => Promise<BranchCount[]>): Promise<void> {
+  try {
+    assignCities(units, await loadCounts());
+  } catch (e) {
+    console.error('[org-structure] филиалы не загрузились, дерево без городов:', e);
   }
 }
 

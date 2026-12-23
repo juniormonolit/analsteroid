@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { getSession } from '@/lib/auth/session';
 import { analyticsDb } from '@/lib/db/clients';
 import { getSessionScope, type SessionScope } from '@/lib/org/sessionScope';
-import { assignCities } from '@/lib/org/deptCities';
+import { assignCitiesSafe } from '@/lib/org/deptCities';
 
 interface DeptNode {
   id: string;
@@ -87,12 +87,14 @@ export async function GET(req: NextRequest) {
   const salesTree = salesRoot ? salesRoot.children : roots;
 
   // Город считается по всем людям подразделения и до среза прав — он не зависит от того, кто смотрит.
-  const branches = await db.query<{ department_id: string; branch: string | null; count: number }>(
-    `SELECT department_id::text AS department_id, branch, count(DISTINCT manager_bitrix_user_id)::int AS count
-       FROM sa.org_resolved_hierarchy
-      WHERE is_active = true AND department_id IS NOT NULL
-      GROUP BY 1, 2`);
-  assignCities(salesTree, branches.rows.map(b => ({ departmentId: b.department_id, branch: b.branch, count: b.count })));
+  await assignCitiesSafe(salesTree, async () => {
+    const branches = await db.query<{ department_id: string; branch: string | null; count: number }>(
+      `SELECT department_id::text AS department_id, branch, count(DISTINCT manager_bitrix_user_id)::int AS count
+         FROM sa.org_resolved_hierarchy
+        WHERE is_active = true AND department_id IS NOT NULL
+        GROUP BY 1, 2`);
+    return branches.rows.map(b => ({ departmentId: b.department_id, branch: b.branch, count: b.count }));
+  });
 
   return NextResponse.json({ tree: pruneToScope(salesTree, scope) });
 }
