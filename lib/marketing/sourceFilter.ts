@@ -100,8 +100,11 @@ export function expandProjects(values: readonly string[]): string[] {
 /**
  * Галочки → значения фильтра при «Применить» и снятии чипа. Выбирают проекты по одному; прежнее
  * `brand:<id>` сохраняется, только пока отмечены все его проекты, — отчёт остаётся тем же.
+ * Ничего не меняли — значения и их порядок (а значит и URL) прежние.
  */
 export function applyProjects(previous: readonly string[], ids: readonly string[]): string[] {
+  const before = expandProjects(previous);
+  if (before.length === ids.length && before.every(id => ids.includes(id))) return [...previous];
   const rest = new Set(ids);
   const brands = previous.filter(v => {
     const node = PROJECT_TREE.find(n => n.value === v);

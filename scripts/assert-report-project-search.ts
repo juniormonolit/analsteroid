@@ -9,7 +9,7 @@ const { createProjectSearch, highlightParts, sourceTitle, searchMatcher } = awai
 const { PROJECT_TREE, PROJECT_LIST } = await import('../lib/marketing/sourceFilter');
 const { attrIdSet, sourceIdMatcher } = await import('../lib/marketing/sources');
 
-const search = createProjectSearch();
+const search = createProjectSearch([], SOURCE_NAMES);
 const projects = (q: string, find = search) => find(q).map(f => f.project.value);
 for (const code of Object.keys(SOURCE_NAMES)) assert.ok(Object.hasOwn(SOURCE_ATTRS, code), `код без соответствия: ${code}`);
 
@@ -57,7 +57,7 @@ assert.ok(!searchMatcher('qqq').text('Монолит'));
 const codes = [...Object.keys(SOURCE_ATTRS), 'new-wappi', '__null__'];
 const catalog = [{ source_id: 'new-wappi', name: 'Wappi новый канал' }, { source_id: '455', name: 'zhbi77.ru переименован' }];
 const catalogMap = new Map(catalog.map(c => [c.source_id, { name: c.name }])) as Parameters<typeof attrIdSet>[2];
-const withCatalog = createProjectSearch(catalog);
+const withCatalog = createProjectSearch(catalog, SOURCE_NAMES);
 assert.ok(projects('wappi', withCatalog).includes('sarafan'), 'новый источник из справочника');
 for (const q of ['zhbi77', 'wappi', 'жби мск']) {
   for (const { project, sources } of withCatalog(q)) {
@@ -76,6 +76,12 @@ assert.deepEqual(hits('zhbi77.ru - Монолит (МСК)', 'ZHBI77 мск'), [
 assert.deepEqual(hits('zhbi77.ru - 74951087596', '8 495 108-75-96'), ['74951087596']);
 assert.equal(highlightParts('Монолит', '').map(p => p.text).join(''), 'Монолит');
 
+
+// «Применить» без правок не переставляет значения в URL.
+const { applyProjects, expandProjects } = await import('../lib/marketing/sourceFilter');
+for (const previous of [['velesark-seo-spb', 'monolit-seo-msk'], ['monolit-seo-msk', 'brand:velesark'], ['нет-такого', 'monolit-seo-msk'], []]) {
+  assert.deepEqual(applyProjects(previous, expandProjects(previous)), previous);
+}
 
 console.log('report-project-search: ok', {
   zhbi77: projects('zhbi77'), 'жби мск': search('жби мск').map(f => f.project.label),

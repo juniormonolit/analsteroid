@@ -15,7 +15,8 @@ const {
 } = await import('../lib/marketing/sourceFilter');
 
 const { createProjectSearch } = await import('../lib/marketing/projectSearch');
-const searchProjectTree = createProjectSearch();
+const { SOURCE_NAMES } = await import('../lib/marketing/sourceNamesData');
+const searchProjectTree = createProjectSearch([], SOURCE_NAMES);
 
 const BRAND = 'brand:velesark';
 const node = PROJECT_TREE.find(n => n.value === BRAND)!;

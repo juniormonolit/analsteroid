@@ -1,9 +1,8 @@
 // Поиск в фильтре «Проект» (задача 14199): по названию бренда и проекта и по названиям, сайтам и
 // телефонам источников внутри проекта. Только поиск: выбирается, как и прежде, проект или бренд.
-// Клиентски-безопасный модуль.
+// Клиентски-безопасный модуль: названий источников в нём нет, их передают аргументом.
 import { sourceProject } from './sourceAttrs';
 import { PROJECT_LIST } from './sourceFilter';
-import { SOURCE_NAMES } from './sourceNamesData';
 
 /** Источник из справочника приложения: новые, которых ещё нет в файле маркетинга. */
 export type CatalogSource = { source_id: string; name?: string | null };
@@ -88,9 +87,12 @@ export function highlightParts(text: string, query: string): { text: string; hit
   return parts;
 }
 
+/** Код источника → название из файла маркетинга (/api/catalog/source-names). */
+export type SourceNames = Readonly<Record<string, string>>;
+
 /** id проекта → названия его источников (по коду: сперва из файла, затем из справочника). */
-function projectSources(catalog: readonly CatalogSource[]): Map<string, string[][]> {
-  const byCode = new Map<string, string[]>(Object.entries(SOURCE_NAMES).map(([code, name]) => [code, [name]]));
+function projectSources(catalog: readonly CatalogSource[], sourceNames: SourceNames): Map<string, string[][]> {
+  const byCode = new Map<string, string[]>(Object.entries(sourceNames).map(([code, name]) => [code, [name]]));
   const catalogName = new Map<string, string>();
   for (const { source_id, name } of catalog) {
     if (!name) continue;
@@ -110,10 +112,11 @@ function projectSources(catalog: readonly CatalogSource[]): Map<string, string[]
 
 /**
  * Сначала проекты, совпавшие названием, затем найденные только по источнику. Пустой запрос —
- * весь список.
+ * весь список. Без названий из файла (нет прав, ещё грузятся, ошибка) ищем только по проектам:
+ * названия из справочника тогда тоже не берём.
  */
-export function createProjectSearch(catalog: readonly CatalogSource[] = []): (query: string) => FoundProject[] {
-  const index = projectSources(catalog);
+export function createProjectSearch(catalog: readonly CatalogSource[] = [], names: SourceNames = {}): (query: string) => FoundProject[] {
+  const index = projectSources(Object.keys(names).length ? catalog : [], names);
   return query => {
     const match = searchMatcher(query);
     const byName: FoundProject[] = [];

@@ -4,18 +4,34 @@
 // DepartmentPicker (FilterBar.tsx): поповер, поиск, галочки, «Очистить», «Отмена»/«Применить».
 // «Проект» — плоский список: каждый проект («Велесарк · СПб · SEO») отдельной строкой (14199).
 import { useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, FolderKanban, X } from 'lucide-react';
 import { Popover } from '@/components/ui/Popover';
 import {
   ATTR_OPTIONS, ATTR_SECTIONS, applyProjects, attrChips, expandProjects, projectSummary, projectTitle, type AttrSelection,
 } from '@/lib/marketing/sourceFilter';
-import { createProjectSearch, highlightParts, searchMatcher, sourceTitle } from '@/lib/marketing/projectSearch';
+import { createProjectSearch, highlightParts, searchMatcher, sourceTitle, type SourceNames } from '@/lib/marketing/projectSearch';
 import { useMarketingCatalog } from '@/features/marketing/lib/useMarketingCatalog';
 import type { SourceAttrKey } from '@/lib/marketing/sourceAttrs';
 
 const NONE: AttrSelection = { project: [], channel: [], kind: [] };
 const count = (s: AttrSelection) => ATTR_SECTIONS.reduce((n, { key }) => n + s[key].length, 0);
 const SHOWN_SOURCES = 2;
+const NO_NAMES: SourceNames = {};
+
+/** Названия источников приходят с сервера и только тем, кому они положены. */
+function useSourceNames(enabled: boolean): SourceNames {
+  return useQuery({
+    queryKey: ['source-names'],
+    queryFn: async () => {
+      const res = await fetch('/api/catalog/source-names');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return ((await res.json()) as { names: SourceNames }).names;
+    },
+    staleTime: 10 * 60 * 1000,
+    enabled,
+  }).data ?? NO_NAMES;
+}
 
 function Highlight({ text, query }: { text: string; query: string }) {
   return highlightParts(text, query).map((p, i) => p.hit
@@ -45,7 +61,9 @@ export function SourceAttrPicker({ value, onChange }: { value: AttrSelection; on
   const match = searchMatcher(q);
   // Новые источники, которых ещё нет в файле маркетинга, — из общего справочника.
   const catalog = useMarketingCatalog(open).data?.sources;
-  const findProjects = useMemo(() => createProjectSearch(catalog), [catalog]);
+  const names = useSourceNames(open);
+  const bySources = Object.keys(names).length > 0;
+  const findProjects = useMemo(() => createProjectSearch(catalog, names), [catalog, names]);
   // Проекты в черновике — по одному.
   const projects = findProjects(q);
   const checked = new Set(draft.project);
@@ -129,8 +147,9 @@ export function SourceAttrPicker({ value, onChange }: { value: AttrSelection; on
         <input
           value={search}
           onChange={e => setSearch(e.target.value)}
-          placeholder="Проект, сайт, телефон…"
-          aria-label="Поиск по проектам, источникам, сайтам и телефонам, а также по типу и виду"
+          maxLength={100}
+          placeholder={bySources ? 'Проект, сайт, телефон…' : 'Проект, тип, вид…'}
+          aria-label={bySources ? 'Поиск по проектам, источникам, сайтам и телефонам, а также по типу и виду' : 'Поиск по проектам, типу и виду'}
           // text-base на мобиле — иначе iOS зумит при фокусе
           className="w-full text-base sm:text-sm border border-[var(--color-border)] rounded-md px-2 py-1.5 bg-[var(--color-bg)] text-[var(--color-text)] outline-none focus:border-[var(--color-accent)]"
         />
@@ -138,7 +157,7 @@ export function SourceAttrPicker({ value, onChange }: { value: AttrSelection; on
       <div className="overflow-y-auto flex-1 py-1 max-h-[min(300px,50dvh)] sm:max-h-[300px]">
         {sections.length === 0 && (
           <div role="status" className="px-3 py-4 text-xs break-words text-[var(--color-text-muted)]">
-            По запросу «{q}» ничего не нашлось. Поиск идёт по проектам, источникам, сайтам и телефонам.
+            По запросу «{q}» ничего не нашлось. {bySources ? 'Поиск идёт по проектам, источникам, сайтам и телефонам.' : 'Поиск идёт по проектам, типу и виду.'}
           </div>
         )}
         {sections.map(s => {
