@@ -11,13 +11,14 @@
 // Текст задачи — шаблон в момент выдачи + комментарий РОПа; постановщик — тот, кто поставил в очередь.
 // Идемпотентность: queued → issuing (UPDATE … WHERE status='queued') → createRepeatTask → issued. Зависшее
 // в issuing (процесс упал посреди Битрикса) не повторяется само — failed «проверьте вручную».
-import { systemDb } from '@/lib/db/clients';
+import { analyticsDb, systemDb } from '@/lib/db/clients';
 import { buildRepeatBoard, fetchManagerLoad, type KanbanCard } from './board';
 import { createRepeatTask, DealCreateError } from './createDeal';
 import { fetchKanbanSettings, getTemplate, renderTemplate } from './settings';
 import { newRequestId } from './log';
 import { WINDOW_DAYS } from './config';
-import { queueScore } from './autoIssueRule';
+import { queueScore, queueSlots, type AutoIssueDept } from './autoIssueRule';
+import { fetchDueToday } from './dueToday';
 import { rememberDealClient } from './dealFixes';
 import { normalizeParticipants, type TaskParticipants } from './participants';
 
@@ -268,6 +269,9 @@ export async function runQueueIssue(opts: { force?: boolean } = {}): Promise<Iss
     ).then(r => new Map(r.rows.map(x => [x.m, Number(x.n)]))),
     managerDirectory(mgrIds),
   ]);
+  // Отдел на правиле «дела на сегодня» (собрание 23.12): норма активных задач его очередь не держит.
+  const todayDept = await todayRuleDepts(mgrIds, settings.autoIssue);
+  const due = await fetchDueToday([...todayDept.keys()]);
 
   let issued = 0, removed = 0, failed = 0;
   const RUN_CAP = 5;
@@ -276,7 +280,7 @@ export async function runQueueIssue(opts: { force?: boolean } = {}): Promise<Iss
   for (const [mid, items] of byMgr) {
     const info = names.get(mid);
     if (!info?.active) continue; // уволен/неактивен — очередь заморожена (видно РОПу)
-    const slots = Math.min(settings.managerTaskLimit - (load[mid] ?? 0), settings.queueDailyLimit - (today.get(mid) ?? 0));
+    const slots = queueSlots({ load: load[mid] ?? 0, dueToday: due ? due.get(mid) ?? 0 : null, issuedToday: today.get(mid) ?? 0 }, settings, todayDept.get(mid) ?? null);
     // Снятие ненужных позиций делаем и без свободных слотов: держим очередь чистой.
     const cards = await boardCardsOf(mid, info.name).catch(e => { console.warn('[repeat-queue] доска менеджера', mid, e instanceof Error ? e.message : e); return null; });
     if (!cards) continue;
@@ -308,6 +312,17 @@ export async function runQueueIssue(opts: { force?: boolean } = {}): Promise<Iss
     auto = a.issued; issued += a.issued; failed += a.failed;
   }
   return { managers: byMgr.size, issued, removed, failed, auto, skipped: null };
+}
+
+/** Менеджеры, чей отдел на включённом правиле «дела на сегодня» → настройка отдела. */
+export async function todayRuleDepts(managerIds: string[], depts: AutoIssueDept[]): Promise<Map<string, AutoIssueDept>> {
+  const byRop = new Map(depts.filter(d => d.enabled && d.by === 'today').map(d => [d.ropId, d]));
+  if (!byRop.size || !managerIds.length) return new Map();
+  const r = await analyticsDb().query<{ id: string; rop: string }>(
+    `SELECT DISTINCT ON (manager_bitrix_user_id) manager_bitrix_user_id::text AS id, rop_bitrix_user_id::text AS rop
+       FROM sa.org_resolved_hierarchy WHERE manager_bitrix_user_id::text = ANY($1::text[])
+      ORDER BY manager_bitrix_user_id, is_active DESC NULLS LAST`, [managerIds]);
+  return new Map(r.rows.flatMap(x => { const d = byRop.get(x.rop); return d ? [[x.id, d] as const] : []; }));
 }
 
 export async function fetchQueueItem(id: number): Promise<QueueItem | null> {

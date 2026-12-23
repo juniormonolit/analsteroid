@@ -9,8 +9,10 @@
 //    статус, цикл, сделка ↗, срок | заказчик, логист крупно (исполнитель), менеджер, проект, «Ссылки»;
 //  • ряд действий ActionBar строго по can: взять, ответить результатом, вопрос менеджеру, принять, вернуть,
 //    переназначить; формы — Modal;
-//  • слева логисту — «Продукция из товаров», слот «Поставщики и закупки» (SuppliersSlot, закупки 1С и котировки — только
-//    логисту), прочие таблицы, сделка, запрос (разобранный заголовок, «Париж» = самовывоз), циклы, результаты, поля описания;
+//  • слева логисту (встреча 23.12, Осипов: «у нас есть товар, снизу комментарий, больше ничего не надо») — «Продукция из
+//    товаров» со сравнением с ценой конкурента, комментарий менеджера, условия (населённый пункт, цели, оплата), слот
+//    «Поставщики и закупки» (SuppliersSlot — только логисту), прочие таблицы, результаты, «Описание целиком». Блоков
+//    «Сделка», «Запрос», «Циклы» у логиста нет: ссылки на задачу и сделку, срок и цикл — в шапке;
 //    менеджеру — сделка и запрос сверху (аудит 19.12, п. 2.4); справа — чат задачи (TaskChatPane) с метками «Результат»;
 //  • над полем ответа — режим «Сообщение / Вопрос менеджеру / Ответить результатом» и шаблоны логистов (TemplatePicker);
 //    результат — с подтверждением «задача будет завершена». 409 no_token — плашка «откройте Монолитику из Битрикса»;
@@ -40,7 +42,7 @@ import { REQUEST_KIND_LABEL } from '../../engine/tasks/contract';
 import { SuppliersSlot } from './SuppliersSlot';
 import { AnswerForm, answerKey } from './AnswerForm';
 import type { AnswerStatusResponse } from '../../engine/answer/contract';
-import type { DescTable } from '../../engine/tasks/description';
+import { competitorSummary, logistBrief, type DescProductRow, type DescTable } from '../../engine/tasks/description';
 
 type Mode = 'message' | 'ask' | 'answer';
 type Notice = { tone: 'ok' | 'info' | 'warn' | 'error'; text: string } | null;
@@ -231,7 +233,8 @@ export function LogistTaskDrawer({ taskId, hint = null, logists = [], navSection
               <RotateCcw size={12} aria-hidden />цикл {t.cycles.n}
             </span>
           )}
-          {/* На телефоне сделка ↗ — в «Ссылках» и в блоке «Сделка»: шапка короче. */}
+{/* На телефоне задача ↗ и сделка ↗ — в «Ссылках»: шапка короче. */}
+          <span className="hidden sm:contents"><BxLink href={t.url} title="Задача в Битриксе">Задача № {t.id}</BxLink></span>
           {t.deal && <span className="hidden sm:contents"><BxLink href={t.deal.url} title="Сделка в Битриксе">Сделка № {t.deal.id}</BxLink></span>}
         </>}
         deadline={t.deadlineAt && !closed ? { text: fmtDT(t.deadlineAt), overdue: t.overdue } : null}
@@ -260,7 +263,7 @@ export function LogistTaskDrawer({ taskId, hint = null, logists = [], navSection
           </div>
         ) : null}
         actions={actions}
-        left={<Context task={t} d={d} loading={details.isLoading} slot={isReq ? <SuppliersSlot task={t} viewer={d?.viewer ?? null} /> : null} />}
+        left={<Context task={t} d={d} loading={details.isLoading} slot={isReq ? <SuppliersSlot task={t} viewer={d?.viewer ?? null} products={d?.products} /> : null} />}
         chat={<ChatPane task={t} d={d} me={me} loading={details.isLoading} mode={mode} modes={modes} setMode={setMode}
           askConfirm={() => new Promise<boolean>(res => { confirmRes.current = res; setConfirmOpen(true); })}
           onSent={after} onFail={fail} />} />
@@ -368,8 +371,8 @@ function Context({ task: t, d, loading, slot }: { task: LogistTask; d: LogistTas
   const [full, setFull] = useState(false);
   const deal = t.deal;
   const isReq = t.section === 'request';
-  // Логисту главное — что просят и у кого это брали: «Продукция из товаров» → «Поставщики и закупки» → остальное
-  // (аудит 19.12, п. 2.4). Менеджеру (ЛК, вкладка сделки) — как было: сделка и запрос сверху.
+  // Логисту — только нужное для ответа, в порядке Осипова (23.12): товары → комментарий менеджера → условия →
+  // «Поставщики и закупки» → услуги → результаты. Менеджеру (ЛК, вкладка сделки) — как было: сделка и запрос сверху.
   const logistFirst = !!d && (d.viewer.isLogist || d.viewer.isLogistLead);
   // Таблицы из описания («Продукция из товаров», «Доставка и услуги») — отдельными блоками (10.12: раньше склеивались
   // в строку «ТоварКол-воНаша цена…»).
@@ -378,6 +381,58 @@ function Context({ task: t, d, loading, slot }: { task: LogistTask; d: LogistTas
   const tablesOf = (goods: boolean) => tableFields.filter(f => isGoods(f.label) === goods).map((f, i) => (
     <Section key={`${f.label}:${i}`} title={f.label}><DescTableView table={f.table!} /></Section>
   ));
+  const fullText = d?.description ? (
+    <div className="mt-1.5">
+      <button type="button" onClick={() => setFull(v => !v)} aria-expanded={full}
+        className="min-h-11 rounded px-1 text-[12.5px] text-[var(--color-accent)] hover:bg-[var(--color-accent-soft)] sm:min-h-8">
+        {full ? 'Скрыть описание целиком' : 'Описание целиком'}
+      </button>
+      {full && <p className="mt-1 whitespace-pre-wrap break-words rounded-md bg-[var(--color-bg-hover)] px-3 py-2">{d.description}</p>}
+    </div>
+  ) : null;
+  const results = (d?.results.length ?? 0) > 0 ? (
+    <Section title={`Результаты · ${d!.results.length}`}>
+      <ol className="flex min-w-0 flex-col gap-2">
+        {d!.results.map((r, i) => (
+          <li key={i} className="min-w-0 rounded-md border-l-2 border-[var(--color-positive)] bg-[var(--color-bg-hover)] px-3 py-1.5">
+            <div className="text-[11.5px] text-[var(--color-text-muted)]">{r.at ? fmtDT(r.at) : ''}</div>
+            <div className="min-w-0 whitespace-pre-wrap break-words">{r.text}</div>
+          </li>
+        ))}
+      </ol>
+    </Section>
+  ) : null;
+
+  if (isReq && logistFirst && d) {
+    const { comment, terms } = logistBrief(d.fields);
+    // Полей БП нет (задачу поставили руками) — её текст и есть комментарий.
+    const text = comment ?? (d.fields.length ? null : d.description || null);
+    return (
+      <>
+        {tableFields.filter(f => isGoods(f.label)).map((f, i) => (
+          <Section key={`${f.label}:${i}`} title={f.label}>
+            <DescTableView table={f.table!} />
+            {i === 0 && <CompetitorLine products={d.products} />}
+          </Section>
+        ))}
+        <Section title={comment || d.fields.length ? 'Комментарий менеджера' : 'Текст задачи'}>
+          {text
+            ? <p className="min-w-0 whitespace-pre-wrap break-words text-[15px] font-medium leading-snug">{text}</p>
+            : <p className="text-[var(--color-text-muted)]">Менеджер ничего не написал.</p>}
+          {terms.length > 0 && (
+            <dl className="mt-2 flex min-w-0 flex-col border-t border-[var(--color-border)] pt-1.5">
+              {terms.map((f, i) => <Row key={i} label={f.label}><span className="whitespace-pre-wrap">{f.value}</span></Row>)}
+            </dl>
+          )}
+          {d.fields.length > 0 && fullText}
+        </Section>
+        {slot}
+        {tablesOf(false)}
+        {results}
+      </>
+    );
+  }
+
   return (
     <>
       {!isReq && (
@@ -397,7 +452,6 @@ function Context({ task: t, d, loading, slot }: { task: LogistTask; d: LogistTas
         </Section>
       )}
       {isReq && <>
-      {logistFirst && <>{tablesOf(true)}{slot}{tablesOf(false)}</>}
       <Section title="Сделка" extra={deal ? <BxLink href={deal.url}>№ {deal.id}</BxLink> : undefined}>
         {deal ? (
           <dl className="flex min-w-0 flex-col">
@@ -432,7 +486,7 @@ function Context({ task: t, d, loading, slot }: { task: LogistTask; d: LogistTas
       </Section>
 
       {/* Менеджеру — таблицы под запросом; слот «Поставщики и закупки» ему ничего не рисует (SuppliersSlot). */}
-      {!logistFirst && <>{tablesOf(true)}{tablesOf(false)}{slot}</>}
+      {tablesOf(true)}{tablesOf(false)}{slot}
 
       <Section title="Циклы">
         <dl className="flex min-w-0 flex-col">
@@ -443,18 +497,7 @@ function Context({ task: t, d, loading, slot }: { task: LogistTask; d: LogistTas
       </Section>
       </>}
 
-      {(d?.results.length ?? 0) > 0 && (
-        <Section title={`Результаты · ${d!.results.length}`}>
-          <ol className="flex min-w-0 flex-col gap-2">
-            {d!.results.map((r, i) => (
-              <li key={i} className="min-w-0 rounded-md border-l-2 border-[var(--color-positive)] bg-[var(--color-bg-hover)] px-3 py-1.5">
-                <div className="text-[11.5px] text-[var(--color-text-muted)]">{r.at ? fmtDT(r.at) : ''}</div>
-                <div className="min-w-0 whitespace-pre-wrap break-words">{r.text}</div>
-              </li>
-            ))}
-          </ol>
-        </Section>
-      )}
+      {results}
 
       <Section title="Из описания задачи">
         {loading && !d && <p className="text-[var(--color-text-muted)]">Загружаю описание…</p>}
@@ -463,18 +506,28 @@ function Context({ task: t, d, loading, slot }: { task: LogistTask; d: LogistTas
             {d.fields.filter(f => !f.table).map((f, i) => <Row key={i} label={f.label}><span className="whitespace-pre-wrap">{f.value}</span></Row>)}
           </dl>
         )}
-        {d && d.description && (
-          <div className="mt-1.5">
-            <button type="button" onClick={() => setFull(v => !v)} aria-expanded={full}
-              className="min-h-11 rounded px-1 text-[12.5px] text-[var(--color-accent)] hover:bg-[var(--color-accent-soft)] sm:min-h-8">
-              {full ? 'Скрыть описание целиком' : 'Описание целиком'}
-            </button>
-            {full && <p className="mt-1 whitespace-pre-wrap break-words rounded-md bg-[var(--color-bg-hover)] px-3 py-2">{d.description}</p>}
-          </div>
-        )}
+        {fullText}
         {d && !d.fields.length && !d.description && <p className="text-[var(--color-text-muted)]">Описания нет.</p>}
       </Section>
     </>
+  );
+}
+
+/** «Если она дешевле — входящая цена от конкурентов и сравнение» (Осипов, 23.12). Цен конкурента нет — ничего. */
+function CompetitorLine({ products }: { products: DescProductRow[] }) {
+  const c = competitorSummary(products);
+  if (!c) return null;
+  const same = Math.abs(c.diff) < 0.5;
+  const pct = Math.abs(c.pct).toLocaleString('ru-RU', { maximumFractionDigits: 1 });
+  return (
+    <p className="mt-1.5 flex min-w-0 flex-wrap items-baseline gap-x-2 rounded-md bg-[var(--color-bg-hover)] px-2 py-1.5 tabular-nums">
+      <span>Конкурент: <b className="font-semibold">{money(c.theirs)}</b></span>
+      <span className="text-[var(--color-text-muted)]">мы: {money(c.ours)}</span>
+      <span className={`font-medium ${same ? '' : c.diff > 0 ? 'text-[var(--color-negative)]' : 'text-[var(--color-positive)]'}`}>
+        {same ? 'цены равны' : c.diff > 0 ? `он дешевле на ${money(c.diff)} (${pct}%)` : `мы дешевле на ${money(-c.diff)} (${pct}%)`}
+      </span>
+      {c.rows < c.of && <span className="text-[11.5px] text-[var(--color-text-muted)]">по {c.rows} из {c.of} позиций — у остальных цены конкурента нет</span>}
+    </p>
   );
 }
 

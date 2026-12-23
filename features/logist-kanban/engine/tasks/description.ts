@@ -147,3 +147,25 @@ export function requestMetaOf(raw: string | null | undefined): { kind: 'cheaper'
   if (!goodsSum && rows.some(r => r.sum)) goodsSum = rows.reduce((s, r) => s + (r.sum ?? 0), 0);
   return { kind: fields.length ? (cheaper ? 'cheaper' : 'supply') : null, goodsSum };
 }
+
+/** Поля описания для карточки логиста (Осипов, 23.12): комментарий менеджера — отдельно и сверху, условия (населённый
+ *  пункт, цели, оплата…) — под ним; менеджер и общие суммы не нужны (менеджер — в шапке, суммы — в таблице товаров).
+ *  Пустые и прочерки не показываем. Всё как написано — в «Описание целиком». */
+export function logistBrief(fields: DescField[]): { comment: string | null; terms: DescField[] } {
+  const text = fields.filter(f => !f.table && !/^[\s\-–—.]*$/.test(f.value));
+  const isComment = (f: DescField) => /^комментарий/i.test(f.label);
+  const comment = text.filter(isComment).map(f => f.value).join('\n\n');
+  return { comment: comment || null, terms: text.filter(f => !isComment(f) && !/^(менеджер$|общая сумма)/i.test(f.label)) };
+}
+
+/** Сравнение с конкурентом по строкам товаров, где заполнена «Цена конкурента»: наша сумма и его сумма за те же
+ *  количества. Нет количества — за единицу. null — цены конкурента нет ни у одной позиции. */
+export interface CompetitorSummary { rows: number; of: number; ours: number; theirs: number; diff: number; pct: number }
+export function competitorSummary(rows: DescProductRow[]): CompetitorSummary | null {
+  const goods = rows.filter(r => r.kind === 'product');
+  const cmp = goods.filter(r => (r.competitorPrice ?? 0) > 0 && (r.price ?? 0) > 0);
+  if (!cmp.length) return null;
+  const sum = (pick: (r: DescProductRow) => number) => cmp.reduce((s, r) => s + pick(r) * (r.qty || 1), 0);
+  const ours = sum(r => r.price!), theirs = sum(r => r.competitorPrice!);
+  return { rows: cmp.length, of: goods.length, ours, theirs, diff: ours - theirs, pct: ((ours - theirs) / ours) * 100 };
+}
