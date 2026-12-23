@@ -1,6 +1,6 @@
 'use client';
 
-// Дерево с галочками: «Отделы и менеджеры» (FilterBar) и «Проекты» (SourceAttrPicker).
+// Дерево с галочками «Отделы и менеджеры» (FilterBar).
 import { useState, useRef, useEffect } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 
