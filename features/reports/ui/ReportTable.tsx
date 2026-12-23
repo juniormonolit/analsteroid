@@ -242,6 +242,8 @@ interface Props {
     busy: Map<string, string>;
     onToggle: (id: string) => void;
   };
+  // «Сущность: Проект» (#14208): имя «проект | канал | город» переносится, а не обрезается.
+  wrapNames?: boolean;
 }
 
 function fmtEmptyStateDate(d: Date): string {
@@ -325,6 +327,7 @@ export function ReportTable({
   grouping = 'none',
   searchOpen = null,
   dimensionLabel = 'Менеджер',
+  wrapNames = false,
   secondColumn,
   highlights = {},
   onRowClick, onCellClick, onSubtitleClick, onCreateTask, teamRowTask = true, onMetricChart,
@@ -1279,9 +1282,9 @@ export function ReportTable({
                   мобильном — flex-col (имя жирным первой строкой, #id мельче серым под
                   ним), на десктопе (md:) поведение НЕ меняется: та же однострочная
                   раскладка item-baseline+gap, что была всегда. */}
-              <span className="min-w-0 flex-1 flex flex-col md:flex-row md:items-baseline md:gap-1.5 md:truncate">
+              <span className={`min-w-0 flex-1 flex flex-col md:flex-row md:items-baseline md:gap-1.5 ${wrapNames ? '' : 'md:truncate'}`}>
                 <span
-                  className={`truncate ${isGroupRow ? 'font-semibold' : 'font-semibold md:font-normal'} ${canClickRow ? 'hover:text-[var(--color-accent)] hover:underline transition-colors' : ''}`}
+                  className={`${wrapNames ? 'min-w-0 whitespace-normal break-words' : 'truncate'} ${isGroupRow ? 'font-semibold' : 'font-semibold md:font-normal'} ${canClickRow ? 'hover:text-[var(--color-accent)] hover:underline transition-colors' : ''}`}
                   title={row.dimensionName}
                 >
                   {row.dimensionName}

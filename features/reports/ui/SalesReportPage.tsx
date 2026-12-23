@@ -2258,6 +2258,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
             searchOpen={searchOpen}
             highlights={effectiveHighlights}
             dimensionLabel={dimensionColumnLabel}
+            wrapNames={sourceMode && sourceDimension === 'project'}
             secondColumn={clientMode ? { label: 'Менеджер' } : undefined}
             onRowClick={handleRowClick}
             onCellClick={handleCellClick}
