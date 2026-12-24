@@ -5,7 +5,7 @@
 // (src_project | src_channel | src_kind, оператор in): так их применяют все движки, дрилл и
 // список сделок без отдельной проводки. Набор source_id на сервере даёт resolveSourceAttrFilters.
 import { PROJECT_NAMES, UNMAPPED_LABEL, UNMAPPED_PROJECT_ID, attrLabel, projectBrand, type SourceAttrKey } from './sourceAttrs';
-import { SOURCE_ATTRS } from './sourceAttrsData';
+import { SOURCE_ATTRS, MONOLIT_SPLITS } from './sourceAttrsData';
 import type { DealFilter } from '@/lib/metrics/dealFilters';
 
 export type AttrSelection = Record<SourceAttrKey, string[]>;
@@ -90,10 +90,12 @@ const order = (id: string) => listIndex.get(id) ?? PROJECT_LIST.length;
 
 /**
  * Выбранные значения → id проектов (галочки). `brand:<id>` из прежних ссылок и сохранённых
- * отчётов раскладывается в свои проекты; незнакомое значение остаётся как есть.
+ * отчётов раскладывается в свои проекты, прежний id разделённого проекта — в новые;
+ * незнакомое значение остаётся как есть.
  */
 export function expandProjects(values: readonly string[]): string[] {
-  return [...new Set(values.flatMap(v => PROJECT_TREE.find(n => n.value === v)?.projects.map(p => p.value) ?? [v]))]
+  return [...new Set(values.flatMap(v => PROJECT_TREE.find(n => n.value === v)?.projects.map(p => p.value)
+    ?? MONOLIT_SPLITS[v] ?? [v]))]
     .sort((a, b) => order(a) - order(b));
 }
 

@@ -21,15 +21,15 @@ const user = (roleName: string | null, isSuperadmin = false) => ({ id: 'u', isSu
 for (const session of [user(null, true), user('Администратор'), user('Маркетолог')]) {
   const { body } = await namesFor(session);
   assert.ok(Object.values(body.names!).some(n => n.includes('zhbi77')), session.roleName ?? 'супер-админ');
-  assert.ok(found(body.names!, 'zhbi77').includes('monolit-seo-msk'));
+  assert.ok(found(body.names!, '74951087596').includes('monolit-zhbi77-seo-msk'));
 }
 for (const role of ['МОП', 'РОП', 'Директор', 'Пользователь', null]) {
   const { status, body } = await namesFor(user(role));
   assert.equal(status, 200);
   assert.deepEqual(body, { names: {} }, String(role));
   // Ни из файла, ни из справочника; по названию проекта поиск работает.
-  assert.deepEqual(found(body.names!, 'zhbi77'), [], String(role));
-  assert.ok(found(body.names!, 'монолит').includes('monolit-seo-msk'));
+  assert.deepEqual(found(body.names!, '74951087596'), [], String(role));
+  assert.ok(found(body.names!, 'монолит').includes('monolit-zhbi77-seo-msk'));
   assert.ok(createProjectSearch(catalog, body.names!)('монолит').every(f => !f.sources));
 }
 const anonymous = await namesFor(null);

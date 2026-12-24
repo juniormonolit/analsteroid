@@ -1,6 +1,6 @@
 // Разрез «Проект» и группировки «По проекту / По типу / По виду» маркетинговых отчётов (задачи
 // 14085, 14087). Клиентски-безопасный модуль: им пользуются и движок, и браузер.
-import { SOURCE_ATTRS, PROJECTS, BRANDS, SARAFAN, FREE, type SourceAttrs } from './sourceAttrsData';
+import { SOURCE_ATTRS, PROJECTS, BRANDS, MONOLIT_SPLITS, SARAFAN, FREE, type SourceAttrs } from './sourceAttrsData';
 
 export const UNMAPPED_LABEL = 'Не разнесено';
 export const UNMAPPED_PROJECT_ID = 'unmapped';
@@ -30,8 +30,10 @@ export const BRAND_PREFIX = 'brand:';
 const normalize = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
 const brandByName = new Map(Object.entries(BRANDS).map(([id, name]) => [normalize(name), id]));
 const brandOfProject = new Map<string, string>();
+// У разделённых проектов между брендом и «|» стоит источник — бренд не из названия.
+const splitIds = new Set(Object.values(MONOLIT_SPLITS).flat());
 for (const [id, name] of names) {
-  const brand = brandByName.get(normalize(name.split('|')[0]));
+  const brand = splitIds.has(id) ? 'monolit' : brandByName.get(normalize(name.split('|')[0]));
   if (brand) brandOfProject.set(id, BRAND_PREFIX + brand);
 }
 

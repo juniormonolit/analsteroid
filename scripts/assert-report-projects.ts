@@ -1,15 +1,17 @@
 // Разрез «Проект» (задача 14085): правила соответствия и условия отбора сделок.
 import assert from 'node:assert/strict';
-import { sourceAttrs, sourceProject, sourceAttr, projectName, attrRowId, splitAttrRowId, isAttrGrouping, UNMAPPED_LABEL, PROJECT_NAMES, ATTR_ANY } from '../lib/marketing/sourceAttrs';
-import { SOURCE_ATTRS, PROJECTS } from '../lib/marketing/sourceAttrsData';
+import { sourceAttrs, sourceProject, sourceAttr, projectName, attrRowId, splitAttrRowId, isAttrGrouping, UNMAPPED_LABEL, PROJECT_NAMES, ATTR_ANY, projectBrand } from '../lib/marketing/sourceAttrs';
+import { SOURCE_ATTRS, PROJECTS, MONOLIT_SPLITS } from '../lib/marketing/sourceAttrsData';
+import { SOURCE_NAMES } from '../lib/marketing/sourceNamesData';
+import { expandProjects } from '../lib/marketing/sourceFilter';
 import { sourceIdsWhere, sourceIdMatcher, attrIdSet, dimensionWhere } from '../lib/marketing/sources';
 import { MARKETING_PRESETS } from '../lib/marketing/presets';
 
 assert.equal(Object.keys(MARKETING_PRESETS)[0], 'projects', 'отчёт первый в «Маркетинге»');
 
 const project = (id: string | null, name?: string) => projectName(sourceProject(id, name));
-assert.equal(sourceProject('255'), 'monolit-seo-spb', 'в URL и сохранённых отчётах — id, не номер строки');
-assert.equal(project('255'), 'Монолит | SEO | СПб');
+assert.equal(sourceProject('255'), 'monolit-region-seo-spb', 'в URL и сохранённых отчётах — id, не номер строки');
+assert.equal(project('255'), 'Монолит Регион | SEO | СПб');
 assert.equal(project('JIVO AI'), 'JIVO A', 'JIVO A отдельно от САРАФАН');
 for (const code of ['CALL', 'RECOMMENDATION', '6714', '']) assert.equal(sourceProject(code), 'sarafan', code);
 assert.equal(sourceProject('999|NEW', 'MAX Wappi: manager1'), 'sarafan', 'новый Wappi');
@@ -26,10 +28,42 @@ for (const [code, [pid]] of Object.entries(SOURCE_ATTRS)) {
   assert.ok(PROJECT_NAMES.has(sourceProject(code)), code);
 }
 // Различия только регистром букв — один проект (решение Стаса 23.12); других склеек нет.
-assert.equal(PROJECT_NAMES.size, 184);
+assert.equal(PROJECT_NAMES.size, 195);
 // #14722: 257 — «Монобетон», а не «Монолит МСК»; остальные его источники на месте.
 assert.equal(project('257'), 'Монобетон | SEO | СПб');
-assert.equal(sourceProject('455'), 'monolit-seo-msk');
+assert.equal(sourceProject('455'), 'monolit-zhbi77-seo-msk');
+// #14722: сайт и «Регион» — разные проекты, ни один код не потерян и не добавлен.
+for (const [name, codes] of [
+  ['Монолит Регион | SEO | СПб', '255 258 263 261'], ['Монолит gbi78.ru | SEO | СПб', '126 129 130 128'],
+  ['Монолит metall-prokat78.ru | SEO | СПб', '215 217 218 216'], ['Монолит monolit.spb.ru | SEO | СПб', '496 497'],
+  ['Монолит | SEO | СПб', '546 547 541'],
+  ['Монолит Регион | SEO | МСК', '260 264 254'], ['Монолит zhbi77.ru | SEO | МСК', '455 457 456'],
+  ['Монолит Регион | SEO | КРД', '471 472 591'], ['Монолит gbi78.ru | SEO | КРД', '135 136 138 137'],
+  ['Монолит Регион | SEO | Ростов-на-Дону', '603 7771 707'], ['Монолит gbi78.ru | SEO | Ростов-на-Дону', '611'],
+  ['Монолит Регион | SEO | Волгоград', '606 7778 706'], ['Монолит gbi78.ru | SEO | Волгоград', '617'],
+  ['Монолит Регион | SEO | Нижний Новгород', '597 705 7777'], ['Монолит gbi78.ru | SEO | Нижний Новгород', '608'],
+  ['Монолит Регион | SEO | Воронеж', '7779 708'], ['Монолит gbi78.ru | SEO | Воронеж', '614'],
+  ['Монолит metall-prokat78.ru | SEO ФИД | СПб', '167'], ['Монолит gbi78.ru | SEO ФИД | СПб', '168'],
+] as const) {
+  const own = Object.keys(SOURCE_ATTRS).filter(code => project(code) === name);
+  assert.deepEqual(own.sort(), codes.split(' ').sort(), name);
+}
+// Склеек «сайт + Регион» и «два сайта» больше нет ни в одном проекте.
+const sites = new Map<string, Set<string>>();
+for (const [code, name] of Object.entries(SOURCE_NAMES)) {
+  const site = /^Регион\s+-/i.test(name) ? 'Регион' : /[a-zа-я0-9.-]+\.(ru|shop|рф|com|su)(?![a-zа-я])/i.exec(name)?.[0].toLowerCase();
+  if (!site) continue;
+  const pid = sourceProject(code);
+  sites.set(pid, (sites.get(pid) ?? new Set()).add(site));
+}
+for (const [pid, found] of sites) assert.equal(found.size, 1, `${projectName(pid)}: ${[...found].join(', ')}`);
+// Прежний id из сохранённого отчёта отбирает те же коды, что и до разделения.
+const picked = (value: string) => Object.keys(SOURCE_ATTRS).filter(sourceIdMatcher(attrIdSet('project', value, new Map()))).sort();
+assert.deepEqual(picked('monolit-seo-msk'), ['254', '260', '264', '455', '456', '457']);
+assert.equal(picked('monolit-seo-spb').length, 17);
+assert.equal(picked('monolit-seo-fid-spb').join(), '167,168');
+assert.equal(expandProjects(['monolit-seo-spb']).length, 5);
+for (const id of Object.values(MONOLIT_SPLITS).flat()) assert.equal(projectBrand(id), 'brand:monolit', id);
 // #14632: 647 ушёл из «САРАФАН», соседние числовые коды остались.
 assert.equal(project('647'), 'ТД Монолит | SEO | МСК');
 for (const code of ['643', '649', '6714', '781230983044', '9052039172']) assert.equal(sourceProject(code), 'sarafan', code);
@@ -52,7 +86,7 @@ assert.equal(sourceAttrs('toString'), null);
 // Отбор (дрилл, группировки, фильтр): сделки без источника входят в САРАФАН и только в него.
 const catalog = new Map([['999|NEW', { name: 'MAX Wappi: manager1' }], ['999999', { name: 'Новый сайт' }]]);
 for (const [key, sarafan, other, unmapped] of [
-  ['project', 'sarafan', 'monolit-seo-spb', 'unmapped'],
+  ['project', 'sarafan', 'monolit-region-seo-spb', 'unmapped'],
   ['channel', 'САРАФАН', 'SEO', UNMAPPED_LABEL],
   ['kind', 'Единый источник САРАФАН', 'Телефон / звонок', UNMAPPED_LABEL],
 ] as const) {

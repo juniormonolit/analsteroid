@@ -15,9 +15,11 @@ for (const code of Object.keys(SOURCE_NAMES)) assert.ok(Object.hasOwn(SOURCE_ATT
 
 // ── Домен ──
 const zhbi = search('zhbi77');
-assert.ok(projects('zhbi77').includes('monolit-seo-msk'));
+assert.ok(projects('zhbi77').includes('monolit-zhbi77-seo-msk'));
 assert.ok(zhbi.every(f => f.project.label.startsWith('Монолит')), 'только «Монолит …»');
-const msk = zhbi.find(f => f.project.value === 'monolit-seo-msk')!;
+// Сайт вынесен в название проекта (#14722): по домену он находится сразу, по телефону — по источнику.
+assert.equal(zhbi.find(f => f.project.value === 'monolit-zhbi77-seo-msk')!.sources, undefined);
+const msk = search('74951087596').find(f => f.project.value === 'monolit-zhbi77-seo-msk')!;
 assert.ok(msk.sources!.every(n => n.includes('zhbi77.ru')), 'виден совпавший источник');
 for (const q of ['ZHBI77', 'https://zhbi77.ru/', 'www.zhbi77.ru', '  zhbi77.ru//  ', 'hbi77']) {
   assert.deepEqual(projects(q), projects('zhbi77'), q);
@@ -25,7 +27,7 @@ for (const q of ['ZHBI77', 'https://zhbi77.ru/', 'www.zhbi77.ru', '  zhbi77.ru//
 
 // ── Телефон ──
 for (const q of ['74951087596', '8 (495) 108-75-96', '+7 495 108 75 96', '1087596']) {
-  assert.ok(projects(q).includes('monolit-seo-msk'), q);
+  assert.ok(projects(q).includes('monolit-zhbi77-seo-msk'), q);
 }
 
 // ── Бренд и кириллица: как раньше, точные совпадения первыми ──
@@ -43,8 +45,8 @@ const two = search('жби мск');
 assert.ok(two.length > 0);
 assert.deepEqual(projects('  ЖБИ    МСК '), projects('жби мск'));
 assert.deepEqual(projects('мск жби').sort(), projects('жби мск').sort());
-assert.ok(projects('zhbi77 почта').includes('monolit-seo-msk'), 'слова из названия источника');
-assert.ok(projects('zhbi77 seo мск').includes('monolit-seo-msk'), 'источник и проект вместе');
+assert.ok(projects('zhbi77 почта').includes('monolit-zhbi77-seo-msk'), 'слова из названия источника');
+assert.ok(projects('zhbi77 seo мск').includes('monolit-zhbi77-seo-msk'), 'источник и проект вместе');
 assert.deepEqual(projects('zhbi77 велесарк'), []);
 
 // ── Ничего не найдено и пустой запрос ──
@@ -85,7 +87,7 @@ assert.equal(highlightParts('Монолит', '').map(p => p.text).join(''), 'М
 
 // «Применить» без правок не переставляет значения в URL.
 const { applyProjects, expandProjects } = await import('../lib/marketing/sourceFilter');
-for (const previous of [['velesark-seo-spb', 'monolit-seo-msk'], ['monolit-seo-msk', 'brand:velesark'], ['нет-такого', 'monolit-seo-msk'], []]) {
+for (const previous of [['velesark-seo-spb', 'monolit-seo-msk'], ['monolit-zhbi77-seo-msk', 'brand:velesark'], ['нет-такого', 'monolit-seo-msk'], []]) {
   assert.deepEqual(applyProjects(previous, expandProjects(previous)), previous);
 }
 
