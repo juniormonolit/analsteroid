@@ -30,7 +30,7 @@ export const PROJECTS: Readonly<Record<string, string>> = {
   'velesark-seo-msk': 'Велесарк | SEO | МСК',
   'monolit-region-seo-msk': monolitSplit('Регион', 'SEO', 'МСК'),
   'monolit-zhbi77-seo-msk': monolitSplit('zhbi77.ru', 'SEO', 'МСК'),
-  'monobeton-seo-spb': 'Монобетон | SEO | СПб',
+  'monobeton-seo-msk': 'Монобетон | SEO | МСК',
   'betonmash-seo-msk': 'БетонМаш | SEO | МСК',
   'nerudnaya-kompaniya-seo-msk': 'Нерудная компания | SEO | МСК',
   'stroymarket-msk-seo-msk-2': 'СтройМаркет МСК | SEO | МСК',
@@ -356,8 +356,8 @@ export const SOURCE_ATTRS: Readonly<Record<string, SourceAttrs>> = {
   '431': ['torgovo-stroitelnaya-kompaniya-seo-msk', 'SEO', 'Онлайн-чат / личные сообщения'],
   '428': ['torgovo-stroitelnaya-kompaniya-seo-msk', 'SEO', 'Заявка с сайта'],
   '16': ['velesark-seo-msk', 'SEO', 'Телефон / звонок'],
-  // Стас 24.12 (#14722): в файле маркетинга — «Монолит (МСК)», на деле это Монобетон СПб.
-  '257': ['monobeton-seo-spb', 'SEO', 'Телефон / звонок'],
+  // Стас 24.12 (#14722): в файле маркетинга — «Монолит (МСК)», на деле это Монобетон МСК.
+  '257': ['monobeton-seo-msk', 'SEO', 'Телефон / звонок'],
   '278': ['betonmash-seo-msk', 'SEO', 'Телефон / звонок'],
   '289': ['nerudnaya-kompaniya-seo-msk', 'SEO', 'Телефон / звонок'],
   '407': ['stroymarket-msk-seo-msk-2', 'SEO', 'Почта'],

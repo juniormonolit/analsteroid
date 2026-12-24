@@ -30,7 +30,7 @@ for (const [code, [pid]] of Object.entries(SOURCE_ATTRS)) {
 // Различия только регистром букв — один проект (решение Стаса 23.12); других склеек нет.
 assert.equal(PROJECT_NAMES.size, 195);
 // #14722: 257 — «Монобетон», а не «Монолит МСК»; остальные его источники на месте.
-assert.equal(project('257'), 'Монобетон | SEO | СПб');
+assert.equal(project('257'), 'Монобетон | SEO | МСК');
 assert.equal(sourceProject('455'), 'monolit-zhbi77-seo-msk');
 // #14722: сайт и «Регион» — разные проекты, ни один код не потерян и не добавлен.
 for (const [name, codes] of [

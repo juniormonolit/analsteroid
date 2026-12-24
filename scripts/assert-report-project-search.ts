@@ -56,7 +56,7 @@ assert.equal(search('   ').length, PROJECT_LIST.length);
 assert.ok(!searchMatcher('qqq').text('Монолит'));
 
 // #14722: «Монобетон» находится и по названию, и по телефону из прежнего названия источника.
-for (const q of ['монобетон', '4951084639', '8 (495) 108-46-39']) assert.deepEqual(projects(q), ['monobeton-seo-spb'], q);
+for (const q of ['монобетон', '4951084639', '8 (495) 108-46-39']) assert.deepEqual(projects(q), ['monobeton-seo-msk'], q);
 
 // #14632: по домену и телефону находится «ТД Монолит МСК».
 for (const q of ['msk.monolit.shop', '74951332768']) assert.deepEqual(projects(q), ['td-monolit-seo-msk'], q);
