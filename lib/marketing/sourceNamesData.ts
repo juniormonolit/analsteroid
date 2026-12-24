@@ -466,4 +466,5 @@ export const SOURCE_NAMES: Readonly<Record<string, string>> = {
   '256': 'Регион - 3095294 - Монолит (ЯК)',
   '87': 'https://betonolit.ru/ - 3093832 - ЭгидаБетон (G)',
   '93': 'https://betonolit.ru/ - Почта - ЭгидаБетон (G)',
+  '647': 'https://msk.monolit.shop - 74951332768 - ТД Монолит (МСК)',
 };

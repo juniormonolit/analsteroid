@@ -28,6 +28,7 @@ export const PROJECTS: Readonly<Record<string, string>> = {
   'stroymarket-msk-seo-msk-2': 'СтройМаркет МСК | SEO | МСК',
   'torgovo-stroitelnaya-kompaniya-krasnodar-seo-krd': 'Торгово строительная компания Краснодар | SEO | КРД',
   'td-monolit-seo-spb': 'ТД Монолит | SEO | СПб',
+  'td-monolit-seo-msk': 'ТД Монолит | SEO | МСК',
   'monolit-grupp-seo-spb': 'Монолит-Групп | SEO | СПб',
   'zhbi-i-keramzit-zavody-astra-seo-msk': 'ЖБИ и Керамзит заводы Астра | SEO | МСК',
   'gk-atlant-seo-spb': 'ГК Атлант | SEO | СПб',
@@ -800,7 +801,8 @@ export const SOURCE_ATTRS: Readonly<Record<string, SourceAttrs>> = {
   '6714': ['sarafan', 'САРАФАН', 'Единый источник САРАФАН'],
   '6442': ['sarafan', 'САРАФАН', 'Единый источник САРАФАН'],
   '781230983044': ['sarafan', 'САРАФАН', 'Единый источник САРАФАН'],
-  '647': ['sarafan', 'САРАФАН', 'Единый источник САРАФАН'],
+  // Стас 24.12 (#14632): msk.monolit.shop, в файле маркетинга кода без названия был в «САРАФАН».
+  '647': ['td-monolit-seo-msk', 'SEO', 'Телефон / звонок'],
   '649': ['sarafan', 'САРАФАН', 'Единый источник САРАФАН'],
   '9052039172': ['sarafan', 'САРАФАН', 'Единый источник САРАФАН'],
   '6712': ['sarafan', 'САРАФАН', 'Единый источник САРАФАН'],

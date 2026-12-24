@@ -56,6 +56,9 @@ assert.ok(!searchMatcher('qqq').text('Монолит'));
 // #14722: «Монобетон» находится и по названию, и по телефону из прежнего названия источника.
 for (const q of ['монобетон', '4951084639', '8 (495) 108-46-39']) assert.deepEqual(projects(q), ['monobeton-seo-spb'], q);
 
+// #14632: по домену и телефону находится «ТД Монолит МСК».
+for (const q of ['msk.monolit.shop', '74951332768']) assert.deepEqual(projects(q), ['td-monolit-seo-msk'], q);
+
 // ── Выбор найденного = выбор из дерева ──
 const codes = [...Object.keys(SOURCE_ATTRS), 'new-wappi', '__null__'];
 const catalog = [{ source_id: 'new-wappi', name: 'Wappi новый канал' }, { source_id: '455', name: 'zhbi77.ru переименован' }];

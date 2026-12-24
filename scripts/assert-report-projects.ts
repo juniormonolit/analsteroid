@@ -26,10 +26,13 @@ for (const [code, [pid]] of Object.entries(SOURCE_ATTRS)) {
   assert.ok(PROJECT_NAMES.has(sourceProject(code)), code);
 }
 // Различия только регистром букв — один проект (решение Стаса 23.12); других склеек нет.
-assert.equal(PROJECT_NAMES.size, 183);
+assert.equal(PROJECT_NAMES.size, 184);
 // #14722: 257 — «Монобетон», а не «Монолит МСК»; остальные его источники на месте.
 assert.equal(project('257'), 'Монобетон | SEO | СПб');
 assert.equal(sourceProject('455'), 'monolit-seo-msk');
+// #14632: 647 ушёл из «САРАФАН», соседние числовые коды остались.
+assert.equal(project('647'), 'ТД Монолит | SEO | МСК');
+for (const code of ['643', '649', '6714', '781230983044', '9052039172']) assert.equal(sourceProject(code), 'sarafan', code);
 for (const [pid, name] of [
   ['stroymarket-msk-seo-msk', 'СтройМаркет МСК | SEO | МСК'],
   ['torgovo-stroitelnaya-kompaniya-seo-krd', 'Торгово Строительная компания | SEO | КРД'],
