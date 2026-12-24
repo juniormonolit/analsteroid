@@ -20,6 +20,7 @@ import { WINDOW_DAYS } from './config';
 import { PLACEHOLDER_RE, fillOrStrip, placeholderKey } from './templatePlaceholders';
 import { bx } from '@/lib/bitrix/notify';
 import { parseAutoIssue, type AutoIssueDept } from './autoIssueRule';
+import { defaultTemplateFor } from './templateChoice';
 
 export class SettingsError extends Error {}
 
@@ -103,27 +104,46 @@ export async function saveKanbanSettings(patch: Partial<Record<keyof KanbanSetti
 
 // ── Шаблоны ────────────────────────────────────────────────────────────────
 
-export interface MessageTemplate { id: number; name: string; body: string; isDefault: boolean }
+export interface MessageTemplate {
+  id: number; name: string; body: string; isDefault: boolean;
+  /** По умолчанию для юрлиц (24.12): ключ default_template_ul в repeat_kanban_settings. Не отмечен ни один — юрлицам идёт общий. */
+  isDefaultUl: boolean;
+}
+const UL_KEY = 'default_template_ul';
 
 export const TEMPLATE_NAME_MAX = 120;
 export const TEMPLATE_BODY_MAX = 5000;
 
-type TemplateRow = { id: string; name: string; body: string; is_default: boolean };
-const toTemplate = (r: TemplateRow): MessageTemplate => ({ id: Number(r.id), name: r.name, body: r.body, isDefault: r.is_default });
+type TemplateRow = { id: string; name: string; body: string; is_default: boolean; is_default_ul?: boolean | null };
+const toTemplate = (r: TemplateRow): MessageTemplate => ({ id: Number(r.id), name: r.name, body: r.body, isDefault: r.is_default, isDefaultUl: r.is_default_ul === true });
 
 /** Все шаблоны: по умолчанию — первым, дальше по sort и id. */
 export async function listTemplates(): Promise<MessageTemplate[]> {
   const r = await systemDb().query<TemplateRow>(
-    `SELECT id::text AS id, name, body, is_default FROM repeat_kanban_templates ORDER BY is_default DESC, sort, id`,
+    `SELECT id::text AS id, name, body, is_default,
+            to_jsonb(id) = (SELECT value FROM repeat_kanban_settings WHERE key = $1) AS is_default_ul
+       FROM repeat_kanban_templates ORDER BY is_default DESC, sort, id`, [UL_KEY],
   );
   return r.rows.map(toTemplate);
 }
 
-/** Шаблон по id, без id — по умолчанию (нет такого — первый по порядку). null — шаблонов нет. */
-export async function getTemplate(id?: number | null): Promise<MessageTemplate | null> {
+/** Отметка «по умолчанию для юрлиц»: true — этот шаблон вместо прежнего, false — снять, если стояла на нём. */
+export async function setDefaultUl(id: number, on: boolean, by: string): Promise<void> {
+  if (on) {
+    await systemDb().query(
+      `INSERT INTO repeat_kanban_settings (key, value, updated_at, updated_by) VALUES ($1, to_jsonb($2::bigint), now(), $3)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now(), updated_by = EXCLUDED.updated_by`, [UL_KEY, id, by],
+    );
+  } else {
+    await systemDb().query(`DELETE FROM repeat_kanban_settings WHERE key = $1 AND value = to_jsonb($2::bigint)`, [UL_KEY, id]);
+  }
+}
+
+/** Шаблон по id; без id — по умолчанию для этого заказчика (templateChoice.ts). null — шаблонов нет. */
+export async function getTemplate(id?: number | null, clientKey?: string | null): Promise<MessageTemplate | null> {
   const list = await listTemplates();
   if (id != null) return list.find(t => t.id === id) ?? null;
-  return list.find(t => t.isDefault) ?? list[0] ?? null;
+  return defaultTemplateFor(list, clientKey);
 }
 
 function validTemplateInput(input: { name?: unknown; body?: unknown }, partial: boolean): { name?: string; body?: string } {

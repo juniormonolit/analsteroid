@@ -39,6 +39,7 @@
     "test:ai-mask": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-ai-mask.ts",
     "test:weather-week": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-weather-week.ts",
     "test:geo-parse": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-geo-parse.ts",
+    "test:repeat-template-choice": "node --experimental-strip-types --import ./scripts/test-stubs/register.mjs scripts/assert-repeat-template-choice.ts",
     "test:repeat-auto-issue": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-repeat-auto-issue.ts",
     "test:report-cache": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-report-run-cache.ts && node --experimental-strip-types --import ./scripts/test-stubs/register.mjs scripts/assert-report-run-route.ts",
     "test:dept-selection": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-dept-selection.ts",

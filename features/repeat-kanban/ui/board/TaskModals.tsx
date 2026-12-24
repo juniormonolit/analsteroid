@@ -14,6 +14,7 @@ import {
   taskUrl, LOST_STAGES, WON_STAGES } from '../../engine/config';
 import type { KanbanCard } from '../../engine/board';
 import { TemplatePicker } from '../RepeatKanbanSettings';
+import { defaultHint, defaultTemplateFor } from '../../engine/templateChoice';
 import { ParticipantsPicker, initialParticipants, participantsPayload, usePeople } from '../ParticipantsPicker';
 import { AttachmentsRow, useAttachments } from '../Attachments';
 import { TimePicker } from '../TimePicker';
@@ -113,7 +114,7 @@ export function ReassignPicker({ opts, currentId, currentName, value, onChange, 
 // ── Очередь (миграция 237): «Сразу» или «В очередь» в окнах задачи ──────────────────────────
 export type TaskMode = 'now' | 'queue';
 export function useTemplates() {
-  const { data } = useQuery<{ templates: { id: number; name: string; isDefault: boolean }[]; settings?: { queueDailyLimit?: number; managerTaskLimit?: number } }>({
+  const { data } = useQuery<{ templates: { id: number; name: string; isDefault: boolean; isDefaultUl?: boolean }[]; settings?: { queueDailyLimit?: number; managerTaskLimit?: number } }>({
     queryKey: ['repeat-kanban-templates'],
     queryFn: async () => { const r = await fetch('/api/repeat-kanban/settings'); return r.ok ? r.json() : { templates: [] }; },
     staleTime: 60_000,
@@ -187,7 +188,7 @@ export function TaskModal({ card, load, limit, reassign, onClose, onSaved }: { c
   const [mode, setMode] = useState<TaskMode>('now');
   const { templates, dailyLimit } = useTemplates();
   const [qTemplate, setQTemplate] = useState('');
-  const qTid = qTemplate || String(templates.find(t => t.isDefault)?.id ?? templates[0]?.id ?? '');
+  const qTid = qTemplate || String(defaultTemplateFor(templates, card.clientKey)?.id ?? '');
   const [qComment, setQComment] = useState('');
   // Сменили менеджера — имя в тексте тоже (22.12). writtenFor — в черновике: окно закрыли с другим менеджером, а
   // открывается оно с текущим — имя вернётся.
@@ -298,7 +299,7 @@ export function TaskModal({ card, load, limit, reassign, onClose, onSaved }: { c
               <label className="flex flex-col gap-1 text-[var(--color-text-secondary)]">
                 Шаблон сообщения
                 <SearchSelect ariaLabel="Шаблон сообщения" value={qTid} onChange={setQTemplate}
-                  options={templates.length ? templates.map(t => ({ value: String(t.id), label: `${t.name}${t.isDefault ? ' · по умолчанию' : ''}` })) : [{ value: '', label: 'Шаблонов нет — без сообщения' }]}
+                  options={templates.length ? templates.map(t => ({ value: String(t.id), label: `${t.name}${defaultHint(t) ? ` · ${defaultHint(t)}` : ''}` })) : [{ value: '', label: 'Шаблонов нет — без сообщения' }]}
                   className="w-full justify-start bg-[var(--color-bg)]" />
               </label>
               <label className="flex flex-col gap-1 text-[var(--color-text-secondary)]">

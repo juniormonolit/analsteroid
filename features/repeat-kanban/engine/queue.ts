@@ -201,7 +201,7 @@ export async function issueItem(item: QueueItem, card: KanbanCard | null, opts: 
   // Склейка заказчиков: позиция на исходном ключе выдаётся на каноничный (карточка доски).
   const ck = card?.clientKey ?? item.clientKey;
   try {
-    const tpl = await getTemplate(item.templateId);
+    const tpl = await getTemplate(item.templateId, ck);
     const body = tpl ? (await renderTemplate(tpl.body, { clientKey: ck, managerId: item.managerId }).catch(() => '')).trim() : '';
     const comment = [body, item.comment?.trim()].filter(Boolean).join('\n\n');
     const res = await createRepeatTask({

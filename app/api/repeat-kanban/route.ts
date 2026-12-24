@@ -25,7 +25,8 @@ import { fetchRecentReassigns, type Reassign } from '@/features/repeat-kanban/en
 import { memberKeysOf, saveMerge, saveUnmerge } from '@/features/customers/engine/merge';
 import { refreshCompanyCustomers } from '@/features/customers/engine/customers';
 import { enqueue, fetchQueueItem, issueNow, removeByClient, removeFromQueue, setBoost, type DeadlineRule } from '@/features/repeat-kanban/engine/queue';
-import { fetchKanbanSettings, listTemplates, renderTemplate } from '@/features/repeat-kanban/engine/settings';
+import { fetchKanbanSettings, getTemplate, renderTemplate } from '@/features/repeat-kanban/engine/settings';
+import { AUTO_TEMPLATE } from '@/features/repeat-kanban/engine/templateChoice';
 import { resolvePeriod } from '@/features/repeat-kanban/engine/shippedGroups';
 import { setCustomerTags, TagError } from '@/features/repeat-kanban/engine/tags';
 import { normalizeParticipants } from '@/features/repeat-kanban/engine/participants';
@@ -569,8 +570,9 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
     if (body.action === 'create_task') {
       let comment = typeof body.text === 'string' ? body.text.trim() : '';
       // Массовая постановка (владелец 21.10): текста нет, есть шаблон — заполняем по заказчику.
-      if (!comment && typeof body.templateId === 'number') {
-        const tpl = (await listTemplates()).find(t => t.id === body.templateId);
+      // 'auto' — шаблон по умолчанию для этого заказчика: юрлицу свой (24.12).
+      if (!comment && (typeof body.templateId === 'number' || body.templateId === AUTO_TEMPLATE)) {
+        const tpl = await getTemplate(typeof body.templateId === 'number' ? body.templateId : null, clientKey);
         if (tpl) comment = (await renderTemplate(tpl.body, { clientKey,
           // Массовая постановка со сменой менеджера — в тексте имя нового (22.12).
           managerId: typeof body.newManagerId === 'string' && /^\d{1,10}$/.test(body.newManagerId) ? body.newManagerId : managerId })).trim();

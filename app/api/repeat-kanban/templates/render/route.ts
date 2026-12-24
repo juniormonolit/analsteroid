@@ -46,7 +46,7 @@ export async function POST(req: NextRequest) {
       const rawId = b.templateId;
       const id = rawId === undefined || rawId === null || rawId === '' ? null : Number(rawId);
       if (id !== null && !(Number.isInteger(id) && id > 0)) return NextResponse.json({ error: 'Некорректный шаблон' }, { status: 400 });
-      const t = await getTemplate(id);
+      const t = await getTemplate(id, clientKey);
       if (!t) return NextResponse.json({ error: id ? 'Шаблон не найден' : 'Шаблонов ещё нет' }, { status: 404 });
       body = t.body; templateId = t.id;
     }
