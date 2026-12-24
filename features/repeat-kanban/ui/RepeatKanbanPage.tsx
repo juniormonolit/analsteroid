@@ -516,7 +516,7 @@ export function RepeatKanbanPage() {
           <RepeatTaskDrawer key={taskCard.task.id} card={taskCard} name={cardName(taskCard)} note={notes?.[String(taskCard.task.id)] ?? null} canManage={canManage}
             star={<FavoriteStar marks={marks} taskId={taskCard.task.id} title={cardName(taskCard)} />}
             checkState={data?.aiCounts ? taskChecks?.[String(taskCard.task.id)] ?? { hasCall: false, check: null } : null}
-            renderReassign={reassignOpts ? (v, set, req) => <ReassignPicker opts={reassignOpts} currentId={taskCard.managerId} value={v} onChange={set} required={req} /> : null}
+            renderReassign={reassignOpts ? (v, set, req, cur) => <ReassignPicker opts={reassignOpts} currentId={cur.id} currentName={cur.name} value={v} onChange={set} required={req} /> : null}
             stale={!liveTaskCard}
             onReschedule={() => setRescheduleFor(taskCard)}
             aside={<BoardExtrasProvider value={extras}><CardFor c={taskCard} h={sideHandlers} /></BoardExtrasProvider>}

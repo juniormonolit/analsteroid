@@ -2,6 +2,7 @@
 // Массовые действия режима «Выбрать» (вынесены из RepeatKanbanPage.tsx, ТЗ 08.12 «единый канбан», этап 3):
 // «Поставить задачи» (по одной, с прогрессом), «В брак» (как «Сразу в брак» по каждой), «Разобрать» (одно решение на все
 // отмеченные «На разборе»). Права и проверки — сервера, как у одиночного действия.
+import { dealManager } from '../../cardManager';
 import { ReplyTemplateButton } from '../ReplyTemplates';
 import { useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
@@ -117,7 +118,7 @@ export function BulkTaskModal({ cards, loadOf, limit, reassign, onClose, onDone 
           <TimePicker value={deadlineTime} onChange={setDeadlineTime} />
         </div>
         {reassign && <ReassignPicker opts={reassign} currentId={null} value={newManager} onChange={setNewManager} />}
-        <ParticipantsPicker value={parts} onChange={setParts} managerIds={newManager ? [newManager] : [...new Set(cards.map(c => c.managerId))]} />
+        <ParticipantsPicker value={parts} onChange={setParts} managerIds={newManager ? [newManager] : [...new Set(cards.map(c => dealManager(c).id))]} />
         {mode === 'queue' && (
           <label className="flex flex-col gap-1 text-[var(--color-text-secondary)]">
             Добавка от РОПа ко всем (необязательно)
@@ -309,7 +310,7 @@ export function BulkReviewModal({ cards: initial, onClose, onDone }: { cards: Ka
               ))}
             </div>
             {decision === 'postpone' && <PostponePicker value={until} onChange={setUntil} />}
-            {decision === 'return' && <ParticipantsPicker value={parts} onChange={setParts} managerIds={[...new Set(cards.map(c => c.managerId))]} />}
+            {decision === 'return' && <ParticipantsPicker value={parts} onChange={setParts} managerIds={[...new Set(cards.map(c => dealManager(c).id))]} />}
             {decision === 'brak' && (
               <label className="flex flex-col gap-1 text-[var(--color-text-secondary)]">
                 Причина

@@ -1,6 +1,7 @@
 'use client';
 // Окна решений по заказчику (вынесены из RepeatKanbanPage.tsx, ТЗ 08.12 «единый канбан», этап 3): скрыть / предложить
 // скрыть, объединить с…, сразу в брак, разобрать отказ.
+import { dealManager } from '../../cardManager';
 import { useEffect, useState } from 'react';
 import { ExternalLink } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
@@ -208,7 +209,8 @@ export function ReviewModal({ card, reassign, onClose, onSaved }: { card: Kanban
   const [parts, setParts] = useState(initialParticipants);
   // «Вернуть менеджеру» — и сменить менеджера (17.11, владелец: «при возврате нужна возможность сменить менеджера»).
   const [newManager, setNewManager] = useState('');
-  const target = decision === 'return' && newManager ? newManager : card.managerId;
+  const owner = dealManager(card); // задача уйдёт ответственному за сделку, а не продавцу карточки
+  const target = decision === 'return' && newManager ? newManager : owner.id;
   const nameSync = useManagerNameInText({ managerId: target, text: comment, onSwap: swap => setComment(swap) });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -255,7 +257,7 @@ export function ReviewModal({ card, reassign, onClose, onSaved }: { card: Kanban
               <ExternalLink size={13} /> Сделка #{card.deal.dealId} · {card.deal.stageName}
             </a>
           )}
-          <div className="mt-1 text-[var(--color-text-secondary)]">{card.managerName} · {card.dozvonFail ? `${TOUCHES} попытки в разные дни, дозвона нет` : `закрыта ${fmtDay(card.deal?.lostAt ?? null)}`}</div>
+          <div className="mt-1 text-[var(--color-text-secondary)]">{owner.name} · {card.dozvonFail ? `${TOUCHES} попытки в разные дни, дозвона нет` : `закрыта ${fmtDay(card.deal?.lostAt ?? null)}`}</div>
           {card.attempts && <div className="mt-2">Попыток связаться: <b>{card.attempts.count}</b>{card.attempts.reached ? ' · дозвонились' : ' · не дозвонились'}{card.attempts.days.length ? ` (${card.attempts.days.map(d => d.split('-').reverse().slice(0, 2).join('.')).join(', ')})` : ''}</div>}
           <div className="mt-2 text-xs text-[var(--color-text-muted)]">Звонки по сделке:</div>
           {card.calls.length === 0 ? <div className="text-[var(--color-negative)]">Звонков нет</div> : (
@@ -277,8 +279,8 @@ export function ReviewModal({ card, reassign, onClose, onSaved }: { card: Kanban
           ))}
         </div>
         {decision === 'postpone' && <PostponePicker value={until} onChange={setUntil} />}
-        {decision === 'return' && reassign && <ReassignPicker opts={reassign} currentId={card.managerId} value={newManager} onChange={setNewManager} />}
-        {decision === 'return' && <ParticipantsPicker value={parts} onChange={setParts} managerIds={[newManager || card.managerId]} />}
+        {decision === 'return' && reassign && <ReassignPicker opts={reassign} currentId={owner.id} currentName={owner.name} value={newManager} onChange={setNewManager} />}
+        {decision === 'return' && <ParticipantsPicker value={parts} onChange={setParts} managerIds={[target]} />}
         {decision === 'brak' && (
           <label className="flex flex-col gap-1 text-[var(--color-text-secondary)]">
             Причина

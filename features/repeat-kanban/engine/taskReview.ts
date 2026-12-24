@@ -44,7 +44,7 @@ export async function rescheduleTask(input: { taskId: number; dealId: number; de
   return { commented: (await note(input.taskId, input.authorId, text)).commented };
 }
 
-interface BxTask { id?: string; status?: string; /** Задачу удалили в Битриксе (checkTask с allowDone). */ deleted?: boolean; groupId?: string; ufCrmTask?: string[] | null; title?: string; closedBy?: string | null; closedDate?: string | null; deadline?: string | null }
+interface BxTask { id?: string; status?: string; responsibleId?: string | null; /** Задачу удалили в Битриксе (checkTask с allowDone). */ deleted?: boolean; groupId?: string; ufCrmTask?: string[] | null; title?: string; closedBy?: string | null; closedDate?: string | null; deadline?: string | null }
 
 // Состояние задачи по Битриксу, которое мы и так узнаём при приёмке (09.11: копия задач sa.bitrix_task_current
 // стоит с 08.10 после смерти сервера 62 — доска показывала «ждёт контроля» у задачи, закрытой в Битриксе).
@@ -101,7 +101,7 @@ export async function checkTask(taskId: number, dealId: number, opts: {
    *  до любой записи в Битрикс, поэтому ни сделка, ни задача не менялись (Билтэкс СПб). */
   anyStatus?: boolean;
 } = {}): Promise<BxTask> {
-  const r = await read<{ task?: BxTask }>('tasks.task.get', { taskId, select: ['ID', 'STATUS', 'GROUP_ID', 'UF_CRM_TASK', 'TITLE', 'CLOSED_BY', 'CLOSED_DATE', 'DEADLINE'] })
+  const r = await read<{ task?: BxTask }>('tasks.task.get', { taskId, select: ['ID', 'STATUS', 'GROUP_ID', 'UF_CRM_TASK', 'TITLE', 'CLOSED_BY', 'CLOSED_DATE', 'DEADLINE', 'RESPONSIBLE_ID'] })
     .catch(e => { throw new TaskReviewError(`Битрикс не отдал задачу ${taskId}: ${e instanceof Error ? e.message : e}`); });
   const t = r?.task;
   if (!t?.id) {

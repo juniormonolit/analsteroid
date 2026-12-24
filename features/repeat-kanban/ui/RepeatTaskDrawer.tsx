@@ -14,6 +14,7 @@
 // Собрание 07.12 (ТЗ tz/2026-12-07_repeat-kanban.md): исполнитель крупно, даты темнее, «Дело на» в шапке; ряд
 // «Принять · Принять и закрыть · Вернуть · Сменить менеджера · В Задачник · ⋯»; «Отгрузок · LTV» раскрывается списком;
 // после решения окно не закрывается (stale — карточки уже нет на доске, окно для чтения).
+import { taskManager, type Person } from '../cardManager';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { useClientHistory } from '@/features/client-module/ui/HistoryTabs';
@@ -75,7 +76,7 @@ export function RepeatTaskDrawer({ card, name, note, canManage, star, checkState
   stale?: boolean;
   /** Проверка звонка по задаче (только РОПу с правом разбора; null — блока нет). */
   checkState: TaskCheckState | null;
-  renderReassign?: ((value: string, onChange: (v: string) => void, required?: boolean) => ReactNode) | null;
+  renderReassign?: ((value: string, onChange: (v: string) => void, required: boolean, current: Person) => ReactNode) | null;
   initialMode?: Mode;
   onClose: () => void;
   /** Что-то изменилось; decided — по задаче принято решение (карточку можно сразу убрать из «Ждут приёмки»). */
@@ -127,7 +128,7 @@ export function RepeatTaskDrawer({ card, name, note, canManage, star, checkState
   const closed = task.state === 'done' || task.state === 'deferred';
   const overdue = !!task.deadlineAt && !closed && Date.parse(task.deadlineAt) < Date.now();
   const phones = d?.contacts.phones ?? [];
-  const tplCtx = { clientKey: card.clientKey, managerId: card.managerId };
+  const tplCtx = { clientKey: card.clientKey, managerId: respId ?? taskManager(card).id };
   const contactId = card.clientType === 'company' ? null : card.clientId;
   const companyId = card.clientType === 'company' ? card.clientId : null;
   const clientUrl = `${PORTAL}/crm/${card.clientType === 'company' ? 'company' : 'contact'}/details/${card.clientId}/`;

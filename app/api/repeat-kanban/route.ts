@@ -1,3 +1,4 @@
+import { isReassign } from '@/features/repeat-kanban/cardManager';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession, type SessionUser } from '@/lib/auth/session';
 import { hasPerm } from '@/lib/auth/perms';
@@ -417,7 +418,9 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
       // Срок в прошлом допустим — задача сразу просрочена (владелец 14.12: «Да пусть ставят на любое время. Хоть в прошлое»; до 14.12 — отказ).
       // «И сменить менеджера на …» — РОП, включено в настройках, новый менеджер — из зоны.
       let newResponsibleId: string | null = null;
-      if (typeof body.newManagerId === 'string' && /^\d{1,10}$/.test(body.newManagerId) && body.newManagerId !== managerId) {
+      if (typeof body.newManagerId === 'string' && /^\d{1,10}$/.test(body.newManagerId)) {
+        // Совпал с ответственным сделки — смены не будет (createDeal.ts сверяет с Битриксом). С managerId не сравниваем:
+        // это продавец, а сделку мог вести уже другой — тогда выбор продавца молча пропадал (24.12).
         if (!(await fetchKanbanSettings()).reassignEnabled) throw new DealCreateError('Смена менеджера выключена в настройках канбана');
         if (!(await isActiveManager(body.newManagerId))) throw new DealCreateError('Новый менеджер не найден среди действующих менеджеров');
         newResponsibleId = body.newManagerId;
@@ -433,7 +436,7 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
         payload: { comment, creator, responsible: res.responsibleId, deadline: deadlineDate, deadlineTime, templateId: typeof body.templateId === 'number' ? body.templateId : null,
           dealMode: res.dealMode, reassignedTo: newResponsibleId, reassignWorkflowId: res.reassignWorkflowId ?? null, accomplices: res.accomplices ?? [], auditors: res.auditors ?? [] } });
       if (res.chatPosted) await logEvent(session, { type: 'task_comment_posted', requestId: rid, clientKey, managerId, columnBefore, dealId: res.dealId, taskId: res.taskId });
-      if (newResponsibleId) await logEvent(session, { type: 'manager_reassigned', requestId: rid, clientKey, managerId, columnBefore, dealId: res.dealId, taskId: res.taskId,
+      if (newResponsibleId && (res.reassignWorkflowId || newResponsibleId !== managerId)) await logEvent(session, { type: 'manager_reassigned', requestId: rid, clientKey, managerId, columnBefore, dealId: res.dealId, taskId: res.taskId,
         payload: { from: managerId, to: newResponsibleId, workflowId: res.reassignWorkflowId ?? null } });
       return res;
     };
@@ -494,7 +497,10 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
         // «Сменить менеджера» (08.12, сделка 204874): новая задача новому менеджеру ставится при любой стадии сделки
         // (runTask сам откроет отказную или заведёт новую после отгрузки), поэтому расхождение доски с Битриксом
         // (доска думает «в работе», а сделку уже закрыли в отказ, или наоборот) смену не блокирует — раньше тут был 409.
-        const wantReassign = typeof body.newManagerId === 'string' && /^\d{1,10}$/.test(body.newManagerId) && body.newManagerId !== managerId;
+        // Сверяем с живым исполнителем задачи, а не с managerId карточки (продавец): иначе выбор того же исполнителя
+        // закрывал задачу и ставил новую, а выбор продавца пропадал (24.12).
+        const wantReassign = isReassign(body.newManagerId, null)
+          && isReassign(body.newManagerId, String((await checkTask(taskId, dealId, { allowDone: true, anyStatus: true })).responsibleId ?? '') || null);
         if (!wantReassign && wantRollback !== (state !== 'open')) {
           return NextResponse.json({ error: state === 'open' ? 'Сделка уже снова в работе — обновите доску' : `Сделка #${dealId} уже ${state === 'lost' ? 'закрыта в отказ' : 'отгружена'} — обновите доску` }, { status: 409 });
         }

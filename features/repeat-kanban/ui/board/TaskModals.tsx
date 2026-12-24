@@ -20,6 +20,7 @@ import { TimePicker } from '../TimePicker';
 import { DeadlineField, defaultDeadline } from '@/components/task-window/DeadlineField';
 import { END_OF_DAY } from '@/components/task-window/deadline';
 import { splitDeadline } from '../deadlineDraft';
+import { dealManager, taskManager } from '../../cardManager';
 import { BTN_ACTIVE, BTN_IDLE, dealUrl, cardName, fieldCls, fmtDT, fmtYmd, post, shortName, windowEnd } from './format';
 
 /** «Перенести срок» открытой задачи (16.11, Коваленко: «нет варианта перенести на сегодня, чтобы прозванивала ещё раз»).
@@ -49,7 +50,7 @@ export function RescheduleModal({ card, onClose, onSaved }: { card: KanbanCard; 
         <DeadlineField label="Новый срок" value={due} onChange={setDue} />
         <label className="flex flex-col gap-1 text-[var(--color-text-secondary)]">
           Комментарий в задачу (необязательно)
-          <ReplyTemplateButton ctx={{ clientKey: card.clientKey, managerId: card.managerId }} onInsert={t => setComment(c => (c.trim() ? `${c.trimEnd()}\n${t}` : t))} />
+          <ReplyTemplateButton ctx={{ clientKey: card.clientKey, managerId: taskManager(card).id }} onInsert={t => setComment(c => (c.trim() ? `${c.trimEnd()}\n${t}` : t))} />
           <textarea value={comment} onChange={e => setComment(e.target.value)} rows={3} placeholder="Прозвони ещё раз сегодня" className={fieldCls} />
         </label>
         <p className="text-xs text-[var(--color-text-muted)]">Срок изменится в Битриксе от вашего имени, комментарий уйдёт в чат задачи.</p>
@@ -85,14 +86,14 @@ export interface ReassignOpts { managers: { id: string; name: string }[]; loadOf
  *  сделку, контакт, почту); задача — уже новому менеджеру. Собрание 07.12, п. 6: был чекбокс «И сменить менеджера на…»
  *  внутри <label> на всю строку — клик рядом снимал галочку и стирал выбор («нажал рядом — и всё сбросилось»). Теперь
  *  одно поле: по умолчанию текущий менеджер, выбрали другого — значит, сменить; сбрасывать нечего. */
-export function ReassignPicker({ opts, currentId, value, onChange, required = false }: { opts: ReassignOpts; currentId: string | null; value: string; onChange: (v: string) => void;
+export function ReassignPicker({ opts, currentId, currentName, value, onChange, required = false }: { opts: ReassignOpts; currentId: string | null; currentName?: string; value: string; onChange: (v: string) => void;
   /** Окно «Сменить менеджера»: текущего в списке нет, без выбора отправить нельзя. */
   required?: boolean }) {
   // Все действующие менеджеры компании с отделом (11.11, Коваленко: «список даёт только менеджеров того же отдела»).
   const people = usePeople().data?.people ?? [];
   const all = people.filter(p => p.manager);
   const list = all.length ? all.map(p => ({ id: p.id, name: p.name, dept: p.dept })) : opts.managers.map(m => ({ ...m, dept: null as string | null }));
-  const current = list.find(m => m.id === currentId)?.name ?? opts.managers.find(m => m.id === currentId)?.name ?? 'текущий менеджер';
+  const current = list.find(m => m.id === currentId)?.name ?? opts.managers.find(m => m.id === currentId)?.name ?? currentName ?? 'текущий менеджер';
   return (
     <div className="flex flex-col gap-1.5">
       <span className="text-[var(--color-text-secondary)]">{required ? 'Новый менеджер' : 'Менеджер'}</span>
@@ -174,7 +175,7 @@ export function TaskModal({ card, load, limit, reassign, onClose, onSaved }: { c
   const addText = (t: string) => setDraft(d => ({ ...d, text: d.text.trim() ? `${d.text.trimEnd()}\n${t}` : t }));
   const [newManager, setNewManager] = useState('');
   // Сделку уже ведёт другой (продавец на карточке заморожен) — задача уйдёт ему, и имя в тексте его.
-  const owner = card.currentManager ?? { id: card.managerId, name: card.managerName };
+  const owner = dealManager(card);
   const target = newManager || owner.id;
   // «Сразу»: срок одной строкой МСК (общий пикер); «В очередь»: правило + время, считается в момент выдачи (как было).
   const [due, setDue] = useState(() => `${windowEnd(card)}T${END_OF_DAY}`);
@@ -262,7 +263,7 @@ export function TaskModal({ card, load, limit, reassign, onClose, onSaved }: { c
           <OverloadNote name={newManager ? reassign?.managers.find(m => m.id === newManager)?.name ?? owner.name : owner.name}
             load={newManager && reassign ? reassign.loadOf(newManager) : load} limit={limit} />
           <ModeToggle mode={mode} onChange={setMode} />
-          {reassign && <ReassignPicker opts={reassign} currentId={owner.id} value={newManager} onChange={setNewManager} />}
+          {reassign && <ReassignPicker opts={reassign} currentId={owner.id} currentName={owner.name} value={newManager} onChange={setNewManager} />}
           <ParticipantsPicker value={parts} onChange={setParts} managerIds={[target]} />
           {mode === 'now' ? (
             <>

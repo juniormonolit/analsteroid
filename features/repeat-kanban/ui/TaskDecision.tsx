@@ -8,6 +8,7 @@
 // С 07.12 (собрание, пп. 3, 5–7): «Принять» и «Вернуть» — разные окна (плиток «Вернуть менеджеру» внутри «Принять» нет),
 // «Вернуть» одинаково для любой сделки (слово «Откатить» убрано), отдельное окно «Сменить менеджера» (как «Назначить»
 // у больших), комментарий при возврате и смене менеджера необязателен; «Отложить» — обязателен (уходит в сделку).
+import { dealManager, taskManager, type Person } from '../cardManager';
 import { useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { CheckCircle2, History, Moon, RotateCcw, UserRoundCog, XCircle } from 'lucide-react';
@@ -129,7 +130,7 @@ export const dealStateOf = (card: KanbanCard): DealState => {
 export function TaskDecision({ card, note, renderReassign, onDone, initialMode }: {
   card: KanbanCard; note: TaskNote | null;
   /** «И сменить менеджера на…» для возврата (12.11); нет — РОП без права или смена выключена в настройках. */
-  renderReassign?: ((value: string, onChange: (v: string) => void, required?: boolean) => ReactNode) | null;
+  renderReassign?: ((value: string, onChange: (v: string) => void, required: boolean, current: Person) => ReactNode) | null;
   /** Решение принято: info — что сказать РОПу (сделку не закрыли и т.п.), иначе null. */
   onDone: (info: string | null) => void;
   initialMode?: Mode;
@@ -154,7 +155,9 @@ export function TaskDecision({ card, note, renderReassign, onDone, initialMode }
   const { until, newManager, reason, comment } = draft;
   const deadline = deadlineFromDraft(draft.deadline, draft.time);
   // Сменили менеджера — имя в комментарии (обращение из шаблона) тоже. Вне возврата задача остаётся у текущего.
-  const target = (mode === 'return' || mode === 'rollback' || mode === 'reassign') && newManager ? newManager : card.managerId;
+  // Возврат — тому же исполнителю; новая задача по закрытой сделке — ответственному за сделку (cardManager.ts).
+  const current = mode === 'rollback' ? dealManager(card) : taskManager(card);
+  const target = (mode === 'return' || mode === 'rollback' || mode === 'reassign') && newManager ? newManager : current.id;
   const nameSync = useManagerNameInText({ managerId: target, text: comment, onSwap: swap => setDraft(d => ({ ...d, comment: swap(d.comment) })) });
   const att = useAttachments();
   const [parts, setParts] = useState(initialParticipants);
@@ -239,12 +242,12 @@ export function TaskDecision({ card, note, renderReassign, onDone, initialMode }
         </div>
       )}
       {mode === 'postpone' && <PostponePicker value={until} onChange={v => patch({ until: v })} />}
-      {returning && renderReassign?.(newManager, v => patch({ newManager: v }), mode === 'reassign')}
+      {returning && renderReassign?.(newManager, v => patch({ newManager: v }), mode === 'reassign', current)}
       {mode === 'reassign' && !renderReassign && <p className="text-xs text-[var(--color-negative)]">Смена менеджера выключена в настройках канбана.</p>}
       {(mode === 'return' || mode === 'reassign') && newManager && (
         <p className="text-xs text-[var(--color-text-muted)]">Эта задача закроется, новому менеджеру уйдёт новая задача по той же сделке.</p>
       )}
-      {(mode === 'rollback' || (mode === 'reassign' && dealState !== 'open')) && <ParticipantsPicker value={parts} onChange={setParts} managerIds={[newManager || card.managerId]} />}
+      {(mode === 'rollback' || (mode === 'reassign' && dealState !== 'open')) && <ParticipantsPicker value={parts} onChange={setParts} managerIds={[target]} />}
       <div className="flex flex-col gap-1 text-[var(--color-text-secondary)]" {...att.dropZone}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span>{mode === 'rollback' || mode === 'reassign' ? 'Что сделать в новой задаче (необязательно)' : mode === 'postpone' ? 'Почему откладываем (обязательно) — уйдёт в задачу и в сделку' : mode === 'return' ? 'Что доделать (необязательно)' : 'Комментарий в задачу (необязательно)'}</span>
