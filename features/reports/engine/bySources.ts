@@ -1,7 +1,9 @@
+import { createRowCache } from '@/lib/reports/boundedCache';
 import { analyticsDb } from '@/lib/db/clients';
 import { cached, reportTtl } from '@/lib/cache/redis';
 import { loadMetrics } from '@/lib/metrics/catalog';
 import { buildCollectedSQL } from '@/lib/metrics/sqlGen';
+import { selectedCollectedIds } from './collectedSelect';
 import { fetchStageSnapshot, STAGE_SNAPSHOT_METRIC_IDS, DEALS_IN_WORK_METRIC_IDS } from './stageSnapshot';
 import {
   loadSourceMap, loadDimensionResolver, resolveSourceIds, sourceIdMatcher,
@@ -38,9 +40,11 @@ async function loadFunnels(): Promise<FunnelMeta[]> {
 // в SQL WHERE и в ключ кэша; фильтры своего типа применяются в памяти.
 type FlatRow = Record<string, unknown> & { dimension_id: string; funnel_id: number };
 
-const _rowCache = new Map<string, { rows: FlatRow[]; at: number }>();
+const ROW_TTL = 10 * 60 * 1000;
+const _rowCache = createRowCache<{ rows: FlatRow[]; at: number }>('src', ROW_TTL);
+
 // Идущие запросы по тому же ключу: период и период сравнения зовут снимок стадий одновременно
-// (он без периода) — без склейки один и тот же запрос уходил в базу дважды.
+// (он без периода) — без склейки один и тот же запрос уходил в базу дважды (#14617).
 const _inflight = new Map<string, Promise<unknown>>();
 function once<T>(key: string, fn: () => Promise<T>): Promise<T> {
   let p = _inflight.get(key) as Promise<T> | undefined;
@@ -49,16 +53,6 @@ function once<T>(key: string, fn: () => Promise<T>): Promise<T> {
     _inflight.set(key, p);
   }
   return p;
-}
-const ROW_TTL = 10 * 60 * 1000;
-// Записей — по одной на период×фильтры×набор колонок; без потолка Map растёт до нехватки памяти (#14617).
-const ROW_CACHE_MAX = 30;
-function rememberRows(key: string, rows: FlatRow[]) {
-  const now = Date.now();
-  for (const [k, v] of _rowCache) if (now - v.at >= ROW_TTL) _rowCache.delete(k);
-  _rowCache.delete(key);
-  _rowCache.set(key, { rows, at: now });
-  while (_rowCache.size > ROW_CACHE_MAX) _rowCache.delete(_rowCache.keys().next().value!);
 }
 
 // Снимок «Стадии (сейчас)» — период-независим, свой кэш (см. byManagers.ts).
@@ -114,7 +108,7 @@ async function getRows(
     const res = await analyticsDb().query<FlatRow>(sql, [fromIso, toExclIso]);
     return res.rows;
   });
-  rememberRows(key, rows);
+  _rowCache.set(key, { rows, at: Date.now() });
   return rows;
 }
 
@@ -183,7 +177,7 @@ export async function fetchBySources(opts: BySourcesOptions): Promise<ReportRow[
 
   const allMetrics = await loadMetrics();
   const collected  = allMetrics.filter(m => m.metricType === 'collected' && !m.isTest);
-  const selectIds  = opts.onlyMetricIds ? new Set(opts.onlyMetricIds) : undefined;
+  const selectIds  = selectedCollectedIds(collected, opts.onlyMetricIds) ?? undefined;
   const metricIds  = collected.map(m => m.id).filter(id => !selectIds || selectIds.has(id));
   // ППП/ППО/ППБ/ПППБ (тег 'scope_independent') — про историю клиента, а не воронку
   // сделки в периоде; пилюля «Первичные/Повторные» их резать не должна (тот же баг,

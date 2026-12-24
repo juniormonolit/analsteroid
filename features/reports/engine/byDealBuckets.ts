@@ -1,3 +1,4 @@
+import { createRowCache } from '@/lib/reports/boundedCache';
 import { analyticsDb } from '@/lib/db/clients';
 import { cached, reportTtl } from '@/lib/cache/redis';
 import { loadMetrics } from '@/lib/metrics/catalog';
@@ -106,8 +107,8 @@ async function loadFunnels(): Promise<FunnelMeta[]> {
 
 type FlatRow = Record<string, unknown> & { dimension_id: string | null; funnel_id: number };
 
-const _rowCache = new Map<string, { rows: FlatRow[]; at: number }>();
 const ROW_TTL = 10 * 60 * 1000;
+const _rowCache = createRowCache<{ rows: FlatRow[]; at: number }>('ab', ROW_TTL);
 
 function computeAllowedFunnels(
   funnels: FunnelMeta[], dealScope: DealScope, clientType: ClientType,

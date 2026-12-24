@@ -186,7 +186,7 @@ function pad(n){return (n<10?'0':'')+n;}
 function grp(n){var s=String(Math.round(n)),o='';while(s.length>3){o='\u2009'+s.slice(-3)+o;s=s.slice(0,-3);}return s+o;}
 function fmtMoney(v){
   v=Number(v)||0;
-  if(v>=1e6){var m=Math.round(v/1e5)/10;var s=String(m).replace('.',',');return s+' млн \u20BD';}
+  if(v>=999500){var m=Math.round(v/1e5)/10;var s=String(m).replace('.',',');return s+' млн \u20BD';}
   if(v>=1e4){return grp(Math.round(v/1e3))+' тыс \u20BD';}
   return grp(v)+' \u20BD';
 }

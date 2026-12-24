@@ -1,3 +1,4 @@
+import { createRowCache } from '@/lib/reports/boundedCache';
 import { analyticsDb, systemDb } from '@/lib/db/clients';
 import { cached, reportTtl } from '@/lib/cache/redis';
 import { loadMetrics } from '@/lib/metrics/catalog';
@@ -36,8 +37,8 @@ async function loadFunnels(): Promise<FunnelMeta[]> {
 // ── Row cache (keyed by period + metrics, NOT pills) ──────────────────────
 type FlatRow = Record<string, unknown> & { dimension_id: string; funnel_id: number };
 
-const _rowCache = new Map<string, { rows: FlatRow[]; at: number }>();
 const ROW_TTL = 10 * 60 * 1000; // 10 min
+const _rowCache = createRowCache<{ rows: FlatRow[]; at: number }>('mgr', ROW_TTL);
 
 // Снимок «Стадии (сейчас)» (stageSnapshot.ts) НЕ зависит от периода — свой кэш,
 // БЕЗ from/toExcl в ключе (иначе current+comparison запросы с разными периодами

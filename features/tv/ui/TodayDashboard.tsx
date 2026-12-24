@@ -25,7 +25,8 @@ import { DashboardDrilldownPanel, type DashboardDrilldownTarget, type DrilldownK
 // (правка владельца 08.09: «знак рубля вываливается»).
 const NB = '\u00a0';
 const fmtMoney = (v: number): string => {
-  if (v >= 1e6) return `${(v / 1e6).toLocaleString('ru-RU', { maximumFractionDigits: 1 })}${NB}млн${NB}₽`;
+  // С 999 500 — уже «1 млн», иначе округление даёт «1000 тыс».
+  if (v >= 999_500) return `${(v / 1e6).toLocaleString('ru-RU', { maximumFractionDigits: 1 })}${NB}млн${NB}₽`;
   if (v >= 1e4) return `${Math.round(v / 1e3).toLocaleString('ru-RU')}${NB}тыс${NB}₽`;
   return `${Math.round(v).toLocaleString('ru-RU')}${NB}₽`;
 };

@@ -1,3 +1,4 @@
+import { createRowCache } from '@/lib/reports/boundedCache';
 import { analyticsDb, systemDb } from '@/lib/db/clients';
 import { cached, reportTtl } from '@/lib/cache/redis';
 import { loadMetrics } from '@/lib/metrics/catalog';
@@ -77,8 +78,8 @@ export interface ByPeriodsOptions {
 // ── Кэш строк (как в byManagers/byProductGroups: L1 Map + L2 Redis) ──────────
 type FlatRow = Record<string, unknown> & { dimension_id: string; funnel_id: number };
 
-const _rowCache = new Map<string, { rows: FlatRow[]; at: number }>();
 const ROW_TTL = 10 * 60 * 1000;
+const _rowCache = createRowCache<{ rows: FlatRow[]; at: number }>('per', ROW_TTL);
 
 interface FunnelMeta { id: number; isRepeat: boolean }
 let _funnels: FunnelMeta[] | null = null;

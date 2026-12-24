@@ -1,8 +1,10 @@
+import { createRowCache } from '@/lib/reports/boundedCache';
 import { analyticsDb } from '@/lib/db/clients';
 import { cached, reportTtl } from '@/lib/cache/redis';
 import { loadMetrics } from '@/lib/metrics/catalog';
 import { buildCollectedSQL } from '@/lib/metrics/sqlGen';
 import { buildProductGroupFilter, productGroupCacheKey } from './productGroupFilter';
+import { selectedCollectedIds } from './collectedSelect';
 import { getCachedClientNames } from '@/lib/bitrix/clientNames';
 import { fetchClientResponsibles } from './clientResponsible';
 import { createdTimeWhere, firstTouchWhere } from '@/lib/metrics/offHoursFilters';
@@ -57,8 +59,8 @@ type FlatRow = Record<string, unknown> & { dimension_id: string; funnel_id: numb
 // 15-20 МБ JSON — переживают и Redis, и HTTP-ответ, и браузер.
 const CLIENT_ROWS_LIMIT = 5000;
 
-const _rowCache = new Map<string, { rows: FlatRow[]; at: number }>();
 const ROW_TTL = 10 * 60 * 1000;
+const _rowCache = createRowCache<{ rows: FlatRow[]; at: number }>('cli', ROW_TTL);
 
 function computeAllowedFunnels(
   funnels: FunnelMeta[], dealScope: DealScope, clientType: ClientType,
@@ -84,6 +86,8 @@ export interface ByClientsOptions {
   createdTimeFilter?: CreatedTimeFilter;
   firstTouchFilter?: FirstTouchFilter;
   dealFilters?: DealFilter[];
+  /** Какие метрики считать (с зависимостями); без него — весь каталог. Набор строк от этого не зависит. */
+  onlyMetricIds?: string[];
 }
 
 export async function fetchByClients(opts: ByClientsOptions): Promise<ReportRow[]> {
@@ -127,7 +131,10 @@ export async function fetchByClients(opts: ByClientsOptions): Promise<ReportRow[
 
   const allMetrics = await loadMetrics();
   const collected = allMetrics.filter(m => m.metricType === 'collected' && !m.isTest);
-  const metricIds = collected.map(m => m.id);
+  // Только запрошенное (24.12): весь каталог ради 4–9 колонок считался 20–80 с и держал в памяти
+  // 5000 строк × 113 метрик на каждый период — пачка таких запусков повесила прод.
+  const selectIds = selectedCollectedIds(collected, opts.onlyMetricIds);
+  const metricIds = selectIds ? collected.filter(m => selectIds.has(m.id)).map(m => m.id) : collected.map(m => m.id);
   const scopeIndependentIds = new Set(
     collected.filter(m => m.tags.includes('scope_independent')).map(m => m.id),
   );
@@ -142,7 +149,7 @@ export async function fetchByClients(opts: ByClientsOptions): Promise<ReportRow[
        AND ((_tc.created_at >= $1 AND _tc.created_at < $2)
          OR (_tc.sold_at >= $1 AND _tc.sold_at < $2)
          OR (_tc.delivered_at >= $1 AND _tc.delivered_at < $2))
-     GROUP BY 1 ORDER BY count(*) DESC LIMIT ${CLIENT_ROWS_LIMIT}
+     GROUP BY 1 ORDER BY count(*) DESC, _tc.contact_id LIMIT ${CLIENT_ROWS_LIMIT}
   )`;
 
   const dim = {
@@ -156,7 +163,7 @@ export async function fetchByClients(opts: ByClientsOptions): Promise<ReportRow[
   let entry = _rowCache.get(key);
   if (!entry || Date.now() - entry.at > ROW_TTL) {
     const rows = await cached(`rpt:cli:${key}`, reportTtl(toExclIso), async () => {
-      const sql = buildCollectedSQL(collected, dim);
+      const sql = buildCollectedSQL(collected, dim, false, selectIds ?? undefined);
       if (!sql) return [];
       const res = await analyticsDb().query<FlatRow>(sql, [fromIso, toExclIso, ...(pgFilter?.params ?? [])]);
       return res.rows;
