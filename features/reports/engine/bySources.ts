@@ -51,6 +51,15 @@ function once<T>(key: string, fn: () => Promise<T>): Promise<T> {
   return p;
 }
 const ROW_TTL = 10 * 60 * 1000;
+// Записей — по одной на период×фильтры×набор колонок; без потолка Map растёт до нехватки памяти (#14617).
+const ROW_CACHE_MAX = 30;
+function rememberRows(key: string, rows: FlatRow[]) {
+  const now = Date.now();
+  for (const [k, v] of _rowCache) if (now - v.at >= ROW_TTL) _rowCache.delete(k);
+  _rowCache.delete(key);
+  _rowCache.set(key, { rows, at: now });
+  while (_rowCache.size > ROW_CACHE_MAX) _rowCache.delete(_rowCache.keys().next().value!);
+}
 
 // Снимок «Стадии (сейчас)» — период-независим, свой кэш (см. byManagers.ts).
 const _snapshotCache = new Map<string, { snap: Awaited<ReturnType<typeof fetchStageSnapshot>>; at: number }>();
@@ -105,7 +114,7 @@ async function getRows(
     const res = await analyticsDb().query<FlatRow>(sql, [fromIso, toExclIso]);
     return res.rows;
   });
-  _rowCache.set(key, { rows, at: Date.now() });
+  rememberRows(key, rows);
   return rows;
 }
 

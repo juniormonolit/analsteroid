@@ -133,7 +133,10 @@ export function resolveMetricIds(ids: string[], all: Metric[]): Metric[] {
   const map = new Map(all.map(m => [m.id, m]));
 
   if (ids.includes('all_core')) {
-    return all.filter(m => m.isCore && !m.isHiddenInUi && m.isActive);
+    // Явные id рядом с 'all_core' — добавленные сверх основных (#14617).
+    const core = all.filter(m => m.isCore && !m.isHiddenInUi && m.isActive);
+    const extra = ids.map(id => map.get(id)).filter(m => m && !core.includes(m)) as Metric[];
+    return [...core, ...extra];
   }
 
   return ids.map(id => map.get(id)).filter(Boolean) as Metric[];

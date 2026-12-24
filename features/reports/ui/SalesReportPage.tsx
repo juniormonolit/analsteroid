@@ -42,6 +42,7 @@ import { groupingRepeatsEntity, parseSourceDimension, splitSourceRowId, type Sou
 import { useSourceDimensionOptions } from '@/features/marketing/lib/useMarketingCatalog';
 import { ReportError } from '@/features/reports/ui/ReportError';
 import { reportResponseError } from '@/lib/reports/reportError';
+import { queryMetricIds } from '@/lib/reports/queryMetricIds';
 import { useIsMobile } from '@/lib/hooks/useMediaQuery';
 import { branchLabel } from '@/lib/org/branchLabel';
 import { isHeatmapEnabled, isRelativeDataType, toggleHeatmap } from '@/lib/metrics/heatmapDefault';
@@ -992,8 +993,24 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
     setBatchMode(prev => (prev.on ? { ...prev, on: false } : prev));
   }, []);
 
+  const { data: catalogData } = useQuery({
+    queryKey: ['metrics-catalog'],
+    queryFn: async () => {
+      const res = await fetch('/api/catalog/metrics');
+      if (!res.ok) throw new Error('Failed to load metrics catalog');
+      return res.json() as Promise<{ metrics: import('@/lib/metrics/types').Metric[] }>;
+    },
+    staleTime: 5 * 60 * 1000,
+  });
+  const catalogMetrics = catalogData?.metrics ?? [];
   // fetchedMetricIds only grows — removals don't trigger re-fetch, additions do
-  const metricIdsForQuery = fetchedMetricIds.includes('all_core') ? ['all_core'] : [...fetchedMetricIds].sort();
+  const metricIdsForQuery = queryMetricIds({
+    fetched: fetchedMetricIds,
+    shown: metricIds,
+    sortBy,
+    filtered: Object.entries(metricFilters).filter(([, f]) => f?.colorZone || f?.condition || f?.sortByColor).map(([id]) => id),
+    coreIds: new Set(catalogMetrics.filter(m => m.isCore && !m.isHiddenInUi && m.isActive).map(m => m.id)),
+  });
   const sourceMode = reportSlug === 'by-sources';
   // «По периодам» (задача 09.08): строки — сами периоды. Свой роут (см. шапку
   // app/api/reports/by-periods/route.ts): у него другой контракт сравнения и
@@ -1043,7 +1060,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
           reportSlug,
           period:           { from: period.from.toISOString(), to: period.to.toISOString() },
           comparisonPeriod: { from: comparison.from.toISOString(), to: comparison.to.toISOString() },
-          metricIds,
+          metricIds: metricIdsForQuery, // ровно то, что в ключе запроса (#14617)
           dealScope,
           clientType,
           departmentIds: departmentIds.length ? departmentIds : undefined,
@@ -1168,16 +1185,6 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
   }
 
   // Full catalog for MetricPanel (all non-hidden metrics)
-  const { data: catalogData } = useQuery({
-    queryKey: ['metrics-catalog'],
-    queryFn: async () => {
-      const res = await fetch('/api/catalog/metrics');
-      if (!res.ok) throw new Error('Failed to load metrics catalog');
-      return res.json() as Promise<{ metrics: import('@/lib/metrics/types').Metric[] }>;
-    },
-    staleTime: 5 * 60 * 1000,
-  });
-  const catalogMetrics = catalogData?.metrics ?? [];
   // Подытоги групп (регион в сводке логистов): каталог /api/catalog/metrics метрики
   // «Реализации» не отдаёт, без их определений подытог складывал доли (300 %) и
   // суммировал несуммируемое. Для этих slug'ов добавляем определения из кода (#8314).
