@@ -21,6 +21,7 @@
     "test:report-row-task": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-report-row-task.ts",
     "test:report-projects": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-report-projects.ts",
     "test:report-project-filter": "node --experimental-strip-types --import ./scripts/test-stubs/register.mjs scripts/assert-report-project-filter.ts && node --experimental-strip-types --import ./scripts/test-stubs/register.mjs scripts/assert-report-project-brands.ts && node --experimental-strip-types --import ./scripts/test-stubs/register.mjs scripts/assert-report-project-search.ts && node --experimental-strip-types --import ./scripts/test-stubs/register.mjs scripts/assert-report-source-names.ts",
+    "test:report-row-cache": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-report-row-cache.ts && node --experimental-strip-types --import ./scripts/test-stubs/register.mjs scripts/assert-report-by-clients.ts",
     "test:report-comp-only": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-report-comp-only-rows.ts",
     "test:report-pg-team-split": "node --experimental-strip-types --import ./scripts/ts-resolve-register.mjs scripts/assert-report-pg-team-split.ts",
     "test:report-group-defaults": "STUB_REDIS=1 node --experimental-strip-types --import ./scripts/test-stubs/register.mjs scripts/assert-report-group-defaults.ts",

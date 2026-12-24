@@ -60,6 +60,8 @@ import { STAGE_SNAPSHOT_METRIC_IDS, DEALS_IN_WORK_METRIC_IDS } from '@/features/
 import { DELA_ZADACHI_METRIC_IDS } from '@/features/reports/engine/delaZadachiIds';
 import type { Metric } from '@/lib/metrics/types';
 
+const byClientsQueue = createLimiter(1);
+
 /**
  * Валидация period/comparisonPeriod (баг найден 10.07 при работе над задачей "план
  * (на сегодня)"): при отсутствующем/битом comparisonPeriod (например, клиент не передал
@@ -509,10 +511,11 @@ async function compute(req: NextRequest, box: { flight?: Flight }, prof: RunProf
     ]));
   } else if (reportSlug === 'by-clients') {
     // Четвёртая стартовая сущность (задача 10.08): строка = клиент.
-    [currentRows, compRows] = await prof.time('base', () => Promise.all([
-      fetchByClients({ period: opts.period, dealScope, clientType, departmentIds, productGroupMode, productGroupIds, createdTimeFilter, firstTouchFilter, dealFilters }),
-      fetchByClients({ period: compOpts.period, dealScope, clientType, departmentIds, productGroupMode, productGroupIds, createdTimeFilter, firstTouchFilter, dealFilters }),
-    ]));
+    // Не больше одного такого расчёта одновременно на весь процесс (зависание прода 24.12) — остальные ждут.
+    [currentRows, compRows] = await prof.time('base', () => byClientsQueue(() => Promise.all([
+      fetchByClients({ period: opts.period, dealScope, clientType, departmentIds, productGroupMode, productGroupIds, createdTimeFilter, firstTouchFilter, dealFilters, onlyMetricIds }),
+      fetchByClients({ period: compOpts.period, dealScope, clientType, departmentIds, productGroupMode, productGroupIds, createdTimeFilter, firstTouchFilter, dealFilters, onlyMetricIds }),
+    ])));
   } else if (reportSlug === 'by-deal-buckets' || reportSlug === 'by-amount-buckets') {
     // Пятое измерение (конструктор графиков, задача 18.08): строка = корзина по
     // ПОЛЮ сделки из реестра X_FIELDS (сумма, час/день недели/неделя/месяц

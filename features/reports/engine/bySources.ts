@@ -1,3 +1,4 @@
+import { createRowCache } from '@/lib/reports/boundedCache';
 import { analyticsDb } from '@/lib/db/clients';
 import { cached, reportTtl } from '@/lib/cache/redis';
 import { loadMetrics } from '@/lib/metrics/catalog';
@@ -38,8 +39,8 @@ async function loadFunnels(): Promise<FunnelMeta[]> {
 // в SQL WHERE и в ключ кэша; фильтры своего типа применяются в памяти.
 type FlatRow = Record<string, unknown> & { dimension_id: string; funnel_id: number };
 
-const _rowCache = new Map<string, { rows: FlatRow[]; at: number }>();
 const ROW_TTL = 10 * 60 * 1000;
+const _rowCache = createRowCache<{ rows: FlatRow[]; at: number }>('src', ROW_TTL);
 
 // Снимок «Стадии (сейчас)» — период-независим, свой кэш (см. byManagers.ts).
 const _snapshotCache = new Map<string, { snap: Awaited<ReturnType<typeof fetchStageSnapshot>>; at: number }>();
