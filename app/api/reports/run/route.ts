@@ -2,6 +2,7 @@ import { addComparisonOnlyRows } from '@/features/reports/engine/compOnlyRows';
 import { resolveSourceAttrFilters } from '@/lib/marketing/sources';
 import { NextRequest, NextResponse } from 'next/server';
 import { reportFiltersError } from '@/lib/reports/requestValidation';
+import { reportFailureText } from '@/lib/reports/reportError';
 import { getSession } from '@/lib/auth/session';
 import { loadMetrics, resolveMetricIds, withDependencies } from '@/lib/metrics/catalog';
 import { fetchByManagers } from '@/features/reports/engine/byManagers';
@@ -86,7 +87,13 @@ function refererSection(req: NextRequest): string | undefined {
 const COMP_ONLY_SLUGS = new Set(['by-managers', 'by-product-groups', 'by-sources', 'by-deal-buckets', 'by-amount-buckets']);
 
 export async function POST(req: NextRequest) {
-  return withReportErrorLog(req, handle);
+  try {
+    return await withReportErrorLog(req, handle);
+  } catch (e) {
+    // Без этого Next отдаёт 500 с пустым телом, и на экране остаётся голое «Ошибка:» (#14617).
+    console.error('[reports/run]', e);
+    return NextResponse.json({ error: reportFailureText(e) }, { status: 500 });
+  }
 }
 
 // ── Кэш результатов (задача 08.12) ─────────────────────────────────────────────
@@ -504,8 +511,8 @@ async function compute(req: NextRequest, box: { flight?: Flight }, prof: RunProf
     ]));
   } else if (reportSlug === 'by-sources') {
     [currentRows, compRows] = await prof.time('base', () => Promise.all([
-      fetchBySources({ period: opts.period, dealScope, clientType, sourceDimension, sourceFilter, createdTimeFilter, firstTouchFilter, dealFilters, departmentIds, teamId: srcTeamId, splitByTeam: splitByTeam === true, splitByAttr: parseSourceAttrKey(splitByAttr) ?? undefined }),
-      fetchBySources({ period: compOpts.period, dealScope, clientType, sourceDimension, sourceFilter, createdTimeFilter, firstTouchFilter, dealFilters, departmentIds, teamId: srcTeamId, splitByTeam: splitByTeam === true, splitByAttr: parseSourceAttrKey(splitByAttr) ?? undefined }),
+      fetchBySources({ period: opts.period, onlyMetricIds, dealScope, clientType, sourceDimension, sourceFilter, createdTimeFilter, firstTouchFilter, dealFilters, departmentIds, teamId: srcTeamId, splitByTeam: splitByTeam === true, splitByAttr: parseSourceAttrKey(splitByAttr) ?? undefined }),
+      fetchBySources({ period: compOpts.period, onlyMetricIds, dealScope, clientType, sourceDimension, sourceFilter, createdTimeFilter, firstTouchFilter, dealFilters, departmentIds, teamId: srcTeamId, splitByTeam: splitByTeam === true, splitByAttr: parseSourceAttrKey(splitByAttr) ?? undefined }),
     ]));
   } else if (reportSlug === 'by-clients') {
     // Четвёртая стартовая сущность (задача 10.08): строка = клиент.
@@ -1301,6 +1308,13 @@ async function compute(req: NextRequest, box: { flight?: Flight }, prof: RunProf
       const comparison = responseGrand.comp[id] ?? null;
       totals[id] = { current, comparison, ...computeDelta(current, comparison) };
     }
+  }
+
+  // «По источникам» считает только запрошенные колонки (#14617): у остальных собираемых метрик «Итого»
+  // не ноль, а «не считали» — в ответ их не кладём.
+  if (reportSlug === 'by-sources') {
+    const counted = new Set(onlyMetricIds);
+    for (const m of allMetrics) if ((m.metricType === 'collected' || m.metricType === 'calculated') && !counted.has(m.id)) delete totals[m.id];
   }
 
   const blocksMs = prof.blocksMs();

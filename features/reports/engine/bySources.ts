@@ -39,6 +39,17 @@ async function loadFunnels(): Promise<FunnelMeta[]> {
 type FlatRow = Record<string, unknown> & { dimension_id: string; funnel_id: number };
 
 const _rowCache = new Map<string, { rows: FlatRow[]; at: number }>();
+// Идущие запросы по тому же ключу: период и период сравнения зовут снимок стадий одновременно
+// (он без периода) — без склейки один и тот же запрос уходил в базу дважды.
+const _inflight = new Map<string, Promise<unknown>>();
+function once<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  let p = _inflight.get(key) as Promise<T> | undefined;
+  if (!p) {
+    p = fn().finally(() => _inflight.delete(key));
+    _inflight.set(key, p);
+  }
+  return p;
+}
 const ROW_TTL = 10 * 60 * 1000;
 
 // Снимок «Стадии (сейчас)» — период-независим, свой кэш (см. byManagers.ts).
@@ -75,18 +86,21 @@ async function getRows(
   toExclIso: string,
   whereExtra: string | undefined,
   cacheSuffix: string,
+  selectIds: ReadonlySet<string> | undefined,
 ): Promise<FlatRow[]> {
   const allMetrics = await loadMetrics();
   const collected  = allMetrics.filter(m => m.metricType === 'collected' && !m.isTest);
   if (collected.length === 0) return [];
 
-  const key = `${groupBy}|${fromIso}|${toExclIso}${cacheSuffix}|${collected.map(m => m.id).sort().join(',')}`;
+  // Набор сделок и строк задаёт весь каталог (WHERE), колонки — только выбранные метрики (#14617).
+  const picked = collected.filter(m => !selectIds || selectIds.has(m.id));
+  const key = `${groupBy}|${fromIso}|${toExclIso}${cacheSuffix}|${collected.map(m => m.id).sort().join(',')}|${picked.map(m => m.id).sort().join(',')}`;
   const entry = _rowCache.get(key);
   if (entry && Date.now() - entry.at < ROW_TTL) return entry.rows;
 
   const rows = await cached(`rpt:src:${key}`, reportTtl(toExclIso), async () => {
     const dim = dimForGroupBy(groupBy, whereExtra);
-    const sql = buildCollectedSQL(collected, dim);
+    const sql = buildCollectedSQL(collected, dim, false, selectIds);
     if (!sql) return [];
     const res = await analyticsDb().query<FlatRow>(sql, [fromIso, toExclIso]);
     return res.rows;
@@ -104,7 +118,7 @@ async function getSnapshot(
   const key = `${groupBy}${cacheSuffix}`;
   const entry = _snapshotCache.get(key);
   if (entry && Date.now() - entry.at < SNAPSHOT_TTL) return entry.snap;
-  const snap = await fetchStageSnapshot(dimForGroupBy(groupBy, whereExtra));
+  const snap = await once(`snap:${key}`, () => fetchStageSnapshot(dimForGroupBy(groupBy, whereExtra)));
   _snapshotCache.set(key, { snap, at: Date.now() });
   return snap;
 }
@@ -137,6 +151,8 @@ export interface BySourcesOptions {
    * проект/тип/вид источника», teamId/teamName несут это название — клиент группирует как «По отделу».
    */
   splitByAttr?: SourceAttrKey;
+  /** Считать только эти метрики (запрошенные с зависимостями); без параметра — весь каталог. */
+  onlyMetricIds?: string[];
 }
 
 export async function fetchBySources(opts: BySourcesOptions): Promise<ReportRow[]> {
@@ -158,7 +174,8 @@ export async function fetchBySources(opts: BySourcesOptions): Promise<ReportRow[
 
   const allMetrics = await loadMetrics();
   const collected  = allMetrics.filter(m => m.metricType === 'collected' && !m.isTest);
-  const metricIds  = collected.map(m => m.id);
+  const selectIds  = opts.onlyMetricIds ? new Set(opts.onlyMetricIds) : undefined;
+  const metricIds  = collected.map(m => m.id).filter(id => !selectIds || selectIds.has(id));
   // ППП/ППО/ППБ/ПППБ (тег 'scope_independent') — про историю клиента, а не воронку
   // сделки в периоде; пилюля «Первичные/Повторные» их резать не должна (тот же баг,
   // что в byManagers/byProductGroups, диагноз Маркуса 09.07). clientType (Б2Б/Б2С)
@@ -204,9 +221,11 @@ export async function fetchBySources(opts: BySourcesOptions): Promise<ReportRow[
     : split ? 'source_manager' : 'source';
   const sqlGroupBy: GroupBy = attrKey && (isManagerDim || isProductDim)
     ? (isManagerDim ? 'manager_src' : 'product_src') : groupBy;
-  const rows = await getRows(sqlGroupBy, fromIso, toExclIso, whereExtra, cacheSuffix);
-  // Снимок «Стадии (сейчас)» (задача 2059) — БЕЗ периода, отдельный кэш.
-  const snap = await getSnapshot(sqlGroupBy, whereExtra, cacheSuffix);
+  // Снимок «Стадии (сейчас)» (задача 2059) — БЕЗ периода, отдельный кэш; идёт вместе с расчётом.
+  const [rows, snap] = await Promise.all([
+    getRows(sqlGroupBy, fromIso, toExclIso, whereExtra, cacheSuffix, selectIds),
+    getSnapshot(sqlGroupBy, whereExtra, cacheSuffix),
+  ]);
   const { pillRows, workByDim } = snap;
   const allRows      = [...rows, ...pillRows] as FlatRow[];
   const allMetricIds = [...metricIds, ...STAGE_SNAPSHOT_METRIC_IDS];

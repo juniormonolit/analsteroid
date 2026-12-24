@@ -40,6 +40,8 @@ import { searchRows } from '@/features/reports/lib/groupExpansion';
 import { ATTR_GROUPING, isAttrGrouping, splitAttrRowId } from '@/lib/marketing/sourceAttrs';
 import { groupingRepeatsEntity, parseSourceDimension, splitSourceRowId, type SourceDimension, type DrilldownDimension } from '@/lib/marketing/dimensions';
 import { useSourceDimensionOptions } from '@/features/marketing/lib/useMarketingCatalog';
+import { ReportError } from '@/features/reports/ui/ReportError';
+import { reportResponseError } from '@/lib/reports/reportError';
 import { useIsMobile } from '@/lib/hooks/useMediaQuery';
 import { branchLabel } from '@/lib/org/branchLabel';
 import { isHeatmapEnabled, isRelativeDataType, toggleHeatmap } from '@/lib/metrics/heatmapDefault';
@@ -470,7 +472,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
   // Дефолт группировки по товарам для НОВОГО отчёта — «Категория КЦ» (kc), правка
   // владельца (Серёга, 13.07): во всех отчётах товары по умолчанию считаются по
   // системе «Категория КЦ», а не «По наибольшему» (by_max).
-  const [productGroupMode, setProductGroupMode]   = useUrlState<ProductGroupMode>('productGroupMode', enumParam(['kc', 'by_max'], 'kc'));
+  const [productGroupMode, setProductGroupMode]   = useUrlState<ProductGroupMode>('productGroupMode', enumParam(['kc', 'by_max'], preset?.productGroupMode ?? 'kc')); // дефолт пресета — без второго расчёта при открытии (#14617)
   const [highlights, setHighlights]     = useState<Record<string, MetricHighlightConfig>>({});
   const [search, setSearch]             = useUrlState<string>('q', stringParam(''));
   const [drilldown, setDrilldown]       = useState<DrilldownTarget | null>(null);
@@ -530,7 +532,9 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
   const [sourceDimension, setSourceDimension] = useUrlState<SourceDimension>('sourceDim', {
     parse: (raw) => parseSourceDimension(raw) ?? 'brand',
     serialize: (v) => v,
-    default: 'brand',
+    // Дефолт — разрез самого пресета (#14617): с 'brand' страница «По проектам», пока адрес не
+    // дописан, успевала послать тяжёлый отчёт по брендам — дважды за одно открытие.
+    default: (preset?.sourceDimension as SourceDimension | undefined) ?? 'brand',
   });
   const { labelOf: sourceDimLabelOf } = useSourceDimensionOptions();
   const [drilldownDimension, setDrilldownDimension] = useState<DrilldownDimension>('contact_type');
@@ -1058,7 +1062,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
           ...(fresh ? { fresh: true } : {}),
         }),
       });
-      if (!res.ok) throw new Error(await res.text());
+      if (!res.ok) throw new Error(reportResponseError(res.status, await res.text()));
       return res.json();
     },
     staleTime: 2 * 60 * 1000, // 2 min — prevent silent refetch on window focus
@@ -2240,9 +2244,7 @@ export function SalesReportPage({ reportSlug, title, preset, isNew = false, defa
 
       <div className="flex-1 overflow-hidden">
         {error ? (
-          <div className="p-6 text-[var(--color-negative)] text-sm">
-            Ошибка: {error instanceof Error ? error.message : 'Неизвестная ошибка'}
-          </div>
+          <ReportError error={error} busy={isFetching} onRetry={() => void refetch()} />
         ) : (
           <ReportTable
             containerRef={tableContainerRef}

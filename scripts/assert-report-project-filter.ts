@@ -62,7 +62,8 @@ for (const reportSlug of ['by-sources', 'by-product-groups']) {
     assert.equal(res.status, 200);
     const q = dealSql();
     if (sel === velesark) {
-      assert.ok(q.length >= 2, `${reportSlug}: период и сравнение`);
+      // by-sources при пустом каталоге шлёт только снимок стадий — он без периода, один на оба (#14617).
+      assert.ok(q.length >= (reportSlug === 'by-sources' ? 1 : 2), `${reportSlug}: период и сравнение`);
       for (const s of q) assert.ok(s.includes(one), `${reportSlug}: запрос без фильтра: ${s.slice(0, 200)}`);
     } else {
       for (const s of q) assert.ok(!s.includes('d.source_id IN'), `${reportSlug}: без выбора отбора по источнику нет`);
