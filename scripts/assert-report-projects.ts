@@ -28,7 +28,7 @@ for (const [code, [pid]] of Object.entries(SOURCE_ATTRS)) {
   assert.ok(PROJECT_NAMES.has(sourceProject(code)), code);
 }
 // Различия только регистром букв — один проект (решение Стаса 23.12); других склеек нет.
-assert.equal(PROJECT_NAMES.size, 205);
+assert.equal(PROJECT_NAMES.size, 216);
 // #14722: 257 — «Монобетон», а не «Монолит МСК»; остальные его источники на месте.
 assert.equal(project('257'), 'Монобетон | SEO | МСК');
 assert.equal(sourceProject('455'), 'monolit-zhbi77-seo-msk');
@@ -58,6 +58,9 @@ for (const [code, name] of Object.entries(SOURCE_NAMES)) {
   const pid = sourceProject(code);
   sites.set(pid, (sites.get(pid) ?? new Set()).add(site));
 }
+// У «Директа» разделения по сайтам нет (#14919, этап 2): сайты «Монолита» и АвтоСнабСтроя (СПб/МСК) — в общем проекте.
+assert.deepEqual([...sites.get('monolit-direkt-spb')!].sort(), ['gbi78.ru', 'metall-prokat78.ru']);
+sites.delete('monolit-direkt-spb');
 for (const [pid, found] of sites) assert.equal(found.size, 1, `${projectName(pid)}: ${[...found].join(', ')}`);
 // Прежний id из сохранённого отчёта отбирает те же коды, что и до разделения.
 const picked = (value: string) => Object.keys(SOURCE_ATTRS).filter(sourceIdMatcher(attrIdSet('project', value, new Map()))).sort();
@@ -77,8 +80,24 @@ assert.equal(projectBrand('monolit-zhbi77-seo-fid-msk'), 'brand:monolit');
 assert.equal(projectBrand('monolit-gbi78-seo-msk'), 'brand:monolit');
 // Телефонов в названиях проектов нет.
 for (const name of PROJECT_NAMES.values()) assert.doesNotMatch(name, /\d{7}/, name);
-// Пометки рекламных кабинетов и неизвестные сайты по названию не разносятся — решает Стас.
-for (const code of ['38311', '5', '131', '237', '634', '6361']) assert.ok(!Object.hasOwn(SOURCE_ATTRS, code), code);
+// #14919, этап 2 (Стас 25.12): YD, RSYA, Din, Dir — «Директ», ЯК — «Карты»; город из названия, иначе СПб.
+const stage2 = Object.entries(SOURCE_NAMES).filter(([code]) => [
+  ...'22 26 391 448 449 417 418 419 6153 420 421 423 424 435 436 433 131 38311 3833 367 182 195 198 351 450 5 6 27 28 35 36 232 234 352 363 364 368'.split(' '),
+  ...'309 280 318 323 341 259 262 269 271 283 290 294 302 305 307 311 313 316 320 325 327 335 337 339'.split(' '),
+].includes(code));
+assert.equal(stage2.length, 61);
+for (const [code, name] of stage2) {
+  const channel = name.includes('(ЯК)') ? 'Карты' : 'Директ';
+  const city = name.includes('МСК') ? 'МСК' : name.includes('(МО)') ? 'МО' : 'СПб';
+  assert.equal(sourceAttr('channel', code), channel, code);
+  assert.ok(project(code).endsWith(`| ${channel} | ${city}`), `${code}: ${project(code)}`);
+  assert.notEqual(projectBrand(sourceProject(code)), undefined, code);
+}
+assert.equal(project('341'), 'НКЗ | Карты | СПб');
+assert.equal(project('5'), 'Монолит | Директ | СПб');
+assert.equal(project('259'), 'Монолит | Карты | СПб');
+// «Уточнить канал / проект» и неизвестные сайты по названию не разносятся — решает Стас.
+for (const code of ['172', '196', '346', '237', '634', '6361']) assert.ok(!Object.hasOwn(SOURCE_ATTRS, code), code);
 // #14632: 647 ушёл из «САРАФАН», соседние числовые коды остались.
 assert.equal(project('647'), 'ТД Монолит | SEO | МСК');
 for (const code of ['643', '649', '6714', '781230983044', '9052039172']) assert.equal(sourceProject(code), 'sarafan', code);
