@@ -21,7 +21,7 @@ const searchProjectTree = createProjectSearch([], SOURCE_NAMES);
 const BRAND = 'brand:velesark';
 const node = PROJECT_TREE.find(n => n.value === BRAND)!;
 assert.equal(node.label, 'Велесарк');
-assert.equal(node.projects.length, 10, 'девять из файла и новый');
+assert.equal(node.projects.length, 11, 'девять из файла, «SEO ФИД» (#14919) и новый');
 const nine = node.projects.map(p => p.value).filter(id => id !== 'zzz-new');
 
 // ── Дерево ──
