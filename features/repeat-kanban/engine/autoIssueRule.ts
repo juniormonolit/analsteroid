@@ -37,7 +37,7 @@ export interface AutoIssueDept {
   minToday: number;
   /** Не больше M новых задач менеджеру в день — общий счётчик с очередью РОПа. */
   dailyLimit: number;
-  /** Шаблон описания; null — шаблон по умолчанию. */
+  /** Шаблон описания для всех заказчиков; null — по умолчанию по типу заказчика (юрлицу свой, templateChoice.ts). */
   templateId: number | null;
 }
 

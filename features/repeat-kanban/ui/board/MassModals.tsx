@@ -16,6 +16,7 @@ import { PostponePicker } from '../PostponePicker';
 import { TimePicker } from '../TimePicker';
 import { BTN_ACTIVE, BTN_IDLE, cardName, fieldCls, mskYmd, plural, post, rub, shortName, windowEnd } from './format';
 import { ModeToggle, ReassignPicker, useTemplates, type ReassignOpts, type TaskMode } from './TaskModals';
+import { AUTO_TEMPLATE, defaultHint, defaultTemplateFor } from '../../engine/templateChoice';
 
 /** Массовая постановка (аудит 21.10): одна задача на каждого выбранного заказчика, сообщение —
  *  выбранный шаблон, заполненный по каждому заказчику на сервере. По одной, с прогрессом: каждая
@@ -30,7 +31,10 @@ export function BulkTaskModal({ cards, loadOf, limit, reassign, onClose, onDone 
   const [qComment, setQComment] = useState('');
   const [queued, setQueued] = useState<{ added: number; updated: number; skipped: number } | null>(null);
   const [templateId, setTemplateId] = useState<string>('');
-  const tid = templateId || String(templates.find(t => t.isDefault)?.id ?? templates[0]?.id ?? '');
+  // Есть отдельный шаблон для юрлиц — по умолчанию каждому заказчику свой (24.12).
+  const byType = templates.some(t => t.isDefaultUl);
+  const tid = templateId || (byType ? AUTO_TEMPLATE : String(defaultTemplateFor(templates)?.id ?? ''));
+  const tidValue = tid === AUTO_TEMPLATE ? AUTO_TEMPLATE : tid ? Number(tid) : undefined;
   // 'date' — своя дата для всех (18.11, владелец: «не хватает возможности поставить нужную дату при постановке нескольких задач»).
   const [deadlineMode, setDeadlineMode] = useState<'today' | 'window' | '3' | '7' | 'date'>('window');
   const [customDate, setCustomDate] = useState(() => mskYmd(Date.now(), 1));
@@ -50,7 +54,7 @@ export function BulkTaskModal({ cards, loadOf, limit, reassign, onClose, onDone 
     setRunning(true);
     try {
       const j = await post({ action: 'queue_add', items: cards.map(c => ({ clientKey: c.clientKey, managerId: c.managerId })),
-        templateId: tid ? Number(tid) : undefined, comment: qComment, deadlineTime, newManagerId: newManager || undefined,
+        templateId: tidValue, comment: qComment, deadlineTime, newManagerId: newManager || undefined,
         // Своя дата в очереди = «выдать в этот день» со сроком в день выдачи (миграция 263, not_before).
         ...(deadlineMode === 'date' ? { deadlineRule: 'today', notBefore: customDate > mskYmd(Date.now()) ? customDate : undefined } : { deadlineRule: deadlineMode }),
         participants: participantsPayload(parts) });
@@ -66,7 +70,7 @@ export function BulkTaskModal({ cards, loadOf, limit, reassign, onClose, onDone 
       if (results.get(c.clientKey)?.ok) continue;
       const deadline = deadlineMode === 'date' ? customDate : deadlineMode === 'window' ? windowEnd(c) : deadlineMode === 'today' ? mskYmd(Date.now()) : mskYmd(Date.now(), Number(deadlineMode));
       try {
-        const j = await post({ action: 'create_task', clientKey: c.clientKey, managerId: c.managerId, column: c.column, text: '', templateId: tid ? Number(tid) : undefined, deadline, deadlineTime, newManagerId: newManager && newManager !== c.managerId ? newManager : undefined, participants: participantsPayload(parts) });
+        const j = await post({ action: 'create_task', clientKey: c.clientKey, managerId: c.managerId, column: c.column, text: '', templateId: tidValue, deadline, deadlineTime, newManagerId: newManager && newManager !== c.managerId ? newManager : undefined, participants: participantsPayload(parts) });
         setResults(m => new Map(m).set(c.clientKey, { ok: true, text: `задача #${j.taskId}` }));
       } catch (e) {
         setResults(m => new Map(m).set(c.clientKey, { ok: false, text: e instanceof Error ? e.message : String(e) }));
@@ -98,7 +102,8 @@ export function BulkTaskModal({ cards, loadOf, limit, reassign, onClose, onDone 
         <label className="flex flex-col gap-1 text-[var(--color-text-secondary)]">
           Шаблон сообщения
           <SearchSelect ariaLabel="Шаблон сообщения" value={tid} onChange={setTemplateId}
-            options={templates.length ? templates.map(t => ({ value: String(t.id), label: `${t.name}${t.isDefault ? ' · по умолчанию' : ''}` })) : [{ value: '', label: 'Шаблонов нет — задачи без сообщения' }]}
+            options={templates.length ? [...(byType ? [{ value: AUTO_TEMPLATE, label: 'Свой для ЧЛ и для ЮЛ' }] : []),
+              ...templates.map(t => ({ value: String(t.id), label: `${t.name}${defaultHint(t) ? ` · ${defaultHint(t)}` : ''}` }))] : [{ value: '', label: 'Шаблонов нет — задачи без сообщения' }]}
             className="w-full justify-start bg-[var(--color-bg)]" />
         </label>
         <div className="flex flex-col gap-1.5">

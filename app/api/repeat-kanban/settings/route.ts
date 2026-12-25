@@ -5,7 +5,7 @@ import { hasPerm } from '@/lib/auth/perms';
 import { canManageRepeatKanbanSettings } from '@/lib/auth/modulesAccess';
 import {
   SettingsError, fetchKanbanSettings, saveKanbanSettings, listTemplates,
-  createTemplate, updateTemplate, deleteTemplate,
+  createTemplate, updateTemplate, deleteTemplate, setDefaultUl,
 } from '@/features/repeat-kanban/engine/settings';
 
 // Настройки канбана повторных (владелец 21.10): норма активных задач на менеджера и
@@ -69,7 +69,7 @@ export async function GET() {
 }
 
 /** PUT { settings: { managerTaskLimit } } — общие настройки;
- *  PUT { template: { id, name?, body?, isDefault? } } — правка шаблона. */
+ *  PUT { template: { id, name?, body?, isDefault?, isDefaultUl? } } — правка шаблона. */
 export async function PUT(req: NextRequest) {
   const s = await guard(true);
   if (s instanceof NextResponse) return s;
@@ -84,13 +84,14 @@ export async function PUT(req: NextRequest) {
       const id = parseId(t.id);
       if (!id) return NextResponse.json({ error: 'Не указан шаблон' }, { status: 400 });
       await updateTemplate(id, { name: t.name, body: t.body, isDefault: t.isDefault }, actor(s));
+      if (typeof t.isDefaultUl === 'boolean') await setDefaultUl(id, t.isDefaultUl, actor(s));
     }
     if (!b.settings && !b.template) return NextResponse.json({ error: 'Нечего сохранять' }, { status: 400 });
     return NextResponse.json(await state(s), { headers: NO_STORE });
   } catch (e) { return fail(e, 'сохранить'); }
 }
 
-/** POST { name, body, isDefault? } — новый шаблон. */
+/** POST { name, body, isDefault?, isDefaultUl? } — новый шаблон. */
 export async function POST(req: NextRequest) {
   const s = await guard(true);
   if (s instanceof NextResponse) return s;
@@ -98,6 +99,7 @@ export async function POST(req: NextRequest) {
   if (!b) return NextResponse.json({ error: 'Пустой запрос' }, { status: 400 });
   try {
     const created = await createTemplate({ name: b.name, body: b.body, isDefault: b.isDefault }, actor(s));
+    if (b.isDefaultUl === true) await setDefaultUl(created.id, true, actor(s));
     return NextResponse.json({ ...(await state(s)), created }, { headers: NO_STORE });
   } catch (e) { return fail(e, 'создать шаблон'); }
 }

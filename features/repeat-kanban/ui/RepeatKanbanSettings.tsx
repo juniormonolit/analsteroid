@@ -11,6 +11,7 @@ import { Drawer } from '@/components/ui/Drawer';
 import { SearchSelect } from '@/components/ui/SearchSelect';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { PLACEHOLDERS, toDisplayBody, toStoredBody } from '../engine/templatePlaceholders';
+import { defaultHint, defaultTemplateFor } from '../engine/templateChoice';
 import type { KanbanSettings, MessageTemplate } from '../engine/settings';
 import { RepeatAutoIssueTab, type RopOption } from './RepeatAutoIssueSettings';
 
@@ -157,9 +158,9 @@ function GeneralTab({ settings }: { settings: KanbanSettings }) {
 // ── «Шаблоны сообщений» ────────────────────────────────────────────────────
 
 const NEW_ID = 0;
-interface Draft { id: number; name: string; body: string; isDefault: boolean }
-const draftOf = (t: MessageTemplate): Draft => ({ id: t.id, name: t.name, body: toDisplayBody(t.body), isDefault: t.isDefault });
-const emptyDraft = (): Draft => ({ id: NEW_ID, name: '', body: '', isDefault: false });
+interface Draft { id: number; name: string; body: string; isDefault: boolean; isDefaultUl: boolean }
+const draftOf = (t: MessageTemplate): Draft => ({ id: t.id, name: t.name, body: toDisplayBody(t.body), isDefault: t.isDefault, isDefaultUl: t.isDefaultUl });
+const emptyDraft = (): Draft => ({ id: NEW_ID, name: '', body: '', isDefault: false, isDefaultUl: false });
 
 function TemplatesTab({ templates }: { templates: MessageTemplate[] }) {
   const qc = useQueryClient();
@@ -172,7 +173,7 @@ function TemplatesTab({ templates }: { templates: MessageTemplate[] }) {
 
   const original = templates.find(t => t.id === draft.id);
   const dirty = original
-    ? draft.name !== original.name || toStoredBody(draft.body) !== original.body || draft.isDefault !== original.isDefault
+    ? draft.name !== original.name || toStoredBody(draft.body) !== original.body || draft.isDefault !== original.isDefault || draft.isDefaultUl !== original.isDefaultUl
     : draft.name.trim() !== '' || draft.body.trim() !== '';
 
   const switchTo = (next: Draft) => {
@@ -197,7 +198,7 @@ function TemplatesTab({ templates }: { templates: MessageTemplate[] }) {
   const save = async () => {
     setBusy(true); setMsg(null);
     try {
-      const payload = { name: draft.name, body: toStoredBody(draft.body), isDefault: draft.isDefault };
+      const payload = { name: draft.name, body: toStoredBody(draft.body), isDefault: draft.isDefault, isDefaultUl: draft.isDefaultUl };
       const next = draft.id === NEW_ID
         ? await api<SettingsState & { created?: MessageTemplate }>('/api/repeat-kanban/settings', { method: 'POST', body: JSON.stringify(payload) })
         : await api<SettingsState & { created?: MessageTemplate }>('/api/repeat-kanban/settings', { method: 'PUT', body: JSON.stringify({ template: { id: draft.id, ...payload } }) });
@@ -231,9 +232,9 @@ function TemplatesTab({ templates }: { templates: MessageTemplate[] }) {
           <button key={t.id} type="button" onClick={() => switchTo(draftOf(t))}
             className={`flex min-h-11 min-w-0 items-center gap-2 rounded-lg border px-3 py-2 text-left ${draft.id === t.id ? 'border-[var(--color-accent)] bg-[var(--color-bg-hover)]' : 'border-[var(--color-border)] bg-[var(--color-bg-surface)] hover:bg-[var(--color-bg-hover)]'}`}>
             <span className="min-w-0 flex-1 truncate">{t.name}</span>
-            {t.isDefault && (
+            {defaultHint(t) && (
               <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--color-accent)] px-2 py-0.5 text-xs text-[var(--color-text-inverse)]">
-                <Star size={11} /> по умолчанию
+                <Star size={11} /> {defaultHint(t)}
               </span>
             )}
           </button>
@@ -281,6 +282,13 @@ function TemplatesTab({ templates }: { templates: MessageTemplate[] }) {
           <span>
             По умолчанию — подставляется в окно задачи сам
             {original?.isDefault && <span className="text-[var(--color-text-muted)]"> (чтобы снять — отметьте другой шаблон)</span>}
+          </span>
+        </label>
+        <label className="flex min-h-11 cursor-pointer items-center gap-2">
+          <input type="checkbox" checked={draft.isDefaultUl}
+            onChange={e => { setDraft(d => ({ ...d, isDefaultUl: e.target.checked })); setMsg(null); }} className="h-5 w-5 shrink-0" />
+          <span>
+            По умолчанию для юрлиц — вместо общего, в окне задачи, очереди и автопостановке
           </span>
         </label>
 
@@ -372,7 +380,7 @@ export function TemplatePicker({ clientKey, managerId, value, onChange }: {
 }) {
   const { data, error } = useKanbanSettings();
   const templates = useMemo(() => data?.templates ?? [], [data]);
-  const defaultId = templates.find(t => t.isDefault)?.id ?? templates[0]?.id ?? null;
+  const defaultId = defaultTemplateFor(templates, clientKey)?.id ?? null;
   const [selected, setSelected] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -418,7 +426,7 @@ export function TemplatePicker({ clientKey, managerId, value, onChange }: {
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <SearchSelect ariaLabel="Шаблон сообщения" placeholder={data ? 'Шаблон сообщения' : 'Загружаю шаблоны…'}
           disabled={!data || busy}
-          options={templates.map(t => ({ value: String(t.id), label: t.name, hint: t.isDefault ? 'по умолчанию' : null }))}
+          options={templates.map(t => ({ value: String(t.id), label: t.name, hint: defaultHint(t) }))}
           value={selected !== null ? String(selected) : ''}
           onChange={v => { const id = Number(v); if (!id) return; setSelected(id); void apply(id, false); }}
           className="w-full min-w-0 sm:w-auto sm:min-w-[240px] sm:max-w-full" />

@@ -99,7 +99,8 @@ export function RepeatAutoIssueTab({ settings, templates, rops }: { settings: Ka
           </div>
           <div className="flex flex-col gap-1">
             <span>Шаблон описания</span>
-            <SearchSelect options={tplOptions} value={r.templateId} onChange={v => patch(i, { templateId: v })} allLabel="Шаблон по умолчанию" className="w-full" ariaLabel="Шаблон описания" />
+            <SearchSelect options={tplOptions} value={r.templateId} onChange={v => patch(i, { templateId: v })} allLabel="По умолчанию: частным и юрлицам — свой" className="w-full" ariaLabel="Шаблон описания" />
+            <span className="text-xs text-[var(--color-text-muted)]">Выбранный здесь шаблон уйдёт всем заказчикам отдела. Шаблон для юрлиц отмечается во вкладке шаблонов.</span>
           </div>
           <span className="text-xs text-[var(--color-text-muted)]">Лимит в день общий с очередью РОПа.</span>
         </div>
