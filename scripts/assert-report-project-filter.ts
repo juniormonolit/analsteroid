@@ -26,7 +26,7 @@ const velesark = { ...empty, project: ['velesark-seo-spb'] };
 
 // ── Отбор ──
 assert.deepEqual(attrToDealFilters(empty), [], 'без выбора запрос прежний');
-assert.equal(ATTR_OPTIONS.project.filter(o => o.label.startsWith('Велесарк')).length, 9);
+assert.equal(ATTR_OPTIONS.project.filter(o => o.label.startsWith('Велесарк')).length, 11);
 const where = async (sel: typeof velesark) => {
   const f = attrToDealFilters(sel);
   assert.equal(validateDealFilters(f), null);

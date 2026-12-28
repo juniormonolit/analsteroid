@@ -28,7 +28,7 @@ for (const [code, [pid]] of Object.entries(SOURCE_ATTRS)) {
   assert.ok(PROJECT_NAMES.has(sourceProject(code)), code);
 }
 // Различия только регистром букв — один проект (решение Стаса 23.12); других склеек нет.
-assert.equal(PROJECT_NAMES.size, 195);
+assert.equal(PROJECT_NAMES.size, 216);
 // #14722: 257 — «Монобетон», а не «Монолит МСК»; остальные его источники на месте.
 assert.equal(project('257'), 'Монобетон | SEO | МСК');
 assert.equal(sourceProject('455'), 'monolit-zhbi77-seo-msk');
@@ -37,13 +37,15 @@ for (const [name, codes] of [
   ['Монолит Регион | SEO | СПб', '255 258 263 261'], ['Монолит gbi78.ru | SEO | СПб', '126 129 130 128'],
   ['Монолит metall-prokat78.ru | SEO | СПб', '215 217 218 216'], ['Монолит monolit.spb.ru | SEO | СПб', '496 497'],
   ['Монолит | SEO | СПб', '546 547 541'],
-  ['Монолит Регион | SEO | МСК', '260 264 254'], ['Монолит zhbi77.ru | SEO | МСК', '455 457 456'],
-  ['Монолит Регион | SEO | КРД', '471 472 591'], ['Монолит gbi78.ru | SEO | КРД', '135 136 138 137'],
+  ['Монолит Регион | SEO | МСК', '260 264 254 592'], ['Монолит zhbi77.ru | SEO | МСК', '455 457 456'],
+  ['Монолит Регион | SEO | КРД', '471 472 591 473'], ['Монолит gbi78.ru | SEO | КРД', '135 136 138 137'],
   ['Монолит Регион | SEO | Ростов-на-Дону', '603 7771 707'], ['Монолит gbi78.ru | SEO | Ростов-на-Дону', '611'],
   ['Монолит Регион | SEO | Волгоград', '606 7778 706'], ['Монолит gbi78.ru | SEO | Волгоград', '617'],
   ['Монолит Регион | SEO | Нижний Новгород', '597 705 7777'], ['Монолит gbi78.ru | SEO | Нижний Новгород', '608'],
-  ['Монолит Регион | SEO | Воронеж', '7779 708'], ['Монолит gbi78.ru | SEO | Воронеж', '614'],
-  ['Монолит metall-prokat78.ru | SEO ФИД | СПб', '167'], ['Монолит gbi78.ru | SEO ФИД | СПб', '168'],
+  ['Монолит Регион | SEO | Воронеж', '7779 708 600'], ['Монолит gbi78.ru | SEO | Воронеж', '614'],
+  ['Монолит metall-prokat78.ru | SEO ФИД | СПб', '167 975 985'], ['Монолит gbi78.ru | SEO ФИД | СПб', '168 974 984'],
+  // #14919
+  ['Монолит zhbi77.ru | SEO ФИД | МСК', '434 5971 5972'], ['Монолит gbi78.ru | SEO | МСК', '132 133 134'],
 ] as const) {
   const own = Object.keys(SOURCE_ATTRS).filter(code => project(code) === name);
   assert.deepEqual(own.sort(), codes.split(' ').sort(), name);
@@ -56,14 +58,46 @@ for (const [code, name] of Object.entries(SOURCE_NAMES)) {
   const pid = sourceProject(code);
   sites.set(pid, (sites.get(pid) ?? new Set()).add(site));
 }
+// У «Директа» разделения по сайтам нет (#14919, этап 2): сайты «Монолита» и АвтоСнабСтроя (СПб/МСК) — в общем проекте.
+assert.deepEqual([...sites.get('monolit-direkt-spb')!].sort(), ['gbi78.ru', 'metall-prokat78.ru']);
+sites.delete('monolit-direkt-spb');
 for (const [pid, found] of sites) assert.equal(found.size, 1, `${projectName(pid)}: ${[...found].join(', ')}`);
 // Прежний id из сохранённого отчёта отбирает те же коды, что и до разделения.
 const picked = (value: string) => Object.keys(SOURCE_ATTRS).filter(sourceIdMatcher(attrIdSet('project', value, new Map()))).sort();
-assert.deepEqual(picked('monolit-seo-msk'), ['254', '260', '264', '455', '456', '457']);
+assert.deepEqual(picked('monolit-seo-msk'), ['254', '260', '264', '455', '456', '457', '592']);
 assert.equal(picked('monolit-seo-spb').length, 17);
-assert.equal(picked('monolit-seo-fid-spb').join(), '167,168');
+assert.equal(picked('monolit-seo-fid-spb').join(), '167,168,974,975,984,985');
 assert.equal(expandProjects(['monolit-seo-spb']).length, 5);
 for (const id of Object.values(MONOLIT_SPLITS).flat()) assert.equal(projectBrand(id), 'brand:monolit', id);
+// #14919: фиды zhbi77 — отдельный проект канала «SEO ФИД», бренд «Монолит»; прежний «SEO МСК» их не берёт.
+for (const code of ['434', '5971', '5972']) {
+  assert.equal(sourceProject(code), 'monolit-zhbi77-seo-fid-msk', code);
+  assert.equal(sourceAttr('channel', code), 'SEO ФИД', code);
+  assert.ok(SOURCE_NAMES[code].includes('zhbi77.ru'), code);
+  assert.ok(!picked('monolit-seo-msk').includes(code), code);
+}
+assert.equal(projectBrand('monolit-zhbi77-seo-fid-msk'), 'brand:monolit');
+assert.equal(projectBrand('monolit-gbi78-seo-msk'), 'brand:monolit');
+// Телефонов в названиях проектов нет.
+for (const name of PROJECT_NAMES.values()) assert.doesNotMatch(name, /\d{7}/, name);
+// #14919, этап 2 (Стас 25.12): YD, RSYA, Din, Dir — «Директ», ЯК — «Карты»; город из названия, иначе СПб.
+const stage2 = Object.entries(SOURCE_NAMES).filter(([code]) => [
+  ...'22 26 391 448 449 417 418 419 6153 420 421 423 424 435 436 433 131 38311 3833 367 182 195 198 351 450 5 6 27 28 35 36 232 234 352 363 364 368'.split(' '),
+  ...'309 280 318 323 341 259 262 269 271 283 290 294 302 305 307 311 313 316 320 325 327 335 337 339'.split(' '),
+].includes(code));
+assert.equal(stage2.length, 61);
+for (const [code, name] of stage2) {
+  const channel = name.includes('(ЯК)') ? 'Карты' : 'Директ';
+  const city = name.includes('МСК') ? 'МСК' : name.includes('(МО)') ? 'МО' : 'СПб';
+  assert.equal(sourceAttr('channel', code), channel, code);
+  assert.ok(project(code).endsWith(`| ${channel} | ${city}`), `${code}: ${project(code)}`);
+  assert.notEqual(projectBrand(sourceProject(code)), undefined, code);
+}
+assert.equal(project('341'), 'НКЗ | Карты | СПб');
+assert.equal(project('5'), 'Монолит | Директ | СПб');
+assert.equal(project('259'), 'Монолит | Карты | СПб');
+// «Уточнить канал / проект» и неизвестные сайты по названию не разносятся — решает Стас.
+for (const code of ['172', '196', '346', '237', '634', '6361']) assert.ok(!Object.hasOwn(SOURCE_ATTRS, code), code);
 // #14632: 647 ушёл из «САРАФАН», соседние числовые коды остались.
 assert.equal(project('647'), 'ТД Монолит | SEO | МСК');
 for (const code of ['643', '649', '6714', '781230983044', '9052039172']) assert.equal(sourceProject(code), 'sarafan', code);
