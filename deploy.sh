@@ -108,7 +108,10 @@ done
 [ -n "$PG_DEST" ] && PACK_PATHS+=("$PG_DEST/")
 # macOS-tar кладёт xattr (com.apple.provenance) — GNU tar на сервере пишет по строке
 # «Ignoring unknown extended header keyword» на каждый файл. Без метаданных Mac.
-COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs -czf /tmp/analsteroid-deploy.tar.gz "${PACK_PATHS[@]}"
+# --no-mac-metadata есть только у macOS-tar (bsdtar), GNU tar на Linux на нём падает.
+TAR_MAC_FLAGS=()
+[ "$(uname)" = Darwin ] && TAR_MAC_FLAGS=(--no-mac-metadata)
+COPYFILE_DISABLE=1 tar "${TAR_MAC_FLAGS[@]}" --no-xattrs -czf /tmp/analsteroid-deploy.tar.gz "${PACK_PATHS[@]}"
 
 echo "==> Uploading..."
 scp -i "$KEY" -o StrictHostKeyChecking=no /tmp/analsteroid-deploy.tar.gz "$REMOTE:$REMOTE_DIR/deploy.tar.gz"
