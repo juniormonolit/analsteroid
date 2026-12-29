@@ -6,6 +6,8 @@
 // не участник чата задачи, а права на файлы чата Битрикс даёт только участникам. Поэтому:
 //  • открываем через сервер приложения ОТ ИМЕНИ СМОТРЯЩЕГО — его OAuth-токен приложения Битрикса (lib/bitrix/userTokens),
 //    если он участник чата, Битрикс отдаёт файл; дальше — вебхуком (файлы, которые грузила сама Монолитика);
+//  • с 29.12 — токеном того, кто файл прислал, и участников задачи (Будковский: «почему файлы не открываются из
+//    монолитики?»): переписку смотрящий в окне уже видит, а Битрикс файл отдаёт только участникам чата. Только чтение;
 //  • никто не может — уводим в Битрикс (/disk/showFile/), там решают права браузерной сессии смотрящего;
 //  • имена — тем же путём (кэш в Redis на 30 дней: имя файла Диска не меняется), плюс из подписи «Файл «имя» от …»,
 //    которую Монолитика ставит к своим вложениям.
@@ -21,13 +23,20 @@ interface DiskFile { ID?: string | number; NAME?: string; DOWNLOAD_URL?: string;
 const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T | null> =>
   Promise.race([p.catch(() => null), new Promise<null>(r => setTimeout(() => r(null), ms))]);
 
-/** disk.file.get: от имени смотрящего (если есть токен), потом вебхуком. null — доступа нет ни у кого. */
-export async function diskFile(fileId: string, viewerId: string | null, timeoutMs = 8000): Promise<DiskFile | null> {
+/** disk.file.get: от имени смотрящего (если есть токен), потом вебхуком, потом — owners (автор сообщения, участники задачи;
+ *  право смотрящего на чат проверяет вызывающий). null — доступа нет ни у кого. */
+export async function diskFile(fileId: string, viewerId: string | null, timeoutMs = 8000, owners: (string | null | undefined)[] = []): Promise<DiskFile | null> {
   if (!/^\d{1,12}$/.test(fileId)) return null;
   const asUser = viewerId ? await withTimeout(callAsUser<DiskFile>(viewerId, 'disk.file.get', { id: Number(fileId) }), timeoutMs) : null;
   if (asUser?.DOWNLOAD_URL) return asUser;
   const viaHook = await withTimeout(read<DiskFile>('disk.file.get', { id: Number(fileId) }), timeoutMs);
-  return viaHook?.DOWNLOAD_URL ? viaHook : null;
+  if (viaHook?.DOWNLOAD_URL) return viaHook;
+  const others = [...new Set(owners)].filter((x): x is string => !!x && /^\d+$/.test(x) && x !== '0' && x !== viewerId).slice(0, 4);
+  for (const id of others) {
+    const f = await withTimeout(callAsUser<DiskFile>(id, 'disk.file.get', { id: Number(fileId) }), timeoutMs);
+    if (f?.DOWNLOAD_URL) return f;
+  }
+  return null;
 }
 
 const NAME_KEY = (id: string) => `big-deals:fname:${id}`;
@@ -60,7 +69,7 @@ export async function fillFileNames(chat: BigChatMessage[] | null, viewerId: str
     ids.forEach((id, k) => { if (hit[k]) names.set(id, hit[k]!); });
   }
   await withTimeout(Promise.all(ids.filter(id => !names.has(id)).map(async id => {
-    const f = await diskFile(id, viewerId, 2500);
+    const f = await diskFile(id, viewerId, 2500, [unknown.find(u => u.msg.files![u.i].id === id)?.msg.authorId]);
     if (!f?.NAME) return;
     names.set(id, String(f.NAME));
     await redis?.set(NAME_KEY(id), String(f.NAME), 'EX', 30 * 86_400).catch(() => {});

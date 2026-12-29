@@ -9,7 +9,7 @@
 import { analyticsDb, systemDb } from '@/lib/db/clients';
 import { CLIENT_KEY_SQL } from '@/features/customers/engine/clientKey';
 import type { SessionUser } from '@/lib/auth/session';
-import { BRAK_REASONS, TOUCHES, type BrakReason, type ReviewDecision } from './config';
+import { brakReasonLabel, TOUCHES, type BrakReason, type ReviewDecision } from './config';
 import { NO_CALL_REASON_LABELS } from '@/features/customers/engine/customers';
 import { closeDealAsLost } from './createDeal';
 
@@ -32,7 +32,7 @@ export async function decideReview(input: {
   const comment = input.comment?.trim().slice(0, 1000) || null;
   let reason: BrakReason | null = null;
   if (input.decision === 'brak') {
-    if (!BRAK_REASONS.some(r => r.value === input.reason)) throw new ReviewError('Укажите причину брака');
+    if (!brakReasonLabel(input.reason)) throw new ReviewError('Укажите причину брака');
     reason = input.reason as BrakReason;
     // Комментарий к браку не обязателен (владелец 18.12, отзыв Коваленко): раньше требовали при < 3 попыток без дозвона.
   }
@@ -75,7 +75,7 @@ export async function restoreFromBrak(clientKey: string, session: SessionUser): 
 /** «Сразу в брак» (владелец 20.10): РОП видит, что заказчик безнадёжен (10 тыс. штукатурки,
  *  подвели) — брак без разбора отказа. Та же отметка no_call, что у брака по разбору. */
 export async function markBrakNow(input: { clientKey: string; reason: string; comment: string | null; session: SessionUser }): Promise<void> {
-  if (!BRAK_REASONS.some(r => r.value === input.reason)) throw new ReviewError('Укажите причину брака');
+  if (!brakReasonLabel(input.reason)) throw new ReviewError('Укажите причину брака');
   const reason = input.reason as BrakReason;
   const comment = input.comment?.trim().slice(0, 1000) || null;
   const note = `Сразу в брак (канбан повторных): ${NO_CALL_REASON_LABELS[reason]}${comment ? ` — ${comment}` : ''}`.slice(0, 500);

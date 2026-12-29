@@ -47,6 +47,9 @@ export const AUTO_MIN_DEFAULT = 5;
 /** «Менее 20 сделок с делами на сегодня — 2-3 бы накидывал» (Коваленко, 23.12). */
 export const AUTO_TODAY_DEFAULT = 20;
 export const AUTO_DAILY_DEFAULT = 3;
+/** Срок автозадачи — день выдачи, 19:00 (Коваленко и Будковский 29.12: «ставиться должны на сегодня»: менеджеру нечего делать
+ *  именно сегодня; до 29.12 — «до конца окна», и задача висела со сроком через две недели). */
+export const AUTO_DEADLINE_RULE = 'today';
 const LIM_MIN = 1, LIM_MAX = 50;
 
 const intIn = (v: unknown, lo: number, hi: number): number | null => {

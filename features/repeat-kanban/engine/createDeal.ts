@@ -30,7 +30,7 @@ import { cached } from '@/lib/cache/redis';
 import { callAsUser } from '@/lib/bitrix/userTokens';
 import { analyticsDb } from '@/lib/db/clients';
 import { memberKeysOf } from '@/features/customers/engine/merge';
-import { NEW_DEAL_STAGE, REPEAT_PROJECT_GROUP_ID, taskUrl } from './config';
+import { DO_NOT_TOUCH_REASON, DO_NOT_TOUCH_STAGES, NEW_DEAL_STAGE, REPEAT_PROJECT_GROUP_ID, taskUrl } from './config';
 import { logRecommendations } from './recommendations';
 import { ROP_TOKEN, type TaskParticipants } from './participants';
 import { freshMemoForClientKey, markMemoInserted } from '@/features/ai-analysis/engine/memoStore';
@@ -39,7 +39,6 @@ import { blockBb, memoLinesBb, splitComment } from '@/features/ai-analysis/engin
 export class DealCreateError extends Error {}
 
 const PREFIX = 'ПОСМОТРИ ЗАДАЧУ';
-const DO_NOT_TOUCH_STAGES = new Set(['C2:2']);
 /** «Продано» повторных воронок: такую сделку не закрываем в отказ (брак канбана, Увольнятор v3). */
 export const SOLD_STAGES = new Set(['C2:FINAL_INVOICE', 'C3:1']);
 const DEADLINE_DAYS = 5;
@@ -203,7 +202,7 @@ export async function buildDescription(clientKey: string, comment: string, memoB
 
 /** Срок по умолчанию: +5 дней, 19:00 МСК — как у задач старого канбана (если РОП не выбрал
  *  дату; канбан предлагает «до конца окна», владелец 21.10). */
-function deadlineIso(now = Date.now()): string {
+export function deadlineIso(now = Date.now()): string {
   const msk = new Date(now + 3 * 3600_000 + DEADLINE_DAYS * 86_400_000);
   return `${msk.toISOString().slice(0, 10)}T19:00:00+03:00`;
 }
@@ -515,6 +514,8 @@ export type CloseResult = 'closed' | 'already_closed' | 'not_repeat' | 'sold' | 
  *  РОПа в ленту сделки. Сделка проверяется по Битриксу: повторная воронка, открыта, не «Продано»,
  *  клиент — этот заказчик (контакт, компания или контакт этой компании). */
 export async function closeDealAsLost(input: { dealId: number; clientKey: string; reason: string; comment: string | null; authorId: string | null; label?: string }): Promise<CloseResult> {
+  // «НЕ ТРОГАТЬ» — сделка уже закрыта в запретную стадию, стадию не меняем ни при каких условиях.
+  if (input.reason === DO_NOT_TOUCH_REASON.value) return 'already_closed';
   const deal = await read<BxDeal & { CONTACT_ID?: string | null; COMPANY_ID?: string | null }>('crm.deal.get', { id: input.dealId });
   const cat = Number(deal?.CATEGORY_ID);
   if (cat !== 2 && cat !== 3) return 'not_repeat';

@@ -153,7 +153,18 @@ export const BRAK_REASONS = [
   { value: 'expensive', label: 'Дорого, предложил другие материалы, больше ничего не нужно' },
   { value: 'failed_client', label: 'Подвели клиента — не хочет с нами работать' },
 ] as const;
-export type BrakReason = (typeof BRAK_REASONS)[number]['value'];
+/** «НЕ ТРОГАТЬ — ЗАПРЕЩЕНО» — запрет на САМУ сделку, не на заказчика (владелец 12.11): ни стадию, ни название не меняем. */
+export const DO_NOT_TOUCH_STAGES: ReadonlySet<string> = new Set(['C2:2']);
+/** Причина брака у такой сделки (Будковский 29.12: «закрывается только сама задача, никак не меняя стадию»). Стадию сделки
+ *  по ней не выбирают; предлагается только там, где сделка уже в «НЕ ТРОГАТЬ». Миграция 340. */
+export const DO_NOT_TOUCH_REASON = { value: 'do_not_touch', label: 'НЕ ТРОГАТЬ — запрещено (стадия сделки не меняется)' } as const;
+export type BrakReason = (typeof BRAK_REASONS)[number]['value'] | typeof DO_NOT_TOUCH_REASON['value'];
+/** Причины для выбора по стадии сделки карточки. */
+export const brakReasonsFor = (stageId: string | null | undefined): readonly { value: BrakReason; label: string }[] =>
+  (stageId && DO_NOT_TOUCH_STAGES.has(stageId) ? [DO_NOT_TOUCH_REASON, ...BRAK_REASONS] : BRAK_REASONS);
+/** Подпись причины; null — такой причины нет. */
+export const brakReasonLabel = (v: unknown): string | null =>
+  [...BRAK_REASONS, DO_NOT_TOUCH_REASON].find(r => r.value === v)?.label ?? null;
 export const LEGACY_BRAK_LABELS: Record<string, string> = { competitor: 'Ушёл к конкуренту', negative: 'Негатив', other: 'Прочее' };
 
 /** Цвет чипа типа клиента (владелец 20.10: «стройорганизация должна привлекать внимание»,

@@ -12,6 +12,7 @@ export const REASON_LABELS: Record<NoCallReason, string> = {
   other: 'Прочее',
   // Брак канбана повторных — как в Битриксе (21.10, миграция 236): виден в истории отметок.
   no_objects: 'Объектов больше нет',
+  do_not_touch: 'НЕ ТРОГАТЬ — запрещено',
   expensive: 'Дорого, предложил другие материалы',
   failed_client: 'Подвели клиента',
 };

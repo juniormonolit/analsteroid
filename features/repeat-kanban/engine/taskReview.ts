@@ -24,7 +24,7 @@ async function taskAction(userId: string | null, method: string, params: Record<
 export class TaskReviewError extends Error {}
 
 /** «Перенести срок» открытой задачи (16.11, Коваленко: задача просрочена — «нет варианта перенести на сегодня, чтобы
- *  прозванивала ещё раз»). Только задачи проекта 118 этой сделки, не закрытые и не ждущие приёмки (там — окно приёмки).
+ *  прозванивала ещё раз»). Только задачи проекта 118 этой сделки, не закрытые.
  *  Срок — от имени РОПа (у исполнителя ALLOW_CHANGE_DEADLINE = N), причина — комментарием в чат задачи от него же. */
 export async function rescheduleTask(input: { taskId: number; dealId: number; deadline: string; comment: string; authorId: string | null }): Promise<{ commented: boolean }> {
   // Срок в прошлом допустим — задача сразу просрочена (владелец 14.12: «Да пусть ставят на любое время. Хоть в прошлое»; до 14.12 — отказ, если раньше чем через 5 минут).
@@ -36,7 +36,7 @@ export async function rescheduleTask(input: { taskId: number; dealId: number; de
   if (Number(t.groupId) !== REPEAT_PROJECT_GROUP_ID) throw new TaskReviewError('Задача не из проекта «Повторные продажи»');
   if (!(t.ufCrmTask ?? []).includes(`D_${input.dealId}`)) throw new TaskReviewError('Задача привязана к другой сделке — обновите доску');
   if (String(t.status) === '5') { await rememberTaskStatus(input.taskId, 5, new Date().toISOString()); throw new TaskReviewError('Задача уже закрыта — поставьте новую'); }
-  if (String(t.status) === '4') throw new TaskReviewError('Задача ждёт приёмки — решите её в окне приёмки («На доработку» с новым сроком)');
+  // Сданной задаче («ждёт контроля») срок тоже можно перенести (29.12, Будковский) — статус при этом не меняется.
   await taskAction(input.authorId, 'tasks.task.update', { taskId: input.taskId, fields: { DEADLINE: input.deadline } });
   await rememberTaskStatus(input.taskId, Number(t.status), null, input.deadline);
   const when = new Date(input.deadline).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' });

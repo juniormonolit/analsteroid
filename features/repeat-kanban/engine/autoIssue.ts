@@ -19,7 +19,7 @@ import { analyticsDb, systemDb } from '@/lib/db/clients';
 import { fetchManagerLoad } from './board';
 import { fetchDueToday } from './dueToday';
 import { REPEAT_PROJECT_GROUP_ID } from './config';
-import { autoIssueBlock, autoIssueNote, pickSweetest, type AutoIssueDept } from './autoIssueRule';
+import { AUTO_DEADLINE_RULE, autoIssueBlock, autoIssueNote, pickSweetest, type AutoIssueDept } from './autoIssueRule';
 import { notWorkingCheck } from './orphans';
 import { isHumanName } from './orphansShared';
 import { boardCardsOf, fetchQueueItem, issueItem, logQueue } from './queue';
@@ -121,7 +121,7 @@ export async function runAutoIssue(opts: { depts: AutoIssueDept[]; readyQueue: R
     const note = autoIssueNote(state, dept);
     const ins = await systemDb().query<{ id: string }>(
       `INSERT INTO repeat_task_queue (client_key, manager_id, queued_by, queued_by_name, template_id, comment, deadline_rule, deadline_time, source, score, score_at)
-       VALUES ($1, $2, $3, 'Автопостановка', $4, $5, 'window', '19:00', 'auto', $6, now())
+       VALUES ($1, $2, $3, 'Автопостановка', $4, $5, '${AUTO_DEADLINE_RULE}', '19:00', 'auto', $6, now())
        ON CONFLICT DO NOTHING RETURNING id::text`,
       [pick.card.clientKey, mid, dept.ropId, dept.templateId, note, pick.score],
     );

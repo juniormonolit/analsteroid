@@ -17,7 +17,7 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
     const chat = raw.chatId ? await fetchChat(Number(raw.chatId)) : [];
     const hit = chat.flatMap(m => m.files ?? []).find(f => f.id === fileId);
     if (!hit) return err('Файла нет в переписке этой задачи (или он старше последних 50 сообщений)', 404, 'not_found');
-    const f = await diskFile(fileId, v.scope.me);
+    const f = await diskFile(fileId, v.scope.me, 8000, [chat.find(m => m.files?.some(x => x.id === fileId))?.authorId]);
     const res = f?.DOWNLOAD_URL ? await streamDiskFile(f.DOWNLOAD_URL, String(f.NAME ?? `file-${fileId}`)) : null;
     if (res) return res;
     const portal = new URL(hit.url ?? 'about:blank');

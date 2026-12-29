@@ -205,7 +205,7 @@ export function cardMenuItems(c: KanbanCard, col: ColumnKey, o: { canManage: boo
   const openTask = !!t && t.state !== 'done' && t.state !== 'deferred';
   const isStage = col.startsWith('st_');
   return [
-              ...(canManage && openTask && t!.state !== 'control' ? [{ label: 'Перенести срок…', act: 'reschedule' as const }] : []),
+              ...(canManage && openTask ? [{ label: 'Перенести срок…', act: 'reschedule' as const }] : []),
               ...(canManage && openTask && canTaskCol(col) ? [{ label: 'Ещё задача…', act: 'new_task' as const }] : []),
               ...(col.startsWith('pool') && canManage ? [{ label: 'Скрыть из пула', act: 'hide' as const }] : []),
               // Менеджер — из любой колонки (26.10: «буду строиться весной» при открытой сделке), кроме скрытых/брака/«Продано».

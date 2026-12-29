@@ -7,7 +7,7 @@ import { ExternalLink } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { SearchSelect } from '@/components/ui/SearchSelect';
 import {
-  BRAK_REASONS, TOUCHES, HIDE_FOREVER, fmtHideUntil, postponePresets } from '../../engine/config';
+  brakReasonsFor, TOUCHES, HIDE_FOREVER, fmtHideUntil, postponePresets } from '../../engine/config';
 import type { KanbanCard, RepeatBoard } from '../../engine/board';
 import { ParticipantsPicker, initialParticipants, participantsPayload } from '../ParticipantsPicker';
 import { PostponePicker } from '../PostponePicker';
@@ -162,7 +162,7 @@ export function MergeModal({ card, onClose, onSaved }: { card: KanbanCard; onClo
 }
 
 export function BrakNowModal({ card, onClose, onSaved }: { card: KanbanCard; onClose: () => void; onSaved: () => void }) {
-  const [reason, setReason] = useState<string>('nothing_needed');
+  const [reason, setReason] = useState<string>(() => brakReasonsFor(card.deal?.stageId).find(r => r.value === 'do_not_touch')?.value ?? 'nothing_needed');
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -180,7 +180,7 @@ export function BrakNowModal({ card, onClose, onSaved }: { card: KanbanCard; onC
         <label className="flex flex-col gap-1 text-[var(--color-text-secondary)]">
           Причина
           <SearchSelect ariaLabel="Причина брака" value={reason} onChange={setReason}
-            options={BRAK_REASONS.map(r => ({ value: r.value, label: r.label }))} className="w-full justify-start bg-[var(--color-bg)]" />
+            options={brakReasonsFor(card.deal?.stageId).map(r => ({ value: r.value, label: r.label }))} className="w-full justify-start bg-[var(--color-bg)]" />
         </label>
         <label className="flex flex-col gap-1 text-[var(--color-text-secondary)]">
           Комментарий
@@ -202,7 +202,7 @@ export function ReviewModal({ card, reassign, onClose, onSaved }: { card: Kanban
   // Менеджер просил скрыть (26.10) — по умолчанию согласиться с ним: «Отложить до» его даты; брак — переключением.
   const hr = card.hideRequest;
   const [decision, setDecision] = useState<'brak' | 'no_answer' | 'return' | 'postpone'>(hr ? 'postpone' : 'brak');
-  const [reason, setReason] = useState<string>('nothing_needed');
+  const [reason, setReason] = useState<string>(() => brakReasonsFor(card.deal?.stageId).find(r => r.value === 'do_not_touch')?.value ?? 'nothing_needed');
   const [comment, setComment] = useState(hr ? `${hr.comment} (предложил ${hr.by})` : '');
   const [until, setUntil] = useState(hr?.until ?? postponePresets()[0].value);
   // «Вернуть менеджеру» ставит задачу — участники, как в окне задачи (10.11: «сразу добавить РОПа менеджера»).
@@ -285,7 +285,7 @@ export function ReviewModal({ card, reassign, onClose, onSaved }: { card: Kanban
           <label className="flex flex-col gap-1 text-[var(--color-text-secondary)]">
             Причина
             <SearchSelect ariaLabel="Причина брака" value={reason} onChange={setReason}
-              options={BRAK_REASONS.map(r => ({ value: r.value, label: r.label }))}
+              options={brakReasonsFor(card.deal?.stageId).map(r => ({ value: r.value, label: r.label }))}
               className="w-full justify-start bg-[var(--color-bg)]" />
           </label>
         )}

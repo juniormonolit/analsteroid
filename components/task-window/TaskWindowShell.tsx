@@ -7,7 +7,7 @@
 //  • строка 2: клиент/телефон · «Исполнитель: Имя» КРУПНО (собрание 07.12, п. 1: «большие-большие имена») · кто ещё · «Ссылки».
 //  • перед строкой 1 — «← Предыдущая» и «Недавние задачи» (этап 5, ./TaskNav + ./recent): раздел передаёт track.
 import { useState, type ReactNode } from 'react';
-import { Clock } from 'lucide-react';
+import { Clock, Pencil } from 'lucide-react';
 import { SlidePanel } from '@/components/ui/SlidePanel';
 import { LinksMenu, TaskWindowBody, type TaskPane } from './TaskWindow';
 import { TaskNav } from './TaskNav';
@@ -46,7 +46,7 @@ export function TaskWindowShell({ panelTitle, onClose, blockEsc, aside, nav, tra
   /** Строка 1 — чипы: стадия, сделка ↗, статус, вердикт, «просрочена»… */
   badges?: ReactNode;
   /** Срок задачи (уже отформатирован); overdue — «просрочена:» красным. */
-  deadline?: { text: string; overdue: boolean } | null;
+  deadline?: { text: string; overdue: boolean; /** Перенести срок — дата в шапке становится кнопкой. */ onEdit?: () => void } | null;
   /** Строка 1 после срока: «· с 08.12 · 3 дн.», «дело на», перенос срока. */
   meta?: ReactNode;
   /** Строка 2 — клиент ↗, телефон. */
@@ -81,7 +81,12 @@ export function TaskWindowShell({ panelTitle, onClose, blockEsc, aside, nav, tra
             {amount && <span className="text-[17px] font-bold tabular-nums">{amount}</span>}
             {heading}
             {badges}
-            {deadline && (
+            {deadline?.onEdit ? (
+              <button type="button" onClick={deadline.onEdit} title="Перенести срок задачи"
+                className={`tap-target inline-flex items-center gap-1 rounded border border-dashed border-current px-1.5 py-0.5 text-[12.5px] hover:bg-[var(--color-bg-hover)] ${deadline.overdue ? 'font-semibold text-[var(--color-negative)]' : 'font-medium text-[var(--color-text)]'}`}>
+                <Clock size={12} aria-hidden />{deadline.overdue ? 'просрочена: ' : 'срок '}{deadline.text}<Pencil size={11} aria-hidden />
+              </button>
+            ) : deadline && (
               <span className={`inline-flex items-center gap-0.5 text-[12.5px] ${deadline.overdue ? 'font-semibold text-[var(--color-negative)]' : 'font-medium text-[var(--color-text)]'}`} title="Срок задачи">
                 <Clock size={12} aria-hidden />{deadline.overdue ? 'просрочена: ' : 'срок '}{deadline.text}
               </span>

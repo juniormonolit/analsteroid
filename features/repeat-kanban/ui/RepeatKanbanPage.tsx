@@ -518,7 +518,7 @@ export function RepeatKanbanPage() {
             checkState={data?.aiCounts ? taskChecks?.[String(taskCard.task.id)] ?? { hasCall: false, check: null } : null}
             renderReassign={reassignOpts ? (v, set, req, cur) => <ReassignPicker opts={reassignOpts} currentId={cur.id} currentName={cur.name} value={v} onChange={set} required={req} /> : null}
             stale={!liveTaskCard}
-            onReschedule={() => setRescheduleFor(taskCard)}
+            onReschedule={deadlineAt => setRescheduleFor({ ...taskCard, task: { ...taskCard.task!, deadlineAt } })}
             aside={<BoardExtrasProvider value={extras}><CardFor c={taskCard} h={sideHandlers} /></BoardExtrasProvider>}
             menu={cardMenuItems(taskCard, taskCard.column, { canManage, isOwn: !!viewerId && taskCard.managerId === viewerId, canMerge: handlers.canMerge }).filter(m => m.act !== 'reschedule')}
             onAct={act => handlers.onAct(act as CardAction, taskCard)}
@@ -546,7 +546,8 @@ export function RepeatKanbanPage() {
             <button type="button" onClick={() => setNotice(null)} aria-label="Скрыть" className="tap-target shrink-0">×</button>
           </div>
         )}
-        {rescheduleFor?.task && <RescheduleModal card={rescheduleFor} onClose={() => setRescheduleFor(null)} onSaved={refresh} />}
+        {rescheduleFor?.task && <RescheduleModal card={rescheduleFor} onClose={() => setRescheduleFor(null)}
+          onSaved={() => { refresh(); void qc.invalidateQueries({ queryKey: ['repeat-task-window', rescheduleFor.task!.id] }); }} />}
         {tagsFor && <TagsModal title={cardName(tagsFor)} clientKey={tagsFor.clientKey} managerId={tagsFor.managerId} column={tagsFor.column}
           current={tagsFor.tags ?? []} defs={data?.tagDefs ?? []} onClose={() => setTagsFor(null)} onSaved={refresh} onDefsChanged={refresh} />}
       </>}

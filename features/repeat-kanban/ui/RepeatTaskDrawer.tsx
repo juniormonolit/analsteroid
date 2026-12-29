@@ -82,7 +82,7 @@ export function RepeatTaskDrawer({ card, name, note, canManage, star, checkState
   /** Что-то изменилось; decided — по задаче принято решение (карточку можно сразу убрать из «Ждут приёмки»). */
   onChanged: (decided?: boolean) => void;
   /** «Срок» открытой задачи — существующее окно «Перенести срок» доски. */
-  onReschedule?: () => void;
+  onReschedule?: (deadlineAt: string | null) => void;
   /** Карточка доски, «приклеенная» слева (как у больших, от 1280px). */
   aside?: ReactNode;
   /** «⋯» — действия карточки доски. */
@@ -123,10 +123,13 @@ export function RepeatTaskDrawer({ card, name, note, canManage, star, checkState
   const respId = d?.responsibleId ?? task.responsibleId;
   const chat = d?.chat ?? null;
   const noReply = chat ? noReplyOf(card, { authors: chat.filter(m => !m.system).map(m => ({ id: m.authorId, at: m.at })) }) : noReplyOf(card, { note, loaded: true });
-  const dealState = dealStateOf(card);
+  const dealState = dealStateOf(card, d?.deal);
   const control = task.state === 'control';
   const closed = task.state === 'done' || task.state === 'deferred';
-  const overdue = !!task.deadlineAt && !closed && Date.parse(task.deadlineAt) < Date.now();
+  // Срок и «закрыта ли» — по Битриксу (окно могло остаться после решения, карточка на доске — старая).
+  const deadlineAt = d ? d.deadlineAt : task.deadlineAt;
+  const closedNow = d ? d.status === '5' : closed;
+  const overdue = !!deadlineAt && !closedNow && Date.parse(deadlineAt) < Date.now();
   const phones = d?.contacts.phones ?? [];
   const tplCtx = { clientKey: card.clientKey, managerId: respId ?? taskManager(card).id };
   const contactId = card.clientType === 'company' ? null : card.clientId;
@@ -147,6 +150,8 @@ export function RepeatTaskDrawer({ card, name, note, canManage, star, checkState
     setPendingRel(t.bitrixTaskId);
   };
   const manage = canManage && (d?.viewer.canManage ?? true) && !stale;
+  // Перенести срок можно, пока задача не закрыта: и сданную, и сразу после «На доработку», когда карточка ушла с доски (29.12).
+  const canMove = canManage && (d?.viewer.canManage ?? true) && !closedNow && !!onReschedule;
   const refresh = () => { void details.refetch(); void qc.invalidateQueries({ queryKey: ['repeat-kanban-notes'] }); };
   const taskDays = Math.max(0, Math.floor((Date.now() - Date.parse(task.createdAt)) / 86_400_000));
 
@@ -193,7 +198,7 @@ export function RepeatTaskDrawer({ card, name, note, canManage, star, checkState
     { key: 'return', label: 'На доработку', hidden: !(manage && control), onClick: () => setDecide(returnMode),
       title: returnMode === 'return' ? 'Вернуть менеджеру на доработку' : 'Сделка откатится в работу, менеджеру — новая задача' },
     { key: 'reassign', label: 'Сменить менеджера', hidden: !(manage && !closed && renderReassign), onClick: () => setDecide('reassign'), title: 'Эта задача закроется, другому менеджеру — новая задача по заказчику' },
-    { key: 'deadline', label: 'Срок', hidden: !(manage && !closed && !control && onReschedule), onClick: () => onReschedule?.(), title: task.deadlineAt ? `Сейчас: ${fmtDT(task.deadlineAt)}` : 'Срок не задан' },
+    { key: 'deadline', label: 'Срок', hidden: !canMove, onClick: () => onReschedule?.(deadlineAt), title: deadlineAt ? `Сейчас: ${fmtDT(deadlineAt)}` : 'Срок не задан' },
   ];
   const moreItems: MoreItem[] = [
     { label: 'Принять и отложить до…', hidden: !(manage && control), onClick: () => setDecide('postpone') },
@@ -244,7 +249,7 @@ export function RepeatTaskDrawer({ card, name, note, canManage, star, checkState
           <BxLink href={dealUrl(task.dealId)} title="Сделка в Битриксе">Сделка № {task.dealId}</BxLink>
           <span className="rounded px-1.5 py-0.5 text-[12px] font-semibold" style={{ background: TASK_STATE[task.state].bg, color: TASK_STATE[task.state].fg }} title="Статус задачи">{TASK_STATE[task.state].label}</span>
         </>}
-        deadline={task.deadlineAt ? { text: fmtDT(task.deadlineAt), overdue } : null}
+        deadline={deadlineAt ? { text: fmtDT(deadlineAt), overdue, onEdit: canMove ? () => onReschedule?.(deadlineAt) : undefined } : null}
         meta={<span className="text-[12.5px] font-medium text-[var(--color-text)]" title={`Задача поставлена ${fmtDT(task.createdAt)}`}>· с {fmtDay(task.createdAt)} · {taskDays} дн.</span>}
         clientLine={<>
           <a href={clientUrl} target="_blank" rel="noreferrer" title="Клиент в Битриксе" className="min-w-0 truncate">Клиент: <b className="font-medium text-[var(--color-accent)]">{d?.contacts.contactName ?? d?.contacts.companyName ?? name} ↗</b></a>
@@ -382,7 +387,7 @@ export function RepeatTaskDrawer({ card, name, note, canManage, star, checkState
       {/* Решение по задаче (принять / закрыть сделку / отложить / вернуть / откатить) — модалкой, как формы действий больших. */}
       <Modal open={decide !== null} onOpenChange={o => { if (!o) setDecide(null); }} title={`${decide === 'reassign' ? 'Сменить менеджера' : decide && RETURN_MODES.includes(decide) ? 'На доработку' : 'Решение по задаче'} · ${name}`} desktopWidth="sm:max-w-2xl">
         {decide !== null && (
-          <TaskDecision key={decide} card={card} note={note} renderReassign={renderReassign} initialMode={decide}
+          <TaskDecision key={decide} card={card} live={d?.deal} note={note} renderReassign={renderReassign} initialMode={decide}
             onDone={i => { setDecide(null); setInfo(i ?? 'Готово — решение ушло в задачу.'); onChanged(true); refresh(); }} />
         )}
       </Modal>

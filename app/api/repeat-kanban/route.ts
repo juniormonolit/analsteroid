@@ -13,8 +13,8 @@ const TASK_BUCKETS = ['none', 'unread', 'work', 'overdue', 'control', 'done'] as
 const SORTS = ['default', 'ltv', 'potential', 'fresh', 'task', 'ev', 'tag', 'psum'] as const;
 import { resolveManagersForDepartments } from '@/lib/org/teamRoster';
 import { analyticsDb } from '@/lib/db/clients';
-import { BRAK_REASONS, COLUMNS, horizonOf, type ColumnKey, type ReviewDecision } from '@/features/repeat-kanban/engine/config';
-import { createRepeatTask, DealCreateError, ropOfManager, closeDealAsLost, read as bxRead } from '@/features/repeat-kanban/engine/createDeal';
+import { DO_NOT_TOUCH_REASON, brakReasonLabel, COLUMNS, horizonOf, type ColumnKey, type ReviewDecision } from '@/features/repeat-kanban/engine/config';
+import { createRepeatTask, deadlineIso, DealCreateError, ropOfManager, closeDealAsLost, read as bxRead } from '@/features/repeat-kanban/engine/createDeal';
 import { logEvent, newRequestId, type KanbanEventType } from '@/features/repeat-kanban/engine/log';
 import { dealClientKey, decideHideRequest, decideReview, hideFromPool, markBrakNow, postponeCustomer, requestHide, restoreFromBrak, ReviewError, unhide } from '@/features/repeat-kanban/engine/reviews';
 import { fetchManagerLoad } from '@/features/repeat-kanban/engine/board';
@@ -502,8 +502,12 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
         // закрывал задачу и ставил новую, а выбор продавца пропадал (24.12).
         const wantReassign = isReassign(body.newManagerId, null)
           && isReassign(body.newManagerId, String((await checkTask(taskId, dealId, { allowDone: true, anyStatus: true })).responsibleId ?? '') || null);
-        if (!wantReassign && wantRollback !== (state !== 'open')) {
-          return NextResponse.json({ error: state === 'open' ? 'Сделка уже снова в работе — обновите доску' : `Сделка #${dealId} уже ${state === 'lost' ? 'закрыта в отказ' : 'отгружена'} — обновите доску` }, { status: 409 });
+        // Доска думает «в отказе», а сделка в Битриксе уже снова в работе (29.12, сделка 171285: копия сделок отстала на часы, и
+        // «На доработку» отвечала «обновите доску», хотя обновлять было нечего) — откатывать нечего, задача просто
+        // возвращается менеджеру обычным путём ниже.
+        const alreadyOpen = !wantReassign && wantRollback && state === 'open';
+        if (!wantReassign && !wantRollback && state !== 'open') {
+          return NextResponse.json({ error: `Сделка #${dealId} уже ${state === 'lost' ? 'закрыта в отказ' : 'отгружена'} — обновите доску` }, { status: 409 });
         }
         // «На доработку» со сменой менеджера (12.11, Коваленко: «одну хотел перевести на другого менеджера» — сделка
         // открыта, а смены не было): задачу не возвращаем, а ставим новую уже новому менеджеру (БП «Сменить
@@ -526,9 +530,11 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
             payload: { state, newTaskId: res.taskId, newDealId: res.dealId, dealMode: res.dealMode, oldClosed: closed } });
           return NextResponse.json({ ok: true, rolledBack: true, ...res, oldClosed: closed });
         }
-        const res = await returnTask({ taskId, dealId, comment, authorId: session.bitrixUserId, authorName, deadline: d ? `${d}T${t}:00+03:00` : null, files });
-        await logEvent(session, { type: 'task_returned', requestId: rid, clientKey, managerId, columnBefore, dealId, taskId, payload: { comment, deadline: d ? `${d} ${t}` : null, deadlineSet: res.deadline, commented: res.commented } });
-        return NextResponse.json({ ok: true, ...res });
+        const res = await returnTask({ taskId, dealId, comment, authorId: session.bitrixUserId, authorName, files,
+          // В окне отката «не задан — через 5 дней» — обещание держим и здесь.
+          deadline: d ? `${d}T${t}:00+03:00` : alreadyOpen ? deadlineIso() : null });
+        await logEvent(session, { type: 'task_returned', requestId: rid, clientKey, managerId, columnBefore, dealId, taskId, payload: { comment, deadline: d ? `${d} ${t}` : null, deadlineSet: res.deadline, commented: res.commented, ...(alreadyOpen ? { staleRollback: true } : {}) } });
+        return NextResponse.json({ ok: true, ...res, alreadyOpen });
       }
       // «Принять и закрыть сделку»: причина = отказная стадия (те же, что у брака). Сначала проверяем
       // причину, потом принимаем задачу, потом брак + закрытие сделки (как «Сразу в брак»).
@@ -545,9 +551,9 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
         return NextResponse.json({ ok: true, dealClosed, ...res });
       }
       const reason = typeof body.closeReason === 'string' && body.closeReason ? body.closeReason : null;
-      const reasonLabel = reason ? BRAK_REASONS.find(r => r.value === reason)?.label ?? null : null;
+      const reasonLabel = brakReasonLabel(reason);
       if (reason && !reasonLabel) return NextResponse.json({ error: 'Выберите стадию закрытия' }, { status: 400 });
-      const res = await acceptTask({ taskId, dealId, comment: comment || null, authorId: session.bitrixUserId, closing: reasonLabel, files, authorName });
+      const res = await acceptTask({ taskId, dealId, comment: comment || null, authorId: session.bitrixUserId, closing: reason === DO_NOT_TOUCH_REASON.value ? null : reasonLabel, files, authorName });
       let dealClosed: string | null = null;
       if (reason) {
         await markBrakNow({ clientKey, reason, comment: comment || null, session });
@@ -583,7 +589,7 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
     // Брак закрывает и открытые задачи заказчика в Битриксе (09.11, taskReview.ts: closeTasksOnBrak).
     const brakTask = () => closeTasksOnBrak({
       clientKey, authorId: session.bitrixUserId,
-      reason: BRAK_REASONS.find(r => r.value === body.reason)?.label ?? null,
+      reason: brakReasonLabel(body.reason),
       comment: typeof body.comment === 'string' ? body.comment : null,
     });
 

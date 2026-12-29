@@ -18,11 +18,13 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string; fil
     const relId = Number(new URL(req.url).searchParams.get('rel'));
     const a = await repeatTaskForViewer(session, Number(id));
     const chat = relId ? (await relatedForViewer(session, Number(id), relId)).chat ?? [] : a.chatId ? await fetchChat(a.chatId) : [];
-    const known = chat.find(m => m.files?.some(f => f.id === fileId))?.files?.find(f => f.id === fileId);
+    const msg = chat.find(m => m.files?.some(f => f.id === fileId));
+    const known = msg?.files?.find(f => f.id === fileId);
     if (!known) return NextResponse.json({ error: 'Файла нет в переписке этой задачи (или он старше последних 50 сообщений)' }, { status: 404 });
-    const f = await diskFile(fileId, a.viewerId);
+    const f = await diskFile(fileId, a.viewerId, 8000, [msg?.authorId, ...(relId ? [] : [a.responsibleId, a.createdById, ...a.accomplices])]);
     const res = f?.DOWNLOAD_URL ? await streamDiskFile(f.DOWNLOAD_URL, String(f.NAME ?? `file-${fileId}`)) : null;
     if (res) return res;
+    console.info(`[repeat task file] task=${id} file=${fileId}: нет доступа ни у смотрящего, ни у вебхука, ни у участников — в Битрикс`);
     const portal = new URL(known.url ?? 'about:blank');
     if (portal.protocol !== 'https:') return NextResponse.json({ error: 'Битрикс не дал доступа к файлу' }, { status: 403 });
     return NextResponse.redirect(portal.toString(), 302);

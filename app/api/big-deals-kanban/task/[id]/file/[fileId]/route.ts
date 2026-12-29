@@ -42,9 +42,9 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string;
       source = rel;
     }
     const chat = source.chatId ? await fetchChat(Number(source.chatId)) : [];
-    const known = chat.some(m => m.files?.some(f => f.id === fileId));
+    const known = chat.find(m => m.files?.some(f => f.id === fileId));
     if (!known) return NextResponse.json({ error: 'Файла нет в переписке этой задачи (или он старше последних 50 сообщений)' }, { status: 404 });
-    const f = await diskFile(fileId, actor.userId);
+    const f = await diskFile(fileId, actor.userId, 8000, [known.authorId]);
     const res = f?.DOWNLOAD_URL ? await streamDiskFile(f.DOWNLOAD_URL, String(f.NAME ?? `file-${fileId}`)) : null;
     if (res) return res;
     console.info(`[big-deals file] ${session.login} task=${source.id} file=${fileId}: нет доступа ни у смотрящего, ни у вебхука — в Битрикс`);

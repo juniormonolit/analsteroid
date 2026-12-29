@@ -25,7 +25,7 @@ import { dealManager, taskManager } from '../../cardManager';
 import { BTN_ACTIVE, BTN_IDLE, dealUrl, cardName, fieldCls, fmtDT, fmtYmd, post, shortName, windowEnd } from './format';
 
 /** «Перенести срок» открытой задачи (16.11, Коваленко: «нет варианта перенести на сегодня, чтобы прозванивала ещё раз»).
- *  Срок меняется в Битриксе от имени РОПа, комментарий — в чат задачи. Сданную задачу переносят в окне приёмки. */
+ *  Срок меняется в Битриксе от имени РОПа, комментарий — в чат задачи. С 29.12 — и у сданной задачи (статус не меняется). */
 export function RescheduleModal({ card, onClose, onSaved }: { card: KanbanCard; onClose: () => void; onSaved: () => void }) {
   const t = card.task!;
   // Срок — общий пикер (08.12, как в БЧ/Задачнике): по умолчанию «Сегодня» 17:50 при запасе ≥ 2 ч, иначе «Завтра».

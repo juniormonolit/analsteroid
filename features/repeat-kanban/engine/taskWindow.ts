@@ -104,6 +104,8 @@ export const clientRefOf = (c: RepeatClientContacts): ClientRef | null => (c.com
 
 export interface RepeatTaskDetails {
   taskId: number; dealId: number; status: string;
+  /** Срок задачи по Битриксу (ISO) — карточка на доске может отставать. */
+  deadlineAt: string | null;
   responsibleId: string | null; createdById: string | null; auditors: string[]; accomplices: string[];
   chat: BigChatMessage[];
   contacts: RepeatClientContacts;
@@ -168,7 +170,7 @@ export async function repeatTaskDetails(session: SessionUser, taskId: number): P
   const people: Record<string, string> = {};
   for (const id of ppl) { const p = personOf(id); if (p && !p.name.startsWith('#')) people[id] = p.name; }
   return {
-    taskId, dealId: a.dealId, status: a.status, responsibleId: a.responsibleId, createdById: a.createdById,
+    taskId, dealId: a.dealId, status: a.status, deadlineAt: a.raw.deadline ? new Date(a.raw.deadline).toISOString() : null, responsibleId: a.responsibleId, createdById: a.createdById,
     auditors: a.auditors, accomplices: a.accomplices, chat: det?.chat ?? [], contacts, viewer: { id: a.viewerId, canManage: a.canManage },
     deal, dealCard: det?.dealCard ?? null, dealProducts: det?.dealProducts ?? null, brief: det?.brief ?? null,
     related: rel,
